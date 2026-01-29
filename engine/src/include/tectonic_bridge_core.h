@@ -399,11 +399,6 @@ int tt_input_getc(void *ctx, tt_input_handle_t *handle);
 void tt_input_ungetc(void *ctx, tt_input_handle_t *handle, int ch);
 int tt_input_close(void *ctx, tt_input_handle_t *handle);
 
-// I/O stats
-
-extern int tt_input_count;
-void tt_print_io_stats(void);
-
 // Misc
 
 bool tt_pic_get_cached_bounds(void *ctx, const char *name, int type, int page, float bounds[4]);
