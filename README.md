@@ -27,3 +27,9 @@ Structure of the repository:
    make -j8 PROFILE=debug
    # Output in build/$(PROFILE)
    ```
+
+For the part in ocaml, one needs to
+```sh
+opam switch create . 4.14.2 # optional step
+opam install uutf vg sexplib0 ppx_sexp_conv
+```
