@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""
+Simple HTTP server with COOP/COEP security headers and address reuse.
+
+Features:
+- Serves files from multiple root directories (searched in the order provided).
+- Adds Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy headers to every response.
+- Sets socket option SO_REUSEADDR so the server can restart quickly after a crash or stop.
+- Works on both IPv4 and IPv6 (where supported).
+
+Usage:
+    python3 coop_coep_server.py /path/to/first/root /path/to/second/root ...
+
+Optional arguments:
+    -b, --bind   Interface to bind to (default: 127.0.0.1)
+    -p, --port   Port number (default: 8000)
+"""
+
+import sys
+import os
+import argparse
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+from urllib.parse import unquote, urlsplit
+import socket
+
+
+class ReuseAddrHTTPServer(HTTPServer):
+    """HTTPServer with SO_REUSEADDR enabled."""
+    allow_reuse_address = True
+
+    def server_bind(self):
+        # Enable address reuse before binding
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        super().server_bind()
+
+
+class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
+    """Handler that searches multiple roots for a file and adds COOP/COEP headers."""
+
+    # Filled by the server startup code
+    roots = []
+
+    security_headers = {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+    }
+
+    def translate_path(self, path):
+        """Map request URL to a filesystem path, searching through all roots."""
+        # Strip query/fragment and URL‑decode
+        path = unquote(urlsplit(path).path)
+        print(f"unquoted path: {path}")
+
+        # Normalise and prevent directory traversal
+        path = os.path.normpath(path).lstrip("/\\")
+        print(f"normalized path: {path}")
+        if path.startswith(".."):
+            return ""
+
+        for root in self.roots:
+            candidate = os.path.join(root, path)
+            print(f"candidate: {candidate}")
+            # Ensure the candidate stays inside the root
+            if os.path.commonpath([os.path.abspath(candidate), root]) != root:
+                print(f"skipping, escaping root")
+                continue
+
+            if os.path.isdir(candidate):
+                index = os.path.join(candidate, "index.html")
+                print(f"candidate is directory, checking {index}")
+                if os.path.isfile(index):
+                    return index
+            if os.path.isfile(candidate):
+                return candidate
+        return ""
+
+    #def send_head(self):
+    #    """Same as base but injects security headers."""
+    #    file_path = self.translate_path(self.path)
+    #    print(f"path: {self.path}, translated to: {file_path}")
+    #    if not file_path:
+    #        self.send_error(404, "File not found")
+    #        return None
+
+    #    # Temporarily replace self.path so the parent method works correctly
+    #    original_path = self.path
+    #    self.path = file_path
+    #    try:
+    #        result = super().send_head()
+    #    finally:
+    #        self.path = original_path
+
+    #    if result:
+    #        for h, v in self.security_headers.items():
+    #            self.send_header(h, v)
+    #    return result
+
+    def log_message(self, format, *args):
+        sys.stderr.write("%s - - [%s] %s\n" % (
+            self.client_address[0],
+            self.log_date_time_string(),
+            format % args))
+
+    def end_headers(self):
+        for h, v in self.security_headers.items():
+            self.send_header(h, v)
+        super().end_headers()
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Simple HTTP server with COOP/COEP headers and address reuse."
+    )
+    parser.add_argument(
+        "roots",
+        nargs="+",
+        help="Root directories to serve files from (searched in order)."
+    )
+    parser.add_argument("-b", "--bind", default="127.0.0.1",
+                        help="Interface to bind to (default: 127.0.0.1).")
+    parser.add_argument("-p", "--port", type=int, default=8000,
+                        help="Port number (default: 8000).")
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+
+    # Resolve and validate roots
+    absolute_roots = []
+    for r in args.roots:
+        abs_r = os.path.abspath(r)
+        if not os.path.isdir(abs_r):
+            sys.exit(f"Error: root directory does not exist or is not a directory: {r}")
+        absolute_roots.append(abs_r)
+
+    MultiRootHTTPRequestHandler.roots = absolute_roots
+
+    server_address = (args.bind, args.port)
+    httpd = ReuseAddrHTTPServer(server_address, MultiRootHTTPRequestHandler)
+
+    print(f"Serving HTTP on {args.bind} port {args.port} (http://{args.bind}:{args.port}/) ...")
+    print("Root directories (searched in order):")
+    for i, r in enumerate(absolute_roots, 1):
+        print(f"  {i}. {r}")
+    print("\nAdded security headers to every response:")
+    for h, v in MultiRootHTTPRequestHandler.security_headers.items():
+        print(f"  {h}: {v}")
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nServer stopped by user.")
+    finally:
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

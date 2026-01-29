@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Async WASM Module Worker</title>
+<style>
+  body { font-family: sans-serif; margin: 2rem; }
+  input, button { padding: .4rem; }
+</style>
+</head>
+<body>
+
+<h1>Run TeX in a WASM Module Worker</h1>
+
+<input id="txt" type="text" placeholder="type something…" value="simple.tex" />
+<button id="run" disabled>Run</button>
+
+<p>Open the browser console (F12) to see logs and possible errors.</p>
+
+<script type="module">
+    // -----------------------------------------------------------
+    // Shared control buffer
+    // -----------------------------------------------------------
+    const CTRL_BYTE_LENGTH = 12; // 3 * Int32
+    const ctrlSAB = new SharedArrayBuffer(CTRL_BYTE_LENGTH);
+    const ctrl = new Int32Array(ctrlSAB);
+    Atomics.store(ctrl, 0, 0);
+    const IDX_CMD = 1; // command code (0,1,2)
+    const IDX_VAL = 2; // payload (file id, size, …)
+
+    // -----------------------------------------------------------
+    // Main thread – creates a module worker and talks to it.
+    // -----------------------------------------------------------
+
+    const worker = new Worker('worker.js', { type: 'module', name: 'TeXworker' });
+    const runBtn = document.getElementById('run');
+    const input  = document.getElementById('txt');
+
+    // -----------------------------------------------------------
+    // Promise‑based request/response handling
+    // -----------------------------------------------------------
+    let nextId = 1;
+    const pending = new Map(); // id → {resolve,reject}
+
+    function askWorker(name) {
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+            pending.set(id, { resolve, reject });
+            worker.postMessage({ cmd: 'start', ctrl: ctrlSAB, name });
+        });
+    }
+
+    // -----------------------------------------------------------
+    // Incoming messages from the worker
+    // -----------------------------------------------------------
+    worker.onmessage = e => {
+        const data = e.data;
+        console.log('message', data);
+        if (!data) return;
+
+        switch (data.cmd) {
+            case 'ready':
+                console.log('🟢 Main: worker ready');
+                runBtn.disabled = false;
+                break;
+
+            case 'result':
+                const entry = pending.get(data.id);
+                if (entry) {
+                    entry.resolve(data.text);
+                    pending.delete(data.id);
+                }
+                break;
+
+            case 'error':
+                console.error('🚨 Worker reported error:', data.message);
+                // Reject any pending promises that might belong to this request
+                for (const [id, p] of pending) {
+                    p.reject(new Error(data.message));
+                    pending.delete(id);
+                }
+                break;
+
+            case 'stat':
+                fetch(data.path).then(resp => {
+                  if (resp.ok) {
+                    let length = null;
+                    const contentLength = resp.headers.get('content-length');
+                    if (contentLength !== null) {
+                        length = parseInt(contentLength, 10);
+                        ctrl[1] = length * 2;
+                        Atomics.notify(ctrl, 0);
+                    } else {
+                    }
+                  } else {
+                    ctrl[1] = -1;
+                    Atomics.notify(ctrl, 0);
+                  }
+                });
+                break;
+
+            case 'fetch':
+                fetch(data.path).then(resp => {
+                  if (resp.ok) {
+                    resp.arrayBuffer().then(fetched => {
+                      const contents = new Uint8Array(fetched);
+                      const txt = (new TextDecoder()).decode(contents);
+                      const target = new Uint8Array(data.buffer);
+                      console.log(`fetched ${data.path} (${contents.byteLength} bytes), filling target (${target.byteLength} bytes)`);
+                      const len = Math.min(contents.byteLength, target.byteLength);
+                      target.set(new Uint8Array(contents, 0, len));
+                      ctrl[1] = 1;
+                      Atomics.notify(ctrl, 0);
+                    });
+                  } else {
+                    ctrl[1] = 0;
+                    Atomics.notify(ctrl, 0);
+                  }
+                });
+                break;
+
+            default:
+                console.warn('Main: unknown command', data);
+        }
+    };
+
+    worker.onerror = ev => {
+        // This catches errors that bypass the worker’s own handler
+        console.error('🛑 Uncaught worker error:', ev.message, ev);
+    };
+
+    // -----------------------------------------------------------
+    // UI interaction
+    // -----------------------------------------------------------
+    async function onRun() {
+        const txt = input.value;
+        if (!txt) return;
+        try {
+            const upper = await askWorker(txt);
+            console.log('✅ Upper‑cased result from worker:', upper);
+        } catch (err) {
+            console.error('❌ Request failed', err);
+        }
+    }
+
+    runBtn.addEventListener('click', onRun);
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') onRun();
+    });
+</script>
+</body>
+</html>
