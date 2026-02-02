@@ -31,5 +31,5 @@ Structure of the repository:
 For the part in ocaml, one needs to
 ```sh
 opam switch create . 4.14.2 # optional step
-opam install uutf vg sexplib0 ppx_sexp_conv
+opam install js_of_ocaml uutf brr vg sexplib0 ppx_sexp_conv
 ```
