@@ -70,7 +70,7 @@ else
 default:
 	@echo
 	@echo "No profile has been set yet. Select and build a profile by running:"
-	@echo "  $(MAKE) PROFILE=<profile>   # Valid profiles:$(CONFIGS)" 
+	@echo "  $(MAKE) PROFILE=<profile>      # Valid profiles:$(CONFIGS)"
 	@echo
 	@echo "Other options:"
 	@echo "  NO_NATIVE=y                 # Disable native builds"
