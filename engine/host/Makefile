@@ -1,4 +1,4 @@
 all:
-	python3 server.py . ../../bundle
+	python3 server.py . ../../
 
 .PHONY: all

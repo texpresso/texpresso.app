@@ -19,6 +19,80 @@
 
 <script type="module">
     // -----------------------------------------------------------
+    // Bundle set -- list known file names
+    // -----------------------------------------------------------
+    const BUNDLE_SET_URL = "bundle.lst";
+    let bundleSet =
+        fetch(BUNDLE_SET_URL)
+        .then(resp => {
+            if (!resp.ok) {
+                throw new Error(`HTTP error! status: ${resp.status}`);
+            }
+            return resp.text();
+        })
+        .then(text => {
+            // Split by newline and build Set
+            return new Set(text.split('\n'));
+        });
+
+    // Helper: build list of candidates from filename and possible extensions
+    function getCandidates(filename, extensions)
+    {
+      const candidates = [filename];
+      for (const ext of extensions)
+        candidates.push(filename + ext);
+      return candidates;
+    }
+
+    async function lookupFile(filename, extensions)
+    {
+        const candidates = getCandidates(filename, extensions);
+        var index = 0;
+
+        // Step 1: Try to fetch each candidate (in order)
+        for (const candidate of candidates) {
+            try {
+                const resp = await fetch(candidate, { method: 'HEAD' }); // HEAD avoids downloading body
+                if (resp.ok) {
+                    const contentLength = resp.headers.get('content-length');
+                    if (contentLength !== null) {
+                        length = parseInt(contentLength, 10);
+                        return [index,length]; // ✅ Fetch succeeded
+                    }
+                }
+            } catch (err) {
+                // Fetch failed (404, network, CORS, etc.) → continue to next candidate
+                console.warn(`Fetch failed for "${candidate}":`, err.message);
+            }
+            index += 1;
+        }
+
+        // Step 2: If all fetches failed, fall back to checking the Set
+        const filenameSet = await bundleSet; // using the promise from earlier
+        for (const candidate of candidates) {
+            if (filenameSet.has(candidate)) {
+                try {
+                    const resp = await fetch("bundle/" + candidate, { method: 'HEAD' }); // HEAD avoids downloading body
+                    if (resp.ok) {
+                        const contentLength = resp.headers.get('content-length');
+                        if (contentLength !== null) {
+                            length = parseInt(contentLength, 10);
+                            return [index,length]; // ✅ Fetch succeeded
+                        }
+                    }
+                } catch (err) {
+                    // Fetch failed (404, network, CORS, etc.) → continue to next candidate
+                    console.warn(`Bundle fetch failed for "${candidate}":`, err.message);
+                }
+            }
+            index += 1;
+        }
+
+        // ❌ Nothing found
+        return null;
+    }
+
+    // -----------------------------------------------------------
     // Shared control buffer
     // -----------------------------------------------------------
     const CTRL_BYTE_LENGTH = 12; // 3 * Int32
@@ -82,40 +156,41 @@
                 break;
 
             case 'stat':
-                fetch(data.path).then(resp => {
-                  if (resp.ok) {
-                    let length = null;
-                    const contentLength = resp.headers.get('content-length');
-                    if (contentLength !== null) {
-                        length = parseInt(contentLength, 10);
-                        ctrl[1] = length * 2;
+                lookupFile(data.path, data.exts).then(resp => {
+                    if (resp) {
+                        ctrl[1] = resp[0];
+                        ctrl[2] = resp[1];
                         Atomics.notify(ctrl, 0);
                     } else {
+                        ctrl[1] = -1;
+                        Atomics.notify(ctrl, 0);
                     }
-                  } else {
-                    ctrl[1] = -1;
-                    Atomics.notify(ctrl, 0);
-                  }
                 });
                 break;
 
             case 'fetch':
-                fetch(data.path).then(resp => {
-                  if (resp.ok) {
-                    resp.arrayBuffer().then(fetched => {
-                      const contents = new Uint8Array(fetched);
-                      const txt = (new TextDecoder()).decode(contents);
-                      const target = new Uint8Array(data.buffer);
-                      console.log(`fetched ${data.path} (${contents.byteLength} bytes), filling target (${target.byteLength} bytes)`);
-                      const len = Math.min(contents.byteLength, target.byteLength);
-                      target.set(new Uint8Array(contents, 0, len));
-                      ctrl[1] = 1;
-                      Atomics.notify(ctrl, 0);
+                bundleSet.then(set => {
+                    const candidates = getCandidates(data.path, data.exts);
+                    const filename = (data.index < candidates.length)
+                                     ? candidates[data.index]
+                                     : "bundle/" + candidates[data.index - candidates.length];
+                    fetch(filename).then(resp => {
+                        if (resp.ok) {
+                            resp.arrayBuffer().then(fetched => {
+                                const contents = new Uint8Array(fetched);
+                                const txt = (new TextDecoder()).decode(contents);
+                                const target = new Uint8Array(data.buffer);
+                                console.log(`fetched ${data.path} (${contents.byteLength} bytes), filling target (${target.byteLength} bytes)`);
+                                const len = Math.min(contents.byteLength, target.byteLength);
+                                target.set(new Uint8Array(contents, 0, len));
+                                ctrl[1] = 1;
+                                Atomics.notify(ctrl, 0);
+                            });
+                        } else {
+                            ctrl[1] = 0;
+                            Atomics.notify(ctrl, 0);
+                        }
                     });
-                  } else {
-                    ctrl[1] = 0;
-                    Atomics.notify(ctrl, 0);
-                  }
                 });
                 break;
 
