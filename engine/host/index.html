@@ -386,11 +386,15 @@
 
     // Uploads, from the file input or drag and drop (with folders)
     function addFiles(entries) {
-        // A single folder is the root of the project
+        // A single folder holding a document (a .tex file with \documentclass
+        // at its top) is a project: its contents go to the root. Other
+        // folders keep their name (figures/...).
         const tops = new Set(entries.map(([path]) => path.split('/')[0]));
         if (tops.size === 1 && entries.every(([path]) => path.includes('/'))) {
             const prefix = [...tops][0].length + 1;
-            entries = entries.map(([path, data]) => [path.slice(prefix), data]);
+            const isProject = entries.some(([path, data]) =>
+                /^[^/]+\.tex$/.test(path.slice(prefix)) && /\\documentclass/.test(decodeText(data)));
+            if (isProject) entries = entries.map(([path, data]) => [path.slice(prefix), data]);
         }
         entries = entries.map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
         if (!entries.length) return;
@@ -879,6 +883,7 @@
         project, openFile, compile, idle, getText, setText, editor, preview, renderPages, run,
         setFile: (path, contents) => project.put(path, contents),
         removeFile: path => project.remove(path),
+        addFiles,
         dvi: () => dvi.data,
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
         problems: () => problems,
