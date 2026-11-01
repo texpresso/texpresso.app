@@ -1,5 +1,5 @@
 ##
-# TeXstation - incremental XeTeX engine
+# texpresso - incremental XeTeX engine
 #
 
 # --- Shared configuration
