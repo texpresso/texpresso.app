@@ -194,6 +194,81 @@ function parseColor(spec) {
     }
 }
 
+// Affine transforms [a, b, c, d, e, f]: (x, y) → (a x + c y + e, b x + d y + f).
+// compose(m1, m2) applies m1 first.
+const IDENTITY = [1, 0, 0, 1, 0, 0];
+
+function compose(m1, m2) {
+    const [a1, b1, c1, d1, e1, f1] = m1, [a2, b2, c2, d2, e2, f2] = m2;
+    return [a2 * a1 + c2 * b1, b2 * a1 + d2 * b1,
+            a2 * c1 + c2 * d1, b2 * c1 + d2 * d1,
+            a2 * e1 + c2 * f1 + e2, b2 * e1 + d2 * f1 + f2];
+}
+
+const translate = (x, y) => [1, 0, 0, 1, x, y];
+const scale = (sx, sy) => [sx, 0, 0, sy, 0, 0];
+const rotate = deg => {
+    const t = deg * Math.PI / 180, cos = Math.cos(t), sin = Math.sin(t);
+    return [cos, sin, -sin, cos, 0, 0]; // counterclockwise, y up
+};
+
+// Dimension in bp, e.g. "85.35826pt"
+function toBp(value, unit) {
+    const bpPer = { pt: 72 / 72.27, bp: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, pc: 12 * 72 / 72.27,
+                    dd: 1238 / 1157 * 72 / 72.27, cc: 12 * 1238 / 1157 * 72 / 72.27, sp: 72 / 72.27 / 65536 };
+    return parseFloat(value) * (bpPer[unit.replace(/^true/, '')] ?? 1);
+}
+
+// Transformation keys of dvipdfmx specials (see spc_util.c), as a matrix in
+// bp, y up. bbox is the rectangle the width/height keys refer to.
+function parseTransform(keys, bbox = null) {
+    const num = '([-+\\d.]+)';
+    const get = (key, pattern = num) => new RegExp(`(?:^|\\s)${key}\\s+${pattern}`).exec(keys);
+    const dim = key => {
+        const m = get(key, `${num}\\s*(true)?(pt|bp|in|cm|mm|pc|dd|cc|sp)`);
+        return m ? toBp(m[1], m[3]) : null;
+    };
+    const k = key => { const m = get(key); return m ? +m[1] : null; };
+
+    let sx = k('xscale') ?? k('scale') ?? 1, sy = k('yscale') ?? k('scale') ?? 1;
+    const width = dim('width'), height = dim('height');
+    if (bbox && (width !== null || height !== null)) {
+        const bw = bbox[2] - bbox[0], bh = bbox[3] - bbox[1];
+        sx = width !== null ? width / bw : height / bh;
+        sy = height !== null ? height / bh : width / bw;
+    }
+    let m = bbox ? translate(-bbox[0], -bbox[1]) : IDENTITY;
+    m = compose(m, scale(sx, sy));
+    const angle = k('rotate');
+    if (angle !== null) m = compose(m, rotate(angle));
+    const matrix = get('matrix', Array(6).fill(num).join('\\s+'));
+    if (matrix) m = compose(m, matrix.slice(1).map(Number));
+    return m;
+}
+
+// Pictures, "pdf:image <keys> (file)", in two flavours:
+// - from \XeTeXpicfile / \XeTeXpdffile (pic_out in xetex-shipout.c):
+//   "matrix a b c d tx ty page n [pagebox box]";
+// - from graphicx (xetex.def), dvipdfmx style:
+//   "bbox llx lly urx ury clip 0|1 width w ...", placing the lower-left
+//   corner of bbox at the current point, scaled to width/height.
+// Returns { matrix, clip, page, pagebox, file }: matrix maps the image space
+// (bp, y up) to the current point (bp, y up); clip is a rectangle of the image
+// space, or null.
+function parseImage(special) {
+    const m = /^\s*pdf:image\s+(.*)\((.*)\)\s*$/s.exec(special);
+    if (!m) return null;
+    const keys = m[1];
+    const bbox = /(?:^|\s)bbox\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(keys)?.slice(1).map(Number) ?? null;
+    return {
+        matrix: parseTransform(keys, bbox),
+        clip: bbox && /(?:^|\s)clip\s+1/.test(keys) ? bbox : null,
+        page: Math.max(1, +(/page\s+(\d+)/.exec(keys)?.[1] ?? 1)),
+        pagebox: /pagebox\s+(\w+)/.exec(keys)?.[1] ?? 'cropbox',
+        file: m[2].replace(/^\.\//, ''),
+    };
+}
+
 // Interpret one page. metrics(def) must return the TFM metrics of a TFM font
 // (see tfm.js), or null if unknown (characters then have zero width).
 //
@@ -201,6 +276,9 @@ function parseColor(spec) {
 // - { type: 'glyph', font, glyph, x, y }  (glyph id for native fonts, char code for TFM fonts)
 // - { type: 'rule', x, y, width, height }  (y is the top edge)
 // - { type: 'color', color }  (CSS color, or null for the default)
+// - { type: 'image', x, y, file, page, pagebox, matrix, clip }  (see parseImage)
+// Glyphs, rules and images also have a ctm: the transformation (in DVI
+// units, y down) set by graphics specials, or null for the identity.
 export function interpretPage(bytes, doc, pageIndex, metrics) {
     const page = doc.pages[pageIndex];
     const r = new Reader(bytes, page.start + 45);
@@ -212,6 +290,18 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
     const colorStack = [];
     let size = { width: 8.5 * inch, height: 11 * inch };
     const items = [];
+    let ctm = null;
+    const ctmStack = [];
+    const unit = unitInBp(doc);
+
+    // Apply a transform given in bp, y up, around the current point.
+    const transform = m => {
+        const [a, b, c, d, e, f] = m;
+        const px = h + inch, py = v + inch;
+        const local = compose(compose(translate(-px, -py), [a, -b, -c, d, e / unit, -f / unit]),
+                              translate(px, py));
+        ctm = compose(local, ctm ?? IDENTITY);
+    };
 
     const charWidth = (code) => {
         if (!font || font.kind !== 'tfm') return 0;
@@ -219,18 +309,30 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
         return m ? m.width(code, font.scale) : 0;
     };
     const setChar = (code, move) => {
-        if (font) items.push({ type: 'glyph', font, glyph: code, x: h + inch, y: v + inch });
+        if (font) items.push({ type: 'glyph', font, glyph: code, x: h + inch, y: v + inch, ctm });
         if (move) h += charWidth(code);
     };
     const rule = (move) => {
         const height = r.s32(), width = r.s32();
         if (height > 0 && width > 0)
-            items.push({ type: 'rule', x: h + inch, y: v + inch - height, width, height });
+            items.push({ type: 'rule', x: h + inch, y: v + inch - height, width, height, ctm });
         if (move) h += width;
     };
     const special = (text) => {
         const ps = parsePageSize(text, doc);
         if (ps) { size = ps; return; }
+        const image = parseImage(text);
+        if (image) { items.push({ type: 'image', x: h + inch, y: v + inch, ...image, ctm }); return; }
+        // Graphics state (graphicx scaling and rotation, see xetex.def)
+        let g;
+        if ((g = /^\s*(?:pdf:btrans|x:gsave)\b(.*)$/s.exec(text))) {
+            ctmStack.push(ctm);
+            if (g[1].trim()) transform(parseTransform(g[1]));
+            return;
+        }
+        if (/^\s*(?:pdf:etrans|x:grestore)\b/.test(text)) { ctm = ctmStack.pop() ?? null; return; }
+        if ((g = /^\s*x:scale\s+(\S+)\s+(\S+)/.exec(text))) { transform(scale(+g[1], +g[2])); return; }
+        if ((g = /^\s*x:rotate\s+(\S+)/.exec(text))) { transform(rotate(+g[1])); return; }
         const m = /^\s*color\s+(push|pop|set)\s*(.*)$/.exec(text);
         if (!m) return;
         if (m[1] === 'pop') colorStack.pop();
@@ -245,7 +347,7 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
         for (let i = 0; i < n; i++) { dx.push(r.s32()); dy.push(r.s32()); }
         for (let i = 0; i < n; i++) {
             const glyph = r.u16();
-            if (font) items.push({ type: 'glyph', font, glyph, x: h + dx[i] + inch, y: v + dy[i] + inch });
+            if (font) items.push({ type: 'glyph', font, glyph, x: h + dx[i] + inch, y: v + dy[i] + inch, ctm });
         }
         h += width;
     };
