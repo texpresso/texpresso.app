@@ -2,98 +2,121 @@
 // worker.js – **module worker** (loaded with `type: "module"`)
 // ---------------------------------------------------------------
 //
-// The engine runs synchronously but needs files that only the main thread
-// can provide. Two backends bridge that gap:
+// File lookups are resolved here, without involving the main thread:
+// 1. user files, pushed by the driver with 'files' messages;
+// 2. the bundle (files listed in bundle.lst, fetched from bundle/).
 //
-// - "jspi": the engine is linked with JSPI (dxetex-bin-jspi.js). Host
-//   functions return Promises, the wasm stack is suspended while they are
-//   pending, and the worker event loop keeps running, so requests and replies
-//   are ordinary messages.
-// - "atomics": the engine blocks in Atomics.wait until the main thread writes
-//   the reply into a SharedArrayBuffer. Requires cross-origin isolation
-//   (COOP/COEP headers).
+// The engine runs synchronously, so bundle fetches need one of:
+// - "jspi": the engine is linked with JSPI (dxetex-bin-jspi.js). Lookups
+//   return Promises and the wasm stack is suspended while they are pending.
+// - "sync": the plain build, fetching with synchronous XHR (allowed in
+//   workers). Works everywhere, but blocks the worker during fetches.
 //
-// The backend can be forced with `worker.js?backend=jspi|atomics`.
+// The backend can be forced with `worker.js?backend=jspi|sync`.
 
 function pickBackend() {
     const forced = new URLSearchParams(self.location.search).get('backend');
     if (forced) return forced;
-    if (typeof WebAssembly.Suspending === 'function') return 'jspi';
-    if (self.crossOriginIsolated) return 'atomics';
-    throw new Error('Neither JSPI nor SharedArrayBuffer (cross-origin isolation) is available');
+    return typeof WebAssembly.Suspending === 'function' ? 'jspi' : 'sync';
 }
 
 // -----------------------------------------------------------------
-// Atomics backend
+// File sources
+
+// User files: path → Uint8Array. Updated between runs only, so that a run
+// sees a consistent snapshot (with JSPI, messages arrive during a run).
+const userFiles = new Map();
+
+function updateFiles({ put = {}, remove = [] }) {
+    const encoder = new TextEncoder();
+    for (const [path, contents] of Object.entries(put))
+        userFiles.set(path, typeof contents === 'string' ? encoder.encode(contents) : contents);
+    for (const path of remove)
+        userFiles.delete(path);
+}
+
+const BUNDLE_URL = 'bundle/';
+
+let bundleSet = fetch('bundle.lst')
+    .then(resp => {
+        if (!resp.ok) throw new Error(`bundle.lst: HTTP error ${resp.status}`);
+        return resp.text();
+    })
+    .then(text => new Set(text.split('\n')));
+
+function fetchBundleFileSync(name) {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', BUNDLE_URL + name, false);
+    xhr.responseType = 'arraybuffer';
+    try {
+        xhr.send();
+    } catch (err) {
+        console.warn(`Bundle fetch failed for "${name}":`, err.message);
+        return null;
+    }
+    return xhr.status === 200 ? new Uint8Array(xhr.response) : null;
+}
+
+async function fetchBundleFileAsync(name) {
+    try {
+        const resp = await fetch(BUNDLE_URL + name);
+        return resp.ok ? new Uint8Array(await resp.arrayBuffer()) : null;
+    } catch (err) {
+        console.warn(`Bundle fetch failed for "${name}":`, err.message);
+        return null;
+    }
+}
+
+// -----------------------------------------------------------------
+// Host interface used by the engine (see fs_lookup/fs_fetch in dmain.c)
 //
-// ctrl[0] is the handshake flag: the worker resets it to 0 before posting a
-// request and waits until the main thread sets it to 1. Waiting on the value
-// (rather than on a notification) makes it safe for the reply to arrive
-// before Atomics.wait is reached.
-// ctrl[1], ctrl[2] carry the result.
+// lookup returns the index of the first matching candidate, user files
+// first ([0, n)), then bundle ([n, 2n)), or -1. The contents are kept until
+// the engine fetches them, so each bundle file is downloaded once.
 
-function atomicsHost(M) {
-    const ctrl = new Int32Array(new SharedArrayBuffer(3 * 4));
-    let transfer = new SharedArrayBuffer(0);
-    let lastSize = 0;
+function getCandidates(path, exts) {
+    return [path, ...exts.map(ext => path + ext)];
+}
 
-    function call(msg) {
-        Atomics.store(ctrl, 0, 0);
-        postMessage({ ...msg, ctrl: ctrl.buffer });
-        while (Atomics.load(ctrl, 0) === 0)
-            Atomics.wait(ctrl, 0, 0);
+function makeHost(M, set, fetchBundleFile) {
+    let found = null;
+
+    function tryBundle(candidates, i) {
+        while (i < candidates.length && !set.has(candidates[i]))
+            i++;
+        if (i === candidates.length)
+            return -1;
+        const onData = data => {
+            if (!data) return tryBundle(candidates, i + 1);
+            found = data;
+            return candidates.length + i;
+        };
+        // A Promise with JSPI, the contents otherwise.
+        const data = fetchBundleFile(candidates[i]);
+        return data instanceof Promise ? data.then(onData) : onData(data);
     }
 
     return {
         lookup(path, exts) {
-            call({ cmd: 'stat', path, exts });
-            lastSize = ctrl[2];
-            return ctrl[1];
+            found = null;
+            const candidates = getCandidates(path, exts);
+            for (let i = 0; i < candidates.length; i++) {
+                const data = userFiles.get(candidates[i]);
+                if (data) {
+                    found = data;
+                    return i;
+                }
+            }
+            return tryBundle(candidates, 0);
         },
         lookupSize() {
-            return lastSize;
+            return found ? found.byteLength : 0;
         },
         fetch(path, exts, index, ptr, size) {
-            if (transfer.byteLength < size)
-                transfer = new SharedArrayBuffer(size);
-            call({ cmd: 'fetch', path, exts, index, buffer: transfer, size });
-            M.HEAPU8.set(new Uint8Array(transfer, 0, size), ptr);
-            return ctrl[1];
-        },
-    };
-}
-
-// -----------------------------------------------------------------
-// JSPI backend
-
-const pending = new Map(); // request id → resolve
-let nextRequestId = 1;
-
-function request(msg) {
-    const id = nextRequestId++;
-    return new Promise(resolve => {
-        pending.set(id, resolve);
-        postMessage({ ...msg, id });
-    });
-}
-
-function jspiHost(M) {
-    let lastSize = 0;
-    return {
-        async lookup(path, exts) {
-            const result = await request({ cmd: 'stat', path, exts });
-            if (!result) return -1;
-            lastSize = result[1];
-            return result[0];
-        },
-        lookupSize() {
-            return lastSize;
-        },
-        async fetch(path, exts, index, ptr, size) {
-            const data = await request({ cmd: 'fetch', path, exts, index, size });
-            if (!data) return 0;
-            // Read HEAPU8 only now: memory may have grown since the call.
-            M.HEAPU8.set(data.subarray(0, size), ptr);
+            // The engine always fetches the file it just looked up.
+            if (!found) return 0;
+            M.HEAPU8.set(found.subarray(0, size), ptr);
+            found = null;
             return 1;
         },
     };
@@ -110,26 +133,42 @@ let format = fetch("txetex.fmt").then(response =>
         new Uint8Array(buffer)
     ));
 
-let wasm = import(backend === 'jspi' ? './dxetex-bin-jspi.js' : './dxetex-bin.js')
-    .then(({ default: Module }) => Module())
-    .then(Module => {
-        Module.host = backend === 'jspi' ? jspiHost(Module) : atomicsHost(Module);
-        console.log('🟢 Worker: WASM runtime ready');
+// tex_start can only run once per instance, so each run gets a fresh one.
+// The compiled module is shared: only instantiation is repeated.
+const build = backend === 'jspi' ? 'dxetex-bin-jspi' : 'dxetex-bin';
 
-        // Tell the main thread we are ready
-        postMessage({ cmd: 'ready', backend });
+let wasm = Promise.all([
+    import(`./${build}.js`),
+    WebAssembly.compileStreaming(fetch(`${build}.wasm`)),
+    bundleSet,
+]).then(([{ default: factory }, compiled, set]) => {
+    const fetchBundleFile = backend === 'jspi' ? fetchBundleFileAsync : fetchBundleFileSync;
+    const instantiate = () => factory({
+        instantiateWasm(imports, receive) {
+            WebAssembly.instantiate(compiled, imports).then(receive);
+            return {};
+        },
+    }).then(Module => {
+        Module.host = makeHost(Module, set, fetchBundleFile);
         return Module;
-    }).catch(err => {
-        console.error('❌ Worker: WASM init failed', err);
-        postMessage({ cmd: 'error', message: err.message });
     });
+    console.log('🟢 Worker: WASM runtime ready');
+
+    // Tell the main thread we are ready
+    postMessage({ cmd: 'ready', backend });
+    return instantiate;
+}).catch(err => {
+    console.error('❌ Worker: WASM init failed', err);
+    postMessage({ cmd: 'error', message: err.message });
+});
 
 // -----------------------------------------------------------------
 // Running the engine
 
-// With JSPI the event loop keeps running while the engine is suspended, so a
-// second 'start' could re-enter it.
+// With JSPI the event loop keeps running while the engine is suspended, so
+// a second 'start' could re-enter it, and file updates must be deferred.
 let running = false;
+const deferredUpdates = [];
 
 async function start(Module, fmt, name) {
     const fmt_ptr = Module._alloc_buffer(fmt.length);
@@ -161,11 +200,22 @@ async function start(Module, fmt, name) {
 
 // -----------------------------------------------------------------
 // Message handling from the UI thread
+//
+// - { cmd: 'files', put: { path: string | Uint8Array }, remove: [path] }
+// - { cmd: 'start', id, name }
+
 self.onmessage = e => {
     const data = e.data;
     if (!data) return;
 
     switch (data.cmd) {
+        case 'files':
+            if (running)
+                deferredUpdates.push(data);
+            else
+                updateFiles(data);
+            break;
+
         case 'start':
             if (running) {
                 postMessage({ cmd: 'error', id: data.id, message: 'Engine is already running' });
@@ -173,20 +223,14 @@ self.onmessage = e => {
             }
             running = true;
             Promise.all([wasm, format])
-                .then(([Module, fmt]) => start(Module, fmt, data.name))
+                .then(async ([instantiate, fmt]) => start(await instantiate(), fmt, data.name))
                 .then(success => postMessage({ cmd: 'result', id: data.id, success }))
                 .catch(err => postMessage({ cmd: 'error', id: data.id, message: err.message }))
-                .finally(() => { running = false; });
+                .finally(() => {
+                    running = false;
+                    deferredUpdates.splice(0).forEach(updateFiles);
+                });
             break;
-
-        case 'reply': {
-            const resolve = pending.get(data.id);
-            if (resolve) {
-                pending.delete(data.id);
-                resolve(data.result);
-            }
-            break;
-        }
 
         default:
             console.warn('Worker: unknown command', data);
