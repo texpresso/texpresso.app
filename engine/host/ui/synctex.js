@@ -9,6 +9,7 @@
 //   synctex.update(bytes, changedFrom);
 //   synctex.backward(page, x, y)          // → { file, line } or null
 //   synctex.forward(file, line, current)  // → { page, line, rects } or null
+//   synctex.pagesOf(file, line)           // → indexes of the pages with records of the line
 //
 // Coordinates are in bp from the top-left corner of the page, like the
 // renderer's. Files are the names given to TeX: project files as is, files of
@@ -82,7 +83,8 @@ export class Synctex {
         while (this.inputs.length && this.inputs.at(-1).offset >= start) this.inputs.pop();
         while (this.pages.length && this.pages.at(-1).start >= start) this.pages.pop();
         const last = this.pages.at(-1);
-        if (last && last.end !== null && last.end >= start) last.end = null;
+        // (end is exclusive: a page ending at start is complete)
+        if (last && last.end !== null && last.end > start) last.end = null;
         for (const i of this.cache.keys())
             if (!this.pages[i] || this.pages[i].end === null) this.cache.delete(i);
         this.scanned = start;
@@ -172,6 +174,18 @@ export class Synctex {
         }
         const r = best ?? box;
         return r ? { file: this.name(r.tag), line: r.line } : null;
+    }
+
+    // The pages with a record of a line, any (beamer typesets a frame with
+    // the line of its \end{frame})
+    pagesOf(file, line) {
+        const tags = new Set();
+        this.inputs.forEach((input, i) => { if (input.name === file) tags.add(i + 1); });
+        const pages = [];
+        if (!tags.size) return pages;
+        for (let index = 0; index < this.pages.length; index++)
+            if (this.records(index)?.some(r => r.line === line && tags.has(r.tag))) pages.push(index);
+        return pages;
     }
 
     // The place of a source line in the pages: { page, line, rects } where
