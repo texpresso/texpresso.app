@@ -6,45 +6,75 @@
 // - pdfcolorstacks: "pdfcolorstackinit N [page] [direct] (literal)", then
 //   "pdfcolorstack N push (literal)", "pop", "set (literal)", "current".
 //
-// Colors are CSS strings, null meaning the default (black). Only the fill
-// color is tracked: glyphs and rules are filled.
+// A color is { fill, stroke }, each an [r, g, b] triple in [0, 1]; null
+// means the default (black). Parsing starts from the current color, so that
+// a literal setting only the fill color keeps the stroke color.
 
-const clamp = v => Math.round(Math.min(1, Math.max(0, v)) * 255);
-const rgb = (r, g, b) => `rgb(${clamp(r)},${clamp(g)},${clamp(b)})`;
-const cmyk = (c, m, y, k) => rgb((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k));
+const BLACK = { fill: [0, 0, 0], stroke: [0, 0, 0] };
+const clamp = v => Math.min(1, Math.max(0, v));
+const rgb = (r, g, b) => [clamp(r), clamp(g), clamp(b)];
+export const cmykToRgb = (c, m, y, k) => rgb((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k));
+
+// Components of gray, rgb or cmyk colors
+export function componentsToRgb(n) {
+    if (n.length >= 4) return cmykToRgb(...n);
+    if (n.length >= 3) return rgb(n[0], n[1], n[2]);
+    if (n.length >= 1) return rgb(n[0], n[0], n[0]);
+    return [0, 0, 0];
+}
+
+export function cssColor(c) {
+    return `rgb(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)})`;
+}
 
 // "rgb 1 0 0", "gray 0.5", "cmyk 0 1 1 0"; dvipdfmx also accepts "[1 0 0]"
 // style arrays as in pdf:bcolor. Returns undefined when not understood.
-function parseColor(spec) {
+function parseComponents(spec) {
     const t = spec.trim().replace(/[\[\]]/g, ' ').trim().split(/\s+/);
     const model = t[0];
-    const n = (model.match(/^[a-z]/i) ? t.slice(1) : t).map(Number);
+    const named = /^[a-z]/i.test(model);
+    const n = (named ? t.slice(1) : t).map(Number);
     if (n.some(Number.isNaN)) return undefined;
-    switch (model.match(/^[a-z]/i) ? model : ['', 'gray', '', 'rgb', 'cmyk'][n.length]) {
+    switch (named ? model : ['', 'gray', '', 'rgb', 'cmyk'][n.length]) {
         case 'rgb': return n.length >= 3 ? rgb(n[0], n[1], n[2]) : undefined;
         case 'gray': return n.length >= 1 ? rgb(n[0], n[0], n[0]) : undefined;
-        case 'cmyk': return n.length >= 4 ? cmyk(...n) : undefined;
+        case 'cmyk': return n.length >= 4 ? cmykToRgb(...n) : undefined;
         default: return undefined;
     }
 }
 
-// PDF literal such as "0 g 0 G" or "1 0 0 rg 1 0 0 RG": the fill color, or
-// the stroke color if there is no fill operator.
-function parsePdfColor(literal) {
+function parseColor(spec) {
+    const c = parseComponents(spec);
+    return c && { fill: c, stroke: c };
+}
+
+// pdf:bcolor FILL [STROKE], each a number list or an array
+function parseSetColor(args) {
+    const m = /^\s*(\[[^\]]*\]|[\d.\s]+?)\s*(\[[^\]]*\]|[\d.\s]+)?\s*$/.exec(args);
+    if (!m) return parseColor(args);
+    const fill = parseComponents(m[1]);
+    const stroke = m[2] ? parseComponents(m[2]) : fill;
+    return fill && stroke && { fill, stroke };
+}
+
+// PDF literal such as "0 g 0 G" or "1 0 0 rg 1 0 0 RG"
+export function parsePdfColor(literal, base = null) {
     const tokens = literal.trim().split(/\s+/);
-    let fill, stroke;
+    let { fill, stroke } = base ?? BLACK, found = false;
     for (let i = 0; i < tokens.length; i++) {
         const args = n => tokens.slice(i - n, i).map(Number);
         switch (tokens[i]) {
-            case 'g': fill = rgb(...Array(3).fill(args(1)[0])); break;
-            case 'G': stroke = rgb(...Array(3).fill(args(1)[0])); break;
-            case 'rg': fill = rgb(...args(3)); break;
-            case 'RG': stroke = rgb(...args(3)); break;
-            case 'k': fill = cmyk(...args(4)); break;
-            case 'K': stroke = cmyk(...args(4)); break;
+            case 'g': fill = componentsToRgb(args(1)); break;
+            case 'G': stroke = componentsToRgb(args(1)); break;
+            case 'rg': fill = componentsToRgb(args(3)); break;
+            case 'RG': stroke = componentsToRgb(args(3)); break;
+            case 'k': fill = componentsToRgb(args(4)); break;
+            case 'K': stroke = componentsToRgb(args(4)); break;
+            default: continue;
         }
+        found = true;
     }
-    return fill ?? stroke;
+    return found ? { fill, stroke } : undefined;
 }
 
 const pdfLiteral = text => /\((.*)\)/s.exec(text)?.[1];
@@ -108,9 +138,8 @@ export class ColorStacks {
             }
         } else if ((m = /^\s*pdf:\s*(bcolor|scolor|ecolor)\b\s*(.*)$/s.exec(text))) {
             // Arguments: FILL [STROKE], each a number list or an array
-            const fill = /^\s*(\[[^\]]*\]|[\d.\s]+)/.exec(m[2])?.[1];
             if (m[1] === 'ecolor') stack.items.pop();
-            else if (fill && (color = parseColor(fill)) !== undefined) {
+            else if ((color = parseSetColor(m[2])) !== undefined) {
                 if (m[1] === 'bcolor') stack.items.push(color);
                 else stack.top = color;
             }
@@ -122,7 +151,7 @@ export class ColorStacks {
             stack = this.stacks.get(+m[1]);
             if (!stack) return true; // undefined stack: ignored
             if (m[2] === 'pop') stack.items.pop();
-            else if (m[2] !== 'current' && (color = parsePdfColor(pdfLiteral(m[3]) ?? '')) !== undefined) {
+            else if (m[2] !== 'current' && (color = parsePdfColor(pdfLiteral(m[3]) ?? '', stack.top)) !== undefined) {
                 if (m[2] === 'push') stack.items.push(color);
                 else stack.top = color;
             }
