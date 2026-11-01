@@ -370,6 +370,8 @@ bool tt_document_open(void *ctx, const char *name);
 bool tt_document_close(void *ctx);
 ssize_t tt_document_write(void *ctx, const void *data, size_t len);
 void tt_document_flush(void *ctx);
+// A page was shipped out: all its outputs (XDV, SyncTeX, log) are written
+void tt_page_done(void *ctx);
 
 // Auxiliary files
 typedef uint8_t tt_write_file_id;

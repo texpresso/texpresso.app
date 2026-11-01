@@ -218,7 +218,7 @@ let wasm = Promise.all([
 // Running the engine
 
 // enum poll_reason in dmain.c
-const POLL_STEP = 0, POLL_EXPANSION = 1, POLL_DONE = 2, POLL_FAILED = 3;
+const POLL_STEP = 0, POLL_EXPANSION = 1, POLL_DONE = 2, POLL_FAILED = 3, POLL_PAGE = 4;
 // enum unwind_reason in dmain.c
 const UNWIND_FATAL = 3;
 
@@ -354,13 +354,37 @@ class Session {
             else if (now - this.loop.since > LOOP_MS)
                 return this.wait('paused', { cmd: 'paused', cycle });
         }
-        if (now - this.lastYield < YIELD_MS) return 0;
+        // At the end of the page being looked at, wait for the page to show
+        // it before computing the next ones (at most PAGE_WAIT_MS)
+        if (reason === POLL_PAGE && cycle - 1 === view)
+            return this.waitDrawn(cycle - 1);
+        // At the end of another page, its outputs are posted: yield anyway,
+        // so that edits made meanwhile are seen before the next page
+        if (reason !== POLL_PAGE && now - this.lastYield < YIELD_MS) return 0;
         return yieldTask().then(() => {
             this.lastYield = performance.now();
             return this.stopRequested ? 1 : 0;
         });
     }
 }
+
+// The page shown by the UI (index), whose display comes first
+let view = -1;
+const PAGE_WAIT_MS = 150;
+
+Session.prototype.waitDrawn = function (page) {
+    postMessage({ cmd: 'page', id: this.id, page });
+    return new Promise(resolve => {
+        const timer = setTimeout(() => this.drawn(), PAGE_WAIT_MS);
+        this.drawn = () => {
+            clearTimeout(timer);
+            this.drawn = () => {};
+            this.lastYield = performance.now();
+            resolve(this.stopRequested ? 1 : 0);
+        };
+    });
+};
+Session.prototype.drawn = () => {};
 
 // The current session, while tex_start runs.
 let session = null;
@@ -448,6 +472,15 @@ self.onmessage = e => {
         case 'patch':
             patchFile(data.path, data.edits);
             if (session?.live) session.update({}, data);
+            break;
+
+        // The page shown, and the end of its display after a 'page' message
+        case 'view':
+            view = data.page;
+            break;
+
+        case 'drawn':
+            session?.drawn();
             break;
 
         case 'cursor':

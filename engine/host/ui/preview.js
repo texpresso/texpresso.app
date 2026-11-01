@@ -26,12 +26,13 @@ function sameBytes(a, b) {
 }
 
 export class Preview {
-    constructor(container, viewer, { onPage = () => {}, onZoom = () => {}, onLink = () => {} } = {}) {
+    constructor(container, viewer, { onPage = () => {}, onZoom = () => {}, onLink = () => {}, onDraw = () => {} } = {}) {
         this.container = container;
         this.viewer = viewer;
         this.onPage = onPage;
         this.onZoom = onZoom;
         this.onLink = onLink;
+        this.onDraw = onDraw;   // after a page is drawn: onDraw(index)
         this.mode = 'fit-width';
         this.scale = 1;          // resolved zoom
         this.pages = [];         // { el, canvas, size, drawn: { bytes, scale } }
@@ -290,6 +291,7 @@ export class Preview {
                 console.error(`renderer: page ${i + 1}:`, err);
             }
             page.drawn = { bytes: pageBytes.slice(), scale: this.scale };
+            this.onDraw(i);
             if (this.again && this.bytes !== bytes) return; // newer output
         }
         // Release the canvases of pages far from the viewport

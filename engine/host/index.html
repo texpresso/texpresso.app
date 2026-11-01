@@ -903,6 +903,10 @@
         onPage(current, count) {
             if (document.activeElement !== pageInput) pageInput.value = current + 1;
             $('page-count').textContent = count;
+            sendView();
+        },
+        onDraw(index) {
+            if (index === waitingDraw) drawnPage();
         },
         onZoom(mode, scale) {
             const custom = zoomSelect.querySelector('option[value=custom]');
@@ -1109,9 +1113,23 @@
     });
     pageInput.addEventListener('focus', () => pageInput.select());
 
+    // The engine computes the page shown first, and waits for it to be drawn
+    // before going on (see POLL_PAGE in dmain.c)
+    let viewSent = -1, waitingDraw = -1;
+    function sendView() {
+        if (!worker || preview.current === viewSent) return;
+        viewSent = preview.current;
+        worker.postMessage({ cmd: 'view', page: viewSent });
+    }
+    function drawnPage() {
+        waitingDraw = -1;
+        worker?.postMessage({ cmd: 'drawn' });
+    }
+
     // Output arrives in many small chunks: render at most once per frame
+    // (now when the engine waits for the page)
     let renderRequest = null, trimRequested = false;
-    function scheduleRender(trim = false) {
+    function scheduleRender(trim = false, delay = 16) {
         trimRequested ||= trim;
         renderRequest ??= new Promise(resolve => setTimeout(() => {
             renderRequest = null;
@@ -1122,7 +1140,7 @@
                 if (followPending) follow();
                 return preview.count;
             }));
-        }, 16));
+        }, delay));
         return renderRequest;
     }
     const rendered = () => Promise.resolve(renderRequest).then(() => preview.rendering);
@@ -1369,6 +1387,7 @@
         dvi: () => dvi.data,
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
         problems: () => problems,
+        worker: () => worker,
     };
 
     // -----------------------------------------------------------
@@ -1391,6 +1410,15 @@
                 output.write(data.offset, chunk);
                 if (output === dvi && busy) scheduleRender();
             }
+            return;
+        }
+
+        if (data.cmd === 'page') {
+            // The page shown is complete: draw it now. If it did not change,
+            // nothing is drawn: answer once drawing is over.
+            waitingDraw = data.page;
+            scheduleRender(false, 0);
+            rendered().then(() => { if (waitingDraw === data.page) drawnPage(); });
             return;
         }
 
@@ -1452,6 +1480,8 @@
         ready = false;
         worker = new Worker('worker.js' + location.search, { type: 'module', name: 'TeXworker' });
         worker.onmessage = onWorkerMessage;
+        viewSent = -1;
+        sendView();
         worker.onerror = ev => {
             // This catches errors that bypass the worker’s own handler
             console.error('🛑 Uncaught worker error:', ev.message, ev);
