@@ -772,13 +772,15 @@
             }
             return;
         }
+        // The cursor first: the engine takes a snapshot before the cursor line
+        // when it gets there again, after rolling back for the change
+        sendCursor();
         const sent = sendFiles();
         if (!name) {
             report('No main file: create or upload a .tex file', true);
             notifyIdle();
             return;
         }
-        sendCursor();
         if (live) {
             // The running engine picks up the change
             if (sent) {
@@ -820,9 +822,24 @@
         else notifyIdle();
     }
 
-    function requestCompile(delay = incremental ? 50 : 150) {
+    // The incremental engine takes changes as they come: an edit is sent
+    // at once, unless one was sent less than SEND_INTERVAL ms ago (each send
+    // copies the edited files). Otherwise a change restarts the run: edits
+    // are debounced.
+    const SEND_INTERVAL = 50;
+    let lastSend = -Infinity;
+    function requestCompile() {
+        if (incremental) {
+            if (debounce) return;
+            const delay = Math.max(0, lastSend + SEND_INTERVAL - performance.now());
+            debounce = setTimeout(() => {
+                lastSend = performance.now();
+                compile();
+            }, delay);
+            return;
+        }
         clearTimeout(debounce);
-        debounce = setTimeout(compile, delay);
+        debounce = setTimeout(compile, 150);
     }
 
     // The document is finished (again).

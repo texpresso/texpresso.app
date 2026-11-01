@@ -189,7 +189,7 @@ class Unwind {
 const TEX_FAILED = 0, TEX_DONE = 1, TEX_RESTART = 2;
 
 // Yield to the event loop at most this often while the engine runs.
-const YIELD_MS = 16;
+const YIELD_MS = 4;
 // A single cycle expanding for longer than this is likely an infinite loop.
 const LOOP_MS = 500;
 
