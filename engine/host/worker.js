@@ -104,6 +104,9 @@ function getCandidates(path, exts) {
     return [path, ...exts.map(ext => path + ext)];
 }
 
+// Lower-case name → name, for case-insensitive lookups in the bundle
+let bundleNocase = null;
+
 function makeHost(M, set, fetchBundleFile, session) {
     let found = null;
 
@@ -134,6 +137,28 @@ function makeHost(M, set, fetchBundleFile, session) {
                 }
             }
             return tryBundle(candidates, 0);
+        },
+        // After lookup failed: the name of a file matching a candidate when
+        // ignoring case, user files first, or null.
+        lookupNocase(path, exts) {
+            const candidates = getCandidates(path, exts).map(c => c.toLowerCase());
+            const user = new Map();
+            for (const name of userFiles.keys()) {
+                const lower = name.toLowerCase();
+                if (!user.has(lower)) user.set(lower, name);
+            }
+            for (const c of candidates)
+                if (user.has(c)) return user.get(c);
+            if (!bundleNocase) {
+                bundleNocase = new Map();
+                for (const name of set) {
+                    const lower = name.toLowerCase();
+                    if (!bundleNocase.has(lower)) bundleNocase.set(lower, name);
+                }
+            }
+            for (const c of candidates)
+                if (bundleNocase.has(c)) return bundleNocase.get(c);
+            return null;
         },
         lookupSize() {
             return found ? found.byteLength : 0;
