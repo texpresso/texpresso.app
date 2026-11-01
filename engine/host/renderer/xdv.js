@@ -222,6 +222,54 @@ function parseFileName(text) {
     return name.replace(/^(?:\.\/+)+/, '');
 }
 
+// A PDF string "(...)" (with escapes) or "<hex>", or a name "/name", at the
+// start of text, as a JS string: [value, rest] or null
+function pdfStringAt(text) {
+    let m = /^\s*\(((?:\\[\s\S]|[^\\)])*)\)/.exec(text);
+    if (m) {
+        const value = m[1].replace(/\\(?:([0-7]{1,3})|\r?\n|([\s\S]))/g, (_, oct, c) =>
+            oct ? String.fromCharCode(parseInt(oct, 8))
+                : c === undefined ? '' : ({ n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' })[c] ?? c);
+        return [value, text.slice(m[0].length)];
+    }
+    if ((m = /^\s*<([0-9a-fA-F\s]*)>/.exec(text))) {
+        const hex = m[1].replace(/\s+/g, '');
+        let value = '';
+        for (let i = 0; i < hex.length; i += 2) value += String.fromCharCode(parseInt(hex.slice(i, i + 2).padEnd(2, '0'), 16));
+        return [value, text.slice(m[0].length)];
+    }
+    if ((m = /^\s*\/([^\s\/<>\[\]()]+)/.exec(text)))
+        return [m[1].replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), text.slice(m[0].length)];
+    return null;
+}
+
+// Latin-1 bytes as UTF-8 when they are
+function utf8(text) {
+    try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(text, c => c.charCodeAt(0)));
+    } catch {
+        return text;
+    }
+}
+
+// The name of a pdf:dest special
+export const destName = args => pdfStringAt(args)?.[0] ?? null;
+
+// The action of a link annotation: { uri } or { dest }, or null
+export function linkAction(dict) {
+    let m = /\/URI\s*(?=[(<])/.exec(dict);
+    if (m) {
+        const uri = pdfStringAt(dict.slice(m.index + m[0].length));
+        if (uri) return { uri: utf8(uri[0]) };
+    }
+    if ((m = /\/S\s*\/GoToR\b|\/S\s*\/Launch\b/.exec(dict))) return null;
+    if ((m = /\/(?:D|Dest)\s*(?=[(<\/])/.exec(dict))) {
+        const dest = pdfStringAt(dict.slice(m.index + m[0].length));
+        if (dest) return { dest: dest[0] };
+    }
+    return null;
+}
+
 const pdfKeyword = text => /^\s*pdf:\s*([a-z]+)\b\s*(.*)$/s.exec(text);
 
 // Specials with a document-wide effect: objects, forms and named images.
@@ -386,7 +434,7 @@ export class XdvScanner {
             r.skip(4);
             const pageColors = colors.clone();
             let pageSize = size;
-            const specials = [];
+            const specials = [], dests = [];
             for (;;) {
                 const pos = r.pos, op = r.u8();
                 if (op === EOP) break;
@@ -412,10 +460,17 @@ export class XdvScanner {
                     throw new Error(`unexpected opcode ${op} at ${r.pos - 1}`);
             }
             for (const e of specials) {
+                const m = pdfKeyword(e.text);
+                if (m[1] === 'dest' || m[1] === 'destination') {
+                    const name = destName(m[2]);
+                    if (name !== null) dests.push(name);
+                    continue;
+                }
                 storeSpecial(this.store, e.text, e.start, e.end, e.font);
                 this.storeLog.push(e);
             }
-            this.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize });
+            // dests: the names of the destinations of the page (hyperref)
+            this.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize, dests });
             this.states.push({ colors: colors.clone(), size, font, forms: this.store.forms.length });
         }
     }
@@ -443,6 +498,44 @@ class Interpreter {
         this.bscale = [];
         // Forms being recorded on the page: nothing is drawn
         this.forms = [];
+        // Links: { action, rects } with rects in bp, y down from the top of
+        // the page, one per line; destinations: name → { x, y }
+        this.links = [];
+        this.link = null;
+        this.dests = new Map();
+    }
+
+    // A point of the current user space on the page
+    toPage(st, x, y) {
+        const [a, b, c, d, e, f] = st.gs.ctm;
+        return [a * x + c * y + e, b * x + d * y + f];
+    }
+
+    // Material of the user-space box (x0, y0)-(x1, y1) is part of the
+    // current link: extend its rectangle on this line, or start one
+    extendLink(st, x0, y0, x1, y1) {
+        if (!this.link || this.forms.length) return;
+        const corners = [this.toPage(st, x0, y0), this.toPage(st, x1, y0), this.toPage(st, x0, y1), this.toPage(st, x1, y1)];
+        const box = {
+            x0: Math.min(...corners.map(p => p[0])), x1: Math.max(...corners.map(p => p[0])),
+            y0: Math.min(...corners.map(p => p[1])), y1: Math.max(...corners.map(p => p[1])),
+        };
+        const rects = this.link.rects, last = rects.at(-1);
+        const middle = (box.y0 + box.y1) / 2;
+        if (last && middle >= last.y0 && middle <= last.y1 && box.x1 >= last.x0 - 1) {
+            last.x0 = Math.min(last.x0, box.x0); last.x1 = Math.max(last.x1, box.x1);
+            last.y0 = Math.min(last.y0, box.y0); last.y1 = Math.max(last.y1, box.y1);
+        } else
+            rects.push(box);
+    }
+
+    // The box of text at the current point, of a given width (DVI units)
+    extendLinkText(st, dx, dy, width) {
+        if (!this.link || !st.font) return;
+        const s = this.s, [x, y] = this.currentPoint(st);
+        const size = (st.font.scale ?? st.font.size ?? 0) * s;
+        const left = x + dx * s, base = y - dy * s;
+        this.extendLink(st, left, base - 0.25 * size, left + Math.max(width * s, 0.3 * size), base + 0.75 * size);
     }
 
     // A DVI content state, see newState in pdfcode.js
@@ -489,6 +582,7 @@ class Interpreter {
         emit(this.dc, { type: 'glyph', font, glyph,
                         ctm: compose([s, 0, 0, -s, x + dx * s, y - dy * s], gs.ctm),
                         color: gs.fill, alpha: gs.fillAlpha, blend: gs.blend });
+        if (this.link) this.extendLinkText(st, dx, dy, font.kind === 'tfm' ? this.charWidth(font, glyph) : 0);
     }
 
     rule(st, r, move) {
@@ -496,6 +590,7 @@ class Interpreter {
         if (height > 0 && width > 0 && this.dc.out) {
             const s = this.s, [x, y] = this.currentPoint(st);
             fillPath(this.dc, st, rectPath(x, y, x + width * s, y + height * s));
+            this.extendLink(st, x, y, x + width * s, y + height * s);
         }
         if (move) st.h += width;
     }
@@ -561,6 +656,7 @@ class Interpreter {
                     const dx = [], dy = [];
                     for (let i = 0; i < n; i++) { dx.push(r.s32()); dy.push(r.s32()); }
                     for (let i = 0; i < n; i++) this.glyph(st, r.u16(), dx[i], dy[i]);
+                    if (this.link && n) this.extendLinkText(st, 0, 0, width);
                     st.h += width;
                     break;
                 }
@@ -699,16 +795,46 @@ class Interpreter {
                 drawXObject(dc, st, xobj, this.ctm(st), parseXform(named[1]).xf);
                 break;
             }
+            // Links (hyperref): the material between bann and eann, or a box
+            // of the size given to ann
+            case 'beginann': case 'bannot': case 'bann':
+                this.link = { action: linkAction(args), rects: [] };
+                break;
+            case 'endann': case 'eannot': case 'eann':
+                if (this.link?.action && this.link.rects.length) this.links.push(this.link);
+                this.link = null;
+                break;
+            case 'annotation': case 'annotate': case 'annot': case 'ann': {
+                const action = linkAction(args);
+                if (!action) break;
+                const dim = name => {
+                    const m = new RegExp(`\\b${name}\\s+(-?[\\d.]+)\\s*(pt|bp|in|cm|mm|pc|dd|cc|sp)?`).exec(args);
+                    return m ? toBp(m[1], m[2] ?? 'bp') : 0;
+                };
+                const saved = this.link, [x, y] = this.currentPoint(st);
+                this.link = { action, rects: [] };
+                this.extendLink(st, x, y - dim('depth'), x + dim('width'), y + dim('height'));
+                if (this.link.rects.length) this.links.push(this.link);
+                this.link = saved;
+                break;
+            }
+            case 'xannot': case 'extendann': case 'xann':
+                break;
+            case 'destination': case 'dest': {
+                const name = destName(args);
+                if (name !== null && !this.forms.length) {
+                    const [x, y] = this.toPage(st, ...this.currentPoint(st));
+                    this.dests.set(name, { x, y });
+                }
+                break;
+            }
             // Defined by XdvScanner
             case 'obj': case 'object': case 'put': case 'stream':
             // Already interpreted: colors and page size
             case 'bcolor': case 'ecolor': case 'scolor': case 'pagesize':
             // Interactive features & metadata: nothing to render
-            case 'annotation': case 'annotate': case 'annot': case 'ann':
-            case 'beginann': case 'bannot': case 'bann': case 'endann': case 'eannot': case 'eann':
-            case 'xannot': case 'extendann': case 'xann':
             case 'outline': case 'out': case 'article': case 'art': case 'bead': case 'thread':
-            case 'destination': case 'dest': case 'docinfo': case 'docview': case 'names':
+            case 'docinfo': case 'docview': case 'names':
             case 'link': case 'nolink': case 'tounicode': case 'mapline': case 'mapfile':
             case 'majorversion': case 'minorversion': case 'encrypt': case 'pageresources':
             case 'trailerid': case 'close': case 'bop': case 'eop': case 'bxgstate': case 'exgstate':
@@ -740,5 +866,6 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
     // Go back to the page if forms are not terminated; unbalanced clips are
     // closed by the renderer.
     if (interp.forms.length) interp.dc.out = interp.forms[0].out;
-    return { width, height, items: interp.dc.out };
+    if (interp.link?.action && interp.link.rects.length) interp.links.push(interp.link);
+    return { width, height, items: interp.dc.out, links: interp.links, dests: interp.dests };
 }
