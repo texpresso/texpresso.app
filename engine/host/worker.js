@@ -4,7 +4,8 @@
 //
 // File lookups are resolved here, without involving the main thread:
 // 1. user files, pushed by the driver with 'files' messages;
-// 2. the bundle (files listed in bundle.lst, fetched from bundle/).
+// 2. the bundle (files listed in bundle.lst, fetched from bundle/, or
+//    where config.js says).
 //
 // The engine runs synchronously, so bundle fetches need one of:
 // - "jspi": the engine is linked with JSPI (dxetex-bin-jspi.js). Lookups
@@ -19,6 +20,8 @@
 // snapshot before the first change, and continues from there. File changes
 // are also applied while the engine runs: it polls regularly, yielding to the
 // event loop. With the sync backend, each run starts from scratch.
+
+import { BUNDLE_URL, BUNDLE_LIST_URL, FORMAT_URL } from './config.js';
 
 function pickBackend() {
     const forced = new URLSearchParams(self.location.search).get('backend');
@@ -61,11 +64,9 @@ function patchFile(path, edits) {
     userFiles.set(path, data);
 }
 
-const BUNDLE_URL = 'bundle/';
-
-let bundleSet = fetch('bundle.lst')
+let bundleSet = fetch(BUNDLE_LIST_URL)
     .then(resp => {
-        if (!resp.ok) throw new Error(`bundle.lst: HTTP error ${resp.status}`);
+        if (!resp.ok) throw new Error(`${BUNDLE_LIST_URL}: HTTP error ${resp.status}`);
         return resp.text();
     })
     .then(text => new Set(text.split('\n')));
@@ -180,10 +181,10 @@ function makeHost(M, set, fetchBundleFile, session) {
 const backend = pickBackend();
 console.log(`🟢 Worker: using ${backend} backend`);
 
-let format = fetch("txetex.fmt").then(response =>
-    response.arrayBuffer().then(buffer =>
-        new Uint8Array(buffer)
-    ));
+let format = fetch(FORMAT_URL).then(response => {
+    if (!response.ok) throw new Error(`${FORMAT_URL}: HTTP error ${response.status}`);
+    return response.arrayBuffer().then(buffer => new Uint8Array(buffer));
+});
 
 // tex_start can only run once per instance, so each run gets a fresh one.
 // The compiled module is shared: only instantiation is repeated.

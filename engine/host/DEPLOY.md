@@ -1,0 +1,162 @@
+# Deploying texpresso on Cloudflare
+
+The app is a set of static files, served by a Cloudflare Worker. The TeX
+bundle (about 135,000 files, 2.9 GB) and the format are too many and too
+big for a Worker. They go in an R2 bucket, served on its own domain:
+
+    https://example.com/tex/          the app (a Worker with static assets)
+    https://data.example.com/         the bucket
+      v1/article.cls ...                the bundle, brotli-compressed
+      v1.lst                            the names of its files
+      format/txetex-HASH.fmt            the format
+
+The app finds its data through `config.js`. Locally, the defaults are
+`bundle/`, `bundle.lst` and `txetex.fmt` next to the page. `deploy.sh`
+writes a `config.js` with the addresses of the bucket.
+
+## Once: accounts and tools
+
+1. **Cloudflare account, with your domain on it.** In the dashboard, add
+   the domain (Websites > Add a domain) and set the name servers it gives
+   you at your registrar. This step is already done if you bought the
+   domain from Cloudflare. Both the app's host and the bucket's host must be
+   in this zone.
+
+2. **R2.** In the dashboard, open R2 Object Storage and enable it. It asks
+   for a payment method even on the free tier.
+
+3. **Tools:** `rclone`, `brotli`, `rsync`, `curl` and Node.js. Wrangler,
+   Cloudflare's command line tool, runs through `npx`. Log in once:
+
+       npx wrangler@4 login
+
+4. **An R2 key for rclone.** In the dashboard, go to R2 > Manage API tokens
+   > Create API token. Give it Object Read & Write, either on all buckets or
+   on the bucket after step 2 below. Then add to `~/.config/rclone/rclone.conf`:
+
+       [r2]
+       type = s3
+       provider = Cloudflare
+       access_key_id = <Access Key ID>
+       secret_access_key = <Secret Access Key>
+       endpoint = https://<account id>.r2.cloudflarestorage.com
+
+   The account ID is shown on the R2 overview page.
+
+## Once: configuration
+
+Copy `deploy.conf.example` somewhere outside the repository and fill it in:
+
+    APP_URL=https://example.com/tex/
+    DATA_URL=https://data.example.com
+    BUCKET=texpresso-data
+    ZONE_ID=<zone id>      # optional, from the domain's overview page
+
+All other settings have defaults; see the top of `deploy.sh`.
+
+## Once: the bucket
+
+1. Create the bucket and let the app read it:
+
+       engine/host/deploy.sh my.conf setup
+
+   This creates the bucket and sets its CORS policy: GET and HEAD from
+   the app's origin. The app is cross-origin isolated (COEP:
+   require-corp), so it can only read the bucket with CORS. With `ZONE_ID`
+   set, it also connects `DATA_URL`'s host to the bucket. Without
+   `ZONE_ID`, do that in the dashboard: R2 > bucket > Settings > Custom
+   Domains > Add.
+
+   Wait until the domain shows as Active.
+
+2. **Add a cache rule** (dashboard only). By default, Cloudflare caches only
+   well-known extensions, and `.sty`, `.tfm` or `.fmt` are not among them.
+   Without the rule, every file is fetched from R2, which is slower.
+
+   Go to the domain > Caching > Cache Rules > Create rule:
+   - If: Hostname equals `data.example.com`
+   - Cache eligibility: Eligible for cache
+   - Edge TTL: Use cache-control header if present
+
+   Every object is uploaded with
+   `Cache-Control: public, max-age=31536000, immutable`, so files are kept
+   for a year at the edge and in browsers.
+
+## Each bundle version
+
+    engine/host/deploy.sh my.conf bundle
+
+This does three things:
+- Compresses `bundle/` into `engine/build/deploy/bundle-br`. Files that
+  brotli does not make smaller are kept as is. The first time takes about
+  15–20 minutes; later runs only redo changed files.
+- Uploads the files under `BUNDLE_VERSION/` with rclone, with
+  `Content-Encoding: br` on the compressed ones, and checks the upload.
+  It then fetches a few files from `DATA_URL` as a browser would. An
+  interrupted upload resumes when run again.
+- Uploads the list of files as `BUNDLE_VERSION.lst`.
+
+Objects are cached as immutable. To change the bundle, set a new
+`BUNDLE_VERSION` (v2, ...), then run `bundle` and `app` again. The old
+version keeps working for pages that are still open, and can be deleted
+later.
+
+## Each change of the app
+
+Build the engine and the format first:
+
+    make -C engine PROFILE=release
+    make -C engine format      # after changes to the engine's memory layout
+
+Then:
+
+    engine/host/deploy.sh my.conf app check
+
+- `app` uploads the format under a name made from its contents, unless
+  that format is already in the bucket. It then builds the site in
+  `engine/build/deploy/app`, writes its `config.js`, `_headers`
+  (COOP/COEP) and `wrangler.jsonc`, and runs `wrangler deploy`.
+  - When `APP_URL` has a path, the Worker gets two routes in the zone:
+    `host/path` and `host/path/*`. Anything else on the host is untouched.
+  - When `APP_URL` is a whole host, the Worker is attached to it as a
+    custom domain.
+- `check` fetches what a browser would and reports `ok` or `FAIL` for each
+  item:
+  - the page and its COOP/COEP headers;
+  - the redirect from `/path` to `/path/`;
+  - the Content-Type of the wasm files;
+  - `config.js`;
+  - the format, the list and one bundle file: brotli encoding, CORS, and
+    cached on a second request.
+
+A route only works if the host has a proxied DNS record (orange cloud in
+DNS > Records). If nothing is served on the app's host yet, add a
+placeholder record: type `AAAA`, name `@` (or the subdomain), content
+`100::`, proxied.
+
+## Everything at once
+
+    engine/host/deploy.sh my.conf setup bundle app check
+
+## Trying it locally
+
+`EXTRA_ORIGINS="http://localhost:8000"` in the configuration (then
+`setup` again) lets a local copy read the bucket. To use it, edit
+`engine/host/config.js` to point to `DATA_URL`.
+
+## When something fails
+
+- **"FAIL ... Content-Encoding"** on data: the object was uploaded without
+  `Content-Encoding: br`. Run `bundle` again, or check that nothing (e.g.
+  a Transform Rule) changes the headers.
+- **"FAIL ... Access-Control-Allow-Origin"**: the CORS policy does not
+  include the app's origin. Run `setup` again after fixing `APP_URL` or
+  `EXTRA_ORIGINS`.
+- **"cf-cache-status ... on a second request"**: the cache rule is
+  missing, or does not match `DATA_URL`'s host.
+- **COOP/COEP missing**: the page is not served by the Worker's assets.
+  Check the routes in Workers & Pages > texpresso > Settings > Domains &
+  Routes.
+- **In the browser**, "SharedArrayBuffer is not defined" or a blocked
+  request in the console means the cross-origin isolation is broken. Look
+  for the request that has no CORS header.
