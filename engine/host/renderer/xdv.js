@@ -1,6 +1,6 @@
 // XDV (and plain DVI) parsing and interpretation.
 //
-// parseXdv() scans a possibly incomplete file once, recording the pages, the
+// XdvScanner scans a possibly incomplete file incrementally, recording the pages, the
 // font definitions and the PDF objects defined by specials. interpretPage()
 // turns one page into a display list (see pdfcode.js) whose coordinates are
 // in bp, origin at the top-left of the page.
@@ -251,33 +251,134 @@ function storeSpecial(store, text, start, end, font) {
 
 const LETTER = { width: 612, height: 792 };
 
-// Returns { version, num, den, mag, pages: [{ start, end, counts, colors, size }],
-// fonts: Map, store, complete }.
+// Length of the common prefix of two byte arrays
+function commonPrefix(a, b) {
+    const n = Math.min(a.length, b.length);
+    let i = 0;
+    // Compare 4 bytes at a time when the arrays allow it
+    if (a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0) {
+        const a32 = new Uint32Array(a.buffer, a.byteOffset, n >> 2);
+        const b32 = new Uint32Array(b.buffer, b.byteOffset, n >> 2);
+        while (i < a32.length && a32[i] === b32[i]) i++;
+        i <<= 2;
+    }
+    while (i < n && a[i] === b[i]) i++;
+    return i;
+}
+
+// Incremental scan of a growing (and sometimes rolled back) XDV file, after
+// texpresso's incdvi: the pages, font definitions and PDF objects found so far
+// are kept, and an update rescans only from the last page not affected by the
+// change.
+//
+//   const scanner = new XdvScanner();
+//   let doc = scanner.update(bytes);        // compares with the previous bytes
+//   doc = scanner.update(bytes, changedFrom); // or trusts the caller
+//
+// doc is { version, num, den, mag, pages: [{ start, end, counts, colors, size }],
+// fonts: Map, store, complete }; a new object per update, whose unchanged
+// pages are the same objects as before.
 // A page is listed once its EOP has been seen. colors is the state of the
 // color stacks at the beginning of the page (they persist across pages); size
 // is the page size in bp (the last one specified, letter by default).
 // store holds the objects defined by all the pages.
-export function parseXdv(bytes) {
-    const r = new Reader(bytes);
-    const doc = { version: 0, num: 25400000, den: 473628672, mag: 1000,
-                  pages: [], fonts: new Map(), store: new PdfStore(), complete: false };
-    const onFontDef = def => doc.fonts.set(def.id, def);
-    const colors = new ColorStacks();
-    let size = LETTER, font = null;
-    try {
-        if (r.u8() !== PRE) throw new Error('not a DVI file');
-        doc.version = r.u8();
-        doc.num = r.u32(); doc.den = r.u32(); doc.mag = r.u32();
-        r.skip(r.u8());
+//
+// Font definitions and store specials are logged with their offsets, so that
+// the fonts and the store can be rebuilt without rescanning the pages when a
+// change drops some of them. The store specials of a page are applied at its
+// EOP: a page being written does not touch the store.
+export class XdvScanner {
+    constructor() {
+        this.reset();
+    }
+
+    reset() {
+        this.bytes = new Uint8Array(0);
+        this.header = null;   // { version, num, den, mag, end }
+        this.pages = [];
+        this.states = [];     // state after page i: { colors, size, font, forms }
+        this.fontLog = [];    // { pos, def }
+        this.storeLog = [];   // { pos, text, start, end, font }, of complete pages
+        this.fonts = new Map();
+        this.store = new PdfStore();
+        this.complete = false;
+    }
+
+    update(bytes, changedFrom = commonPrefix(this.bytes, bytes)) {
+        changedFrom = Math.min(changedFrom, bytes.length, this.bytes.length);
+        this.bytes = bytes;
+        if (!this.header || changedFrom < this.header.end) {
+            this.reset();
+            this.bytes = bytes;
+        }
+        this.complete = false;
+        // Keep the pages before the change, and resume after one of them
+        // ending outside of a form (texpresso's rewind_scan)
+        let k = this.pages.length;
+        while (k > 0 && this.pages[k - 1].end > changedFrom) k--;
+        while (k > 0 && this.states[k - 1].forms) k--;
+        this.pages.length = this.states.length = k;
+        const resume = k ? this.pages[k - 1].end : this.header ? this.header.end : 0;
+        this.rewind(resume);
+        try {
+            this.scan(resume, k ? this.states[k - 1] : null);
+            this.complete = true;
+        } catch (err) {
+            if (!(err instanceof Truncated)) throw err;
+        }
+        // Forms not terminated in the available part of the document
+        this.store.forms = [];
+        const { version = 0, num = 25400000, den = 473628672, mag = 1000 } = this.header ?? {};
+        return { version, num, den, mag, pages: this.pages.slice(), fonts: this.fonts,
+                 store: this.store, complete: this.complete };
+    }
+
+    // Forget the definitions made at or after offset pos
+    rewind(pos) {
+        const drop = log => {
+            let n = log.length;
+            while (n > 0 && log[n - 1].pos >= pos) n--;
+            if (n === log.length) return false;
+            log.length = n;
+            return true;
+        };
+        if (drop(this.fontLog)) {
+            this.fonts = new Map();
+            for (const { def } of this.fontLog) this.fonts.set(def.id, def);
+        }
+        if (drop(this.storeLog)) {
+            this.store = new PdfStore();
+            for (const e of this.storeLog) storeSpecial(this.store, e.text, e.start, e.end, e.font);
+            this.store.forms = [];
+        }
+    }
+
+    scan(pos, state) {
+        const bytes = this.bytes, r = new Reader(bytes);
+        const onFontDef = def => {
+            this.fontLog.push({ pos: r.pos, def });
+            this.fonts.set(def.id, def);
+        };
+        if (!this.header) {
+            if (r.u8() !== PRE) throw new Error('not a DVI file');
+            const version = r.u8();
+            const num = r.u32(), den = r.u32(), mag = r.u32();
+            r.skip(r.u8());
+            this.header = { version, num, den, mag, end: r.pos };
+        } else
+            r.pos = pos;
+        const version = this.header.version;
+        const colors = state ? state.colors.clone() : new ColorStacks();
+        let size = state ? state.size : LETTER, font = state ? state.font : null;
 
         for (;;) {
             const op = r.u8();
             if (op === NOP) continue;
             if (op >= FNT_DEF1 && op < PRE || op === XDV_NATIVE_FONT_DEF) {
-                skipOperands(r, op, doc.version, onFontDef);
+                skipOperands(r, op, version, onFontDef);
                 continue;
             }
-            if (op === POST) break;
+            if (op === POST) return;
             if (op !== BOP) throw new Error(`unexpected opcode ${op} at ${r.pos - 1}`);
             const start = r.pos - 1;
             const counts = [];
@@ -285,6 +386,7 @@ export function parseXdv(bytes) {
             r.skip(4);
             const pageColors = colors.clone();
             let pageSize = size;
+            const specials = [];
             for (;;) {
                 const pos = r.pos, op = r.u8();
                 if (op === EOP) break;
@@ -300,23 +402,27 @@ export function parseXdv(bytes) {
                         if (colors.special(text)) continue;
                         const ps = parsePageSize(text);
                         if (ps) pageSize = size = ps;
-                        else storeSpecial(doc.store, text, pos, r.pos, font);
+                        else if (pdfKeyword(text))
+                            specials.push({ pos, text, start: pos, end: r.pos, font });
                     } else
                         r.skip(len);
                     continue;
                 }
-                if (!skipOperands(r, op, doc.version, onFontDef))
+                if (!skipOperands(r, op, version, onFontDef))
                     throw new Error(`unexpected opcode ${op} at ${r.pos - 1}`);
             }
-            doc.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize });
+            for (const e of specials) {
+                storeSpecial(this.store, e.text, e.start, e.end, e.font);
+                this.storeLog.push(e);
+            }
+            this.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize });
+            this.states.push({ colors: colors.clone(), size, font, forms: this.store.forms.length });
         }
-        doc.complete = true;
-    } catch (err) {
-        if (!(err instanceof Truncated)) throw err;
     }
-    // Forms not terminated in the available part of the document
-    doc.store.forms = [];
-    return doc;
+}
+
+export function parseXdv(bytes) {
+    return new XdvScanner().update(bytes);
 }
 
 // Size of a DVI unit in big points (1/72 in).
@@ -447,7 +553,7 @@ class Interpreter {
                     break;
                 }
                 case FNT_DEF1: case FNT_DEF1 + 1: case FNT_DEF1 + 2: case FNT_DEF1 + 3:
-                    readFontDef(r, op); break; // already collected by parseXdv
+                    readFontDef(r, op); break; // already collected by XdvScanner
                 case XDV_NATIVE_FONT_DEF: readNativeFontDef(r, this.doc.version); break;
                 case XDV_GLYPHS: case XDV_TEXT_GLYPHS: {
                     if (op === XDV_TEXT_GLYPHS) r.skip(2 * r.u16());
@@ -571,7 +677,7 @@ class Interpreter {
                 break;
             }
             case 'bxobj': case 'beginxobj': case 'bform':
-                // Defined by parseXdv. The content of the form is not drawn on
+                // Defined by XdvScanner. The content of the form is not drawn on
                 // the page, and changes to the graphic state are local to it.
                 if (!dc.store.parseName(args)) break;
                 this.forms.push({ st, out: dc.out, gs: { ...st.gs }, gsStack: st.gsStack.slice(),
@@ -593,7 +699,7 @@ class Interpreter {
                 drawXObject(dc, st, xobj, this.ctm(st), parseXform(named[1]).xf);
                 break;
             }
-            // Defined by parseXdv
+            // Defined by XdvScanner
             case 'obj': case 'object': case 'put': case 'stream':
             // Already interpreted: colors and page size
             case 'bcolor': case 'ecolor': case 'scolor': case 'pagesize':
