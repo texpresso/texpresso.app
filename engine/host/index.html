@@ -967,14 +967,26 @@
     // one if it is among them: overlays), else the place of its line
     function slideOfCursor() {
         const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
-        const frame = frames(editor.state.doc.toString()).find(f => line >= f.from && line <= f.to);
-        if (frame) {
-            const index = syncIndex();
+        const list = frames(editor.state.doc.toString());
+        const frame = list.find(f => line >= f.from && line <= f.to);
+        const index = syncIndex();
+        const pagesOf = f => {
             for (const name of [openPath, openPath.replace(/\.tex$/, '')]) {
-                const pages = index.pagesOf(name, frame.to);
-                if (pages.length) return pages.includes(preview.current) ? preview.current : pages[0];
+                const pages = index.pagesOf(name, f.to);
+                if (pages.length) return pages;
             }
+            return [];
+        };
+        if (frame) {
+            const pages = pagesOf(frame);
+            if (pages.length) return pages.includes(preview.current) ? preview.current : pages[0];
+        } else if (list.length) {
+            // Between frames: the last slide of the frame before, if any
+            const before = list.filter(f => f.to < line).at(-1);
+            const pages = before ? pagesOf(before) : [];
+            return pages.length ? pages.at(-1) : null;
         }
+        if (frame) return null;
         const found = previewAt(openPath, line);
         // While the engine runs, the slide of the line may not be there yet:
         // only the line itself, not the nearest one
@@ -1136,7 +1148,10 @@
             const t = trimRequested;
             trimRequested = false;
             resolve(preview.update(dvi.data.slice(), dvi.takeChanged()).then(() => {
-                if (t) preview.trim();
+                // Only a finished document has fewer pages: a change sent
+                // since the end of the run (busy again) may have truncated
+                // the output already
+                if (t && !busy) preview.trim();
                 if (followPending) follow();
                 return preview.count;
             }));
