@@ -7,6 +7,8 @@
 // References: dvitype.web, and texpresso/src/dvi/dvi_interp.c for the XeTeX
 // extensions.
 
+import { ColorStacks } from './color.js';
+
 const SET1 = 128, SET_RULE = 132, PUT1 = 133, PUT_RULE = 137, NOP = 138,
       BOP = 139, EOP = 140, PUSH = 141, POP = 142, RIGHT1 = 143, W0 = 147,
       X0 = 152, DOWN1 = 157, Y0 = 161, Z0 = 166, FNT_NUM_0 = 171, FNT1 = 235,
@@ -119,13 +121,15 @@ function skipOperands(r, op, version, onFontDef) {
     return false;
 }
 
-// Returns { version, num, den, mag, pages: [{ start, end, counts }], fonts: Map, complete }.
-// A page is listed once its EOP has been seen.
+// Returns { version, num, den, mag, pages: [{ start, end, counts, colors }], fonts: Map, complete }.
+// A page is listed once its EOP has been seen. colors is the state of the
+// color stacks at the beginning of the page (they persist across pages).
 export function parseXdv(bytes) {
     const r = new Reader(bytes);
     const doc = { version: 0, num: 25400000, den: 473628672, mag: 1000,
                   pages: [], fonts: new Map(), complete: false };
     const onFontDef = def => doc.fonts.set(def.id, def);
+    const colors = new ColorStacks();
     try {
         if (r.u8() !== PRE) throw new Error('not a DVI file');
         doc.version = r.u8();
@@ -145,13 +149,25 @@ export function parseXdv(bytes) {
             const counts = [];
             for (let i = 0; i < 10; i++) counts.push(r.s32());
             r.skip(4);
+            const pageColors = colors.clone();
             for (;;) {
                 const op = r.u8();
                 if (op === EOP) break;
+                if (op >= XXX1 && op < FNT_DEF1) {
+                    const len = r.uN(op - XXX1 + 1);
+                    r.need(len);
+                    // Only color specials matter here: "color", "pdf:", "pdfcolorstack"
+                    const c = bytes[r.pos];
+                    if (c === 0x63 /* c */ || c === 0x70 /* p */ || c === 0x20)
+                        colors.special(r.string(len));
+                    else
+                        r.skip(len);
+                    continue;
+                }
                 if (!skipOperands(r, op, doc.version, onFontDef))
                     throw new Error(`unexpected opcode ${op} at ${r.pos - 1}`);
             }
-            doc.pages.push({ start, end: r.pos, counts });
+            doc.pages.push({ start, end: r.pos, counts, colors: pageColors });
         }
         doc.complete = true;
     } catch (err) {
@@ -176,22 +192,6 @@ function parsePageSize(special, doc) {
     const ub = unitInBp(doc);
     const toUnits = (v, unit) => parseFloat(v) * (bpPer[unit] ?? 1) / ub;
     return { width: toUnits(m[1], m[2]), height: toUnits(m[3], m[4]) };
-}
-
-// Colors from xcolor/dvipdfmx "color push/pop/set" specials, as CSS colors.
-function parseColor(spec) {
-    const t = spec.trim().split(/\s+/);
-    const n = t.slice(1).map(parseFloat);
-    const c = v => Math.round(Math.min(1, Math.max(0, v)) * 255);
-    switch (t[0]) {
-        case 'rgb': return `rgb(${c(n[0])},${c(n[1])},${c(n[2])})`;
-        case 'gray': return `rgb(${c(n[0])},${c(n[0])},${c(n[0])})`;
-        case 'cmyk': {
-            const k = n[3];
-            return `rgb(${c((1 - n[0]) * (1 - k))},${c((1 - n[1]) * (1 - k))},${c((1 - n[2]) * (1 - k))})`;
-        }
-        default: return null;
-    }
 }
 
 // Affine transforms [a, b, c, d, e, f]: (x, y) → (a x + c y + e, b x + d y + f).
@@ -287,9 +287,9 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
     let h = 0, v = 0, w = 0, x = 0, y = 0, z = 0;
     const stack = [];
     let font = null;
-    const colorStack = [];
+    const colors = page.colors.clone();
     let size = { width: 8.5 * inch, height: 11 * inch };
-    const items = [];
+    const items = [{ type: 'color', color: colors.pageColor() }];
     let ctm = null;
     const ctmStack = [];
     const unit = unitInBp(doc);
@@ -333,12 +333,7 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
         if (/^\s*(?:pdf:etrans|x:grestore)\b/.test(text)) { ctm = ctmStack.pop() ?? null; return; }
         if ((g = /^\s*x:scale\s+(\S+)\s+(\S+)/.exec(text))) { transform(scale(+g[1], +g[2])); return; }
         if ((g = /^\s*x:rotate\s+(\S+)/.exec(text))) { transform(rotate(+g[1])); return; }
-        const m = /^\s*color\s+(push|pop|set)\s*(.*)$/.exec(text);
-        if (!m) return;
-        if (m[1] === 'pop') colorStack.pop();
-        else if (m[1] === 'push') colorStack.push(parseColor(m[2]));
-        else colorStack.splice(0, colorStack.length, parseColor(m[2]));
-        items.push({ type: 'color', color: colorStack.at(-1) ?? null });
+        if (colors.special(text)) items.push({ type: 'color', color: colors.current });
     };
     const glyphs = (withText) => {
         if (withText) r.skip(2 * r.u16());
