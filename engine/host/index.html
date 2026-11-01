@@ -107,6 +107,7 @@
       <button class="icon" id="upload-folder" title="Upload a folder">📁</button>
       <input type="file" id="upload-input" multiple hidden>
       <input type="file" id="upload-folder-input" webkitdirectory hidden>
+      <button class="icon" id="download" title="Download the project (.zip)">⇩</button>
     </div>
     <ul id="files"></ul>
     <div class="hint">Drop files or folders anywhere to add them.
@@ -156,6 +157,7 @@
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
+    import { makeZip } from './ui/zip.js';
     import { EditorView, EditorState, basicSetup, keymap, indentWithTab, StreamLanguage, stex }
         from './vendor/codemirror/codemirror.js';
 
@@ -533,6 +535,25 @@
         addFiles(await Promise.all(files.map(async f => [f.webkitRelativePath || f.name, await readFile(f)])));
     };
     $('upload-input').addEventListener('change', uploaded);
+    // The project as a zip, with the latest edits
+    function projectZip() {
+        saveEdits();
+        // Edits not sent yet are taken from the editor
+        const text = path => edited.has(path) ? editorState(path)?.doc.toString() : null;
+        return makeZip(project.paths().map(path => [path, text(path) ?? project.files.get(path)])
+            .map(([path, data]) => [path, typeof data === 'string' ? encoder.encode(data) : data]));
+    }
+    async function downloadProject() {
+        if (!project.files.size) return setStatus('No files to download');
+        const blob = await projectZip();
+        const main = project.main?.split('/').pop().replace(/\.tex$/, '');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${main || 'project'}.zip`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+    $('download').addEventListener('click', downloadProject);
     $('upload-folder-input').addEventListener('change', uploaded);
     let dragDepth = 0;
     const dragsFiles = e => e.dataTransfer?.types.includes('Files');
@@ -1032,7 +1053,7 @@
         project, openFile, compile, idle, getText, setText, editor, preview, renderPages, run,
         setFile: (path, contents) => project.put(path, contents),
         removeFile: path => project.remove(path),
-        addFiles,
+        addFiles, projectZip,
         dvi: () => dvi.data,
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
         problems: () => problems,
