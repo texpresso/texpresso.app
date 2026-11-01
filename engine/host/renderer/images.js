@@ -77,6 +77,13 @@ export class ImageManager {
         return this.files.get(file);
     }
 
+    // The file changed: load it again when needed
+    forget(file) {
+        this.files.delete(file);
+        for (const key of this.renders.keys())
+            if (key.startsWith(file + '\n')) this.renders.delete(key);
+    }
+
     // The rectangle { x, y, width, height } covered by a picture in its image
     // space (bp, y up): the crop box of a PDF page, rotated, or the natural
     // size of a raster image. Returns null if the picture cannot be loaded.

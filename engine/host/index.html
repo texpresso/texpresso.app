@@ -2,114 +2,461 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TeXstation</title>
 <style>
+  :root {
+    --border: #d0d0d0; --muted: #666; --bar: #f3f3f3; --hover: #e8eef7; --active: #d6e4f7;
+    --error: #c62828; --warning: #b26a00; --info: #4a6fa5;
+  }
   html, body { height: 100%; margin: 0; }
-  body { font-family: sans-serif; display: flex; flex-direction: column; }
-  header { display: flex; gap: .5rem; align-items: center; padding: .4rem .6rem; border-bottom: 1px solid #ccc; }
-  header input, header button { padding: .3rem; }
-  #status { flex: 1; color: #555; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #status.error { color: #b00; }
-  main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
-  #editor { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid #ccc; }
+  body { font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; background: white; color: #222; }
+  button, select, input { font: inherit; }
+  button { border: 1px solid var(--border); background: white; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--hover); }
+  button.icon { border: none; background: none; padding: .1rem .35rem; color: var(--muted); }
+  button.icon:hover { color: #000; }
+
+  header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
+  header .brand { font-weight: 600; }
+  #status { flex: 1; color: var(--muted); font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status.error { color: var(--error); }
+
+  main { flex: 1; display: grid; grid-template-columns: 13rem minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+  .bar { display: flex; align-items: center; gap: .3rem; padding: .25rem .5rem; background: var(--bar); border-bottom: 1px solid var(--border); min-height: 1.8rem; box-sizing: border-box; }
+  .bar .title { flex: 1; font-weight: 600; font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Files */
+  #sidebar { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
+  #files { list-style: none; margin: 0; padding: .25rem 0; overflow: auto; flex: 1; }
+  #files li { display: flex; align-items: center; padding: .1rem .4rem; white-space: nowrap; min-height: 1.5rem; }
+  #files li.file { cursor: pointer; }
+  #files li.file:hover { background: var(--hover); }
+  #files li.file.active { background: var(--active); }
+  #files li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  #files li.dir { color: var(--muted); font-size: .85rem; }
+  #files li .actions { display: none; }
+  #files li.file:hover .actions { display: flex; }
+  #files li .main-mark { color: #d4a000; margin: 0 .2rem; }
+  #files li .kind { width: 1.8rem; color: var(--muted); font-size: .75rem; flex: none; }
+  #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
+
+  /* Editor */
+  #editor { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
   #source { flex: 1; min-height: 0; }
   #source .cm-editor { height: 100%; font-size: 14px; }
   #source .cm-editor.cm-focused { outline: none; }
-  details { border-top: 1px solid #ccc; }
-  summary { padding: .3rem .6rem; cursor: pointer; font-size: .9rem; }
-  pre { margin: 0; padding: .5rem; max-height: 15rem; overflow: auto; background: #f4f4f4; font-size: 12px; }
-  #pages { overflow: auto; scrollbar-gutter: stable; background: #ccc; padding: 1rem; display: flex; flex-direction: column; align-items: safe center; gap: 1rem; }
-  #pages canvas { box-shadow: 0 1px 4px rgba(0,0,0,.3); flex: none; }
+  #binary { flex: 1; overflow: auto; padding: 1rem; color: var(--muted); }
+  #binary img, #binary canvas { display: block; max-width: 100%; margin-top: .8rem; box-shadow: 0 1px 4px rgba(0,0,0,.3); background: white; }
+  [hidden] { display: none !important; }
+
+  /* Problems and output */
+  #bottom { display: flex; flex-direction: column; border-top: 1px solid var(--border); height: 12rem; min-height: 0; flex: none; }
+  #bottom.collapsed { height: auto; }
+  #bottom.collapsed > :not(.bar) { display: none !important; }
+  #bottom .tab { border: none; background: none; padding: .1rem .4rem; border-bottom: 2px solid transparent; border-radius: 0; }
+  #bottom .tab.active { border-bottom-color: var(--info); font-weight: 600; }
+  #bottom .spacer { flex: 1; }
+  #problems { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; font-size: .85rem; }
+  #problems li { padding: .15rem .6rem; display: flex; gap: .5rem; align-items: baseline; }
+  #problems li.link { cursor: pointer; }
+  #problems li.link:hover { background: var(--hover); }
+  #problems .sev { flex: none; font-weight: 700; width: 1rem; text-align: center; }
+  #problems .error .sev { color: var(--error); }
+  #problems .warning .sev { color: var(--warning); }
+  #problems .info .sev { color: var(--info); }
+  #problems .loc { flex: none; color: var(--muted); font-family: ui-monospace, monospace; font-size: .8rem; }
+  #problems .msg { overflow-wrap: anywhere; }
+  #problems .empty { color: var(--muted); }
+  #problem-count .e { color: var(--error); }
+  #problem-count .w { color: var(--warning); }
+  #stdout { margin: 0; padding: .5rem; overflow: auto; flex: 1; background: #fafafa; font-size: 12px; }
+
+  /* Preview */
+  #preview { display: flex; flex-direction: column; min-height: 0; }
+  #preview .bar input { width: 2.5rem; text-align: right; }
+  #pages { flex: 1; overflow: auto; background: #c8c8c8; padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
+  #pages .page { flex: none; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  #pages .page canvas { display: block; width: 100% !important; height: 100% !important; }
+
+  #drop { position: fixed; inset: 0; background: rgba(74,111,165,.25); border: 3px dashed var(--info); display: none;
+          align-items: center; justify-content: center; font-size: 1.4rem; color: #234; pointer-events: none; }
+  body.dragging #drop { display: flex; }
 </style>
 </head>
 <body>
 
 <header>
-  <input id="txt" type="text" placeholder="main file" value="simple.tex" />
+  <span class="brand">TeXstation</span>
+  <label>Main file <select id="main"></select></label>
   <button id="run" disabled>Compile</button>
   <span id="status">Loading…</span>
 </header>
 <main>
-  <div id="editor">
+  <aside id="sidebar">
+    <div class="bar">
+      <span class="title">Files</span>
+      <button class="icon" id="new-file" title="New file">+</button>
+      <button class="icon" id="upload" title="Upload files">⇪</button>
+      <input type="file" id="upload-input" multiple hidden>
+    </div>
+    <ul id="files"></ul>
+    <div class="hint">Drop files or folders anywhere to add them.
+      <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
+  </aside>
+  <section id="editor">
+    <div class="bar"><span class="title" id="file-title"></span></div>
     <div id="source"></div>
-    <details>
-      <summary>TeX output</summary>
-      <pre id="stdout"></pre>
-    </details>
-  </div>
-  <div id="pages"></div>
+    <div id="binary" hidden></div>
+    <div id="bottom">
+      <div class="bar">
+        <button class="tab active" data-tab="problems">Problems <span id="problem-count"></span></button>
+        <button class="tab" data-tab="stdout">Output</button>
+        <span class="spacer"></span>
+        <button class="icon" id="toggle-bottom" title="Collapse">▾</button>
+      </div>
+      <ul id="problems"></ul>
+      <pre id="stdout" hidden></pre>
+    </div>
+  </section>
+  <section id="preview">
+    <div class="bar">
+      <button class="icon" id="prev-page" title="Previous page">◀</button>
+      <input id="page-input" value="0" aria-label="Page"> <span>/ <span id="page-count">0</span></span>
+      <button class="icon" id="next-page" title="Next page">▶</button>
+      <span class="title"></span>
+      <button class="icon" id="zoom-out" title="Zoom out">−</button>
+      <select id="zoom" aria-label="Zoom">
+        <option value="fit-width">Fit width</option>
+        <option value="fit-page">Fit page</option>
+        <option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option>
+        <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option>
+        <option value="3">300%</option>
+        <option value="custom" hidden></option>
+      </select>
+      <button class="icon" id="zoom-in" title="Zoom in">+</button>
+    </div>
+    <div id="pages"></div>
+  </section>
 </main>
+<div id="drop">Drop files to add them to the project</div>
 
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
+    import { Project, isText, decodeText, normalizePath, extension } from './ui/project.js';
+    import { Preview } from './ui/preview.js';
+    import { collectProblems } from './ui/diagnostics.js';
     import { EditorView, EditorState, basicSetup, keymap, indentWithTab, StreamLanguage, stex }
         from './vendor/codemirror/codemirror.js';
 
     // -----------------------------------------------------------
     // Main thread – creates a module worker and talks to it.
     //
-    // The page owns the user files and shares them with the worker, which
-    // resolves lookups in user files first, then in the bundle.
+    // The project files live here (and in IndexedDB, see ui/project.js); they
+    // are shared with the worker, which resolves lookups in user files first,
+    // then in the bundle.
     //
     // Live preview: edits trigger a compilation, and pages are rendered as
     // soon as the engine outputs them. With the JSPI backend, compilation is
-    // incremental: a single run lasts the whole session, edits are sent to
-    // the engine, which rolls back to a snapshot before the first change.
-    // Otherwise each edit starts a new run (at most one running, plus one
-    // pending with the latest text).
+    // incremental: a single run lasts the whole session, changed files are
+    // sent to the engine, which rolls back to a snapshot before the first
+    // change. Otherwise each change starts a new run (at most one running,
+    // plus one pending with the latest files).
     // -----------------------------------------------------------
 
-    let worker = null; // see startWorker
-    const runBtn = document.getElementById('run');
-    const input  = document.getElementById('txt');
-    // -----------------------------------------------------------
-    // Editor
-    // -----------------------------------------------------------
-    const editor = new EditorView({
-        parent: document.getElementById('source'),
-        state: EditorState.create({
-            extensions: [
-                basicSetup,
-                keymap.of([indentWithTab]),
-                StreamLanguage.define(stex),
-                EditorView.lineWrapping,
-                EditorView.updateListener.of(update => {
-                    if (update.docChanged) onEdit();
-                    else if (update.selectionSet) onCursor();
-                }),
-            ],
-        }),
-    });
-    const getText = () => editor.state.doc.toString();
-    const setText = text =>
-        editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } });
-    const stdout = document.getElementById('stdout');
-    const statusEl = document.getElementById('status');
-    const pagesDiv = document.getElementById('pages');
+    let worker = null, ready = false; // see startWorker
+    const $ = id => document.getElementById(id);
+    const runBtn = $('run'), mainSelect = $('main'), statusEl = $('status');
+    const stdout = $('stdout'), problemsEl = $('problems');
+    const encoder = new TextEncoder(), decoder = new TextDecoder();
 
     function setStatus(text, isError = false) {
         statusEl.textContent = text;
         statusEl.classList.toggle('error', isError);
     }
 
-    // -----------------------------------------------------------
-    // User files
-    // -----------------------------------------------------------
+    const project = await Project.open();
 
-    // path → Uint8Array, also kept here for the renderer (fonts may be user files).
-    const userFiles = new Map();
-    const encoder = new TextEncoder();
+    // -----------------------------------------------------------
+    // Editor: one state per text file, keeping undo history and selection
+    // -----------------------------------------------------------
+    const states = new Map(); // path → EditorState
+    let openPath = null;
+    const edited = new Set(); // paths edited, not yet saved in the project
 
-    // contents: string or Uint8Array
-    function setFile(path, contents) {
-        if (typeof contents === 'string') contents = encoder.encode(contents);
-        userFiles.set(path, contents);
-        worker.postMessage({ cmd: 'files', put: { [path]: contents } });
+    const extensions = [
+        basicSetup,
+        keymap.of([indentWithTab]),
+        StreamLanguage.define(stex),
+        EditorView.lineWrapping,
+        EditorView.updateListener.of(update => {
+            if (update.docChanged) onEdit();
+            else if (update.selectionSet) onCursor();
+        }),
+    ];
+    const editor = new EditorView({ parent: $('source'), state: EditorState.create({ extensions }) });
+
+    function stateOf(path) {
+        let state = states.get(path);
+        if (!state) {
+            state = EditorState.create({ doc: decodeText(project.files.get(path)), extensions });
+            states.set(path, state);
+        }
+        return state;
     }
 
-    function removeFile(path) {
-        userFiles.delete(path);
-        worker.postMessage({ cmd: 'files', remove: [path] });
+    // Save the edited texts in the project; the engine gets them with the
+    // next sendFiles.
+    function flushEdits() {
+        if (openPath && states.has(openPath)) states.set(openPath, editor.state);
+        for (const path of edited) {
+            const state = states.get(path);
+            if (!state || !project.files.has(path)) continue;
+            project.put(path, state.doc.toString(), { silent: true });
+            pendingPut.add(path);
+        }
+        edited.clear();
+    }
+
+    function openFile(path, line = null) {
+        if (path && !project.files.has(path)) path = null;
+        if (openPath && states.has(openPath)) states.set(openPath, editor.state);
+        openPath = path;
+        project.setMeta({ open: path });
+        $('file-title').textContent = path ?? 'No file';
+        const data = path && project.files.get(path);
+        const text = !!path && isText(path, data);
+        $('source').hidden = !text;
+        $('binary').hidden = text;
+        if (text) {
+            editor.setState(stateOf(path));
+            if (line) {
+                const doc = editor.state.doc;
+                const pos = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
+                editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+            }
+            editor.focus();
+            sendCursor();
+        } else
+            showBinary(path, data);
+        renderFiles();
+    }
+
+    // Preview of files that are not text
+    let binaryUrl = null;
+    async function showBinary(path, data) {
+        const box = $('binary');
+        if (binaryUrl) URL.revokeObjectURL(binaryUrl);
+        binaryUrl = null;
+        box.textContent = path ? `${path}: ${(data.length / 1024).toFixed(1)} KiB.` : 'No file selected.';
+        if (!path) return;
+        const ext = extension(path);
+        const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+        if (types[ext]) {
+            const img = document.createElement('img');
+            img.src = binaryUrl = URL.createObjectURL(new Blob([data], { type: types[ext] }));
+            box.append(img);
+        } else if (ext === 'pdf') {
+            const drawable = await viewer.images.get(path, 1, 1.5);
+            if (drawable && openPath === path) box.append(drawable.source);
+        }
+    }
+
+    const getText = () => editor.state.doc.toString();
+    const setText = text =>
+        editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } });
+
+    // -----------------------------------------------------------
+    // Files
+    // -----------------------------------------------------------
+    const pendingPut = new Set(), pendingRemove = new Set();
+    let needRestart = false; // the run must start again (main file changed...)
+
+    // Changes made outside of the editor (uploads, renames...)
+    project.onChange(({ put = [], remove = [], main }) => {
+        for (const path of put) {
+            pendingPut.add(path);
+            pendingRemove.delete(path);
+            edited.delete(path);
+            if (states.delete(path) && path === openPath) openFile(path);
+        }
+        for (const path of remove) {
+            pendingRemove.add(path);
+            pendingPut.delete(path);
+            states.delete(path);
+            edited.delete(path);
+        }
+        // The engine cannot forget a file: start again
+        if (remove.length || main !== undefined) needRestart = true;
+        if (remove.includes(openPath)) openFile(project.main ?? project.paths()[0] ?? null);
+        renderFiles();
+        renderMainSelect();
+        requestCompile();
+    });
+
+    function renderMainSelect() {
+        mainSelect.replaceChildren(...project.texFiles().map(p => new Option(p, p, false, p === project.main)));
+        if (!project.main) mainSelect.append(new Option('(none)', '', true, true));
+    }
+
+    function renderFiles() {
+        const rows = [];
+        let dirs = [];
+        for (const path of project.paths()) {
+            const parts = path.split('/');
+            const name = parts.pop();
+            // Headers for the directories not shared with the previous file
+            let common = 0;
+            while (common < parts.length && parts[common] === dirs[common]) common++;
+            for (let d = common; d < parts.length; d++) {
+                const li = document.createElement('li');
+                li.className = 'dir';
+                li.style.paddingLeft = `${0.4 + d}rem`;
+                li.textContent = parts[d] + '/';
+                rows.push(li);
+            }
+            dirs = parts;
+
+            const li = document.createElement('li');
+            li.className = 'file' + (path === openPath ? ' active' : '');
+            li.style.paddingLeft = `${0.4 + parts.length}rem`;
+            li.title = path;
+            li.dataset.path = path;
+            const ext = extension(path);
+            li.innerHTML = '<span class="kind"></span><span class="name"></span><span class="actions"></span>';
+            li.querySelector('.kind').textContent = ext.slice(0, 4);
+            li.querySelector('.name').textContent = name;
+            if (path === project.main) {
+                const star = document.createElement('span');
+                star.className = 'main-mark';
+                star.textContent = '★';
+                star.title = 'Main file';
+                li.querySelector('.name').after(star);
+            }
+            const actions = li.querySelector('.actions');
+            const action = (label, title, f) => {
+                const b = document.createElement('button');
+                b.className = 'icon';
+                b.textContent = label;
+                b.title = title;
+                b.addEventListener('click', e => { e.stopPropagation(); f(); });
+                actions.append(b);
+            };
+            if (ext === 'tex' && path !== project.main) action('★', 'Make it the main file', () => project.setMain(path));
+            action('✎', 'Rename', () => renameFile(path));
+            action('✕', 'Delete', () => {
+                if (confirm(`Delete ${path}?`)) project.remove(path);
+            });
+            li.addEventListener('click', () => openFile(path));
+            rows.push(li);
+        }
+        $('files').replaceChildren(...rows);
+    }
+
+    function askPath(message, initial) {
+        const answer = prompt(message, initial);
+        if (answer === null) return null;
+        const path = normalizePath(answer.trim());
+        if (!path) alert(`Invalid file name: ${answer}`);
+        return path;
+    }
+
+    function newFile() {
+        const path = askPath('Name of the new file:', 'chapter.tex');
+        if (!path) return;
+        if (!project.files.has(path)) project.put(path, '');
+        openFile(path);
+    }
+
+    function renameFile(path) {
+        flushEdits();
+        const to = askPath(`Rename ${path} to:`, path);
+        if (!to || to === path) return;
+        if (project.files.has(to) && !confirm(`${to} exists, replace it?`)) return;
+        project.rename(path, to);
+        if (openPath !== to) openFile(to);
+    }
+
+    // Uploads, from the file input or drag and drop (with folders)
+    function addFiles(entries) {
+        // A single folder is the root of the project
+        const tops = new Set(entries.map(([path]) => path.split('/')[0]));
+        if (tops.size === 1 && entries.every(([path]) => path.includes('/'))) {
+            const prefix = [...tops][0].length + 1;
+            entries = entries.map(([path, data]) => [path.slice(prefix), data]);
+        }
+        entries = entries.map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
+        if (!entries.length) return;
+        project.putAll(entries);
+        if (!openPath) openFile(project.main ?? entries[0][0]);
+        setStatus(`Added ${entries.length} file(s)`);
+    }
+
+    const readFile = file => file.arrayBuffer().then(b => new Uint8Array(b));
+
+    // Files of a dropped entry: [[path, data]...]
+    function readEntry(entry, prefix = '') {
+        if (entry.isFile)
+            return new Promise(resolve =>
+                entry.file(async f => resolve([[prefix + f.name, await readFile(f)]]), () => resolve([])));
+        if (!entry.isDirectory) return Promise.resolve([]);
+        const reader = entry.createReader(), children = [];
+        return new Promise(resolve => {
+            // readEntries returns the children in batches, then an empty one
+            const next = () => reader.readEntries(async batch => {
+                if (batch.length) { children.push(...batch); next(); return; }
+                const nested = await Promise.all(children.map(e => readEntry(e, prefix + entry.name + '/')));
+                resolve(nested.flat());
+            }, () => resolve([]));
+            next();
+        });
+    }
+
+    $('new-file').addEventListener('click', newFile);
+    $('upload').addEventListener('click', () => $('upload-input').click());
+    $('upload-input').addEventListener('change', async e => {
+        const files = [...e.target.files];
+        e.target.value = '';
+        addFiles(await Promise.all(files.map(async f => [f.name, await readFile(f)])));
+    });
+    let dragDepth = 0;
+    const dragsFiles = e => e.dataTransfer?.types.includes('Files');
+    window.addEventListener('dragenter', e => {
+        if (!dragsFiles(e)) return;
+        dragDepth++;
+        document.body.classList.add('dragging');
+    });
+    window.addEventListener('dragleave', e => {
+        if (!dragsFiles(e)) return;
+        if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); }
+    });
+    window.addEventListener('dragover', e => {
+        if (dragsFiles(e)) e.preventDefault();
+    });
+    window.addEventListener('drop', async e => {
+        if (!dragsFiles(e)) return;
+        e.preventDefault();
+        dragDepth = 0;
+        document.body.classList.remove('dragging');
+        const items = [...e.dataTransfer.items].map(item => item.webkitGetAsEntry?.()).filter(Boolean);
+        const files = [...e.dataTransfer.files];
+        addFiles(items.length
+            ? (await Promise.all(items.map(entry => readEntry(entry)))).flat()
+            : await Promise.all(files.map(async f => [f.name, await readFile(f)])));
+    });
+    $('reset').addEventListener('click', async () => {
+        if (!confirm('Remove all the files of the project, and start again from the example?')) return;
+        await project.clear();
+        await seed();
+    });
+
+    // A new project starts with the example document
+    async function seed() {
+        if (project.files.size) return;
+        const text = await (await fetch('simple.tex')).text();
+        if (project.files.size) return;
+        project.put('simple.tex', text);
+        openFile('simple.tex');
     }
 
     // -----------------------------------------------------------
@@ -121,8 +468,7 @@
     function run(name) {
         const id = nextId++;
         stdout.textContent = '';
-        terminal.length = 0;
-        dvi.length = 0;
+        for (const output of Object.values(channels)) output.length = 0;
         return new Promise((resolve, reject) => {
             pending.set(id, { resolve, reject });
             worker.postMessage({ cmd: 'start', id, name });
@@ -146,101 +492,142 @@
         }
         get data() { return this.bytes.subarray(0, this.length); }
     }
-    const dvi = new Output(), terminal = new Output();
+    // enum output_channel in dmain.c
+    const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_OUT = 3, CHAN_DIAG = 4;
+    const dvi = new Output(), log = new Output(), terminal = new Output(), diag = new Output();
+    const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag };
 
     // -----------------------------------------------------------
-    // Rendering
-    //
-    // Canvases are reused across runs; a page is redrawn only when its
-    // bytes differ from the ones last drawn on its canvas.
+    // Problems
     // -----------------------------------------------------------
+    let problems = [], fatalMessage = null;
 
+    function updateProblems() {
+        problems = collectProblems(diag.data, decoder.decode(log.data), fatalMessage)
+            .map(p => ({ ...p, file: projectFile(p.file) }));
+        const errors = problems.filter(p => p.severity === 'error').length;
+        const warnings = problems.length - errors;
+        const count = $('problem-count');
+        count.replaceChildren();
+        const badge = (cls, text) => {
+            const span = document.createElement('span');
+            span.className = cls;
+            span.textContent = text + ' ';
+            count.append(span);
+        };
+        if (errors) badge('e', `${errors} ✕`);
+        if (warnings) badge('w', `${warnings} ⚠`);
+        const icons = { error: '✕', warning: '⚠', info: 'ⓘ' };
+        problemsEl.replaceChildren(...problems.map(p => {
+            const li = document.createElement('li');
+            li.className = p.severity;
+            li.innerHTML = '<span class="sev"></span><span class="loc"></span><span class="msg"></span>';
+            li.querySelector('.sev').textContent = icons[p.severity];
+            li.querySelector('.loc').textContent = p.file ? `${p.file}${p.line ? ':' + p.line : ''}` : '';
+            li.querySelector('.msg').textContent = p.message;
+            if (p.file && project.files.has(p.file)) {
+                li.classList.add('link');
+                li.title = 'Show in the editor';
+                li.addEventListener('click', () => openFile(p.file, p.line));
+            }
+            return li;
+        }));
+        if (!problems.length) problemsEl.innerHTML = '<li class="empty">No problems</li>';
+    }
+
+    // File names as TeX opened them: "chapter" for "chapter.tex"
+    function projectFile(name) {
+        if (!name || project.files.has(name)) return name;
+        for (const ext of ['.tex', '.sty', '.cls', '.bib'])
+            if (project.files.has(name + ext)) return name + ext;
+        return name;
+    }
+
+    const firstError = () => {
+        const p = problems.find(p => p.severity === 'error');
+        if (!p) return null;
+        const where = p.line ? ` (${p.file && p.file !== project.main ? p.file + ', ' : ''}line ${p.line})` : '';
+        return p.message + where;
+    };
+
+    for (const tab of document.querySelectorAll('#bottom .tab'))
+        tab.addEventListener('click', () => {
+            for (const t of document.querySelectorAll('#bottom .tab')) t.classList.toggle('active', t === tab);
+            problemsEl.hidden = tab.dataset.tab !== 'problems';
+            stdout.hidden = tab.dataset.tab !== 'stdout';
+            $('bottom').classList.remove('collapsed');
+            $('toggle-bottom').textContent = '▾';
+        });
+    $('toggle-bottom').addEventListener('click', () => {
+        const collapsed = $('bottom').classList.toggle('collapsed');
+        $('toggle-bottom').textContent = collapsed ? '▴' : '▾';
+    });
+
+    // -----------------------------------------------------------
+    // Preview
+    // -----------------------------------------------------------
     async function loadFile(name) {
-        if (userFiles.has(name)) return userFiles.get(name);
+        name = name.replace(/^(?:\.\/+)+/, '');
+        if (project.files.has(name)) return project.files.get(name);
         const resp = await fetch('bundle/' + name);
         return resp.ok ? new Uint8Array(await resp.arrayBuffer()) : null;
     }
 
     const viewer = new XdvViewer(loadFile);
-    // Fit the page width to the preview pane.
-    const zoom = widthBp => Math.max(0.25, (pagesDiv.clientWidth - 32) / (widthBp * 96 / 72));
-    let drawn = []; // page index → bytes drawn on its canvas
+    const zoomSelect = $('zoom'), pageInput = $('page-input');
+    const preview = new Preview($('pages'), viewer, {
+        onPage(current, count) {
+            if (document.activeElement !== pageInput) pageInput.value = current + 1;
+            $('page-count').textContent = count;
+        },
+        onZoom(mode, scale) {
+            const custom = zoomSelect.querySelector('option[value=custom]');
+            const known = [...zoomSelect.options].find(o => o !== custom && o.value === String(mode));
+            custom.hidden = !!known;
+            custom.textContent = `${Math.round(scale * 100)}%`;
+            zoomSelect.value = known ? known.value : 'custom';
+            if (project.meta.zoom !== mode) project.setMeta({ zoom: mode });
+        },
+    });
+    if (project.meta.zoom) preview.mode = project.meta.zoom;
 
-    function sameBytes(a, b) {
-        if (!a || a.length !== b.length) return false;
-        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-        return true;
-    }
+    zoomSelect.addEventListener('change', () => {
+        const v = zoomSelect.value;
+        if (v !== 'custom') preview.setZoom(v.startsWith('fit') ? v : +v);
+    });
+    $('zoom-in').addEventListener('click', () => preview.zoomStep(1));
+    $('zoom-out').addEventListener('click', () => preview.zoomStep(-1));
+    $('prev-page').addEventListener('click', () => preview.goto(preview.current - 1));
+    $('next-page').addEventListener('click', () => preview.goto(preview.current + 1));
+    pageInput.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        preview.goto(+pageInput.value - 1);
+        pageInput.blur();
+    });
+    pageInput.addEventListener('focus', () => pageInput.select());
 
-    // Draw the complete pages of the current output. With trim, also drop
-    // the canvases of pages the output no longer has.
-    async function renderOnce(trim) {
-        const bytes = dvi.data.slice();
-        try {
-            viewer.update(bytes);
-        } catch (err) {
-            console.error('renderer: invalid output:', err);
-            return pagesDiv.children.length;
-        }
-        const pages = viewer.doc.pages;
-        for (let i = 0; i < pages.length; i++) {
-            const pageBytes = bytes.subarray(pages[i].start, pages[i].end);
-            if (sameBytes(drawn[i], pageBytes)) continue;
-            let canvas = pagesDiv.children[i];
-            if (!canvas) {
-                canvas = document.createElement('canvas');
-                pagesDiv.append(canvas);
-            }
-            try {
-                await viewer.renderPage(i, canvas, zoom);
-            } catch (err) {
-                console.error(`renderer: page ${i + 1}:`, err);
-            }
-            drawn[i] = pageBytes;
-        }
-        if (trim) {
-            while (pagesDiv.children.length > pages.length) pagesDiv.lastChild.remove();
-            drawn.length = pages.length;
-        }
-        return pages.length;
-    }
-
-    // Renders are serialized; requests made during a render are coalesced.
-    let rendering = null, renderAgain = false, trimAgain = false;
-
+    // Output arrives in many small chunks: render at most once per frame
+    let renderRequest = null, trimRequested = false;
     function scheduleRender(trim = false) {
-        trimAgain ||= trim;
-        if (rendering) { renderAgain = true; return rendering; }
-        rendering = (async () => {
-            let count;
-            try {
-                do {
-                    renderAgain = false;
-                    const t = trimAgain;
-                    trimAgain = false;
-                    count = await renderOnce(t);
-                } while (renderAgain);
-            } finally {
-                rendering = null;
-            }
-            return count;
-        })();
-        return rendering;
+        trimRequested ||= trim;
+        renderRequest ??= new Promise(resolve => setTimeout(() => {
+            renderRequest = null;
+            const t = trimRequested;
+            trimRequested = false;
+            resolve(preview.update(dvi.data.slice()).then(() => {
+                if (t) preview.trim();
+                return preview.count;
+            }));
+        }, 16));
+        return renderRequest;
     }
+    const rendered = () => Promise.resolve(renderRequest).then(() => preview.rendering);
 
     async function renderPages() {
-        drawn = [];
-        return scheduleRender(true);
+        await scheduleRender(true);
+        await preview.invalidate();
+        return preview.count;
     }
-
-    // Redraw everything when the pane width changes.
-    let paneWidth = 0, resizeTimer = null;
-    new ResizeObserver(() => {
-        if (pagesDiv.clientWidth === paneWidth) return;
-        paneWidth = pagesDiv.clientWidth;
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => { if (dvi.length) renderPages(); }, 100);
-    }).observe(pagesDiv);
 
     // -----------------------------------------------------------
     // Compilation loop
@@ -248,16 +635,10 @@
     let incremental = false; // the worker keeps runs alive (JSPI backend)
     let live = false;        // a run is in progress, possibly waiting for changes
     let busy = false;        // the engine is working on the latest change
+    let stopping = false;    // the run was asked to stop, to start again
     let dirty = false, debounce = null;
     let changeStart = 0, lastDuration = 0, lastStatus = ['Ready', false];
     let idleWaiters = [];
-
-    function firstError(log) {
-        const m = /^! (.*)$/m.exec(log);
-        if (!m) return null;
-        const line = /^l\.(\d+)/m.exec(log.slice(m.index));
-        return line ? `${m[1]} (line ${line[1]})` : m[1];
-    }
 
     function report(text, isError = false) {
         lastStatus = [text, isError];
@@ -265,35 +646,76 @@
     }
 
     function notifyIdle() {
-        if (busy || dirty || debounce) return;
-        (rendering ?? Promise.resolve()).then(() => {
+        if (busy || dirty || debounce || stopping) return;
+        rendered().then(() => {
             idleWaiters.forEach(resolve => resolve());
             idleWaiters = [];
         });
     }
 
-    // Send the latest text; start a run if there is none.
+    // Send the files changed since the last call; returns true if any
+    function sendFiles() {
+        if (!pendingPut.size && !pendingRemove.size) return false;
+        const put = {};
+        let pictures = false;
+        for (const path of pendingPut) {
+            if (!project.files.has(path)) continue;
+            put[path] = project.files.get(path);
+            viewer.images.forget(path);
+            if (!isText(path, put[path])) pictures = true;
+        }
+        for (const path of pendingRemove) viewer.images.forget(path);
+        worker.postMessage({ cmd: 'files', put, remove: [...pendingRemove] });
+        pendingPut.clear();
+        pendingRemove.clear();
+        // Pages may show a changed picture with the same XDV
+        if (pictures) preview.invalidate();
+        return true;
+    }
+
+    // Send the latest files; start a run if there is none.
     async function compile() {
         clearTimeout(debounce);
         debounce = null;
-        const name = input.value;
-        if (live && !incremental) {
+        flushEdits();
+        if (!ready) return; // compiles when ready
+        const name = project.main;
+        if (live && (!incremental || needRestart)) {
             dirty = true;
-            // A run taking much longer than usual is probably stuck (TeX
-            // loops forever on \def\x{\x}\x): replace the worker.
-            if (performance.now() - changeStart > Math.max(1000, 2 * lastDuration))
+            if (incremental && !stopping) {
+                // The main file changed or a file was removed: start again
+                stopping = true;
+                worker.postMessage({ cmd: 'stop' });
+            } else if (!incremental && performance.now() - changeStart > Math.max(1000, 2 * lastDuration)) {
+                // A run taking much longer than usual is probably stuck (TeX
+                // loops forever on \def\x{\x}\x): replace the worker.
                 restartWorker('cancelled');
+            }
             return;
         }
-        dirty = false;
-        busy = true;
+        const sent = sendFiles();
+        if (!name) {
+            report('No main file: create or upload a .tex file', true);
+            notifyIdle();
+            return;
+        }
+        sendCursor();
+        if (live) {
+            // The running engine picks up the change
+            if (sent) {
+                busy = true;
+                changeStart = performance.now();
+                setStatus('Compiling…');
+            } else
+                notifyIdle();
+            return;
+        }
+
+        dirty = needRestart = false;
+        busy = live = true;
+        fatalMessage = null;
         changeStart = performance.now();
         setStatus('Compiling…');
-        sendCursor();
-        setFile(name, getText());
-        if (live) return; // the running engine picks up the change
-
-        live = true;
         let result = null, failure = null;
         try {
             result = await run(name);
@@ -301,11 +723,15 @@
             failure = err.message;
         }
         live = busy = false;
-        if (failure || result?.fatal) {
+        if (stopping) {
+            stopping = false;
+        } else if (failure || result?.fatal) {
             // A failed run keeps the pages it did not reach.
+            fatalMessage = failure ?? result.fatal;
+            updateProblems();
             await scheduleRender();
             const ms = Math.round(performance.now() - changeStart);
-            const texError = firstError(stdout.textContent);
+            const texError = firstError();
             if (failure)
                 report(`Failed after ${ms} ms: ${failure}${texError ? ' — ' + texError : ''}`, true);
             else
@@ -315,12 +741,19 @@
         else notifyIdle();
     }
 
+    function requestCompile(delay = incremental ? 50 : 150) {
+        clearTimeout(debounce);
+        debounce = setTimeout(compile, delay);
+    }
+
     // The document is finished (again).
     async function onDone() {
         busy = false;
+        fatalMessage = null;
+        updateProblems();
         const count = await scheduleRender(true);
         const ms = Math.round(performance.now() - changeStart);
-        const texError = firstError(stdout.textContent);
+        const texError = firstError();
         if (texError) report(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
         else report(`${count} page(s) in ${ms} ms`);
         lastDuration = ms;
@@ -330,8 +763,9 @@
     // The engine seems to loop, it waits for a change.
     async function onPaused() {
         busy = false;
+        updateProblems();
         await scheduleRender();
-        const texError = firstError(stdout.textContent);
+        const texError = firstError();
         report(`Paused: TeX seems to loop${texError ? ' (' + texError + ')' : ''}; waiting for an edit`, true);
         notifyIdle();
     }
@@ -339,30 +773,33 @@
     // Fatal error: the engine waits for a change, then rolls back.
     async function onFailed(message) {
         busy = false;
+        fatalMessage = message;
+        updateProblems();
         await scheduleRender();
         const ms = Math.round(performance.now() - changeStart);
-        report(`Stopped after ${ms} ms: ${firstError(stdout.textContent) ?? message}; waiting for an edit`, true);
+        report(`Stopped after ${ms} ms: ${firstError() ?? message}; waiting for an edit`, true);
         notifyIdle();
     }
 
-    // Resolves once all edits have been compiled and rendered.
+    // Resolves once all changes have been compiled and rendered.
     function idle() {
-        if (!busy && !dirty && !debounce) return (rendering ?? Promise.resolve()).then(() => {});
+        if (!busy && !dirty && !debounce && !stopping) return rendered().then(() => {});
         return new Promise(resolve => idleWaiters.push(resolve));
     }
 
     function onEdit() {
-        clearTimeout(debounce);
-        debounce = setTimeout(compile, incremental ? 50 : 150);
+        if (openPath) edited.add(openPath);
+        requestCompile();
     }
 
     // The engine takes a snapshot just before the cursor line.
     let cursorTimer = null;
     function sendCursor() {
         clearTimeout(cursorTimer);
+        if (!worker || !openPath || $('source').hidden) return;
         const head = editor.state.selection.main.head;
         const offset = encoder.encode(editor.state.doc.sliceString(0, head)).length;
-        worker.postMessage({ cmd: 'cursor', path: input.value, offset });
+        worker.postMessage({ cmd: 'cursor', path: openPath, offset });
     }
     function onCursor() {
         clearTimeout(cursorTimer);
@@ -371,31 +808,32 @@
 
     // Exposed for testing from the console.
     window.texstation = {
-        setFile, removeFile, run, renderPages, compile, idle, getText, setText, editor,
+        project, openFile, compile, idle, getText, setText, editor, preview, renderPages, run,
+        setFile: (path, contents) => project.put(path, contents),
+        removeFile: path => project.remove(path),
         dvi: () => dvi.data,
+        problems: () => problems,
     };
 
     // -----------------------------------------------------------
     // Incoming messages from the worker
     // -----------------------------------------------------------
-    // enum output_channel in dmain.c
-    const CHAN_DVI = 0, CHAN_OUT = 3;
-    const decoder = new TextDecoder();
-
     function onWorkerMessage(e) {
         const data = e.data;
         if (!data) return;
 
         if (data.command === 'output') {
+            const output = channels[data.channel];
+            if (!output) return;
             const chunk = new Uint8Array(data.data);
-            if (data.channel === CHAN_OUT) {
+            if (output === terminal) {
                 const append = data.offset === terminal.length;
                 terminal.write(data.offset, chunk);
                 if (append) stdout.textContent += decoder.decode(chunk);
                 else stdout.textContent = decoder.decode(terminal.data);
-            } else if (data.channel === CHAN_DVI) {
-                dvi.write(data.offset, chunk);
-                if (busy) scheduleRender();
+            } else {
+                output.write(data.offset, chunk);
+                if (output === dvi && busy) scheduleRender();
             }
             return;
         }
@@ -405,9 +843,10 @@
             case 'ready':
                 console.log(`🟢 Main: worker ready (${data.backend} backend)`);
                 incremental = data.backend === 'jspi';
+                ready = true;
                 runBtn.disabled = false;
                 setStatus('Ready');
-                if (getText() && !live) compile();
+                if (!live) compile();
                 break;
 
             case 'done':
@@ -454,14 +893,18 @@
 
     // Forward ?backend=jspi|sync to the worker.
     function startWorker() {
+        ready = false;
         worker = new Worker('worker.js' + location.search, { type: 'module', name: 'TeXworker' });
         worker.onmessage = onWorkerMessage;
         worker.onerror = ev => {
             // This catches errors that bypass the worker’s own handler
             console.error('🛑 Uncaught worker error:', ev.message, ev);
         };
-        if (userFiles.size)
-            worker.postMessage({ cmd: 'files', put: Object.fromEntries(userFiles) });
+        flushEdits();
+        pendingPut.clear();
+        pendingRemove.clear();
+        if (project.files.size)
+            worker.postMessage({ cmd: 'files', put: Object.fromEntries(project.files) });
     }
 
     // The engine cannot be interrupted: terminate the worker, and start a
@@ -474,23 +917,17 @@
         startWorker();
     }
 
+    // -----------------------------------------------------------
+    // Start
+    // -----------------------------------------------------------
+    await seed();
+    renderMainSelect();
+    updateProblems();
+    openFile(project.meta.open ?? project.main ?? project.paths()[0] ?? null);
     startWorker();
 
-    // -----------------------------------------------------------
-    // UI interaction
-    // -----------------------------------------------------------
-
-    // Start with the sample document in the editor.
-    fetch('simple.tex').then(resp => resp.text()).then(text => {
-        if (getText()) return;
-        setText(text);
-        if (!runBtn.disabled) compile();
-    });
-
+    mainSelect.addEventListener('change', () => project.setMain(mainSelect.value || null));
     runBtn.addEventListener('click', compile);
-    input.addEventListener('keydown', e => {
-        if (e.key === 'Enter') compile();
-    });
 </script>
 </body>
 </html>

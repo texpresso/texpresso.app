@@ -1,0 +1,244 @@
+// The pages of the document, in a scrolling container.
+//
+// Every page has a placeholder of its size, so the layout (and the scroll
+// position) is stable across compilations. Only the pages near the viewport
+// have a canvas: they are drawn when they become visible, or when their
+// content changes, and dropped when they are far away.
+//
+//   const preview = new Preview(container, viewer, { onPage });
+//   preview.update(bytes);   // after the XDV changed, resolves once drawn
+//   preview.setZoom('fit-width' | 'fit-page' | number)
+//   preview.goto(index)
+
+const CSS_PX_PER_BP = 96 / 72;
+const GAP = 16; // px between pages, and around them
+export const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
+
+function sameBytes(a, b) {
+    if (!a || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+}
+
+export class Preview {
+    constructor(container, viewer, { onPage = () => {}, onZoom = () => {} } = {}) {
+        this.container = container;
+        this.viewer = viewer;
+        this.onPage = onPage;
+        this.onZoom = onZoom;
+        this.mode = 'fit-width';
+        this.scale = 1;          // resolved zoom
+        this.pages = [];         // { el, canvas, size, drawn: { bytes, scale } }
+        this.bytes = new Uint8Array(0);
+        this.visible = new Set();
+        this.current = -1;
+        this.rendering = null;
+        this.again = false;
+
+        // Pages within a screen of the viewport are drawn
+        this.observer = new IntersectionObserver(entries => {
+            for (const e of entries) {
+                const i = +e.target.dataset.index;
+                if (e.isIntersecting) this.visible.add(i);
+                else this.visible.delete(i);
+            }
+            this.schedule();
+        }, { root: container, rootMargin: '100% 0px' });
+
+        let width = container.clientWidth, height = container.clientHeight;
+        new ResizeObserver(() => {
+            if (container.clientWidth === width && container.clientHeight === height) return;
+            width = container.clientWidth;
+            height = container.clientHeight;
+            if (this.mode !== 'fit-width' && this.mode !== 'fit-page') return;
+            this.relayout();
+        }).observe(container);
+
+        container.addEventListener('scroll', () => this.trackPage(), { passive: true });
+        // Ctrl + wheel (and pinch on touchpads) zooms
+        container.addEventListener('wheel', e => {
+            if (!e.ctrlKey) return;
+            e.preventDefault();
+            this.setZoom(this.scale * Math.exp(-e.deltaY / 300), e);
+        }, { passive: false });
+    }
+
+    get count() { return this.pages.length; }
+
+    // The XDV changed: lay out the pages, then draw the visible ones.
+    update(bytes) {
+        this.bytes = bytes;
+        try {
+            this.viewer.update(bytes);
+        } catch (err) {
+            console.error('renderer: invalid output:', err);
+            return this.schedule();
+        }
+        const docPages = this.viewer.doc.pages;
+        let resized = false;
+        for (let i = 0; i < docPages.length; i++) {
+            let page = this.pages[i];
+            if (!page) {
+                const el = document.createElement('div');
+                el.className = 'page';
+                el.dataset.index = i;
+                this.container.append(el);
+                this.observer.observe(el);
+                page = this.pages[i] = { el, canvas: null, size: null, drawn: null };
+            }
+            const { width, height } = docPages[i].size;
+            if (!page.size || page.size.width !== width || page.size.height !== height) {
+                page.size = { width, height };
+                resized = true;
+            }
+        }
+        return this.schedule(resized);
+    }
+
+    // Pages the output no longer has (the document is complete)
+    trim() {
+        const count = this.viewer.doc.pages.length;
+        while (this.pages.length > count) {
+            const page = this.pages.pop();
+            this.observer.unobserve(page.el);
+            page.el.remove();
+            this.visible.delete(this.pages.length);
+        }
+        this.trackPage();
+    }
+
+    resolveScale() {
+        const sizes = this.pages.map(p => p.size).filter(Boolean);
+        if (!sizes.length) return this.scale;
+        const width = Math.max(...sizes.map(s => s.width)) * CSS_PX_PER_BP;
+        const availW = this.container.clientWidth - 2 * GAP;
+        if (this.mode === 'fit-width') return Math.max(0.1, availW / width);
+        if (this.mode === 'fit-page') {
+            const height = Math.max(...sizes.map(s => s.height)) * CSS_PX_PER_BP;
+            const availH = this.container.clientHeight - 2 * GAP;
+            return Math.max(0.1, Math.min(availW / width, availH / height));
+        }
+        return this.mode;
+    }
+
+    // Set the sizes of the placeholders, keeping the point at the top of the
+    // viewport (or under the pointer) in place.
+    relayout(anchorEvent = null) {
+        const c = this.container;
+        const y = anchorEvent ? anchorEvent.clientY - c.getBoundingClientRect().top : 0;
+        let anchor = null;
+        for (const page of this.pages) {
+            const top = page.el.offsetTop - c.scrollTop, h = page.el.offsetHeight;
+            if (top + h > y) {
+                anchor = { page, fraction: h ? (y - top) / h : 0 };
+                break;
+            }
+        }
+        const x = anchorEvent ? (c.scrollLeft + anchorEvent.clientX - c.getBoundingClientRect().left) / (c.scrollWidth || 1) : null;
+
+        this.scale = this.resolveScale();
+        for (const page of this.pages) {
+            if (!page.size) continue;
+            page.el.style.width = `${page.size.width * CSS_PX_PER_BP * this.scale}px`;
+            page.el.style.height = `${page.size.height * CSS_PX_PER_BP * this.scale}px`;
+        }
+        if (anchor)
+            c.scrollTop = anchor.page.el.offsetTop + anchor.fraction * anchor.page.el.offsetHeight - y;
+        if (x !== null)
+            c.scrollLeft = x * c.scrollWidth - (anchorEvent.clientX - c.getBoundingClientRect().left);
+        this.onZoom(this.mode, this.scale);
+        this.schedule();
+    }
+
+    setZoom(mode, anchorEvent = null) {
+        if (typeof mode === 'number') mode = Math.min(8, Math.max(0.1, mode));
+        this.mode = mode;
+        this.relayout(anchorEvent);
+    }
+
+    zoomStep(direction) {
+        const s = this.scale;
+        const next = direction > 0
+            ? ZOOM_STEPS.find(z => z > s * 1.01) ?? ZOOM_STEPS.at(-1)
+            : ZOOM_STEPS.findLast(z => z < s / 1.01) ?? ZOOM_STEPS[0];
+        this.setZoom(next);
+    }
+
+    goto(index) {
+        const page = this.pages[Math.max(0, Math.min(index, this.pages.length - 1))];
+        if (page) this.container.scrollTop = page.el.offsetTop - GAP;
+    }
+
+    // The page at the middle of the viewport
+    trackPage() {
+        const c = this.container, middle = c.scrollTop + c.clientHeight / 2;
+        let current = this.pages.length ? 0 : -1;
+        for (let i = 0; i < this.pages.length; i++)
+            if (this.pages[i].el.offsetTop <= middle) current = i;
+        this.current = current;
+        this.onPage(current, this.pages.length);
+    }
+
+    // Draws are serialized; requests made during a draw are coalesced.
+    schedule(resized = false) {
+        if (resized) {
+            this.relayout();
+            return this.rendering ?? Promise.resolve();
+        }
+        if (this.rendering) {
+            this.again = true;
+            return this.rendering;
+        }
+        this.rendering = (async () => {
+            try {
+                do {
+                    this.again = false;
+                    await this.drawVisible();
+                } while (this.again);
+            } finally {
+                this.rendering = null;
+            }
+        })();
+        return this.rendering;
+    }
+
+    async drawVisible() {
+        const bytes = this.bytes;
+        const docPages = this.viewer.doc.pages;
+        // Nearest pages first
+        const order = [...this.visible].filter(i => i < docPages.length)
+            .sort((a, b) => Math.abs(a - this.current) - Math.abs(b - this.current));
+        for (const i of order) {
+            const page = this.pages[i];
+            const pageBytes = bytes.subarray(docPages[i].start, docPages[i].end);
+            if (page.drawn && page.drawn.scale === this.scale && sameBytes(page.drawn.bytes, pageBytes))
+                continue;
+            if (!page.canvas) {
+                page.canvas = document.createElement('canvas');
+                page.el.append(page.canvas);
+            }
+            try {
+                await this.viewer.renderPage(i, page.canvas, this.scale);
+            } catch (err) {
+                console.error(`renderer: page ${i + 1}:`, err);
+            }
+            page.drawn = { bytes: pageBytes.slice(), scale: this.scale };
+            if (this.again && this.bytes !== bytes) return; // newer output
+        }
+        // Release the canvases of pages far from the viewport
+        for (let i = 0; i < this.pages.length; i++) {
+            const page = this.pages[i];
+            if (page.canvas && !this.visible.has(i)) {
+                page.canvas.remove();
+                page.canvas = null;
+                page.drawn = null;
+            }
+        }
+    }
+
+    // Redraw everything (e.g. a user file used by the document changed)
+    invalidate() {
+        for (const page of this.pages) page.drawn = null;
+        return this.schedule();
+    }
+}
