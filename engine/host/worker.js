@@ -193,9 +193,18 @@ async function start(Module, fmt, name) {
     console.log(`Current Unix Timestamp (time_t): ${time}`);
 
     // Returns a Promise with JSPI, a plain value otherwise.
-    const success = await Module._tex_start(fmt_ptr, fmt.length, name_ptr, time);
-    console.log(`Start function returned: ${success}`);
-    return success;
+    // A fatal TeX error aborts the instance after setting Module.fatalError
+    // (see tt_abort in dmain.c): the run is over, but it failed.
+    let success, fatal = null;
+    try {
+        success = await Module._tex_start(fmt_ptr, fmt.length, name_ptr, time);
+    } catch (err) {
+        if (!Module.fatalError) throw err;
+        success = 0;
+        fatal = Module.fatalError;
+    }
+    console.log(`Start function returned: ${success}${fatal ? ` (fatal: ${fatal})` : ''}`);
+    return { success, fatal };
 }
 
 // -----------------------------------------------------------------
@@ -224,7 +233,7 @@ self.onmessage = e => {
             running = true;
             Promise.all([wasm, format])
                 .then(async ([instantiate, fmt]) => start(await instantiate(), fmt, data.name))
-                .then(success => postMessage({ cmd: 'result', id: data.id, success }))
+                .then(({ success, fatal }) => postMessage({ cmd: 'result', id: data.id, success, fatal }))
                 .catch(err => postMessage({ cmd: 'error', id: data.id, message: err.message }))
                 .finally(() => {
                     running = false;

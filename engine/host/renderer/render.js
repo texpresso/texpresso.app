@@ -3,6 +3,8 @@
 //   const viewer = new XdvViewer(loadFile);
 //   viewer.update(bytes);                      // possibly incomplete XDV
 //   await viewer.renderPage(0, canvas, zoom);  // zoom 1 = 96 dpi
+//
+// zoom can also be a function of the page width (in bp), e.g. to fit a width.
 
 import { parseXdv, interpretPage, unitInBp } from './xdv.js';
 import { FontManager } from './fonts.js';
@@ -31,6 +33,7 @@ export class XdvViewer {
         const { doc, bytes, fonts, images } = this;
         await fonts.prepareMetrics(doc);
         const page = interpretPage(bytes, doc, index, def => fonts.metrics(def));
+        if (typeof zoom === 'function') zoom = zoom(page.width * unitInBp(doc));
 
         // Canvas pixels per DVI unit
         const dpr = globalThis.devicePixelRatio ?? 1;
