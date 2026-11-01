@@ -52,12 +52,10 @@ FLAGS_native = -DFORMAT_GENERATION
 # --- WASM configuration
 
 FLAGS_wasm += -sUSE_FREETYPE=1 -sUSE_ICU=1 -sUSE_LIBPNG=1 -DNO_FONTCONFIG
-# tt_poll unwinds with longjmp; wasm EH keeps the stack free of JS frames, as JSPI requires
-FLAGS_wasm += -sSUPPORT_LONGJMP=wasm
 LDFLAGS_wasm += -sWASM=1 \
-  -sEXPORTED_RUNTIME_METHODS=wasmMemory,HEAP8,HEAPU8,HEAP16,HEAPU16,HEAP32,HEAPU32,HEAP64,HEAPU64 \
+  -sEXPORTED_RUNTIME_METHODS=stackSave,stackRestore,wasmMemory,HEAP8,HEAPU8,HEAP16,HEAPU16,HEAP32,HEAPU32,HEAP64,HEAPU64 \
   -sINITIAL_MEMORY=256MB -sALLOW_MEMORY_GROWTH=1 -sASSERTIONS=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker
-LDFLAGS_jspi = -sJSPI -sJSPI_IMPORTS=fs_lookup,fs_fetch,host_poll -sJSPI_EXPORTS=tex_start
+LDFLAGS_jspi = -sJSPI -sJSPI_IMPORTS=fs_lookup,fs_fetch,host_poll -sJSPI_EXPORTS=tex_start,tex_resume
 
 # Default entrypoint
 
