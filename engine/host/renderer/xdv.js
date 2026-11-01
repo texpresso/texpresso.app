@@ -344,7 +344,7 @@ export class XdvScanner {
         this.bytes = new Uint8Array(0);
         this.header = null;   // { version, num, den, mag, end }
         this.pages = [];
-        this.states = [];     // state after page i: { colors, size, font, forms }
+        this.states = [];     // state after page i: { colors, size, font, forms, link }
         this.fontLog = [];    // { pos, def }
         this.storeLog = [];   // { pos, text, start, end, font }, of complete pages
         this.fonts = new Map();
@@ -418,6 +418,9 @@ export class XdvScanner {
         const version = this.header.version;
         const colors = state ? state.colors.clone() : new ColorStacks();
         let size = state ? state.size : LETTER, font = state ? state.font : null;
+        // The arguments of the link open (pdf:bann without pdf:eann yet), which
+        // continues on the next page
+        let link = state ? state.link : null;
 
         for (;;) {
             const op = r.u8();
@@ -433,6 +436,7 @@ export class XdvScanner {
             for (let i = 0; i < 10; i++) counts.push(r.s32());
             r.skip(4);
             const pageColors = colors.clone();
+            const pageLink = link;
             let pageSize = size;
             const specials = [], dests = [];
             for (;;) {
@@ -461,6 +465,8 @@ export class XdvScanner {
             }
             for (const e of specials) {
                 const m = pdfKeyword(e.text);
+                if (/^(beginann|bannot|bann)$/.test(m[1])) link = m[2];
+                else if (/^(endann|eannot|eann)$/.test(m[1])) link = null;
                 if (m[1] === 'dest' || m[1] === 'destination') {
                     const name = destName(m[2]);
                     if (name !== null) dests.push(name);
@@ -470,8 +476,9 @@ export class XdvScanner {
                 this.storeLog.push(e);
             }
             // dests: the names of the destinations of the page (hyperref)
-            this.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize, dests });
-            this.states.push({ colors: colors.clone(), size, font, forms: this.store.forms.length });
+            // link: the arguments of a link started on a previous page
+            this.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize, dests, link: pageLink });
+            this.states.push({ colors: colors.clone(), size, font, forms: this.store.forms.length, link });
         }
     }
 }
@@ -856,6 +863,10 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
     const { width, height } = page.size;
     const colors = page.colors.clone();
     const interp = new Interpreter(bytes, doc, metrics, colors);
+    // A link started on a previous page continues on this one
+    let continued = null;
+    if (page.link !== null && page.link !== undefined)
+        continued = interp.link = { action: linkAction(page.link), rects: [] };
     // Like dvipdfmx, page content starts by moving the origin of user space to
     // the DVI origin, one inch right and down from the top-left corner.
     // Raw PDF code (pdf:code, pdf:literal direct) is relative to this point.
@@ -867,5 +878,12 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
     // closed by the renderer.
     if (interp.forms.length) interp.dc.out = interp.forms[0].out;
     if (interp.link?.action && interp.link.rects.length) interp.links.push(interp.link);
+    // The running head comes before the rest of a continued link: lines
+    // separated from it by more than a line spacing are not part of it
+    if (continued) {
+        const r = continued.rects;
+        while (r.length > 1 && r[1].y0 - r[0].y1 > 1.5 * Math.max(r[0].y1 - r[0].y0, r[1].y1 - r[1].y0))
+            r.shift();
+    }
     return { width, height, items: interp.dc.out, links: interp.links, dests: interp.dests };
 }
