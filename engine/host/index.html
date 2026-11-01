@@ -56,7 +56,7 @@
                 if (resp.ok) {
                     const contentLength = resp.headers.get('content-length');
                     if (contentLength !== null) {
-                        length = parseInt(contentLength, 10);
+                        const length = parseInt(contentLength, 10);
                         return [index,length]; // ✅ Fetch succeeded
                     }
                 }
@@ -76,7 +76,7 @@
                     if (resp.ok) {
                         const contentLength = resp.headers.get('content-length');
                         if (contentLength !== null) {
-                            length = parseInt(contentLength, 10);
+                            const length = parseInt(contentLength, 10);
                             return [index,length]; // ✅ Fetch succeeded
                         }
                     }
@@ -92,23 +92,78 @@
         return null;
     }
 
-    // -----------------------------------------------------------
-    // Shared control buffer
-    // -----------------------------------------------------------
-    const CTRL_BYTE_LENGTH = 12; // 3 * Int32
-    const ctrlSAB = new SharedArrayBuffer(CTRL_BYTE_LENGTH);
-    const ctrl = new Int32Array(ctrlSAB);
-    Atomics.store(ctrl, 0, 0);
-    const IDX_CMD = 1; // command code (0,1,2)
-    const IDX_VAL = 2; // payload (file id, size, …)
+    // Fetch the contents of the index-th candidate (see lookupFile), or null.
+    async function fetchFile(path, exts, index)
+    {
+        const candidates = getCandidates(path, exts);
+        const filename = (index < candidates.length)
+                         ? candidates[index]
+                         : "bundle/" + candidates[index - candidates.length];
+        const resp = await fetch(filename);
+        if (!resp.ok)
+            return null;
+        const contents = new Uint8Array(await resp.arrayBuffer());
+        console.log(`fetched ${path} (${contents.byteLength} bytes)`);
+        return contents;
+    }
 
     // -----------------------------------------------------------
     // Main thread – creates a module worker and talks to it.
     // -----------------------------------------------------------
 
-    const worker = new Worker('worker.js', { type: 'module', name: 'TeXworker' });
+    // Forward ?backend=jspi|atomics to the worker.
+    const worker = new Worker('worker.js' + location.search, { type: 'module', name: 'TeXworker' });
     const runBtn = document.getElementById('run');
     const input  = document.getElementById('txt');
+
+    // -----------------------------------------------------------
+    // Answering engine requests
+    //
+    // Requests carrying `ctrl` come from the Atomics backend: the worker is
+    // blocked until ctrl[0] becomes 1, with the result in ctrl[1..2] (and in
+    // the shared `buffer` for fetches). Other requests come from the JSPI
+    // backend and are answered with a 'reply' message.
+    // -----------------------------------------------------------
+
+    function reply(req, result)
+    {
+        if (!req.ctrl) {
+            const transfer = result instanceof Uint8Array ? [result.buffer] : [];
+            worker.postMessage({ cmd: 'reply', id: req.id, result }, transfer);
+            return;
+        }
+
+        const ctrl = new Int32Array(req.ctrl);
+        if (req.cmd === 'stat') {
+            ctrl[1] = result ? result[0] : -1;
+            ctrl[2] = result ? result[1] : 0;
+        } else {
+            if (result) {
+                const target = new Uint8Array(req.buffer, 0, req.size);
+                target.set(result.subarray(0, Math.min(result.byteLength, req.size)));
+            }
+            ctrl[1] = result ? 1 : 0;
+        }
+        // Publish the result before waking the worker.
+        Atomics.store(ctrl, 0, 1);
+        Atomics.notify(ctrl, 0);
+    }
+
+    async function handleRequest(req)
+    {
+        let result = null;
+        try {
+            if (req.cmd === 'stat')
+                result = await lookupFile(req.path, req.exts);
+            else
+                result = await fetchFile(req.path, req.exts, req.index);
+        } catch (err) {
+            // Always answer: the engine would otherwise wait forever.
+            console.error(`🚨 ${req.cmd} ${req.path} failed:`, err);
+            result = null;
+        }
+        reply(req, result);
+    }
 
     // -----------------------------------------------------------
     // Promise‑based request/response handling
@@ -120,7 +175,7 @@
         const id = nextId++;
         return new Promise((resolve, reject) => {
             pending.set(id, { resolve, reject });
-            worker.postMessage({ cmd: 'start', ctrl: ctrlSAB, name });
+            worker.postMessage({ cmd: 'start', id, name });
         });
     }
 
@@ -134,64 +189,31 @@
 
         switch (data.cmd) {
             case 'ready':
-                console.log('🟢 Main: worker ready');
+                console.log(`🟢 Main: worker ready (${data.backend} backend)`);
                 runBtn.disabled = false;
                 break;
 
-            case 'result':
+            case 'result': {
                 const entry = pending.get(data.id);
                 if (entry) {
-                    entry.resolve(data.text);
+                    entry.resolve(data.success);
                     pending.delete(data.id);
                 }
                 break;
+            }
 
             case 'error':
                 console.error('🚨 Worker reported error:', data.message);
-                // Reject any pending promises that might belong to this request
                 for (const [id, p] of pending) {
+                    if (data.id !== undefined && data.id !== id) continue;
                     p.reject(new Error(data.message));
                     pending.delete(id);
                 }
                 break;
 
             case 'stat':
-                lookupFile(data.path, data.exts).then(resp => {
-                    if (resp) {
-                        ctrl[1] = resp[0];
-                        ctrl[2] = resp[1];
-                        Atomics.notify(ctrl, 0);
-                    } else {
-                        ctrl[1] = -1;
-                        Atomics.notify(ctrl, 0);
-                    }
-                });
-                break;
-
             case 'fetch':
-                bundleSet.then(set => {
-                    const candidates = getCandidates(data.path, data.exts);
-                    const filename = (data.index < candidates.length)
-                                     ? candidates[data.index]
-                                     : "bundle/" + candidates[data.index - candidates.length];
-                    fetch(filename).then(resp => {
-                        if (resp.ok) {
-                            resp.arrayBuffer().then(fetched => {
-                                const contents = new Uint8Array(fetched);
-                                const txt = (new TextDecoder()).decode(contents);
-                                const target = new Uint8Array(data.buffer);
-                                console.log(`fetched ${data.path} (${contents.byteLength} bytes), filling target (${target.byteLength} bytes)`);
-                                const len = Math.min(contents.byteLength, target.byteLength);
-                                target.set(new Uint8Array(contents, 0, len));
-                                ctrl[1] = 1;
-                                Atomics.notify(ctrl, 0);
-                            });
-                        } else {
-                            ctrl[1] = 0;
-                            Atomics.notify(ctrl, 0);
-                        }
-                    });
-                });
+                handleRequest(data);
                 break;
 
             default:
@@ -211,8 +233,8 @@
         const txt = input.value;
         if (!txt) return;
         try {
-            const upper = await askWorker(txt);
-            console.log('✅ Upper‑cased result from worker:', upper);
+            const success = await askWorker(txt);
+            console.log('✅ tex_start returned:', success);
         } catch (err) {
             console.error('❌ Request failed', err);
         }
