@@ -194,6 +194,7 @@
     import { Synctex } from './ui/synctex.js';
     import { makeZip, readZip, isZip } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
+    import { BUNDLE_URL } from './config.js';
     import { EditorView, EditorState, basicSetup, keymap, indentWithTab, StreamLanguage, stex }
         from './vendor/codemirror/codemirror.js';
 
@@ -893,7 +894,7 @@
         name = name.replace(/^(?:\.\/+)+/, '');
         const path = projectFileNocase(name);
         if (path) return project.files.get(path);
-        const resp = await fetch('bundle/' + name);
+        const resp = await fetch(BUNDLE_URL + name);
         return resp.ok ? new Uint8Array(await resp.arrayBuffer()) : null;
     }
 

@@ -1,0 +1,254 @@
+#!/bin/sh
+# Deploy texpresso on Cloudflare: the app as a Worker serving static
+# assets, the bundle and the format in an R2 bucket with its own domain.
+#
+# Usage: deploy.sh CONF COMMAND...
+#   setup   create the bucket and let the app read it (CORS)     once
+#   bundle  compress the bundle, upload it with its file list     per bundle version
+#   app     upload the format, build the app and deploy it        per change of the app
+#   check   fetch what a browser would and check the headers
+#
+# CONF is a shell file setting (see deploy.conf.example):
+#   APP_URL         address of the app, e.g. https://example.com/tex/
+#   DATA_URL        public address of the bucket, e.g. https://data.example.com
+#   BUCKET          name of the R2 bucket
+#   BUNDLE_VERSION  prefix of the bundle in the bucket (default v1); upload a
+#                   changed bundle under a new one, files are cached forever
+#   WORKER_NAME     name of the Worker (default texpresso)
+#   ZONE            Cloudflare zone of the app (default: the last two labels
+#                   of its host name)
+#   ZONE_ID         id of the zone of DATA_URL: setup then connects the
+#                   bucket to that domain (otherwise, do it in the dashboard)
+#   EXTRA_ORIGINS   other origins allowed to read the bucket, e.g.
+#                   "http://localhost:8000" to try a local app on it
+#   RCLONE_REMOTE   rclone remote of R2 (default r2)
+#   BUNDLE_DIR      the bundle (default: bundle/ at the top of the repository)
+#   FORMAT          the format (default: txetex.fmt next to this script)
+#   ENGINE_BUILD    the engine build to deploy (default: ../build/release)
+#   OUT             working directory (default: ../build/deploy)
+#   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
+#
+# Bucket layout:
+#   BUNDLE_VERSION/NAME          the bundle files
+#   BUNDLE_VERSION.lst           their names
+#   format/txetex-HASH.fmt       the formats, named by their contents
+
+set -eu
+usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ $# -ge 2 ] || usage
+
+HOST=$(cd "$(dirname "$0")" && pwd)
+ENGINE=$(dirname "$HOST")
+REPO=$(dirname "$ENGINE")
+
+CONF=$1; shift
+[ -f "$CONF" ] || { echo "$0: $CONF: no such file" >&2; exit 1; }
+. "$(cd "$(dirname "$CONF")" && pwd)/$(basename "$CONF")"
+
+: "${APP_URL:?APP_URL is not set}" "${DATA_URL:?DATA_URL is not set}" "${BUCKET:?BUCKET is not set}"
+BUNDLE_VERSION=${BUNDLE_VERSION:-v1}
+WORKER_NAME=${WORKER_NAME:-texpresso}
+RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
+BUNDLE_DIR=${BUNDLE_DIR:-$REPO/bundle}
+FORMAT=${FORMAT:-$HOST/txetex.fmt}
+ENGINE_BUILD=${ENGINE_BUILD:-$ENGINE/build/release}
+OUT=${OUT:-$ENGINE/build/deploy}
+WRANGLER=${WRANGLER:-npx --yes wrangler@4}
+EXTRA_ORIGINS=${EXTRA_ORIGINS:-}
+ZONE_ID=${ZONE_ID:-}
+
+# https://example.com/tex/ → origin https://example.com, host example.com, path tex
+APP_URL=${APP_URL%/}/
+DATA_URL=${DATA_URL%/}
+ORIGIN=$(printf '%s\n' "$APP_URL" | sed -E 's|^(https?://[^/]+).*|\1|')
+APP_HOST=${ORIGIN#*://}
+APP_PATH=${APP_URL#"$ORIGIN"/}; APP_PATH=${APP_PATH%/}
+ZONE=${ZONE:-$(printf '%s\n' "${APP_HOST%:*}" | awk -F. '{ print (NF > 1 ? $(NF-1) "." : "") $NF }')}
+
+BUNDLE_URL=$DATA_URL/$BUNDLE_VERSION/
+LIST_URL=$DATA_URL/$BUNDLE_VERSION.lst
+REMOTE=$RCLONE_REMOTE:$BUCKET
+IMMUTABLE='Cache-Control: public, max-age=31536000, immutable'
+
+mkdir -p "$OUT"
+say() { printf '\n== %s\n' "$*"; }
+
+# The name of the format in the bucket, from its contents
+format_name() {
+  [ -f "$FORMAT" ] || { echo "$0: $FORMAT missing: make format in engine/" >&2; exit 1; }
+  echo "format/txetex-$(sha256sum "$FORMAT" | cut -c1-16).fmt"
+}
+
+setup() {
+  say "bucket $BUCKET"
+  $WRANGLER r2 bucket info "$BUCKET" > /dev/null 2>&1 || $WRANGLER r2 bucket create "$BUCKET"
+
+  say "CORS: $ORIGIN $EXTRA_ORIGINS may read the bucket"
+  origins=$(for o in $ORIGIN $EXTRA_ORIGINS; do printf '"%s",' "$o"; done)
+  cat > "$OUT/cors.json" <<EOF
+{ "rules": [ { "allowed": { "origins": [${origins%,}], "methods": ["GET", "HEAD"] },
+               "maxAgeSeconds": 86400 } ] }
+EOF
+  $WRANGLER r2 bucket cors set "$BUCKET" --file "$OUT/cors.json" --force
+
+  data_host=${DATA_URL#*://}; data_host=${data_host%%/*}
+  if [ -n "$ZONE_ID" ]; then
+    say "domain $data_host"
+    $WRANGLER r2 bucket domain list "$BUCKET" 2>/dev/null | grep -qF "$data_host" ||
+      $WRANGLER r2 bucket domain add "$BUCKET" --domain "$data_host" --zone-id "$ZONE_ID" --force
+  else
+    echo "ZONE_ID not set: connect $data_host to the bucket in the dashboard (R2 > $BUCKET > Settings > Custom Domains)"
+  fi
+
+  say "rclone remote $RCLONE_REMOTE"
+  rclone lsf "$REMOTE" --max-depth 1 > /dev/null && echo "ok"
+  cat <<EOF
+
+Left to do in the dashboard, once (see DEPLOY.md):
+  a cache rule making $data_host eligible for cache
+EOF
+}
+
+bundle() {
+  say "compressing $BUNDLE_DIR"
+  "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$OUT/bundle-br"
+
+  say "uploading to $REMOTE/$BUNDLE_VERSION"
+  BUNDLE="$OUT/bundle-br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN"
+
+  say "file list $BUNDLE_VERSION.lst"
+  LC_ALL=C sort "$OUT/bundle-br.br.lst" "$OUT/bundle-br.raw.lst" > "$OUT/$BUNDLE_VERSION.lst"
+  brotli -q 11 -f -o "$OUT/$BUNDLE_VERSION.lst.br" "$OUT/$BUNDLE_VERSION.lst"
+  rclone copyto "$OUT/$BUNDLE_VERSION.lst.br" "$REMOTE/$BUNDLE_VERSION.lst" \
+    --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \
+    --header-upload "$IMMUTABLE"
+}
+
+app() {
+  fmt=$(format_name)
+  if [ -n "$(rclone lsf "$REMOTE/$fmt" 2>/dev/null)" ]; then
+    say "format $fmt: already uploaded"
+  else
+    say "format $fmt"
+    brotli -q 11 -f -o "$OUT/format.br" "$FORMAT"
+    rclone copyto "$OUT/format.br" "$REMOTE/$fmt" \
+      --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: application/octet-stream' \
+      --header-upload "$IMMUTABLE"
+  fi
+
+  say "building $OUT/app"
+  site=$OUT/app/assets
+  dir=$site${APP_PATH:+/$APP_PATH}
+  rm -rf "$OUT/app"
+  mkdir -p "$dir"
+  rsync -a --exclude '*.map' --exclude build.sh \
+    "$HOST/index.html" "$HOST/worker.js" "$HOST/simple.tex" \
+    "$HOST/renderer" "$HOST/ui" "$HOST/vendor" "$dir/"
+  for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm; do
+    cp -L "$ENGINE_BUILD/$f" "$dir/$f"
+  done
+
+  # config.js with the addresses of this deployment
+  awk -v bundle="$BUNDLE_URL" -v list="$LIST_URL" -v format="$DATA_URL/$fmt" '
+    /^const config = \{/ { print; skip = 1
+      printf "    bundle: \x27%s\x27,\n    bundleList: \x27%s\x27,\n    format: \x27%s\x27,\n", bundle, list, format
+      next }
+    skip && /^\};/ { skip = 0 }
+    !skip' "$HOST/config.js" > "$dir/config.js"
+
+  # SharedArrayBuffer and JSPI need a cross-origin isolated page
+  cat > "$site/_headers" <<EOF
+/${APP_PATH:+$APP_PATH/}*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+EOF
+
+  # Only runs for addresses that are not assets
+  cat > "$OUT/app/worker.js" <<'EOF'
+export default {
+  fetch: () => new Response('Not found', { status: 404 }),
+};
+EOF
+
+  if [ -n "$APP_PATH" ]; then
+    routes="{ \"pattern\": \"$APP_HOST/$APP_PATH\", \"zone_name\": \"$ZONE\" },
+    { \"pattern\": \"$APP_HOST/$APP_PATH/*\", \"zone_name\": \"$ZONE\" }"
+  else
+    routes="{ \"pattern\": \"$APP_HOST\", \"custom_domain\": true }"
+  fi
+  cat > "$OUT/app/wrangler.jsonc" <<EOF
+{
+  "name": "$WORKER_NAME",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "assets": { "directory": "assets", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
+  "routes": [
+    $routes
+  ]
+}
+EOF
+  echo "$(find "$site" -type f | wc -l) files, $(du -sh "$site" | cut -f1)"
+
+  say "deploying $WORKER_NAME on $APP_URL"
+  (cd "$OUT/app" && $WRANGLER deploy)
+}
+
+check() {
+  fail=0
+  ok() { echo "ok   $*"; }
+  ko() { echo "FAIL $*"; fail=1; }
+  # header NAME < headers
+  header() { tr -d '\r' | sed -n "s/^$1: *//Ip" | head -1; }
+  get() { curl -s -o /dev/null -D - "$@"; }
+
+  say "app $APP_URL"
+  h=$(get "$APP_URL")
+  [ "$(printf '%s\n' "$h" | head -1 | tr -d '\r' | cut -d' ' -f2)" = 200 ] && ok "index.html" || ko "index.html: $(printf '%s\n' "$h" | head -1)"
+  [ "$(printf '%s\n' "$h" | header cross-origin-opener-policy)" = same-origin ] && ok "COOP" || ko "Cross-Origin-Opener-Policy missing"
+  [ "$(printf '%s\n' "$h" | header cross-origin-embedder-policy)" = require-corp ] && ok "COEP" || ko "Cross-Origin-Embedder-Policy missing"
+  if [ -n "$APP_PATH" ]; then
+    loc=$(get "${APP_URL%/}" | header location)
+    case $loc in */"$APP_PATH"/) ok "${APP_URL%/} redirects to $loc" ;; *) ko "${APP_URL%/} does not redirect to $APP_URL" ;; esac
+  fi
+  for f in dxetex-bin.wasm dxetex-bin-jspi.wasm; do
+    t=$(get "$APP_URL$f" | header content-type)
+    [ "$t" = application/wasm ] && ok "$f: $t" || ko "$f: Content-Type '$t', expected application/wasm"
+  done
+  config=$(curl -s "${APP_URL}config.js")
+  fmt=$(printf '%s\n' "$config" | sed -n "s/^ *format: '\(.*\)',/\1/p")
+  printf '%s\n' "$config" | grep -qF "$BUNDLE_URL" && ok "config.js: bundle at $BUNDLE_URL" || ko "config.js does not point to $BUNDLE_URL"
+
+  say "data $DATA_URL"
+  # data URL [SHA256]: brotli-encoded, readable by the app, cached
+  data() {
+    h=$(get -H 'Accept-Encoding: br' -H "Origin: $ORIGIN" "$1")
+    name=${1#"$DATA_URL"/}
+    [ "$(printf '%s\n' "$h" | head -1 | tr -d '\r' | cut -d' ' -f2)" = 200 ] || { ko "$name: $(printf '%s\n' "$h" | head -1)"; return 0; }
+    e=$(printf '%s\n' "$h" | header content-encoding)
+    a=$(printf '%s\n' "$h" | header access-control-allow-origin)
+    c=$(printf '%s\n' "$h" | header cf-cache-status)
+    before=$fail fail=0
+    [ "$e" = br ] || ko "$name: Content-Encoding '$e', expected br"
+    [ "$a" = "$ORIGIN" ] || [ "$a" = '*' ] || ko "$name: Access-Control-Allow-Origin '$a', expected $ORIGIN"
+    if [ -n "${2:-}" ] && [ "$(curl -s --compressed "$1" | sha256sum | cut -c1-64)" != "$2" ]; then
+      ko "$name: contents differ from $FORMAT"
+    fi
+    [ $fail = 1 ] || ok "$name (cache: ${c:-none})"
+    [ $before = 0 ] || fail=1
+  }
+  [ -n "$fmt" ] && data "$fmt" "$(sha256sum "$FORMAT" | cut -c1-64)" || ko "no format in config.js"
+  data "$LIST_URL"
+  data "${BUNDLE_URL}article.cls"
+  c=$(get -H 'Accept-Encoding: br' "${BUNDLE_URL}article.cls" | header cf-cache-status)
+  [ "$c" = HIT ] && ok "bundle files are cached" || ko "${BUNDLE_URL}article.cls: cf-cache-status '${c:-none}' on a second request: add the cache rule"
+  [ $fail = 0 ] && say "all good: $APP_URL" || say "some checks failed"
+  return $fail
+}
+
+for command; do
+  case $command in
+    setup|bundle|app|check) $command ;;
+    *) usage ;;
+  esac
+done
