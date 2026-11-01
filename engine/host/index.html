@@ -12,11 +12,13 @@
   #status.error { color: #b00; }
   main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
   #editor { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid #ccc; }
-  textarea { flex: 1; resize: none; border: 0; padding: .6rem; font-family: monospace; font-size: 14px; outline: none; }
+  #source { flex: 1; min-height: 0; }
+  #source .cm-editor { height: 100%; font-size: 14px; }
+  #source .cm-editor.cm-focused { outline: none; }
   details { border-top: 1px solid #ccc; }
   summary { padding: .3rem .6rem; cursor: pointer; font-size: .9rem; }
   pre { margin: 0; padding: .5rem; max-height: 15rem; overflow: auto; background: #f4f4f4; font-size: 12px; }
-  #pages { overflow: auto; background: #ccc; padding: 1rem; display: flex; flex-direction: column; align-items: center; gap: 1rem; }
+  #pages { overflow: auto; scrollbar-gutter: stable; background: #ccc; padding: 1rem; display: flex; flex-direction: column; align-items: safe center; gap: 1rem; }
   #pages canvas { box-shadow: 0 1px 4px rgba(0,0,0,.3); flex: none; }
 </style>
 </head>
@@ -29,7 +31,7 @@
 </header>
 <main>
   <div id="editor">
-    <textarea id="source" spellcheck="false"></textarea>
+    <div id="source"></div>
     <details>
       <summary>TeX output</summary>
       <pre id="stdout"></pre>
@@ -40,6 +42,8 @@
 
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
+    import { EditorView, EditorState, basicSetup, keymap, indentWithTab, StreamLanguage, stex }
+        from './vendor/codemirror/codemirror.js';
 
     // -----------------------------------------------------------
     // Main thread – creates a module worker and talks to it.
@@ -52,11 +56,27 @@
     // the engine outputs them.
     // -----------------------------------------------------------
 
-    // Forward ?backend=jspi|sync to the worker.
-    const worker = new Worker('worker.js' + location.search, { type: 'module', name: 'TeXworker' });
+    let worker = null; // see startWorker
     const runBtn = document.getElementById('run');
     const input  = document.getElementById('txt');
-    const source = document.getElementById('source');
+    // -----------------------------------------------------------
+    // Editor
+    // -----------------------------------------------------------
+    const editor = new EditorView({
+        parent: document.getElementById('source'),
+        state: EditorState.create({
+            extensions: [
+                basicSetup,
+                keymap.of([indentWithTab]),
+                StreamLanguage.define(stex),
+                EditorView.lineWrapping,
+                EditorView.updateListener.of(update => { if (update.docChanged) onEdit(); }),
+            ],
+        }),
+    });
+    const getText = () => editor.state.doc.toString();
+    const setText = text =>
+        editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } });
     const stdout = document.getElementById('stdout');
     const statusEl = document.getElementById('status');
     const pagesDiv = document.getElementById('pages');
@@ -130,7 +150,8 @@
     }
 
     const viewer = new XdvViewer(loadFile);
-    const ZOOM = 1.25;
+    // Fit the page width to the preview pane.
+    const zoom = widthBp => Math.max(0.25, (pagesDiv.clientWidth - 32) / (widthBp * 96 / 72));
     let drawn = []; // page index → bytes drawn on its canvas
 
     function sameBytes(a, b) {
@@ -154,7 +175,7 @@
                 pagesDiv.append(canvas);
             }
             try {
-                await viewer.renderPage(i, canvas, ZOOM);
+                await viewer.renderPage(i, canvas, zoom);
             } catch (err) {
                 console.error(`renderer: page ${i + 1}:`, err);
             }
@@ -192,10 +213,20 @@
         return scheduleRender(true);
     }
 
+    // Redraw everything when the pane width changes.
+    let paneWidth = 0, resizeTimer = null;
+    new ResizeObserver(() => {
+        if (pagesDiv.clientWidth === paneWidth) return;
+        paneWidth = pagesDiv.clientWidth;
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => { if (dviLength) renderPages(); }, 100);
+    }).observe(pagesDiv);
+
     // -----------------------------------------------------------
     // Compilation loop
     // -----------------------------------------------------------
     let compiling = false, dirty = false, debounce = null;
+    let runStart = 0, lastDuration = 0;
     let idleWaiters = [];
 
     function firstError(log) {
@@ -208,17 +239,26 @@
     async function compile() {
         clearTimeout(debounce);
         debounce = null;
-        if (compiling) { dirty = true; return; }
+        if (compiling) {
+            dirty = true;
+            // A run taking much longer than usual is probably stuck (TeX
+            // loops forever on \def\x{\x}\x): replace the worker.
+            if (performance.now() - runStart > Math.max(1000, 2 * lastDuration))
+                restartWorker('cancelled');
+            return;
+        }
         compiling = true;
         dirty = false;
 
         const name = input.value;
-        setFile(name, source.value);
+        setFile(name, getText());
         setStatus('Compiling…');
-        const t0 = performance.now();
-        let success = false, failure = null;
+        const t0 = runStart = performance.now();
+        let success = false, failure = null, fatal = null;
         try {
-            success = await run(name);
+            const result = await run(name);
+            if (result?.fatal) fatal = result.fatal;
+            else success = result;
         } catch (err) {
             failure = err.message;
         }
@@ -228,11 +268,14 @@
         const texError = firstError(stdout.textContent);
         if (failure)
             setStatus(`Failed after ${ms} ms: ${failure}${texError ? ' — ' + texError : ''}`, true);
+        else if (fatal)
+            setStatus(`Stopped after ${ms} ms: ${texError ?? fatal}`, true);
         else if (texError)
             setStatus(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
         else
             setStatus(`${count} page(s) in ${ms} ms`);
 
+        if (success) lastDuration = ms;
         compiling = false;
         if (dirty) compile();
         else if (!debounce) {
@@ -254,7 +297,7 @@
 
     // Exposed for testing from the console.
     window.texstation = {
-        setFile, removeFile, run, renderPages, compile, idle,
+        setFile, removeFile, run, renderPages, compile, idle, getText, setText, editor,
         dvi: () => dvi.subarray(0, dviLength),
     };
 
@@ -265,7 +308,7 @@
     const CHAN_DVI = 0, CHAN_OUT = 3;
     const decoder = new TextDecoder();
 
-    worker.onmessage = e => {
+    function onWorkerMessage(e) {
         const data = e.data;
         if (!data) return;
 
@@ -285,13 +328,13 @@
                 console.log(`🟢 Main: worker ready (${data.backend} backend)`);
                 runBtn.disabled = false;
                 setStatus('Ready');
-                if (source.value) compile();
+                if (getText() && !compiling) compile();
                 break;
 
             case 'result': {
                 const entry = pending.get(data.id);
                 if (entry) {
-                    entry.resolve(data.success);
+                    entry.resolve(data.fatal ? { fatal: data.fatal } : data.success);
                     pending.delete(data.id);
                 }
                 break;
@@ -310,12 +353,31 @@
             default:
                 console.warn('Main: unknown command', data);
         }
-    };
+    }
 
-    worker.onerror = ev => {
-        // This catches errors that bypass the worker’s own handler
-        console.error('🛑 Uncaught worker error:', ev.message, ev);
-    };
+    // Forward ?backend=jspi|sync to the worker.
+    function startWorker() {
+        worker = new Worker('worker.js' + location.search, { type: 'module', name: 'TeXworker' });
+        worker.onmessage = onWorkerMessage;
+        worker.onerror = ev => {
+            // This catches errors that bypass the worker’s own handler
+            console.error('🛑 Uncaught worker error:', ev.message, ev);
+        };
+        if (userFiles.size)
+            worker.postMessage({ cmd: 'files', put: Object.fromEntries(userFiles) });
+    }
+
+    // The engine cannot be interrupted: terminate the worker, and start a
+    // new one with the same files.
+    function restartWorker(reason) {
+        console.warn(`Main: restarting worker (${reason})`);
+        worker.terminate();
+        for (const p of pending.values()) p.reject(new Error(reason));
+        pending.clear();
+        startWorker();
+    }
+
+    startWorker();
 
     // -----------------------------------------------------------
     // UI interaction
@@ -323,12 +385,11 @@
 
     // Start with the sample document in the editor.
     fetch('simple.tex').then(resp => resp.text()).then(text => {
-        if (source.value) return;
-        source.value = text;
+        if (getText()) return;
+        setText(text);
         if (!runBtn.disabled) compile();
     });
 
-    source.addEventListener('input', onEdit);
     runBtn.addEventListener('click', compile);
     input.addEventListener('keydown', e => {
         if (e.key === 'Enter') compile();
