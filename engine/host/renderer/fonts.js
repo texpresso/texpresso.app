@@ -1,0 +1,185 @@
+// Font loading for the XDV renderer.
+//
+// - TFM fonts (fnt_def): widths from <name>.tfm, outlines from the Type 1
+//   font given by pdftex.map (with optional re-encoding, slant and extend),
+//   or <name>.pfb when there is no map entry.
+// - Native fonts (XeTeX): OpenType/TrueType files, parsed with opentype.js.
+//
+// Files are obtained with loadFile(name) → Promise<Uint8Array | null>.
+
+import opentype from '../vendor/opentype.module.js';
+import { parseTfm } from './tfm.js';
+import { parseType1 } from './type1.js';
+
+const decoder = new TextDecoder('latin1');
+
+// Parse pdftex.map into Map(tfm name → { file, encoding, slant, extend }).
+function parseFontMap(text) {
+    const map = new Map();
+    for (const line of text.split('\n')) {
+        if (!line || '%#*;'.includes(line[0])) continue;
+        const entry = { file: null, encoding: null, slant: 0, extend: 1 };
+        // Fields: tfm name, PostScript name, "<instructions>", <files
+        const fields = line.match(/"[^"]*"|\S+/g) ?? [];
+        for (const f of fields.slice(1)) {
+            if (f[0] === '"') {
+                entry.slant = +(/([-\d.]+)\s+SlantFont/.exec(f)?.[1] ?? 0);
+                entry.extend = +(/([-\d.]+)\s+ExtendFont/.exec(f)?.[1] ?? 1);
+            } else if (f[0] === '<') {
+                const file = f.replace(/^<[<\[]?/, '');
+                if (/\.enc$/i.test(file)) entry.encoding = file;
+                else entry.file = file;
+            }
+        }
+        if (!map.has(fields[0])) map.set(fields[0], entry);
+    }
+    return map;
+}
+
+// Encoding vector of a .enc file: /Name [ /glyph ... ] def
+function parseEnc(text) {
+    const body = text.replace(/%.*$/gm, '');
+    const open = body.indexOf('['), close = body.indexOf(']', open);
+    return [...body.slice(open + 1, close).matchAll(/\/([^\s/\[\]]+)/g)].map(m => m[1]);
+}
+
+function pathFromCommands(commands) {
+    const p = new Path2D();
+    for (const c of commands) {
+        switch (c[0]) {
+            case 'M': p.moveTo(c[1], c[2]); break;
+            case 'L': p.lineTo(c[1], c[2]); break;
+            case 'C': p.bezierCurveTo(c[1], c[2], c[3], c[4], c[5], c[6]); break;
+            case 'Q': p.quadraticCurveTo(c[1], c[2], c[3], c[4]); break;
+            case 'Z': p.closePath(); break;
+        }
+    }
+    return p;
+}
+
+function openTypeCommands(glyph) {
+    return glyph.path.commands.map(c =>
+        c.type === 'C' ? ['C', c.x1, c.y1, c.x2, c.y2, c.x, c.y] :
+        c.type === 'Q' ? ['Q', c.x1, c.y1, c.x, c.y] :
+        c.type === 'Z' ? ['Z'] : [c.type, c.x, c.y]);
+}
+
+// Native font names may be written as "[path/file.otf]", "file.otf" or
+// "file" (extension omitted).
+function nativeFileNames(name) {
+    const file = name.replace(/^\[|\]$/g, '').replace(/^"|"$/g, '').split('/').pop();
+    return /\.(otf|ttf)$/i.test(file) ? [file] : [file + '.otf', file + '.ttf', file];
+}
+
+export class FontManager {
+    constructor(loadFile) {
+        this.loadFile = loadFile;
+        this.cache = new Map(); // file name → Promise of parsed result (or null)
+        this.metricsByName = new Map(); // tfm name → metrics | null
+        this.faces = new Map(); // font def key → face | null
+        this.fontMap = null;
+    }
+
+    load(name, parse, quiet = false) {
+        if (!this.cache.has(name))
+            this.cache.set(name, this.loadFile(name).then(bytes => {
+                if (!bytes) {
+                    if (!quiet) console.warn(`renderer: missing font file ${name}`);
+                    return null;
+                }
+                try {
+                    return parse(bytes);
+                } catch (err) {
+                    console.warn(`renderer: cannot parse ${name}:`, err);
+                    return null;
+                }
+            }));
+        return this.cache.get(name);
+    }
+
+    loadFontMap() {
+        this.fontMap ??= this.load('pdftex.map', bytes => parseFontMap(decoder.decode(bytes)))
+            .then(map => map ?? new Map());
+        return this.fontMap;
+    }
+
+    // Load what is needed to interpret pages: metrics of all TFM fonts.
+    async prepareMetrics(doc) {
+        await Promise.all([...doc.fonts.values()]
+            .filter(def => def.kind === 'tfm' && !this.metricsByName.has(def.name))
+            .map(async def => {
+                this.metricsByName.set(def.name, await this.load(def.name + '.tfm', parseTfm));
+            }));
+    }
+
+    metrics(def) {
+        return this.metricsByName.get(def.name) ?? null;
+    }
+
+    // Load what is needed to draw the given fonts.
+    async prepareFaces(defs) {
+        await Promise.all([...new Set(defs)]
+            .filter(def => !this.faces.has(def))
+            .map(async def => {
+                this.faces.set(def, def.kind === 'tfm' ? await this.type1Face(def) : await this.nativeFace(def));
+            }));
+    }
+
+    async type1Face(def) {
+        const entry = (await this.loadFontMap()).get(def.name);
+        const font = await this.load(entry?.file ?? def.name + '.pfb', parseType1);
+        if (!font) return null;
+        const encoding = entry?.encoding
+            ? await this.load(entry.encoding, bytes => parseEnc(decoder.decode(bytes)))
+            : null;
+        const names = encoding ?? font.encoding;
+        return {
+            unitsPerEm: font.unitsPerEm,
+            size: def.scale,
+            extend: entry?.extend ?? 1,
+            slant: entry?.slant ?? 0,
+            color: null,
+            commands: code => font.outline(names[code] ?? '.notdef'),
+            paths: new Map(),
+        };
+    }
+
+    async nativeFace(def) {
+        const parse = bytes =>
+            opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        let font = null;
+        for (const name of nativeFileNames(def.name))
+            if ((font = await this.load(name, parse, true))) break;
+        if (!font) {
+            console.warn(`renderer: missing native font ${def.name}`);
+            return null;
+        }
+        if (def.index) console.warn(`renderer: font collections are not supported (${def.name})`);
+        const rgba = def.rgba;
+        return {
+            unitsPerEm: font.unitsPerEm,
+            size: def.size,
+            extend: def.extend / 65536,
+            slant: def.slant / 65536,
+            color: rgba === null ? null :
+                `rgba(${rgba >>> 24},${rgba >>> 16 & 255},${rgba >>> 8 & 255},${(rgba & 255) / 255})`,
+            commands: id => id < font.numGlyphs ? openTypeCommands(font.glyphs.get(id)) : null,
+            paths: new Map(),
+        };
+    }
+
+    // { path: Path2D in glyph units (y up), matrix: [a, b, c, d] to DVI units (y down), color }
+    glyph(def, glyph) {
+        const face = this.faces.get(def);
+        if (!face) return null;
+        let path = face.paths.get(glyph);
+        if (path === undefined) {
+            const commands = face.commands(glyph);
+            path = commands ? pathFromCommands(commands) : null;
+            face.paths.set(glyph, path);
+        }
+        if (!path) return null;
+        const s = face.size / face.unitsPerEm;
+        return { path, matrix: [s * face.extend, 0, s * face.slant, -s], color: face.color };
+    }
+}
