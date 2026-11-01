@@ -2,30 +2,41 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Async WASM Module Worker</title>
+<title>TeXstation</title>
 <style>
-  body { font-family: sans-serif; margin: 2rem; }
-  input, button { padding: .4rem; }
-  textarea { display: block; width: 100%; height: 20rem; margin: .5rem 0; font-family: monospace; }
-  pre { background: #f4f4f4; padding: .5rem; max-height: 20rem; overflow: auto; }
-  #pages { background: #ccc; padding: 1rem; display: flex; flex-direction: column; align-items: center; gap: 1rem; }
-  #pages canvas { box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: sans-serif; display: flex; flex-direction: column; }
+  header { display: flex; gap: .5rem; align-items: center; padding: .4rem .6rem; border-bottom: 1px solid #ccc; }
+  header input, header button { padding: .3rem; }
+  #status { flex: 1; color: #555; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status.error { color: #b00; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  #editor { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid #ccc; }
+  textarea { flex: 1; resize: none; border: 0; padding: .6rem; font-family: monospace; font-size: 14px; outline: none; }
+  details { border-top: 1px solid #ccc; }
+  summary { padding: .3rem .6rem; cursor: pointer; font-size: .9rem; }
+  pre { margin: 0; padding: .5rem; max-height: 15rem; overflow: auto; background: #f4f4f4; font-size: 12px; }
+  #pages { overflow: auto; background: #ccc; padding: 1rem; display: flex; flex-direction: column; align-items: center; gap: 1rem; }
+  #pages canvas { box-shadow: 0 1px 4px rgba(0,0,0,.3); flex: none; }
 </style>
 </head>
 <body>
 
-<h1>Run TeX in a WASM Module Worker</h1>
-
-<input id="txt" type="text" placeholder="main file" value="simple.tex" />
-<button id="run" disabled>Run</button>
-<textarea id="source" spellcheck="false"></textarea>
-
-<div id="pages"></div>
-
-<p>Standard output:</p>
-<pre id="stdout"></pre>
-
-<p>Open the browser console (F12) to see logs and possible errors.</p>
+<header>
+  <input id="txt" type="text" placeholder="main file" value="simple.tex" />
+  <button id="run" disabled>Compile</button>
+  <span id="status">Loading…</span>
+</header>
+<main>
+  <div id="editor">
+    <textarea id="source" spellcheck="false"></textarea>
+    <details>
+      <summary>TeX output</summary>
+      <pre id="stdout"></pre>
+    </details>
+  </div>
+  <div id="pages"></div>
+</main>
 
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
@@ -35,6 +46,10 @@
     //
     // The page owns the user files and shares them with the worker, which
     // resolves lookups in user files first, then in the bundle.
+    //
+    // Live preview: edits trigger a compilation (at most one running, plus
+    // one pending with the latest text), and pages are rendered as soon as
+    // the engine outputs them.
     // -----------------------------------------------------------
 
     // Forward ?backend=jspi|sync to the worker.
@@ -43,7 +58,13 @@
     const input  = document.getElementById('txt');
     const source = document.getElementById('source');
     const stdout = document.getElementById('stdout');
+    const statusEl = document.getElementById('status');
     const pagesDiv = document.getElementById('pages');
+
+    function setStatus(text, isError = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle('error', isError);
+    }
 
     // -----------------------------------------------------------
     // User files
@@ -66,31 +87,7 @@
     }
 
     // -----------------------------------------------------------
-    // Rendering
-    // -----------------------------------------------------------
-
-    async function loadFile(name) {
-        if (userFiles.has(name)) return userFiles.get(name);
-        const resp = await fetch('bundle/' + name);
-        return resp.ok ? new Uint8Array(await resp.arrayBuffer()) : null;
-    }
-
-    const viewer = new XdvViewer(loadFile);
-
-    async function renderPages() {
-        viewer.update(dvi.slice(0, dviLength));
-        const canvases = [];
-        for (let i = 0; i < viewer.pageCount; i++) {
-            const canvas = document.createElement('canvas');
-            await viewer.renderPage(i, canvas, 1.5);
-            canvases.push(canvas);
-        }
-        pagesDiv.replaceChildren(...canvases);
-        return canvases.length;
-    }
-
-    // -----------------------------------------------------------
-    // Promise‑based request/response handling
+    // Engine runs
     // -----------------------------------------------------------
     let nextId = 1;
     const pending = new Map(); // id → {resolve,reject}
@@ -105,17 +102,7 @@
         });
     }
 
-    // Exposed for testing from the console.
-    window.texstation = { setFile, removeFile, run, renderPages, dvi: () => dvi.subarray(0, dviLength) };
-
-    // -----------------------------------------------------------
-    // Incoming messages from the worker
-    // -----------------------------------------------------------
-    // enum output_channel in dmain.c
-    const CHAN_DVI = 0, CHAN_OUT = 3;
-    const decoder = new TextDecoder();
-
-    // XDV output of the last run, assembled from offset-tagged chunks.
+    // XDV output of the current run, assembled from offset-tagged chunks.
     let dvi = new Uint8Array(0), dviLength = 0;
 
     function writeDvi(offset, chunk) {
@@ -129,6 +116,155 @@
         dviLength = Math.max(dviLength, end);
     }
 
+    // -----------------------------------------------------------
+    // Rendering
+    //
+    // Canvases are reused across runs; a page is redrawn only when its
+    // bytes differ from the ones last drawn on its canvas.
+    // -----------------------------------------------------------
+
+    async function loadFile(name) {
+        if (userFiles.has(name)) return userFiles.get(name);
+        const resp = await fetch('bundle/' + name);
+        return resp.ok ? new Uint8Array(await resp.arrayBuffer()) : null;
+    }
+
+    const viewer = new XdvViewer(loadFile);
+    const ZOOM = 1.25;
+    let drawn = []; // page index → bytes drawn on its canvas
+
+    function sameBytes(a, b) {
+        if (!a || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+    }
+
+    // Draw the complete pages of the current output. With trim, also drop
+    // the canvases of pages the output no longer has.
+    async function renderOnce(trim) {
+        const bytes = dvi.slice(0, dviLength);
+        viewer.update(bytes);
+        const pages = viewer.doc.pages;
+        for (let i = 0; i < pages.length; i++) {
+            const pageBytes = bytes.subarray(pages[i].start, pages[i].end);
+            if (sameBytes(drawn[i], pageBytes)) continue;
+            let canvas = pagesDiv.children[i];
+            if (!canvas) {
+                canvas = document.createElement('canvas');
+                pagesDiv.append(canvas);
+            }
+            try {
+                await viewer.renderPage(i, canvas, ZOOM);
+            } catch (err) {
+                console.error(`renderer: page ${i + 1}:`, err);
+            }
+            drawn[i] = pageBytes;
+        }
+        if (trim) {
+            while (pagesDiv.children.length > pages.length) pagesDiv.lastChild.remove();
+            drawn.length = pages.length;
+        }
+        return pages.length;
+    }
+
+    // Renders are serialized; requests made during a render are coalesced.
+    let rendering = null, renderAgain = false, trimAgain = false;
+
+    function scheduleRender(trim = false) {
+        trimAgain ||= trim;
+        if (rendering) { renderAgain = true; return rendering; }
+        rendering = (async () => {
+            let count;
+            do {
+                renderAgain = false;
+                const t = trimAgain;
+                trimAgain = false;
+                count = await renderOnce(t);
+            } while (renderAgain);
+            rendering = null;
+            return count;
+        })();
+        return rendering;
+    }
+
+    async function renderPages() {
+        drawn = [];
+        return scheduleRender(true);
+    }
+
+    // -----------------------------------------------------------
+    // Compilation loop
+    // -----------------------------------------------------------
+    let compiling = false, dirty = false, debounce = null;
+    let idleWaiters = [];
+
+    function firstError(log) {
+        const m = /^! (.*)$/m.exec(log);
+        if (!m) return null;
+        const line = /^l\.(\d+)/m.exec(log.slice(m.index));
+        return line ? `${m[1]} (line ${line[1]})` : m[1];
+    }
+
+    async function compile() {
+        clearTimeout(debounce);
+        debounce = null;
+        if (compiling) { dirty = true; return; }
+        compiling = true;
+        dirty = false;
+
+        const name = input.value;
+        setFile(name, source.value);
+        setStatus('Compiling…');
+        const t0 = performance.now();
+        let success = false, failure = null;
+        try {
+            success = await run(name);
+        } catch (err) {
+            failure = err.message;
+        }
+        // A failed run keeps the pages it did not reach.
+        const count = await scheduleRender(success);
+        const ms = Math.round(performance.now() - t0);
+        const texError = firstError(stdout.textContent);
+        if (failure)
+            setStatus(`Failed after ${ms} ms: ${failure}${texError ? ' — ' + texError : ''}`, true);
+        else if (texError)
+            setStatus(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
+        else
+            setStatus(`${count} page(s) in ${ms} ms`);
+
+        compiling = false;
+        if (dirty) compile();
+        else if (!debounce) {
+            idleWaiters.forEach(resolve => resolve());
+            idleWaiters = [];
+        }
+    }
+
+    // Resolves once all edits have been compiled and rendered.
+    function idle() {
+        if (!compiling && !dirty && !debounce) return (rendering ?? Promise.resolve()).then(() => {});
+        return new Promise(resolve => idleWaiters.push(resolve));
+    }
+
+    function onEdit() {
+        clearTimeout(debounce);
+        debounce = setTimeout(compile, 150);
+    }
+
+    // Exposed for testing from the console.
+    window.texstation = {
+        setFile, removeFile, run, renderPages, compile, idle,
+        dvi: () => dvi.subarray(0, dviLength),
+    };
+
+    // -----------------------------------------------------------
+    // Incoming messages from the worker
+    // -----------------------------------------------------------
+    // enum output_channel in dmain.c
+    const CHAN_DVI = 0, CHAN_OUT = 3;
+    const decoder = new TextDecoder();
+
     worker.onmessage = e => {
         const data = e.data;
         if (!data) return;
@@ -136,8 +272,10 @@
         if (data.command === 'output') {
             if (data.channel === CHAN_OUT)
                 stdout.textContent += decoder.decode(data.data);
-            else if (data.channel === CHAN_DVI)
+            else if (data.channel === CHAN_DVI) {
                 writeDvi(data.offset, new Uint8Array(data.data));
+                if (compiling) scheduleRender();
+            }
             return;
         }
 
@@ -146,6 +284,8 @@
             case 'ready':
                 console.log(`🟢 Main: worker ready (${data.backend} backend)`);
                 runBtn.disabled = false;
+                setStatus('Ready');
+                if (source.value) compile();
                 break;
 
             case 'result': {
@@ -159,6 +299,7 @@
 
             case 'error':
                 console.error('🚨 Worker reported error:', data.message);
+                if (data.id === undefined) setStatus(data.message, true);
                 for (const [id, p] of pending) {
                     if (data.id !== undefined && data.id !== id) continue;
                     p.reject(new Error(data.message));
@@ -182,25 +323,15 @@
 
     // Start with the sample document in the editor.
     fetch('simple.tex').then(resp => resp.text()).then(text => {
-        if (!source.value) source.value = text;
+        if (source.value) return;
+        source.value = text;
+        if (!runBtn.disabled) compile();
     });
 
-    async function onRun() {
-        const name = input.value;
-        if (!name) return;
-        setFile(name, source.value);
-        try {
-            const success = await run(name);
-            const pages = await renderPages();
-            console.log(`✅ tex_start returned: ${success}, rendered ${pages} page(s)`);
-        } catch (err) {
-            console.error('❌ Request failed', err);
-        }
-    }
-
-    runBtn.addEventListener('click', onRun);
+    source.addEventListener('input', onEdit);
+    runBtn.addEventListener('click', compile);
     input.addEventListener('keydown', e => {
-        if (e.key === 'Enter') onRun();
+        if (e.key === 'Enter') compile();
     });
 </script>
 </body>
