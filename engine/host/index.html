@@ -51,9 +51,12 @@
     // The page owns the user files and shares them with the worker, which
     // resolves lookups in user files first, then in the bundle.
     //
-    // Live preview: edits trigger a compilation (at most one running, plus
-    // one pending with the latest text), and pages are rendered as soon as
-    // the engine outputs them.
+    // Live preview: edits trigger a compilation, and pages are rendered as
+    // soon as the engine outputs them. With the JSPI backend, compilation is
+    // incremental: a single run lasts the whole session, edits are sent to
+    // the engine, which rolls back to a snapshot before the first change.
+    // Otherwise each edit starts a new run (at most one running, plus one
+    // pending with the latest text).
     // -----------------------------------------------------------
 
     let worker = null; // see startWorker
@@ -70,7 +73,10 @@
                 keymap.of([indentWithTab]),
                 StreamLanguage.define(stex),
                 EditorView.lineWrapping,
-                EditorView.updateListener.of(update => { if (update.docChanged) onEdit(); }),
+                EditorView.updateListener.of(update => {
+                    if (update.docChanged) onEdit();
+                    else if (update.selectionSet) onCursor();
+                }),
             ],
         }),
     });
@@ -115,26 +121,32 @@
     function run(name) {
         const id = nextId++;
         stdout.textContent = '';
-        dviLength = 0;
+        terminal.length = 0;
+        dvi.length = 0;
         return new Promise((resolve, reject) => {
             pending.set(id, { resolve, reject });
             worker.postMessage({ cmd: 'start', id, name });
         });
     }
 
-    // XDV output of the current run, assembled from offset-tagged chunks.
-    let dvi = new Uint8Array(0), dviLength = 0;
-
-    function writeDvi(offset, chunk) {
-        const end = offset + chunk.byteLength;
-        if (end > dvi.byteLength) {
-            const grown = new Uint8Array(Math.max(end, dvi.byteLength * 2));
-            grown.set(dvi.subarray(0, dviLength));
-            dvi = grown;
+    // Outputs of the current run, assembled from offset-tagged chunks. An
+    // empty chunk truncates: the engine rolled back to that position.
+    class Output {
+        constructor() { this.bytes = new Uint8Array(0); this.length = 0; }
+        write(offset, chunk) {
+            if (!chunk.byteLength) { this.length = Math.min(this.length, offset); return; }
+            const end = offset + chunk.byteLength;
+            if (end > this.bytes.byteLength) {
+                const grown = new Uint8Array(Math.max(end, this.bytes.byteLength * 2));
+                grown.set(this.bytes.subarray(0, this.length));
+                this.bytes = grown;
+            }
+            this.bytes.set(chunk, offset);
+            this.length = Math.max(this.length, end);
         }
-        dvi.set(chunk, offset);
-        dviLength = Math.max(dviLength, end);
+        get data() { return this.bytes.subarray(0, this.length); }
     }
+    const dvi = new Output(), terminal = new Output();
 
     // -----------------------------------------------------------
     // Rendering
@@ -163,7 +175,7 @@
     // Draw the complete pages of the current output. With trim, also drop
     // the canvases of pages the output no longer has.
     async function renderOnce(trim) {
-        const bytes = dvi.slice(0, dviLength);
+        const bytes = dvi.data.slice();
         viewer.update(bytes);
         const pages = viewer.doc.pages;
         for (let i = 0; i < pages.length; i++) {
@@ -219,14 +231,17 @@
         if (pagesDiv.clientWidth === paneWidth) return;
         paneWidth = pagesDiv.clientWidth;
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => { if (dviLength) renderPages(); }, 100);
+        resizeTimer = setTimeout(() => { if (dvi.length) renderPages(); }, 100);
     }).observe(pagesDiv);
 
     // -----------------------------------------------------------
     // Compilation loop
     // -----------------------------------------------------------
-    let compiling = false, dirty = false, debounce = null;
-    let runStart = 0, lastDuration = 0;
+    let incremental = false; // the worker keeps runs alive (JSPI backend)
+    let live = false;        // a run is in progress, possibly waiting for changes
+    let busy = false;        // the engine is working on the latest change
+    let dirty = false, debounce = null;
+    let changeStart = 0, lastDuration = 0, lastStatus = ['Ready', false];
     let idleWaiters = [];
 
     function firstError(log) {
@@ -236,69 +251,111 @@
         return line ? `${m[1]} (line ${line[1]})` : m[1];
     }
 
+    function report(text, isError = false) {
+        lastStatus = [text, isError];
+        setStatus(text, isError);
+    }
+
+    function notifyIdle() {
+        if (busy || dirty || debounce) return;
+        (rendering ?? Promise.resolve()).then(() => {
+            idleWaiters.forEach(resolve => resolve());
+            idleWaiters = [];
+        });
+    }
+
+    // Send the latest text; start a run if there is none.
     async function compile() {
         clearTimeout(debounce);
         debounce = null;
-        if (compiling) {
+        const name = input.value;
+        if (live && !incremental) {
             dirty = true;
             // A run taking much longer than usual is probably stuck (TeX
             // loops forever on \def\x{\x}\x): replace the worker.
-            if (performance.now() - runStart > Math.max(1000, 2 * lastDuration))
+            if (performance.now() - changeStart > Math.max(1000, 2 * lastDuration))
                 restartWorker('cancelled');
             return;
         }
-        compiling = true;
         dirty = false;
-
-        const name = input.value;
-        setFile(name, getText());
+        busy = true;
+        changeStart = performance.now();
         setStatus('Compiling…');
-        const t0 = runStart = performance.now();
-        let success = false, failure = null, fatal = null;
+        sendCursor();
+        setFile(name, getText());
+        if (live) return; // the running engine picks up the change
+
+        live = true;
+        let result = null, failure = null;
         try {
-            const result = await run(name);
-            if (result?.fatal) fatal = result.fatal;
-            else success = result;
+            result = await run(name);
         } catch (err) {
             failure = err.message;
         }
-        // A failed run keeps the pages it did not reach.
-        const count = await scheduleRender(success);
-        const ms = Math.round(performance.now() - t0);
-        const texError = firstError(stdout.textContent);
-        if (failure)
-            setStatus(`Failed after ${ms} ms: ${failure}${texError ? ' — ' + texError : ''}`, true);
-        else if (fatal)
-            setStatus(`Stopped after ${ms} ms: ${texError ?? fatal}`, true);
-        else if (texError)
-            setStatus(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
-        else
-            setStatus(`${count} page(s) in ${ms} ms`);
-
-        if (success) lastDuration = ms;
-        compiling = false;
-        if (dirty) compile();
-        else if (!debounce) {
-            idleWaiters.forEach(resolve => resolve());
-            idleWaiters = [];
+        live = busy = false;
+        if (failure || result?.fatal) {
+            // A failed run keeps the pages it did not reach.
+            await scheduleRender();
+            const ms = Math.round(performance.now() - changeStart);
+            const texError = firstError(stdout.textContent);
+            if (failure)
+                report(`Failed after ${ms} ms: ${failure}${texError ? ' — ' + texError : ''}`, true);
+            else
+                report(`Stopped after ${ms} ms: ${texError ?? result.fatal}`, true);
         }
+        if (dirty) compile();
+        else notifyIdle();
+    }
+
+    // The document is finished (again).
+    async function onDone() {
+        busy = false;
+        const count = await scheduleRender(true);
+        const ms = Math.round(performance.now() - changeStart);
+        const texError = firstError(stdout.textContent);
+        if (texError) report(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
+        else report(`${count} page(s) in ${ms} ms`);
+        lastDuration = ms;
+        notifyIdle();
+    }
+
+    // The engine seems to loop, it waits for a change.
+    async function onPaused() {
+        busy = false;
+        await scheduleRender();
+        const texError = firstError(stdout.textContent);
+        report(`Paused: TeX seems to loop${texError ? ' (' + texError + ')' : ''}; waiting for an edit`, true);
+        notifyIdle();
     }
 
     // Resolves once all edits have been compiled and rendered.
     function idle() {
-        if (!compiling && !dirty && !debounce) return (rendering ?? Promise.resolve()).then(() => {});
+        if (!busy && !dirty && !debounce) return (rendering ?? Promise.resolve()).then(() => {});
         return new Promise(resolve => idleWaiters.push(resolve));
     }
 
     function onEdit() {
         clearTimeout(debounce);
-        debounce = setTimeout(compile, 150);
+        debounce = setTimeout(compile, incremental ? 50 : 150);
+    }
+
+    // The engine takes a snapshot just before the cursor line.
+    let cursorTimer = null;
+    function sendCursor() {
+        clearTimeout(cursorTimer);
+        const head = editor.state.selection.main.head;
+        const offset = encoder.encode(editor.state.doc.sliceString(0, head)).length;
+        worker.postMessage({ cmd: 'cursor', path: input.value, offset });
+    }
+    function onCursor() {
+        clearTimeout(cursorTimer);
+        cursorTimer = setTimeout(sendCursor, 300);
     }
 
     // Exposed for testing from the console.
     window.texstation = {
         setFile, removeFile, run, renderPages, compile, idle, getText, setText, editor,
-        dvi: () => dvi.subarray(0, dviLength),
+        dvi: () => dvi.data,
     };
 
     // -----------------------------------------------------------
@@ -313,11 +370,15 @@
         if (!data) return;
 
         if (data.command === 'output') {
-            if (data.channel === CHAN_OUT)
-                stdout.textContent += decoder.decode(data.data);
-            else if (data.channel === CHAN_DVI) {
-                writeDvi(data.offset, new Uint8Array(data.data));
-                if (compiling) scheduleRender();
+            const chunk = new Uint8Array(data.data);
+            if (data.channel === CHAN_OUT) {
+                const append = data.offset === terminal.length;
+                terminal.write(data.offset, chunk);
+                if (append) stdout.textContent += decoder.decode(chunk);
+                else stdout.textContent = decoder.decode(terminal.data);
+            } else if (data.channel === CHAN_DVI) {
+                dvi.write(data.offset, chunk);
+                if (busy) scheduleRender();
             }
             return;
         }
@@ -326,9 +387,24 @@
         switch (data.cmd) {
             case 'ready':
                 console.log(`🟢 Main: worker ready (${data.backend} backend)`);
+                incremental = data.backend === 'jspi';
                 runBtn.disabled = false;
                 setStatus('Ready');
-                if (getText() && !compiling) compile();
+                if (getText() && !live) compile();
+                break;
+
+            case 'done':
+                onDone();
+                break;
+
+            case 'paused':
+                onPaused();
+                break;
+
+            case 'unchanged':
+                busy = false;
+                setStatus(...lastStatus);
+                notifyIdle();
                 break;
 
             case 'result': {

@@ -13,6 +13,12 @@
 //   workers). Works everywhere, but blocks the worker during fetches.
 //
 // The backend can be forced with `worker.js?backend=jspi|sync`.
+//
+// With JSPI, runs are incremental: when the document is finished, the engine
+// waits (suspended) for changes to the user files, rolls back to the latest
+// snapshot before the first change, and continues from there. File changes
+// are also applied while the engine runs: it polls regularly, yielding to the
+// event loop. With the sync backend, each run starts from scratch.
 
 function pickBackend() {
     const forced = new URLSearchParams(self.location.search).get('backend');
@@ -23,12 +29,12 @@ function pickBackend() {
 // -----------------------------------------------------------------
 // File sources
 
-// User files: path → Uint8Array. Updated between runs only, so that a run
-// sees a consistent snapshot (with JSPI, messages arrive during a run).
+// User files: path → Uint8Array, looked up by the engine when it first
+// needs them. Changes made during a session are also pushed to the engine.
 const userFiles = new Map();
+const encoder = new TextEncoder();
 
 function updateFiles({ put = {}, remove = [] }) {
-    const encoder = new TextEncoder();
     for (const [path, contents] of Object.entries(put))
         userFiles.set(path, typeof contents === 'string' ? encoder.encode(contents) : contents);
     for (const path of remove)
@@ -78,7 +84,7 @@ function getCandidates(path, exts) {
     return [path, ...exts.map(ext => path + ext)];
 }
 
-function makeHost(M, set, fetchBundleFile) {
+function makeHost(M, set, fetchBundleFile, session) {
     let found = null;
 
     function tryBundle(candidates, i) {
@@ -119,6 +125,7 @@ function makeHost(M, set, fetchBundleFile) {
             found = null;
             return 1;
         },
+        poll: (reason, cycle) => session.poll(reason, cycle),
     };
 }
 
@@ -149,7 +156,7 @@ let wasm = Promise.all([
             return {};
         },
     }).then(Module => {
-        Module.host = makeHost(Module, set, fetchBundleFile);
+        Module.host = makeHost(Module, set, fetchBundleFile, Module.session = new Session(Module));
         return Module;
     });
     console.log('🟢 Worker: WASM runtime ready');
@@ -165,12 +172,134 @@ let wasm = Promise.all([
 // -----------------------------------------------------------------
 // Running the engine
 
-// With JSPI the event loop keeps running while the engine is suspended, so
-// a second 'start' could re-enter it, and file updates must be deferred.
-let running = false;
-const deferredUpdates = [];
+// enum poll_reason in dmain.c
+const POLL_STEP = 0, POLL_EXPANSION = 1, POLL_DONE = 2;
+// Results of tex_start
+const TEX_FAILED = 0, TEX_DONE = 1, TEX_RESTART = 2;
 
-async function start(Module, fmt, name) {
+// Yield to the event loop at most this often while the engine runs.
+const YIELD_MS = 16;
+// A single cycle expanding for longer than this is likely an infinite loop.
+const LOOP_MS = 500;
+
+// Yields without the 4 ms clamping of nested timers.
+const channel = new MessageChannel();
+const yielded = [];
+channel.port1.onmessage = () => yielded.shift()();
+const yieldTask = () => new Promise(resolve => {
+    yielded.push(resolve);
+    channel.port2.postMessage(0);
+});
+
+function withString(M, str, f) {
+    const bytes = encoder.encode(str);
+    const ptr = M._alloc_buffer(bytes.length + 1);
+    M.HEAPU8.set(bytes, ptr);
+    M.HEAPU8[ptr + bytes.length] = 0;
+    try { return f(ptr); } finally { M._free_buffer(ptr); }
+}
+
+// The engine side of a run: answers polls and forwards file changes.
+class Session {
+    constructor(M) {
+        this.M = M;
+        this.id = null;
+        this.live = false;        // tex_start is running (possibly suspended)
+        this.state = 'running';   // 'running' | 'done' | 'paused'
+        this.wake = null;         // resolves a suspended poll
+        this.stopRequested = false;
+        this.lastYield = performance.now();
+        this.loop = { cycle: -1, since: 0 };
+    }
+
+    // Returns 1 if the change invalidates part of the run.
+    setFile(path, data) {
+        const M = this.M;
+        return withString(M, path, pathPtr => {
+            const ptr = M._alloc_buffer(Math.max(1, data.length));
+            M.HEAPU8.set(data, ptr);
+            try { return M._tex_set_file(pathPtr, ptr, data.length); }
+            finally { M._free_buffer(ptr); }
+        });
+    }
+
+    setCursor(path, offset) {
+        withString(this.M, path, ptr => this.M._tex_set_cursor(ptr, offset));
+    }
+
+    // Changes from the page. The engine rolls back when it next polls; a
+    // waiting engine is woken up only if the change affects the run.
+    update({ put = {} }) {
+        let invalidated = false;
+        for (const path of Object.keys(put))
+            if (this.setFile(path, userFiles.get(path))) invalidated = true;
+        if (!this.wake) return;
+        if (invalidated) this.resume(0);
+        else postMessage({ cmd: 'unchanged', id: this.id });
+    }
+
+    stop() {
+        this.stopRequested = true;
+        this.resume(1);
+    }
+
+    resume(value) {
+        const wake = this.wake;
+        this.wake = null;
+        this.state = 'running';
+        wake?.(value);
+    }
+
+    wait(state, message) {
+        this.state = state;
+        postMessage({ ...message, id: this.id });
+        return new Promise(resolve => this.wake = resolve);
+    }
+
+    // Called by the engine (host_poll): returns non-zero to stop it, or a
+    // Promise of that with JSPI.
+    poll(reason, cycle) {
+        if (backend !== 'jspi') {
+            // No way to receive changes: stop at the end of the document.
+            if (reason === POLL_DONE) postMessage({ cmd: 'done', id: this.id });
+            return reason === POLL_DONE ? 1 : 0;
+        }
+        if (this.stopRequested) return 1;
+        const now = performance.now();
+        if (reason === POLL_DONE)
+            return this.wait('done', { cmd: 'done' });
+        if (reason === POLL_EXPANSION) {
+            if (this.loop.cycle !== cycle) this.loop = { cycle, since: now };
+            else if (now - this.loop.since > LOOP_MS)
+                return this.wait('paused', { cmd: 'paused', cycle });
+        }
+        if (now - this.lastYield < YIELD_MS) return 0;
+        return yieldTask().then(() => {
+            this.lastYield = performance.now();
+            return this.stopRequested ? 1 : 0;
+        });
+    }
+}
+
+// The current session, while tex_start runs.
+let session = null;
+let cursor = null; // last { path, offset }, applied to new sessions
+
+async function start(instantiate, fmt, name, id) {
+    while (true) {
+        const Module = await instantiate();
+        session = Module.session;
+        session.id = id;
+        session.live = true;
+        if (cursor) session.setCursor(cursor.path, cursor.offset);
+        const result = await run(Module, fmt, name);
+        session.live = false;
+        if (result.result !== TEX_RESTART) return result;
+        console.log('Worker: restarting from scratch');
+    }
+}
+
+async function run(Module, fmt, name) {
     const fmt_ptr = Module._alloc_buffer(fmt.length);
     if (fmt_ptr === 0) {
         throw new Error("Failed to allocate buffer for format.");
@@ -178,40 +307,37 @@ async function start(Module, fmt, name) {
 
     Module.HEAPU8.set(fmt, fmt_ptr);
 
-    const name_bytes = new TextEncoder().encode(name);
-    const name_len = name_bytes.length;
-    const name_ptr = Module._alloc_buffer(name_len + 1);
-
-    if (name_ptr === 0) {
-        throw new Error("Failed to allocate buffer for job name.");
-    }
-
-    Module.HEAPU8.set(name_bytes, name_ptr);
-    Module.HEAPU8[name_ptr + name_len] = 0; // Null terminator
-
     const time = Math.floor(Date.now() / 1000);
-    console.log(`Current Unix Timestamp (time_t): ${time}`);
 
     // Returns a Promise with JSPI, a plain value otherwise.
     // A fatal TeX error aborts the instance after setting Module.fatalError
     // (see tt_abort in dmain.c): the run is over, but it failed.
-    let success, fatal = null;
+    let result, fatal = null;
     try {
-        success = await Module._tex_start(fmt_ptr, fmt.length, name_ptr, time);
+        result = await withString(Module, name, name_ptr =>
+            Module._tex_start(fmt_ptr, fmt.length, name_ptr, time));
     } catch (err) {
         if (!Module.fatalError) throw err;
-        success = 0;
+        result = TEX_FAILED;
         fatal = Module.fatalError;
     }
-    console.log(`Start function returned: ${success}${fatal ? ` (fatal: ${fatal})` : ''}`);
-    return { success, fatal };
+    console.log(`Start function returned: ${result}${fatal ? ` (fatal: ${fatal})` : ''}`);
+    return { result, success: result === TEX_DONE, fatal };
 }
 
 // -----------------------------------------------------------------
 // Message handling from the UI thread
 //
 // - { cmd: 'files', put: { path: string | Uint8Array }, remove: [path] }
+// - { cmd: 'cursor', path, offset }  (offset in bytes)
 // - { cmd: 'start', id, name }
+// - { cmd: 'stop' }
+//
+// Replies, for the run started with id:
+// - { cmd: 'done', id }       the document is finished (again)
+// - { cmd: 'paused', id, cycle }  the engine seems to loop, waiting for a change
+// - { cmd: 'unchanged', id }  a change did not affect the finished run
+// - { cmd: 'result', id, success, fatal }  the run is over
 
 self.onmessage = e => {
     const data = e.data;
@@ -219,26 +345,31 @@ self.onmessage = e => {
 
     switch (data.cmd) {
         case 'files':
-            if (running)
-                deferredUpdates.push(data);
-            else
-                updateFiles(data);
+            updateFiles(data);
+            if (session?.live) session.update(data);
+            break;
+
+        case 'cursor':
+            cursor = { path: data.path, offset: data.offset };
+            if (session?.live) session.setCursor(data.path, data.offset);
             break;
 
         case 'start':
-            if (running) {
+            if (session?.live) {
                 postMessage({ cmd: 'error', id: data.id, message: 'Engine is already running' });
                 return;
             }
-            running = true;
             Promise.all([wasm, format])
-                .then(async ([instantiate, fmt]) => start(await instantiate(), fmt, data.name))
+                .then(([instantiate, fmt]) => start(instantiate, fmt, data.name, data.id))
                 .then(({ success, fatal }) => postMessage({ cmd: 'result', id: data.id, success, fatal }))
-                .catch(err => postMessage({ cmd: 'error', id: data.id, message: err.message }))
-                .finally(() => {
-                    running = false;
-                    deferredUpdates.splice(0).forEach(updateFiles);
+                .catch(err => {
+                    if (session) session.live = false;
+                    postMessage({ cmd: 'error', id: data.id, message: err.message });
                 });
+            break;
+
+        case 'stop':
+            if (session?.live) session.stop();
             break;
 
         default:
