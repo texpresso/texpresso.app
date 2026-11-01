@@ -9,6 +9,7 @@
 //   preview.update(bytes, changedFrom);   // after the XDV changed, resolves once drawn
 //   preview.setZoom('fit-width' | 'fit-page' | number)
 //   preview.goto(index)
+//   preview.setSingle(true)               // one page at a time (slides)
 //   preview.pointAt(clientX, clientY) / preview.highlight(index, rects)
 
 const CSS_PX_PER_BP = 96 / 72;
@@ -35,6 +36,8 @@ export class Preview {
         this.current = -1;
         this.rendering = null;
         this.again = false;
+        this.single = false;     // only the current page is shown
+        this.wheelTime = 0;
 
         // Pages within a screen of the viewport are drawn
         this.observer = new IntersectionObserver(entries => {
@@ -56,11 +59,19 @@ export class Preview {
         }).observe(container);
 
         container.addEventListener('scroll', () => this.trackPage(), { passive: true });
-        // Ctrl + wheel (and pinch on touchpads) zooms
+        // Ctrl + wheel (and pinch on touchpads) zooms. With a single page that
+        // fits, the wheel moves between pages.
         container.addEventListener('wheel', e => {
-            if (!e.ctrlKey) return;
+            if (e.ctrlKey) {
+                e.preventDefault();
+                this.setZoom(this.scale * Math.exp(-e.deltaY / 300), e);
+                return;
+            }
+            if (!this.single || container.scrollHeight > container.clientHeight + 1 || !e.deltaY) return;
             e.preventDefault();
-            this.setZoom(this.scale * Math.exp(-e.deltaY / 300), e);
+            if (e.timeStamp - this.wheelTime < 300) return;
+            this.wheelTime = e.timeStamp;
+            this.goto(this.current + Math.sign(e.deltaY));
         }, { passive: false });
     }
 
@@ -85,6 +96,7 @@ export class Preview {
                 const el = document.createElement('div');
                 el.className = 'page';
                 el.dataset.index = i;
+                el.hidden = this.single && i !== this.current;
                 this.container.append(el);
                 this.observer.observe(el);
                 page = this.pages[i] = { el, canvas: null, size: null, drawn: null };
@@ -107,6 +119,7 @@ export class Preview {
             page.el.remove();
             this.visible.delete(this.pages.length);
         }
+        if (this.single && this.current >= this.pages.length) this.goto(this.pages.length - 1);
         this.trackPage();
     }
 
@@ -168,12 +181,43 @@ export class Preview {
     }
 
     goto(index) {
-        const page = this.pages[Math.max(0, Math.min(index, this.pages.length - 1))];
-        if (page) this.container.scrollTop = page.el.offsetTop - GAP;
+        index = Math.max(0, Math.min(index, this.pages.length - 1));
+        const page = this.pages[index];
+        if (!page) return;
+        if (this.single) {
+            this.showOnly(index);
+            this.container.scrollTop = 0;
+            return;
+        }
+        this.container.scrollTop = page.el.offsetTop - GAP;
+    }
+
+    // One page at a time, or all of them
+    setSingle(single) {
+        if (single === this.single) return;
+        this.single = single;
+        this.container.classList.toggle('single', single);
+        if (single) this.showOnly(Math.max(0, this.current));
+        else {
+            for (const page of this.pages) page.el.hidden = false;
+            this.goto(this.current);
+        }
+    }
+
+    showOnly(index) {
+        this.pages.forEach((page, i) => { page.el.hidden = i !== index; });
+        this.current = index;
+        this.onPage(index, this.pages.length);
+        this.schedule();
     }
 
     // The page at the middle of the viewport
     trackPage() {
+        if (this.single) {
+            this.current = Math.min(Math.max(0, this.current), this.pages.length - 1);
+            this.onPage(this.current, this.pages.length);
+            return;
+        }
         const c = this.container, middle = c.scrollTop + c.clientHeight / 2;
         let current = this.pages.length ? 0 : -1;
         for (let i = 0; i < this.pages.length; i++)
@@ -257,6 +301,7 @@ export class Preview {
     highlight(index, rects) {
         const page = this.pages[index];
         if (!page?.size) return;
+        if (this.single && index !== this.current) this.showOnly(index);
         const { width, height } = page.size;
         for (const old of this.container.querySelectorAll('.highlight')) old.remove();
         for (const r of rects) {
