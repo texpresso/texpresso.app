@@ -15,6 +15,7 @@
   button { border: 1px solid var(--border); background: white; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
   button:hover:not(:disabled) { background: var(--hover); }
   button.icon { border: none; background: none; padding: .1rem .35rem; color: var(--muted); }
+  #upload-folder { filter: grayscale(1); opacity: .7; }
   button.icon:hover { color: #000; }
 
   header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
@@ -103,7 +104,9 @@
       <span class="title">Files</span>
       <button class="icon" id="new-file" title="New file">+</button>
       <button class="icon" id="upload" title="Upload files">⇪</button>
+      <button class="icon" id="upload-folder" title="Upload a folder">📁</button>
       <input type="file" id="upload-input" multiple hidden>
+      <input type="file" id="upload-folder-input" webkitdirectory hidden>
     </div>
     <ul id="files"></ul>
     <div class="hint">Drop files or folders anywhere to add them.
@@ -425,11 +428,15 @@
 
     $('new-file').addEventListener('click', newFile);
     $('upload').addEventListener('click', () => $('upload-input').click());
-    $('upload-input').addEventListener('change', async e => {
+    $('upload-folder').addEventListener('click', () => $('upload-folder-input').click());
+    // Files of a folder have a relative path starting with its name
+    const uploaded = async e => {
         const files = [...e.target.files];
         e.target.value = '';
-        addFiles(await Promise.all(files.map(async f => [f.name, await readFile(f)])));
-    });
+        addFiles(await Promise.all(files.map(async f => [f.webkitRelativePath || f.name, await readFile(f)])));
+    };
+    $('upload-input').addEventListener('change', uploaded);
+    $('upload-folder-input').addEventListener('change', uploaded);
     let dragDepth = 0;
     const dragsFiles = e => e.dataTransfer?.types.includes('Files');
     window.addEventListener('dragenter', e => {
