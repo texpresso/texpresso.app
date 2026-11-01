@@ -173,7 +173,18 @@ let wasm = Promise.all([
 // Running the engine
 
 // enum poll_reason in dmain.c
-const POLL_STEP = 0, POLL_EXPANSION = 1, POLL_DONE = 2;
+const POLL_STEP = 0, POLL_EXPANSION = 1, POLL_DONE = 2, POLL_FAILED = 3;
+// enum unwind_reason in dmain.c
+const UNWIND_FATAL = 3;
+
+// Thrown through the wasm frames when the engine abandons the current
+// cycle (see unwind in dmain.c); the run continues with tex_resume.
+class Unwind {
+    constructor(reason, message) {
+        this.reason = reason;
+        this.message = message;
+    }
+}
 // Results of tex_start
 const TEX_FAILED = 0, TEX_DONE = 1, TEX_RESTART = 2;
 
@@ -210,6 +221,7 @@ class Session {
         this.stopRequested = false;
         this.lastYield = performance.now();
         this.loop = { cycle: -1, since: 0 };
+        this.fatal = null;        // message of the last fatal error
     }
 
     // Returns 1 if the change invalidates part of the run.
@@ -262,12 +274,14 @@ class Session {
         if (backend !== 'jspi') {
             // No way to receive changes: stop at the end of the document.
             if (reason === POLL_DONE) postMessage({ cmd: 'done', id: this.id });
-            return reason === POLL_DONE ? 1 : 0;
+            return reason === POLL_DONE || reason === POLL_FAILED ? 1 : 0;
         }
         if (this.stopRequested) return 1;
         const now = performance.now();
         if (reason === POLL_DONE)
             return this.wait('done', { cmd: 'done' });
+        if (reason === POLL_FAILED)
+            return this.wait('failed', { cmd: 'failed', message: this.fatal });
         if (reason === POLL_EXPANSION) {
             if (this.loop.cycle !== cycle) this.loop = { cycle, since: now };
             else if (now - this.loop.since > LOOP_MS)
@@ -309,18 +323,32 @@ async function run(Module, fmt, name) {
 
     const time = Math.floor(Date.now() / 1000);
 
-    // Returns a Promise with JSPI, a plain value otherwise.
-    // A fatal TeX error aborts the instance after setting Module.fatalError
-    // (see tt_abort in dmain.c): the run is over, but it failed.
-    let result, fatal = null;
-    try {
-        result = await withString(Module, name, name_ptr =>
-            Module._tex_start(fmt_ptr, fmt.length, name_ptr, time));
-    } catch (err) {
-        if (!Module.fatalError) throw err;
-        result = TEX_FAILED;
-        fatal = Module.fatalError;
+    // Returns a Promise with JSPI, a plain value otherwise. When the engine
+    // unwinds (fatal error, or changes during a cycle), the stack pointer is
+    // restored and the engine resumes on the same heap: it rolls back to a
+    // snapshot, after waiting for a change in case of fatal error.
+    Module.Unwind = Unwind;
+    const session = Module.session;
+    const sp = Module.stackSave();
+    const name_bytes = encoder.encode(name);
+    const name_ptr = Module._alloc_buffer(name_bytes.length + 1);
+    Module.HEAPU8.set(name_bytes, name_ptr);
+    Module.HEAPU8[name_ptr + name_bytes.length] = 0;
+    let call = () => Module._tex_start(fmt_ptr, fmt.length, name_ptr, time);
+    let result;
+    while (true) {
+        try {
+            result = await call();
+            break;
+        } catch (err) {
+            if (!(err instanceof Unwind)) throw err;
+            Module.stackRestore(sp);
+            session.fatal = err.reason === UNWIND_FATAL ? err.message : null;
+            call = () => Module._tex_resume();
+        }
     }
+    // Without JSPI, a fatal error ends the run.
+    const fatal = result === TEX_FAILED ? session.fatal : null;
     console.log(`Start function returned: ${result}${fatal ? ` (fatal: ${fatal})` : ''}`);
     return { result, success: result === TEX_DONE, fatal };
 }
@@ -336,6 +364,7 @@ async function run(Module, fmt, name) {
 // Replies, for the run started with id:
 // - { cmd: 'done', id }       the document is finished (again)
 // - { cmd: 'paused', id, cycle }  the engine seems to loop, waiting for a change
+// - { cmd: 'failed', id, message }  fatal error, waiting for a change
 // - { cmd: 'unchanged', id }  a change did not affect the finished run
 // - { cmd: 'result', id, success, fatal }  the run is over
 

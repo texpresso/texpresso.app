@@ -176,7 +176,12 @@
     // the canvases of pages the output no longer has.
     async function renderOnce(trim) {
         const bytes = dvi.data.slice();
-        viewer.update(bytes);
+        try {
+            viewer.update(bytes);
+        } catch (err) {
+            console.error('renderer: invalid output:', err);
+            return pagesDiv.children.length;
+        }
         const pages = viewer.doc.pages;
         for (let i = 0; i < pages.length; i++) {
             const pageBytes = bytes.subarray(pages[i].start, pages[i].end);
@@ -208,13 +213,16 @@
         if (rendering) { renderAgain = true; return rendering; }
         rendering = (async () => {
             let count;
-            do {
-                renderAgain = false;
-                const t = trimAgain;
-                trimAgain = false;
-                count = await renderOnce(t);
-            } while (renderAgain);
-            rendering = null;
+            try {
+                do {
+                    renderAgain = false;
+                    const t = trimAgain;
+                    trimAgain = false;
+                    count = await renderOnce(t);
+                } while (renderAgain);
+            } finally {
+                rendering = null;
+            }
             return count;
         })();
         return rendering;
@@ -328,6 +336,15 @@
         notifyIdle();
     }
 
+    // Fatal error: the engine waits for a change, then rolls back.
+    async function onFailed(message) {
+        busy = false;
+        await scheduleRender();
+        const ms = Math.round(performance.now() - changeStart);
+        report(`Stopped after ${ms} ms: ${firstError(stdout.textContent) ?? message}; waiting for an edit`, true);
+        notifyIdle();
+    }
+
     // Resolves once all edits have been compiled and rendered.
     function idle() {
         if (!busy && !dirty && !debounce) return (rendering ?? Promise.resolve()).then(() => {});
@@ -399,6 +416,10 @@
 
             case 'paused':
                 onPaused();
+                break;
+
+            case 'failed':
+                onFailed(data.message);
                 break;
 
             case 'unchanged':
