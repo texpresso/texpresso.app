@@ -695,9 +695,20 @@
     // -----------------------------------------------------------
     // Preview
     // -----------------------------------------------------------
+    // The project file with this name, or one whose name differs only by
+    // case (the engine falls back to it, see open_reader in dmain.c)
+    function projectFileNocase(name) {
+        if (project.files.has(name)) return name;
+        const lower = name.toLowerCase();
+        for (const path of project.files.keys())
+            if (path.toLowerCase() === lower) return path;
+        return null;
+    }
+
     async function loadFile(name) {
         name = name.replace(/^(?:\.\/+)+/, '');
-        if (project.files.has(name)) return project.files.get(name);
+        const path = projectFileNocase(name);
+        if (path) return project.files.get(path);
         const resp = await fetch('bundle/' + name);
         return resp.ok ? new Uint8Array(await resp.arrayBuffer()) : null;
     }
