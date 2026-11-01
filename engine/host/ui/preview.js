@@ -9,6 +9,7 @@
 //   preview.update(bytes, changedFrom);   // after the XDV changed, resolves once drawn
 //   preview.setZoom('fit-width' | 'fit-page' | number)
 //   preview.goto(index)
+//   preview.pointAt(clientX, clientY) / preview.highlight(index, rects)
 
 const CSS_PX_PER_BP = 96 / 72;
 const GAP = 16; // px between pages, and around them
@@ -236,6 +237,46 @@ export class Preview {
                 page.drawn = null;
             }
         }
+    }
+
+    // The page under a client position, and the point there in bp:
+    // { index, x, y } or null
+    pointAt(clientX, clientY) {
+        for (let index = 0; index < this.pages.length; index++) {
+            const { el, size } = this.pages[index];
+            const r = el.getBoundingClientRect();
+            if (!size || clientY < r.top || clientY > r.bottom || clientX < r.left || clientX > r.right) continue;
+            return { index, x: (clientX - r.left) / r.width * size.width,
+                     y: (clientY - r.top) / r.height * size.height };
+        }
+        return null;
+    }
+
+    // Show rectangles of a page (in bp), scrolling them into view if needed.
+    // They fade out after a moment.
+    highlight(index, rects) {
+        const page = this.pages[index];
+        if (!page?.size) return;
+        const { width, height } = page.size;
+        for (const old of this.container.querySelectorAll('.highlight')) old.remove();
+        for (const r of rects) {
+            const div = document.createElement('div');
+            div.className = 'highlight';
+            const pad = 1.5; // bp
+            div.style.left = `${(r.x0 - pad) / width * 100}%`;
+            div.style.top = `${(r.y0 - pad) / height * 100}%`;
+            div.style.width = `${(r.x1 - r.x0 + 2 * pad) / width * 100}%`;
+            div.style.height = `${(Math.max(r.y1 - r.y0, 6) + 2 * pad) / height * 100}%`;
+            div.addEventListener('animationend', () => div.remove());
+            page.el.append(div);
+        }
+        // Scroll when the first rectangle is not well inside the viewport
+        const c = this.container, k = page.el.offsetHeight / height;
+        const top = page.el.offsetTop + Math.min(...rects.map(r => r.y0)) * k;
+        const bottom = page.el.offsetTop + Math.max(...rects.map(r => r.y1)) * k;
+        const margin = c.clientHeight / 6;
+        if (top < c.scrollTop + margin || bottom > c.scrollTop + c.clientHeight - margin)
+            c.scrollTop = Math.max(0, (top + bottom) / 2 - c.clientHeight / 3);
     }
 
     // Redraw everything (e.g. a user file used by the document changed)

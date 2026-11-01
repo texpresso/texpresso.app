@@ -76,7 +76,12 @@
   #preview { display: flex; flex-direction: column; min-height: 0; }
   #preview .bar input { width: 2.5rem; text-align: right; }
   #pages { flex: 1; overflow: auto; background: #c8c8c8; padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
-  #pages .page { flex: none; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  #pages .highlight { position: absolute; pointer-events: none; border-radius: 2px;
+    background: rgba(255, 200, 0, .35); outline: 1px solid rgba(230, 160, 0, .8);
+    animation: highlight-fade 1.6s ease-in 1 forwards; }
+  @keyframes highlight-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+  #editor > .bar .spacer { flex: 1; }
   #pages .page canvas { display: block; width: 100% !important; height: 100% !important; }
 
   #drop { position: fixed; inset: 0; background: rgba(74,111,165,.25); border: 3px dashed var(--info); display: none;
@@ -105,7 +110,8 @@
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
   </aside>
   <section id="editor">
-    <div class="bar"><span class="title" id="file-title"></span></div>
+    <div class="bar"><span class="title" id="file-title"></span><span class="spacer"></span>
+      <button class="icon" id="to-preview" title="Show this line in the preview (Alt+Enter). Double-click the preview to come back.">⇥</button></div>
     <div id="source"></div>
     <div id="binary" hidden></div>
     <div id="bottom">
@@ -146,6 +152,7 @@
     import { Project, isText, decodeText, normalizePath, extension } from './ui/project.js';
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
+    import { Synctex } from './ui/synctex.js';
     import { EditorView, EditorState, basicSetup, keymap, indentWithTab, StreamLanguage, stex }
         from './vendor/codemirror/codemirror.js';
 
@@ -186,7 +193,7 @@
 
     const extensions = [
         basicSetup,
-        keymap.of([indentWithTab]),
+        keymap.of([indentWithTab, { key: 'Alt-Enter', run: () => { showInPreview(); return true; } }]),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
         EditorView.updateListener.of(update => {
@@ -507,9 +514,9 @@
         }
     }
     // enum output_channel in dmain.c
-    const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_OUT = 3, CHAN_DIAG = 4;
-    const dvi = new Output(), log = new Output(), terminal = new Output(), diag = new Output();
-    const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag };
+    const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_SYN = 2, CHAN_OUT = 3, CHAN_DIAG = 4;
+    const dvi = new Output(), log = new Output(), terminal = new Output(), diag = new Output(), syn = new Output();
+    const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_SYN]: syn, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag };
 
     // -----------------------------------------------------------
     // Problems
@@ -604,6 +611,53 @@
         },
     });
     if (project.meta.zoom) preview.mode = project.meta.zoom;
+
+    // -----------------------------------------------------------
+    // SyncTeX: double-click in the preview goes to the source, Alt+Enter
+    // (or ⇥) in the editor shows the line in the preview
+    // -----------------------------------------------------------
+    const synctex = new Synctex();
+    const syncIndex = () => {
+        synctex.update(syn.data, syn.takeChanged());
+        return synctex;
+    };
+
+    // Source position of a point of the preview, in a file of the project
+    function sourceAt(index, x, y) {
+        const found = syncIndex().backward(index, x, y, name => project.files.has(projectFile(name)));
+        return found && { file: projectFile(found.file), line: found.line };
+    }
+
+    $('pages').addEventListener('dblclick', e => {
+        const point = preview.pointAt(e.clientX, e.clientY);
+        if (!point) return;
+        e.preventDefault();
+        const found = sourceAt(point.index, point.x, point.y);
+        if (found) openFile(found.file, found.line);
+    });
+
+    // Place of a source line in the preview: { page, line, rects } or null.
+    // The file name is the one TeX was given: the project path, or the
+    // path without extension (\input{chapter}).
+    function previewAt(path, line) {
+        const index = syncIndex();
+        const names = [path, path.replace(/\.tex$/, '')];
+        for (const name of names) {
+            const found = index.forward(name, line, Math.max(0, preview.current));
+            if (found) return found;
+        }
+        return null;
+    }
+
+    function showInPreview() {
+        if (!openPath || $('source').hidden) return false;
+        const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+        const found = previewAt(openPath, line);
+        if (found) preview.highlight(found.page, found.rects);
+        else setStatus(`${openPath}:${line} is not in the preview`);
+        return !!found;
+    }
+    $('to-preview').addEventListener('click', () => { showInPreview(); editor.focus(); });
 
     zoomSelect.addEventListener('change', () => {
         const v = zoomSelect.value;
@@ -826,6 +880,7 @@
         setFile: (path, contents) => project.put(path, contents),
         removeFile: path => project.remove(path),
         dvi: () => dvi.data,
+        synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
         problems: () => problems,
     };
 
