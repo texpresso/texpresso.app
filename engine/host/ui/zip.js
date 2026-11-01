@@ -1,8 +1,9 @@
-// A zip archive of files, compressed with the browser's deflate.
+// Zip archives, compressed with the browser's deflate.
 //
 //   const blob = await makeZip([[path, bytes], ...]);
+//   const entries = await readZip(bytes);   // [[path, bytes], ...] of the files
 
-const encoder = new TextEncoder();
+const encoder = new TextEncoder(), decoder = new TextDecoder();
 
 const CRC_TABLE = (() => {
     const table = new Uint32Array(256);
@@ -80,4 +81,44 @@ export async function makeZip(entries, date = new Date()) {
     view.setUint32(12, size, true);
     view.setUint32(16, offset, true);
     return new Blob([...parts, ...central, end], { type: 'application/zip' });
+}
+
+async function inflate(bytes) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+export const isZip = bytes => bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
+    (bytes[2] === 3 || bytes[2] === 5);
+
+// The files of an archive (stored or deflated, not encrypted, not zip64)
+export async function readZip(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    // End of central directory: 22 bytes, then a comment of up to 64 KiB
+    let end = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 0xffff); i--)
+        if (view.getUint32(i, true) === 0x06054b50) { end = i; break; }
+    if (end < 0) throw new Error('not a zip archive');
+    const count = view.getUint16(end + 10, true);
+    let at = view.getUint32(end + 16, true);
+    const entries = [];
+    for (let n = 0; n < count; n++) {
+        if (view.getUint32(at, true) !== 0x02014b50) throw new Error('invalid zip archive');
+        const flags = view.getUint16(at + 8, true), method = view.getUint16(at + 10, true);
+        const size = view.getUint32(at + 20, true);
+        const nameLength = view.getUint16(at + 28, true);
+        const skip = nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+        const offset = view.getUint32(at + 42, true);
+        const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+        at += 46 + skip;
+        if (name.endsWith('/')) continue; // a directory
+        if (flags & 1) throw new Error(`${name}: encrypted`);
+        if (size === 0xffffffff || offset === 0xffffffff) throw new Error(`${name}: zip64 is not supported`);
+        const start = offset + 30 + view.getUint16(offset + 26, true) + view.getUint16(offset + 28, true);
+        const data = bytes.subarray(start, start + size);
+        if (method === 0) entries.push([name, data.slice()]);
+        else if (method === 8) entries.push([name, await inflate(data)]);
+        else throw new Error(`${name}: unsupported compression method ${method}`);
+    }
+    return entries;
 }
