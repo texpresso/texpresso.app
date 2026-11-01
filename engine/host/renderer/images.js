@@ -1,7 +1,7 @@
 // Pictures included with \XeTeXpicfile / \XeTeXpdffile (graphicx).
 //
-// Each picture has an "image space" in bp, y up, that the pdf:image matrix
-// maps to the page (see parseImage in xdv.js). As in xdvipdfmx:
+// Each picture has an "image space" in bp, y up, that the renderer places on
+// the page (see placeImage in render.js). As in xdvipdfmx:
 // - a PDF page covers its crop box, in PDF user space;
 // - a raster image covers [0, w] × [0, h], its natural size given by its
 //   resolution (72 dpi when unspecified).
@@ -77,36 +77,54 @@ export class ImageManager {
         return this.files.get(file);
     }
 
+    // The rectangle { x, y, width, height } covered by a picture in its image
+    // space (bp, y up): the crop box of a PDF page, rotated, or the natural
+    // size of a raster image. Returns null if the picture cannot be loaded.
+    async box(file, pageNumber) {
+        const opened = await this.open(file);
+        if (!opened) return null;
+        if (opened.raster) return { kind: 'raster', ...opened.raster, source: undefined };
+        try {
+            const page = await opened.pdf.getPage(Math.min(Math.max(1, pageNumber), opened.pdf.numPages));
+            const [x0, y0, x1, y1] = page.view;
+            const rotated = page.rotate % 180 !== 0;
+            return { kind: 'pdf', x: x0, y: y0,
+                     width: rotated ? y1 - y0 : x1 - x0, height: rotated ? x1 - x0 : y1 - y0 };
+        } catch (err) {
+            console.warn(`renderer: cannot load ${file} page ${pageNumber}:`, err);
+            return null;
+        }
+    }
+
     // Returns { source, x, y, width, height }: a drawable covering the
     // rectangle (x, y, width, height) of the image space. pxPerBp is the
     // wanted resolution, in device pixels per bp of image space.
-    async get(item, pxPerBp) {
-        const opened = await this.open(item.file);
+    async get(file, pageNumber, pxPerBp) {
+        const opened = await this.open(file);
         if (!opened) return null;
         if (opened.raster) return opened.raster;
 
         // Render PDF pages at the next power of two of the needed resolution.
         const scale = 2 ** Math.min(4, Math.max(-2, Math.ceil(Math.log2(pxPerBp))));
-        const key = `${item.file}\n${item.page}\n${scale}`;
+        const key = `${file}\n${pageNumber}\n${scale}`;
         if (!this.renders.has(key))
-            this.renders.set(key, this.renderPdfPage(opened.pdf, item, scale).catch(err => {
-                console.warn(`renderer: cannot render ${item.file} page ${item.page}:`, err);
+            this.renders.set(key, this.renderPdfPage(opened.pdf, pageNumber, scale).catch(err => {
+                console.warn(`renderer: cannot render ${file} page ${pageNumber}:`, err);
                 return null;
             }));
         return this.renders.get(key);
     }
 
-    async renderPdfPage(pdf, item, scale) {
-        if (item.pagebox !== 'cropbox')
-            console.warn(`renderer: pagebox ${item.pagebox} is not supported, using the crop box`);
-        const page = await pdf.getPage(Math.min(item.page, pdf.numPages));
+    async renderPdfPage(pdf, pageNumber, scale) {
+        const page = await pdf.getPage(Math.min(Math.max(1, pageNumber), pdf.numPages));
         const viewport = page.getViewport({ scale });
         const canvas = document.createElement('canvas');
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
         await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
 
-        // Crop box in user space, rotated like the displayed page.
+        // Crop box in user space, rotated like the displayed page: like the
+        // /Rotate matrix of dvipdfmx, the lower-left corner stays in place.
         const [x0, y0, x1, y1] = page.view;
         const rotated = page.rotate % 180 !== 0;
         return {

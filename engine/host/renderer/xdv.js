@@ -1,13 +1,19 @@
 // XDV (and plain DVI) parsing and interpretation.
 //
-// parseXdv() scans a possibly incomplete file once, recording the pages and
-// the font definitions. interpretPage() turns one page into a display list
-// whose coordinates are in DVI units, origin at the top-left of the page.
+// parseXdv() scans a possibly incomplete file once, recording the pages, the
+// font definitions and the PDF objects defined by specials. interpretPage()
+// turns one page into a display list (see pdfcode.js) whose coordinates are
+// in bp, origin at the top-left of the page.
 //
-// References: dvitype.web, and texpresso/src/dvi/dvi_interp.c for the XeTeX
-// extensions.
+// References: dvitype.web, and texpresso/src/dvi (dvi_interp.c for the XeTeX
+// extensions, dvi_special.re2c.c and dvi_gstate.c for the specials of
+// dvipdfmx).
 
 import { ColorStacks } from './color.js';
+import { PdfStore } from './pdfobj.js';
+import { IDENTITY, compose, translate, scale, rotate, preTranslate, warnOnce,
+         newState, newContext, emit, gsPush, gsPop, runPdfCode, drawXObject,
+         setStackColor, fillPath, rectPath } from './pdfcode.js';
 
 const SET1 = 128, SET_RULE = 132, PUT1 = 133, PUT_RULE = 137, NOP = 138,
       BOP = 139, EOP = 140, PUSH = 141, POP = 142, RIGHT1 = 143, W0 = 147,
@@ -49,6 +55,15 @@ class Reader {
         return v >= limit ? v - 2 * limit : v;
     }
     skip(n) { this.need(n); this.pos += n; }
+    // Bytes as a latin1 string (specials can contain binary PDF data)
+    latin1(n) {
+        this.need(n);
+        let s = '';
+        for (let i = 0; i < n; i += 8192)
+            s += String.fromCharCode(...this.bytes.subarray(this.pos + i, this.pos + Math.min(n, i + 8192)));
+        this.pos += n;
+        return s;
+    }
     string(n) {
         this.need(n);
         const s = new TextDecoder().decode(this.bytes.subarray(this.pos, this.pos + n));
@@ -121,15 +136,134 @@ function skipOperands(r, op, version, onFontDef) {
     return false;
 }
 
-// Returns { version, num, den, mag, pages: [{ start, end, counts, colors }], fonts: Map, complete }.
+
+// Dimension in bp, e.g. "85.35826pt"
+const BP_PER = { pt: 72 / 72.27, bp: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, pc: 12 * 72 / 72.27,
+                 dd: 1238 / 1157 * 72 / 72.27, cc: 12 * 1238 / 1157 * 72 / 72.27, sp: 72 / 72.27 / 65536 };
+const toBp = (value, unit) => parseFloat(value) * (BP_PER[unit.replace(/^true/, '')] ?? 1);
+
+const FLOAT = '([-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))';
+const DIM = `${FLOAT}\\s*((?:true)?(?:pt|mm|cm|in|bp|pc|dd|cc|sp))`;
+const XFORM_KEYS = [
+    ['rotate', `rotate\\s+${FLOAT}`],
+    ['clip', 'clip\\s+(-?\\d+)'],
+    ['hide', 'hide'],
+    ['xscale', `xscale\\s+${FLOAT}`],
+    ['yscale', `yscale\\s+${FLOAT}`],
+    ['scale', `scale\\s+${FLOAT}`],
+    ['width', `width\\s+${DIM}`],
+    ['height', `height\\s+${DIM}`],
+    ['depth', `depth\\s+${DIM}`],
+    ['bbox', `bbox${`\\s+${FLOAT}`.repeat(4)}`],
+    ['pagebox', 'pagebox\\s+(mediabox|cropbox|artbox|bleedbox|trimbox)'],
+    ['page', 'page\\s+(\\d+)'],
+    ['matrix', `matrix${`\\s+${FLOAT}`.repeat(6)}`],
+].map(([key, re]) => [key, new RegExp(`\\s*${re}`, 'y')]);
+
+// Dimensions and transformations of dvipdfmx specials (parse_xform_or_dim):
+// returns { xf, rest } where xf is { ctm, width, height, depth, bbox, clip,
+// hide, page, pagebox }, dimensions in bp, NaN when absent.
+export function parseXform(text) {
+    const xf = { ctm: IDENTITY, width: NaN, height: NaN, depth: NaN, bbox: null,
+                 clip: 0, hide: false, page: 0, pagebox: null };
+    let r = 0, sx = 1, sy = 1, matrix = null, pos = 0;
+    for (;;) {
+        let found = null;
+        for (const [key, re] of XFORM_KEYS) {
+            re.lastIndex = pos;
+            const m = re.exec(text);
+            // A keyword must not be followed by other letters ("scale" vs "scaled")
+            if (m && !/[a-z]/i.test(text[re.lastIndex] ?? '')) { found = [key, m, re.lastIndex]; break; }
+        }
+        if (!found) break;
+        const [key, m, end] = found;
+        pos = end;
+        switch (key) {
+            case 'rotate': r = +m[1]; break;
+            case 'clip': xf.clip = +m[1]; break;
+            case 'hide': xf.hide = true; break;
+            case 'scale': sx = sy = +m[1]; break;
+            case 'xscale': sx = +m[1]; break;
+            case 'yscale': sy = +m[1]; break;
+            case 'width': case 'height': case 'depth': xf[key] = toBp(m[1], m[2]); break;
+            case 'bbox': xf.bbox = m.slice(1, 5).map(Number); break;
+            case 'pagebox': xf.pagebox = m[1]; break;
+            case 'page': xf.page = +m[1]; break;
+            case 'matrix': matrix = m.slice(1, 7).map(Number); break;
+        }
+    }
+    // Like dvipdfmx, an explicit matrix takes precedence over scale & rotate,
+    // otherwise scaling is applied before rotation.
+    if (matrix) xf.ctm = matrix;
+    else if (sx !== 1 || sy !== 1 || r !== 0) xf.ctm = compose(scale(sx, sy), rotate(r));
+    return { xf, rest: text.slice(pos) };
+}
+
+// Page size from "papersize=" or "pdf:pagesize" specials, in bp.
+function parsePageSize(special) {
+    let m = /^\s*pdf:\s*pagesize\s+width\s+([\d.]+)\s*(\w+)\s+height\s+([\d.]+)\s*(\w+)/.exec(special);
+    if (!m) {
+        m = /^\s*papersize\s*=\s*([\d.]+)\s*(\w+)\s*,\s*([\d.]+)\s*(\w+)/.exec(special);
+        if (!m) return null;
+    }
+    return { width: toBp(m[1], m[2]), height: toBp(m[3], m[4]) };
+}
+
+// File name of pdf:image: "(name)" with backslash escapes, as UTF-8.
+// Like texpresso, leading "./" are removed.
+function parseFileName(text) {
+    const m = /^\s*\(((?:\\.|[^\\)])*)\)/s.exec(text);
+    if (!m) return null;
+    let name = m[1].replace(/\\(.)/gs, '$1');
+    try {
+        name = new TextDecoder('utf-8', { fatal: true })
+            .decode(Uint8Array.from(name, c => c.charCodeAt(0)));
+    } catch { /* not UTF-8: keep latin1 */ }
+    return name.replace(/^(?:\.\/+)+/, '');
+}
+
+const pdfKeyword = text => /^\s*pdf:\s*([a-z]+)\b\s*(.*)$/s.exec(text);
+
+// Specials with a document-wide effect: objects, forms and named images.
+// start is the DVI offset of the special (opcode), end the offset after it.
+function storeSpecial(store, text, start, end, font) {
+    const m = pdfKeyword(text);
+    if (!m) return;
+    const args = m[2];
+    switch (m[1]) {
+        case 'obj': case 'object': store.obj(args); break;
+        case 'put': store.put(args); break;
+        case 'stream': store.stream(args); break;
+        case 'bxobj': case 'beginxobj': case 'bform':
+            store.beginForm(args, end, font, rest => parseXform(rest).xf);
+            break;
+        case 'exobj': case 'endxobj': case 'eform': store.endForm(args, start); break;
+        case 'image': case 'img': case 'epdf': {
+            const named = store.parseName(args);
+            if (!named) break;
+            const { xf, rest } = parseXform(named[1]);
+            const file = parseFileName(rest);
+            if (file !== null) store.image(named[0], xf, file);
+            break;
+        }
+    }
+}
+
+const LETTER = { width: 612, height: 792 };
+
+// Returns { version, num, den, mag, pages: [{ start, end, counts, colors, size }],
+// fonts: Map, store, complete }.
 // A page is listed once its EOP has been seen. colors is the state of the
-// color stacks at the beginning of the page (they persist across pages).
+// color stacks at the beginning of the page (they persist across pages); size
+// is the page size in bp (the last one specified, letter by default).
+// store holds the objects defined by all the pages.
 export function parseXdv(bytes) {
     const r = new Reader(bytes);
     const doc = { version: 0, num: 25400000, den: 473628672, mag: 1000,
-                  pages: [], fonts: new Map(), complete: false };
+                  pages: [], fonts: new Map(), store: new PdfStore(), complete: false };
     const onFontDef = def => doc.fonts.set(def.id, def);
     const colors = new ColorStacks();
+    let size = LETTER, font = null;
     try {
         if (r.u8() !== PRE) throw new Error('not a DVI file');
         doc.version = r.u8();
@@ -150,29 +284,38 @@ export function parseXdv(bytes) {
             for (let i = 0; i < 10; i++) counts.push(r.s32());
             r.skip(4);
             const pageColors = colors.clone();
+            let pageSize = size;
             for (;;) {
-                const op = r.u8();
+                const pos = r.pos, op = r.u8();
                 if (op === EOP) break;
+                if (op >= FNT_NUM_0 && op < FNT1) { font = op - FNT_NUM_0; continue; }
+                if (op >= FNT1 && op < XXX1) { font = r.uN(op - FNT1 + 1); continue; }
                 if (op >= XXX1 && op < FNT_DEF1) {
                     const len = r.uN(op - XXX1 + 1);
                     r.need(len);
-                    // Only color specials matter here: "color", "pdf:", "pdfcolorstack"
+                    // Only "color", "pdf:", "pdfcolorstack" and "papersize" matter here
                     const c = bytes[r.pos];
-                    if (c === 0x63 /* c */ || c === 0x70 /* p */ || c === 0x20)
-                        colors.special(r.string(len));
-                    else
+                    if (c === 0x63 /* c */ || c === 0x70 /* p */ || c === 0x20) {
+                        const text = r.latin1(len);
+                        if (colors.special(text)) continue;
+                        const ps = parsePageSize(text);
+                        if (ps) pageSize = size = ps;
+                        else storeSpecial(doc.store, text, pos, r.pos, font);
+                    } else
                         r.skip(len);
                     continue;
                 }
                 if (!skipOperands(r, op, doc.version, onFontDef))
                     throw new Error(`unexpected opcode ${op} at ${r.pos - 1}`);
             }
-            doc.pages.push({ start, end: r.pos, counts, colors: pageColors });
+            doc.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize });
         }
         doc.complete = true;
     } catch (err) {
         if (!(err instanceof Truncated)) throw err;
     }
+    // Forms not terminated in the available part of the document
+    doc.store.forms = [];
     return doc;
 }
 
@@ -181,214 +324,315 @@ export function unitInBp(doc) {
     return doc.num / doc.den * doc.mag / 1000 * 1e-7 / 0.0254 * 72;
 }
 
-// Page size from "papersize=" or "pdf:pagesize" specials, in DVI units.
-function parsePageSize(special, doc) {
-    let m = /^\s*pdf:\s*pagesize\s+width\s+([\d.]+)\s*(\w+)\s+height\s+([\d.]+)\s*(\w+)/.exec(special);
-    if (!m) {
-        m = /^\s*papersize\s*=\s*([\d.]+)\s*(\w+)\s*,\s*([\d.]+)\s*(\w+)/.exec(special);
-        if (!m) return null;
+// Interpretation of DVI content, for a page or a form XObject recorded from
+// DVI (pdf:bxobj ... pdf:exobj, replayed by pdf:uxobj).
+class Interpreter {
+    constructor(bytes, doc, metrics, colors) {
+        this.bytes = bytes;
+        this.doc = doc;
+        this.metrics = metrics;
+        this.colors = colors;
+        this.s = unitInBp(doc);
+        this.dc = newContext(doc.store, (st, form) => this.replay(st, form));
+        this.bscale = [];
+        // Forms being recorded on the page: nothing is drawn
+        this.forms = [];
     }
-    const bpPer = { pt: 72 / 72.27, bp: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, truept: 72 / 72.27 };
-    const ub = unitInBp(doc);
-    const toUnits = (v, unit) => parseFloat(v) * (bpPer[unit] ?? 1) / ub;
-    return { width: toUnits(m[1], m[2]), height: toUnits(m[3], m[4]) };
-}
 
-// Affine transforms [a, b, c, d, e, f]: (x, y) → (a x + c y + e, b x + d y + f).
-// compose(m1, m2) applies m1 first.
-const IDENTITY = [1, 0, 0, 1, 0, 0];
-
-function compose(m1, m2) {
-    const [a1, b1, c1, d1, e1, f1] = m1, [a2, b2, c2, d2, e2, f2] = m2;
-    return [a2 * a1 + c2 * b1, b2 * a1 + d2 * b1,
-            a2 * c1 + c2 * d1, b2 * c1 + d2 * d1,
-            a2 * e1 + c2 * f1 + e2, b2 * e1 + d2 * f1 + f2];
-}
-
-const translate = (x, y) => [1, 0, 0, 1, x, y];
-const scale = (sx, sy) => [sx, 0, 0, sy, 0, 0];
-const rotate = deg => {
-    const t = deg * Math.PI / 180, cos = Math.cos(t), sin = Math.sin(t);
-    return [cos, sin, -sin, cos, 0, 0]; // counterclockwise, y up
-};
-
-// Dimension in bp, e.g. "85.35826pt"
-function toBp(value, unit) {
-    const bpPer = { pt: 72 / 72.27, bp: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, pc: 12 * 72 / 72.27,
-                    dd: 1238 / 1157 * 72 / 72.27, cc: 12 * 1238 / 1157 * 72 / 72.27, sp: 72 / 72.27 / 65536 };
-    return parseFloat(value) * (bpPer[unit.replace(/^true/, '')] ?? 1);
-}
-
-// Transformation keys of dvipdfmx specials (see spc_util.c), as a matrix in
-// bp, y up. bbox is the rectangle the width/height keys refer to.
-function parseTransform(keys, bbox = null) {
-    const num = '([-+\\d.]+)';
-    const get = (key, pattern = num) => new RegExp(`(?:^|\\s)${key}\\s+${pattern}`).exec(keys);
-    const dim = key => {
-        const m = get(key, `${num}\\s*(true)?(pt|bp|in|cm|mm|pc|dd|cc|sp)`);
-        return m ? toBp(m[1], m[3]) : null;
-    };
-    const k = key => { const m = get(key); return m ? +m[1] : null; };
-
-    let sx = k('xscale') ?? k('scale') ?? 1, sy = k('yscale') ?? k('scale') ?? 1;
-    const width = dim('width'), height = dim('height');
-    if (bbox && (width !== null || height !== null)) {
-        const bw = bbox[2] - bbox[0], bh = bbox[3] - bbox[1];
-        sx = width !== null ? width / bw : height / bh;
-        sy = height !== null ? height / bh : width / bw;
+    // A DVI content state, see newState in pdfcode.js
+    static dviState(st, font = null) {
+        return Object.assign(st, {
+            h: 0, v: 0, w: 0, x: 0, y: 0, z: 0, regStack: [],
+            font, origin: { h: 0, v: 0 }, originStack: [],
+        });
     }
-    let m = bbox ? translate(-bbox[0], -bbox[1]) : IDENTITY;
-    m = compose(m, scale(sx, sy));
-    const angle = k('rotate');
-    if (angle !== null) m = compose(m, rotate(angle));
-    const matrix = get('matrix', Array(6).fill(num).join('\\s+'));
-    if (matrix) m = compose(m, matrix.slice(1).map(Number));
-    return m;
-}
 
-// Pictures, "pdf:image <keys> (file)", in two flavours:
-// - from \XeTeXpicfile / \XeTeXpdffile (pic_out in xetex-shipout.c):
-//   "matrix a b c d tx ty page n [pagebox box]";
-// - from graphicx (xetex.def), dvipdfmx style:
-//   "bbox llx lly urx ury clip 0|1 width w ...", placing the lower-left
-//   corner of bbox at the current point, scaled to width/height.
-// Returns { matrix, clip, page, pagebox, file }: matrix maps the image space
-// (bp, y up) to the current point (bp, y up); clip is a rectangle of the image
-// space, or null.
-function parseImage(special) {
-    const m = /^\s*pdf:image\s+(.*)\((.*)\)\s*$/s.exec(special);
-    if (!m) return null;
-    const keys = m[1];
-    const bbox = /(?:^|\s)bbox\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/.exec(keys)?.slice(1).map(Number) ?? null;
-    return {
-        matrix: parseTransform(keys, bbox),
-        clip: bbox && /(?:^|\s)clip\s+1/.test(keys) ? bbox : null,
-        page: Math.max(1, +(/page\s+(\d+)/.exec(keys)?.[1] ?? 1)),
-        pagebox: /pagebox\s+(\w+)/.exec(keys)?.[1] ?? 'cropbox',
-        file: m[2].replace(/^\.\//, ''),
-    };
+    // Position of the DVI cursor in the current user space
+    currentPoint(st) {
+        const s = this.s;
+        return [(st.h - st.origin.h) * s, -(st.v - st.origin.v) * s];
+    }
+
+    ctm(st) {
+        return preTranslate(st.gs.ctm, ...this.currentPoint(st));
+    }
+
+    // Concatenate a transformation, applied around the current point
+    concatAround(st, m) {
+        const [x, y] = this.currentPoint(st);
+        st.gs.ctm = compose(compose(compose(translate(-x, -y), m), translate(x, y)), st.gs.ctm);
+    }
+
+    replay(sub, { start, end, font }) {
+        if (end > this.bytes.length) return;
+        Interpreter.dviState(sub, this.doc.fonts.get(font) ?? null);
+        this.run(sub, start, end);
+    }
+
+    charWidth(font, code) {
+        if (!font || font.kind !== 'tfm') return 0;
+        const m = this.metrics(font);
+        return m ? m.width(code, font.scale) : 0;
+    }
+
+    glyph(st, glyph, dx = 0, dy = 0) {
+        const font = st.font;
+        if (!font || !this.dc.out) return;
+        const s = this.s, [x, y] = this.currentPoint(st), gs = st.gs;
+        // Glyph matrices (fonts.js) are in DVI units, y down
+        emit(this.dc, { type: 'glyph', font, glyph,
+                        ctm: compose([s, 0, 0, -s, x + dx * s, y - dy * s], gs.ctm),
+                        color: gs.fill, alpha: gs.fillAlpha, blend: gs.blend });
+    }
+
+    rule(st, r, move) {
+        const height = r.s32(), width = r.s32();
+        if (height > 0 && width > 0 && this.dc.out) {
+            const s = this.s, [x, y] = this.currentPoint(st);
+            fillPath(this.dc, st, rectPath(x, y, x + width * s, y + height * s));
+        }
+        if (move) st.h += width;
+    }
+
+    // Interpret DVI from start to end (or EOP)
+    run(st, start, end = Infinity) {
+        const r = new Reader(this.bytes, start);
+        const fonts = this.doc.fonts;
+        const setChar = (code, move) => {
+            this.glyph(st, code);
+            if (move) st.h += this.charWidth(st.font, code);
+        };
+        while (r.pos < end) {
+            const pos = r.pos, op = r.u8();
+            if (op < SET1) { setChar(op, true); continue; }
+            if (op >= FNT_NUM_0 && op < FNT1) { st.font = fonts.get(op - FNT_NUM_0) ?? null; continue; }
+            switch (op) {
+                case SET1: case SET1 + 1: case SET1 + 2: case SET1 + 3:
+                    setChar(r.uN(op - SET1 + 1), true); break;
+                case SET_RULE: this.rule(st, r, true); break;
+                case PUT1: case PUT1 + 1: case PUT1 + 2: case PUT1 + 3:
+                    setChar(r.uN(op - PUT1 + 1), false); break;
+                case PUT_RULE: this.rule(st, r, false); break;
+                case NOP: break;
+                case EOP: return;
+                case PUSH: st.regStack.push([st.h, st.v, st.w, st.x, st.y, st.z]); break;
+                case POP:
+                    if (st.regStack.length) [st.h, st.v, st.w, st.x, st.y, st.z] = st.regStack.pop();
+                    break;
+                case RIGHT1: case RIGHT1 + 1: case RIGHT1 + 2: case RIGHT1 + 3:
+                    st.h += r.sN(op - RIGHT1 + 1); break;
+                case W0: st.h += st.w; break;
+                case W0 + 1: case W0 + 2: case W0 + 3: case W0 + 4:
+                    st.w = r.sN(op - W0); st.h += st.w; break;
+                case X0: st.h += st.x; break;
+                case X0 + 1: case X0 + 2: case X0 + 3: case X0 + 4:
+                    st.x = r.sN(op - X0); st.h += st.x; break;
+                case DOWN1: case DOWN1 + 1: case DOWN1 + 2: case DOWN1 + 3:
+                    st.v += r.sN(op - DOWN1 + 1); break;
+                case Y0: st.v += st.y; break;
+                case Y0 + 1: case Y0 + 2: case Y0 + 3: case Y0 + 4:
+                    st.y = r.sN(op - Y0); st.v += st.y; break;
+                case Z0: st.v += st.z; break;
+                case Z0 + 1: case Z0 + 2: case Z0 + 3: case Z0 + 4:
+                    st.z = r.sN(op - Z0); st.v += st.z; break;
+                case FNT1: case FNT1 + 1: case FNT1 + 2: case FNT1 + 3:
+                    st.font = fonts.get(r.uN(op - FNT1 + 1)) ?? null; break;
+                case XXX1: case XXX1 + 1: case XXX1 + 2: case XXX1 + 3: {
+                    const text = r.latin1(r.uN(op - XXX1 + 1));
+                    try {
+                        this.special(st, text, pos, r.pos);
+                    } catch (err) {
+                        warnOnce(`error in special "${text.slice(0, 60)}": ${err.message}`);
+                    }
+                    break;
+                }
+                case FNT_DEF1: case FNT_DEF1 + 1: case FNT_DEF1 + 2: case FNT_DEF1 + 3:
+                    readFontDef(r, op); break; // already collected by parseXdv
+                case XDV_NATIVE_FONT_DEF: readNativeFontDef(r, this.doc.version); break;
+                case XDV_GLYPHS: case XDV_TEXT_GLYPHS: {
+                    if (op === XDV_TEXT_GLYPHS) r.skip(2 * r.u16());
+                    const width = r.s32(), n = r.u16();
+                    const dx = [], dy = [];
+                    for (let i = 0; i < n; i++) { dx.push(r.s32()); dy.push(r.s32()); }
+                    for (let i = 0; i < n; i++) this.glyph(st, r.u16(), dx[i], dy[i]);
+                    st.h += width;
+                    break;
+                }
+                case BEGIN_REFLECT: case END_REFLECT: break; // TODO: TeX--XeT
+                default: throw new Error(`unexpected opcode ${op} at ${pos}`);
+            }
+        }
+    }
+
+    special(st, text, start, end) {
+        const dc = this.dc;
+        if (this.colors.special(text)) {
+            setStackColor(st.gs, this.colors.current);
+            return;
+        }
+        let m;
+        if ((m = /^\s*x:\s*([a-z]+)\b\s*(.*)$/s.exec(text))) return this.xetex(st, m[1], m[2]);
+        if ((m = pdfKeyword(text))) return this.pdf(st, m[1], m[2], start, end);
+        if ((m = /^\s*background\s+(.*)$/s.exec(text))) return this.background(st, m[1]);
+        if (/^\s*(?:landscape|papersize=|src:|pos:|om:|dvipdfmx:|html:|header=|ps:|PSfile=|"|!)/.test(text))
+            return;
+        warnOnce(`unhandled special "${text.slice(0, 40)}"`);
+    }
+
+    xetex(st, op, args) {
+        const nums = args.trim().split(/\s+/).map(Number);
+        switch (op) {
+            case 'gsave': gsPush(st); break;
+            case 'grestore': gsPop(this.dc, st); break;
+            case 'scale': this.concatAround(st, scale(nums[0], nums[1])); break;
+            case 'bscale':
+                if (Math.abs(nums[0]) < 1e-7 || Math.abs(nums[1]) < 1e-7) break;
+                this.bscale.push([1 / nums[0], 1 / nums[1]]);
+                this.concatAround(st, scale(nums[0], nums[1]));
+                break;
+            case 'escale':
+                if (this.bscale.length) this.concatAround(st, scale(...this.bscale.pop()));
+                break;
+            case 'rotate': this.concatAround(st, rotate(nums[0])); break;
+            case 'backgroundcolor': this.background(st, args); break;
+        }
+    }
+
+    // Fill the page with a color
+    background(st, spec) {
+        const color = new ColorStacks();
+        if (!color.special(`color ${spec}`) || !color.current) return;
+        const saved = st.gs;
+        st.gs = { ...saved, ctm: st.base, fill: color.current.fill, fillPattern: null,
+                  fillAlpha: 1, blend: 'source-over' };
+        fillPath(this.dc, st, rectPath(-1e5, -1e5, 1e5, 1e5));
+        st.gs = saved;
+    }
+
+    pdf(st, op, args, start, end) {
+        const dc = this.dc;
+        switch (op) {
+            case 'image': case 'img': case 'epdf': {
+                const named = dc.store.parseName(args);
+                const { xf, rest } = parseXform(named ? named[1] : args);
+                const file = parseFileName(rest);
+                if (file === null) throw new Error('expecting a file name');
+                if (!xf.hide)
+                    emit(dc, { type: 'image', ctm: this.ctm(st), file, xf, alpha: st.gs.fillAlpha });
+                break;
+            }
+            case 'begintransform': case 'begintrans': case 'btrans': case 'bt': {
+                const { xf } = parseXform(args);
+                if (gsPush(st)) this.concatAround(st, xf.ctm);
+                break;
+            }
+            case 'endtransform': case 'endtrans': case 'etrans': case 'et':
+                gsPop(dc, st);
+                break;
+            case 'bcontent':
+                if (!gsPush(st)) break;
+                st.originStack.push(st.origin);
+                st.gs.ctm = this.ctm(st);
+                st.origin = { h: st.h, v: st.v };
+                break;
+            case 'econtent':
+                if (!st.originStack.length) break;
+                st.origin = st.originStack.pop();
+                gsPop(dc, st);
+                break;
+            case 'bgcolor': case 'bgc': case 'bbc': case 'bbg':
+                this.background(st, args);
+                break;
+            case 'code': case 'direct': case 'page':
+                runPdfCode(dc, st, args);
+                break;
+            case 'literal': {
+                let direct = false, m;
+                while ((m = /^\s*(direct|reverse)\b/.exec(args))) {
+                    if (m[1] === 'direct') direct = true;
+                    args = args.slice(m[0].length);
+                }
+                if (direct) { runPdfCode(dc, st, args); break; }
+                const [x, y] = this.currentPoint(st);
+                st.gs.ctm = preTranslate(st.gs.ctm, x, y);
+                runPdfCode(dc, st, args);
+                st.gs.ctm = preTranslate(st.gs.ctm, -x, -y);
+                break;
+            }
+            case 'content': {
+                // Like dvipdfmx, this is "q cm CODE Q": CODE does not have to be
+                // balanced (trimclip opens a group with "pdf:content q" and
+                // closes it with "pdf:literal direct Q")
+                if (!gsPush(st)) break;
+                const [x, y] = this.currentPoint(st);
+                st.gs.ctm = preTranslate(st.gs.ctm, x, y);
+                runPdfCode(dc, st, args);
+                gsPop(dc, st);
+                break;
+            }
+            case 'bxobj': case 'beginxobj': case 'bform':
+                // Defined by parseXdv. The content of the form is not drawn on
+                // the page, and changes to the graphic state are local to it.
+                if (!dc.store.parseName(args)) break;
+                this.forms.push({ st, out: dc.out, gs: { ...st.gs }, gsStack: st.gsStack.slice(),
+                                  origin: st.origin, originStack: st.originStack.slice() });
+                dc.out = null;
+                break;
+            case 'exobj': case 'endxobj': case 'eform': {
+                const f = this.forms.pop();
+                if (!f) break;
+                dc.out = f.out;
+                Object.assign(f.st, { gs: f.gs, gsStack: f.gsStack, origin: f.origin, originStack: f.originStack });
+                break;
+            }
+            case 'uxobj': case 'usexobj': {
+                const named = dc.store.parseName(args);
+                if (!named) throw new Error('pdf:uxobj: expecting a name');
+                const xobj = dc.store.objects.get(named[0]);
+                if (!xobj) { warnOnce(`pdf:uxobj: undefined object ${args.trim().split(/\s/)[0]}`); break; }
+                drawXObject(dc, st, xobj, this.ctm(st), parseXform(named[1]).xf);
+                break;
+            }
+            // Defined by parseXdv
+            case 'obj': case 'object': case 'put': case 'stream':
+            // Already interpreted: colors and page size
+            case 'bcolor': case 'ecolor': case 'scolor': case 'pagesize':
+            // Interactive features & metadata: nothing to render
+            case 'annotation': case 'annotate': case 'annot': case 'ann':
+            case 'beginann': case 'bannot': case 'bann': case 'endann': case 'eannot': case 'eann':
+            case 'xannot': case 'extendann': case 'xann':
+            case 'outline': case 'out': case 'article': case 'art': case 'bead': case 'thread':
+            case 'destination': case 'dest': case 'docinfo': case 'docview': case 'names':
+            case 'link': case 'nolink': case 'tounicode': case 'mapline': case 'mapfile':
+            case 'majorversion': case 'minorversion': case 'encrypt': case 'pageresources':
+            case 'trailerid': case 'close': case 'bop': case 'eop': case 'bxgstate': case 'exgstate':
+            case 'fstream':
+                break;
+            default:
+                warnOnce(`unhandled special pdf:${op}`);
+        }
+    }
 }
 
 // Interpret one page. metrics(def) must return the TFM metrics of a TFM font
 // (see tfm.js), or null if unknown (characters then have zero width).
 //
-// Returns { width, height, items } with items:
-// - { type: 'glyph', font, glyph, x, y }  (glyph id for native fonts, char code for TFM fonts)
-// - { type: 'rule', x, y, width, height }  (y is the top edge)
-// - { type: 'color', color }  (CSS color, or null for the default)
-// - { type: 'image', x, y, file, page, pagebox, matrix, clip }  (see parseImage)
-// Glyphs, rules and images also have a ctm: the transformation (in DVI
-// units, y down) set by graphics specials, or null for the identity.
+// Returns { width, height, items }: the page size in bp, and the display list
+// (see pdfcode.js), in bp, y down, origin at the top-left corner.
 export function interpretPage(bytes, doc, pageIndex, metrics) {
     const page = doc.pages[pageIndex];
-    const r = new Reader(bytes, page.start + 45);
-    // The DVI origin is one inch from the top-left corner.
-    const inch = 72 / unitInBp(doc);
-    let h = 0, v = 0, w = 0, x = 0, y = 0, z = 0;
-    const stack = [];
-    let font = null;
+    const { width, height } = page.size;
     const colors = page.colors.clone();
-    let size = { width: 8.5 * inch, height: 11 * inch };
-    const items = [{ type: 'color', color: colors.pageColor() }];
-    let ctm = null;
-    const ctmStack = [];
-    const unit = unitInBp(doc);
-
-    // Apply a transform given in bp, y up, around the current point.
-    const transform = m => {
-        const [a, b, c, d, e, f] = m;
-        const px = h + inch, py = v + inch;
-        const local = compose(compose(translate(-px, -py), [a, -b, -c, d, e / unit, -f / unit]),
-                              translate(px, py));
-        ctm = compose(local, ctm ?? IDENTITY);
-    };
-
-    const charWidth = (code) => {
-        if (!font || font.kind !== 'tfm') return 0;
-        const m = metrics(font);
-        return m ? m.width(code, font.scale) : 0;
-    };
-    const setChar = (code, move) => {
-        if (font) items.push({ type: 'glyph', font, glyph: code, x: h + inch, y: v + inch, ctm });
-        if (move) h += charWidth(code);
-    };
-    const rule = (move) => {
-        const height = r.s32(), width = r.s32();
-        if (height > 0 && width > 0)
-            items.push({ type: 'rule', x: h + inch, y: v + inch - height, width, height, ctm });
-        if (move) h += width;
-    };
-    const special = (text) => {
-        const ps = parsePageSize(text, doc);
-        if (ps) { size = ps; return; }
-        const image = parseImage(text);
-        if (image) { items.push({ type: 'image', x: h + inch, y: v + inch, ...image, ctm }); return; }
-        // Graphics state (graphicx scaling and rotation, see xetex.def)
-        let g;
-        if ((g = /^\s*(?:pdf:btrans|x:gsave)\b(.*)$/s.exec(text))) {
-            ctmStack.push(ctm);
-            if (g[1].trim()) transform(parseTransform(g[1]));
-            return;
-        }
-        if (/^\s*(?:pdf:etrans|x:grestore)\b/.test(text)) { ctm = ctmStack.pop() ?? null; return; }
-        if ((g = /^\s*x:scale\s+(\S+)\s+(\S+)/.exec(text))) { transform(scale(+g[1], +g[2])); return; }
-        if ((g = /^\s*x:rotate\s+(\S+)/.exec(text))) { transform(rotate(+g[1])); return; }
-        if (colors.special(text)) items.push({ type: 'color', color: colors.current });
-    };
-    const glyphs = (withText) => {
-        if (withText) r.skip(2 * r.u16());
-        const width = r.s32(), n = r.u16();
-        const dx = [], dy = [];
-        for (let i = 0; i < n; i++) { dx.push(r.s32()); dy.push(r.s32()); }
-        for (let i = 0; i < n; i++) {
-            const glyph = r.u16();
-            if (font) items.push({ type: 'glyph', font, glyph, x: h + dx[i] + inch, y: v + dy[i] + inch, ctm });
-        }
-        h += width;
-    };
-
-    for (;;) {
-        const op = r.u8();
-        if (op < SET1) { setChar(op, true); continue; }
-        if (op >= FNT_NUM_0 && op < FNT1) { font = doc.fonts.get(op - FNT_NUM_0) ?? null; continue; }
-        switch (op) {
-            case SET1: case SET1 + 1: case SET1 + 2: case SET1 + 3:
-                setChar(r.uN(op - SET1 + 1), true); break;
-            case SET_RULE: rule(true); break;
-            case PUT1: case PUT1 + 1: case PUT1 + 2: case PUT1 + 3:
-                setChar(r.uN(op - PUT1 + 1), false); break;
-            case PUT_RULE: rule(false); break;
-            case NOP: break;
-            case EOP: return { ...size, items };
-            case PUSH: stack.push([h, v, w, x, y, z]); break;
-            case POP: [h, v, w, x, y, z] = stack.pop(); break;
-            case RIGHT1: case RIGHT1 + 1: case RIGHT1 + 2: case RIGHT1 + 3:
-                h += r.sN(op - RIGHT1 + 1); break;
-            case W0: h += w; break;
-            case W0 + 1: case W0 + 2: case W0 + 3: case W0 + 4:
-                w = r.sN(op - W0); h += w; break;
-            case X0: h += x; break;
-            case X0 + 1: case X0 + 2: case X0 + 3: case X0 + 4:
-                x = r.sN(op - X0); h += x; break;
-            case DOWN1: case DOWN1 + 1: case DOWN1 + 2: case DOWN1 + 3:
-                v += r.sN(op - DOWN1 + 1); break;
-            case Y0: v += y; break;
-            case Y0 + 1: case Y0 + 2: case Y0 + 3: case Y0 + 4:
-                y = r.sN(op - Y0); v += y; break;
-            case Z0: v += z; break;
-            case Z0 + 1: case Z0 + 2: case Z0 + 3: case Z0 + 4:
-                z = r.sN(op - Z0); v += z; break;
-            case FNT1: case FNT1 + 1: case FNT1 + 2: case FNT1 + 3:
-                font = doc.fonts.get(r.uN(op - FNT1 + 1)) ?? null; break;
-            case XXX1: case XXX1 + 1: case XXX1 + 2: case XXX1 + 3:
-                special(r.string(r.uN(op - XXX1 + 1))); break;
-            case FNT_DEF1: case FNT_DEF1 + 1: case FNT_DEF1 + 2: case FNT_DEF1 + 3:
-                readFontDef(r, op); break; // already collected by parseXdv
-            case XDV_NATIVE_FONT_DEF: readNativeFontDef(r, doc.version); break;
-            case XDV_GLYPHS: glyphs(false); break;
-            case XDV_TEXT_GLYPHS: glyphs(true); break;
-            case BEGIN_REFLECT: case END_REFLECT: break; // TODO: TeX--XeT
-            default: throw new Error(`unexpected opcode ${op} at ${r.pos - 1}`);
-        }
-    }
+    const interp = new Interpreter(bytes, doc, metrics, colors);
+    // Like dvipdfmx, page content starts by moving the origin of user space to
+    // the DVI origin, one inch right and down from the top-left corner.
+    // Raw PDF code (pdf:code, pdf:literal direct) is relative to this point.
+    const base = [1, 0, 0, -1, 0, height];
+    const st = Interpreter.dviState(newState(preTranslate(base, 72, height - 72), base, null));
+    setStackColor(st.gs, colors.pageColor());
+    interp.run(st, page.start + 45);
+    // Go back to the page if forms are not terminated; unbalanced clips are
+    // closed by the renderer.
+    if (interp.forms.length) interp.dc.out = interp.forms[0].out;
+    return { width, height, items: interp.dc.out };
 }
