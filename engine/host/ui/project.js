@@ -8,6 +8,7 @@
 // Listeners registered with onChange(f) are called as f({ put, remove }) with
 // the paths that changed; meta changes (main file...) call f({}).
 
+// Kept from the former name of the app, so stored projects are not lost
 const DB_NAME = 'texstation', DB_VERSION = 1;
 const SAVE_DELAY = 300;
 

@@ -1,4 +1,4 @@
-# TeXstation
+# texpresso
 
 Structure of the repository:
 - [bundle/](bundle/)

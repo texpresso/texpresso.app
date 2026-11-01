@@ -2,10 +2,10 @@
 # Upload the brotli copy of the bundle made by compress-bundle.sh.
 #
 # Usage: upload-bundle.sh DEST [URL [ORIGIN]]
-#   DEST    rclone destination, e.g. r2:texstation-bundle/v1
+#   DEST    rclone destination, e.g. r2:texpresso-bundle/v1
 #   URL     public address of DEST, e.g. https://bundle.example.com/v1:
 #           checks that a few files come back as the engine expects them
-#   ORIGIN  origin of the app, e.g. https://texstation.example.com:
+#   ORIGIN  origin of the app, e.g. https://texpresso.example.com:
 #           also checks the CORS header the bundle needs when it is on
 #           another host
 #
