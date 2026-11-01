@@ -6,7 +6,7 @@
 //
 // zoom can also be a function of the page width (in bp), e.g. to fit a width.
 
-import { parseXdv, interpretPage } from './xdv.js';
+import { XdvScanner, interpretPage } from './xdv.js';
 import { FontManager } from './fonts.js';
 import { ImageManager } from './images.js';
 import { compose, invert, scale, preTranslate, warnOnce } from './pdfcode.js';
@@ -299,13 +299,16 @@ export class XdvViewer {
     constructor(loadFile) {
         this.fonts = new FontManager(loadFile);
         this.images = new ImageManager(loadFile);
+        this.scanner = new XdvScanner();
         this.bytes = new Uint8Array(0);
-        this.doc = parseXdv(this.bytes);
+        this.doc = this.scanner.update(this.bytes);
     }
 
-    update(bytes) {
+    // changedFrom: the offset of the first byte that may differ from the
+    // previous update (by default, found by comparing them)
+    update(bytes, changedFrom) {
         this.bytes = bytes;
-        this.doc = parseXdv(bytes);
+        this.doc = this.scanner.update(bytes, changedFrom);
     }
 
     get pageCount() {

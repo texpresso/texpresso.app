@@ -468,7 +468,7 @@
     function run(name) {
         const id = nextId++;
         stdout.textContent = '';
-        for (const output of Object.values(channels)) output.length = 0;
+        for (const output of Object.values(channels)) output.truncate(0);
         return new Promise((resolve, reject) => {
             pending.set(id, { resolve, reject });
             worker.postMessage({ cmd: 'start', id, name });
@@ -478,9 +478,18 @@
     // Outputs of the current run, assembled from offset-tagged chunks. An
     // empty chunk truncates: the engine rolled back to that position.
     class Output {
-        constructor() { this.bytes = new Uint8Array(0); this.length = 0; }
+        constructor() {
+            this.bytes = new Uint8Array(0);
+            this.length = 0;
+            this.changed = 0; // first offset changed since takeChanged()
+        }
+        truncate(offset) {
+            this.length = Math.min(this.length, offset);
+            this.changed = Math.min(this.changed, offset);
+        }
         write(offset, chunk) {
-            if (!chunk.byteLength) { this.length = Math.min(this.length, offset); return; }
+            if (!chunk.byteLength) return this.truncate(offset);
+            this.changed = Math.min(this.changed, offset);
             const end = offset + chunk.byteLength;
             if (end > this.bytes.byteLength) {
                 const grown = new Uint8Array(Math.max(end, this.bytes.byteLength * 2));
@@ -491,6 +500,11 @@
             this.length = Math.max(this.length, end);
         }
         get data() { return this.bytes.subarray(0, this.length); }
+        takeChanged() {
+            const changed = this.changed;
+            this.changed = Infinity;
+            return changed;
+        }
     }
     // enum output_channel in dmain.c
     const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_OUT = 3, CHAN_DIAG = 4;
@@ -614,7 +628,7 @@
             renderRequest = null;
             const t = trimRequested;
             trimRequested = false;
-            resolve(preview.update(dvi.data.slice()).then(() => {
+            resolve(preview.update(dvi.data.slice(), dvi.takeChanged()).then(() => {
                 if (t) preview.trim();
                 return preview.count;
             }));

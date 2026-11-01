@@ -6,7 +6,7 @@
 // content changes, and dropped when they are far away.
 //
 //   const preview = new Preview(container, viewer, { onPage });
-//   preview.update(bytes);   // after the XDV changed, resolves once drawn
+//   preview.update(bytes, changedFrom);   // after the XDV changed, resolves once drawn
 //   preview.setZoom('fit-width' | 'fit-page' | number)
 //   preview.goto(index)
 
@@ -66,10 +66,12 @@ export class Preview {
     get count() { return this.pages.length; }
 
     // The XDV changed: lay out the pages, then draw the visible ones.
-    update(bytes) {
+    // changedFrom (optional) is the first offset that changed since the last
+    // update.
+    update(bytes, changedFrom) {
         this.bytes = bytes;
         try {
-            this.viewer.update(bytes);
+            this.viewer.update(bytes, changedFrom);
         } catch (err) {
             console.error('renderer: invalid output:', err);
             return this.schedule();
