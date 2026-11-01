@@ -114,7 +114,7 @@
 <header>
   <span class="brand">TeXstation</span>
   <label>Main file <select id="main"></select></label>
-  <button id="run" disabled>Compile</button>
+  <button id="run" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <span id="status">Loading…</span>
 </header>
 <main>
@@ -912,7 +912,24 @@
             zoomSelect.value = known ? known.value : 'custom';
             if (!slides && project.meta.zoom !== mode) project.setMeta({ zoom: mode });
         },
+        onLink: followLink,
     });
+
+    // Links of the document (hyperref): web addresses open in a new tab,
+    // others go to their destination
+    async function followLink(action) {
+        if (action.uri) {
+            if (/^(https?|mailto|ftp):/i.test(action.uri)) window.open(action.uri, '_blank', 'noopener');
+            else setStatus(`Link to ${action.uri}`);
+            return;
+        }
+        const index = viewer.destPage(action.dest);
+        if (index < 0) return setStatus(`Destination not found: ${action.dest}`);
+        const page = await viewer.layout(index);
+        const dest = page.dests.get(action.dest);
+        // hyperref puts destinations a little above their material
+        preview.gotoPoint(index, dest ? Math.max(0, dest.y - 10) : 0);
+    }
     if (project.meta.zoom) preview.mode = project.meta.zoom;
 
     // -----------------------------------------------------------
@@ -1468,7 +1485,11 @@
     startWorker();
 
     mainSelect.addEventListener('change', () => project.setMain(mainSelect.value || null));
-    runBtn.addEventListener('click', compile);
+    // Start again: the auxiliary files of the run are forgotten
+    runBtn.addEventListener('click', () => {
+        needRestart = true;
+        compile();
+    });
 </script>
 </body>
 </html>
