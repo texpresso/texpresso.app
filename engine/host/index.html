@@ -200,7 +200,7 @@
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
         EditorView.updateListener.of(update => {
-            if (update.docChanged) onEdit();
+            if (update.docChanged) onEdit(update.changes);
             else if (update.selectionSet) onCursor();
         }),
     ];
@@ -215,17 +215,110 @@
         return state;
     }
 
+    // The text of an edited file that the worker has, so that changes can
+    // be sent as patches: path → { doc, ascii, changes } where changes go
+    // from doc to the text of the editor (null if none), and ascii tells
+    // that both are ASCII (byte offsets are character offsets).
+    const sentTexts = new Map();
+    const unsaved = new Set(); // paths sent as patches, not yet in the project
+    let saveTimer = null;
+
+    const isAscii = bytes => {
+        for (let i = 0; i < bytes.length; i++) if (bytes[i] >= 0x80) return false;
+        return true;
+    };
+
+    // UTF-8 length of the first n UTF-16 units of s
+    function utf8Length(s, n) {
+        let bytes = n;
+        for (let k = 0; k < n; k++) {
+            const c = s.charCodeAt(k);
+            if (c < 0x80) continue;
+            if (c < 0x800) bytes += 1;
+            else if (c >= 0xd800 && c < 0xdc00) bytes += 2; // surrogate pair: 4 bytes
+            else if (c < 0xdc00 || c >= 0xe000) bytes += 2;
+        }
+        return bytes;
+    }
+
+    // UTF-8 offsets of ascending positions of a text
+    function byteOffsets(doc, positions, ascii) {
+        if (ascii) return positions;
+        const result = [];
+        let chars = 0, bytes = 0, i = 0;
+        for (const iter = doc.iter(); i < positions.length && !iter.next().done;) {
+            const str = iter.value;
+            for (; i < positions.length && positions[i] <= chars + str.length; i++)
+                result.push(bytes + utf8Length(str, positions[i] - chars));
+            bytes += utf8Length(str, str.length);
+            chars += str.length;
+        }
+        for (; i < positions.length; i++) result.push(bytes);
+        return result;
+    }
+
+    const editorState = path => path === openPath ? editor.state : states.get(path);
+
+    // Save the texts sent as patches in the project
+    function saveEdits() {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        for (const path of unsaved) {
+            const state = editorState(path);
+            if (state && project.files.has(path)) project.put(path, state.doc.toString(), { silent: true });
+        }
+        unsaved.clear();
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') { saveEdits(); project.flush(); }
+    });
+
     // Save the edited texts in the project; the engine gets them with the
     // next sendFiles.
     function flushEdits() {
+        saveEdits();
         if (openPath && states.has(openPath)) states.set(openPath, editor.state);
         for (const path of edited) {
             const state = states.get(path);
             if (!state || !project.files.has(path)) continue;
             project.put(path, state.doc.toString(), { silent: true });
             pendingPut.add(path);
+            sentTexts.set(path, { doc: state.doc, ascii: isAscii(project.files.get(path)), changes: null });
         }
         edited.clear();
+    }
+
+    // Send the edits of files the worker has as patches, the others in
+    // full (with the next sendFiles). Returns true if a patch was sent.
+    function sendPatches() {
+        let sent = false;
+        for (const path of edited) {
+            const state = editorState(path), sentText = sentTexts.get(path);
+            if (!state || !project.files.has(path)) continue;
+            if (!sentText) {
+                project.put(path, state.doc.toString(), { silent: true });
+                pendingPut.add(path);
+                sentTexts.set(path, { doc: state.doc, ascii: isAscii(project.files.get(path)), changes: null });
+                continue;
+            }
+            if (!sentText.changes) continue;
+            const ranges = [];
+            sentText.changes.iterChanges((fromA, toA, fromB, toB, inserted) =>
+                ranges.push([fromA, toA, encoder.encode(inserted.toString())]));
+            const offsets = byteOffsets(sentText.doc, ranges.flatMap(([from, to]) => [from, to]), sentText.ascii);
+            const edits = ranges.map(([, , text], i) => [offsets[2 * i], offsets[2 * i + 1], text]);
+            worker.postMessage({ cmd: 'patch', path, edits }, edits.map(([, , text]) => text.buffer));
+            sentText.doc = state.doc;
+            sentText.changes = null;
+            unsaved.add(path);
+            sent = true;
+        }
+        edited.clear();
+        if (sent) {
+            clearTimeout(saveTimer);
+            saveTimer = setTimeout(saveEdits, 1000);
+        }
+        return sent;
     }
 
     function openFile(path, line = null) {
@@ -288,6 +381,8 @@
             pendingPut.add(path);
             pendingRemove.delete(path);
             edited.delete(path);
+            sentTexts.delete(path);
+            unsaved.delete(path);
             if (states.delete(path) && path === openPath) openFile(path);
         }
         for (const path of remove) {
@@ -295,6 +390,8 @@
             pendingPut.delete(path);
             states.delete(path);
             edited.delete(path);
+            sentTexts.delete(path);
+            unsaved.delete(path);
         }
         // The engine cannot forget a file: start again
         if (remove.length || main !== undefined) needRestart = true;
@@ -756,7 +853,9 @@
     async function compile() {
         clearTimeout(debounce);
         debounce = null;
-        flushEdits();
+        // A running incremental engine takes patches
+        const patching = ready && live && incremental && !needRestart;
+        if (!patching) flushEdits();
         if (!ready) return; // compiles when ready
         const name = project.main;
         if (live && (!incremental || needRestart)) {
@@ -775,7 +874,8 @@
         // The cursor first: the engine takes a snapshot before the cursor line
         // when it gets there again, after rolling back for the change
         sendCursor();
-        const sent = sendFiles();
+        const patched = patching && sendPatches();
+        const sent = sendFiles() || patched;
         if (!name) {
             report('No main file: create or upload a .tex file', true);
             notifyIdle();
@@ -883,8 +983,18 @@
         return new Promise(resolve => idleWaiters.push(resolve));
     }
 
-    function onEdit() {
-        if (openPath) edited.add(openPath);
+    function onEdit(changes) {
+        if (openPath) {
+            edited.add(openPath);
+            const sentText = sentTexts.get(openPath);
+            if (sentText) {
+                sentText.changes = sentText.changes ? sentText.changes.compose(changes) : changes;
+                if (sentText.ascii)
+                    changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+                        if (/[^\x00-\x7f]/.test(inserted.toString())) sentText.ascii = false;
+                    });
+            }
+        }
         requestCompile();
     }
 
@@ -894,7 +1004,11 @@
         clearTimeout(cursorTimer);
         if (!worker || !openPath || $('source').hidden) return;
         const head = editor.state.selection.main.head;
-        const offset = encoder.encode(editor.state.doc.sliceString(0, head)).length;
+        // The sent text is ASCII if the current one is: patches are sent
+        // just after
+        const sentText = sentTexts.get(openPath);
+        const ascii = !!sentText?.ascii;
+        const [offset] = byteOffsets(editor.state.doc, [head], ascii);
         worker.postMessage({ cmd: 'cursor', path: openPath, offset });
     }
     function onCursor() {
@@ -1001,6 +1115,7 @@
         flushEdits();
         pendingPut.clear();
         pendingRemove.clear();
+        sentTexts.clear();
         if (project.files.size)
             worker.postMessage({ cmd: 'files', put: Object.fromEntries(project.files) });
     }

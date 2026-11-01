@@ -41,6 +41,26 @@ function updateFiles({ put = {}, remove = [] }) {
         userFiles.delete(path);
 }
 
+// Edits of a text file: [from, to, bytes] replacing byte ranges of the
+// current contents, in increasing order.
+function patchFile(path, edits) {
+    const old = userFiles.get(path);
+    if (!old) throw new Error(`patch of an unknown file: ${path}`);
+    let len = old.length;
+    for (const [from, to, text] of edits) len += text.length - (to - from);
+    const data = new Uint8Array(len);
+    let src = 0, dst = 0;
+    for (const [from, to, text] of edits) {
+        data.set(old.subarray(src, from), dst);
+        dst += from - src;
+        data.set(text, dst);
+        dst += text.length;
+        src = to;
+    }
+    data.set(old.subarray(src), dst);
+    userFiles.set(path, data);
+}
+
 const BUNDLE_URL = 'bundle/';
 
 let bundleSet = fetch('bundle.lst')
@@ -235,16 +255,38 @@ class Session {
         });
     }
 
+    // Returns 1 if the edits invalidate part of the run. They are applied
+    // from the last one, so that offsets stay valid; if the engine cannot
+    // patch the file, it gets the whole new contents.
+    patchFile(path, edits) {
+        const M = this.M;
+        return withString(M, path, pathPtr => {
+            let invalidated = 0;
+            for (let i = edits.length - 1; i >= 0; i--) {
+                const [from, to, text] = edits[i];
+                const ptr = M._alloc_buffer(Math.max(1, text.length));
+                M.HEAPU8.set(text, ptr);
+                let r;
+                try { r = M._tex_patch_file(pathPtr, from, to, ptr, text.length); }
+                finally { M._free_buffer(ptr); }
+                if (r < 0) return this.setFile(path, userFiles.get(path));
+                invalidated |= r;
+            }
+            return invalidated;
+        });
+    }
+
     setCursor(path, offset) {
         withString(this.M, path, ptr => this.M._tex_set_cursor(ptr, offset));
     }
 
     // Changes from the page. The engine rolls back when it next polls; a
     // waiting engine is woken up only if the change affects the run.
-    update({ put = {} }) {
+    update({ put = {} }, patch = null) {
         let invalidated = false;
         for (const path of Object.keys(put))
             if (this.setFile(path, userFiles.get(path))) invalidated = true;
+        if (patch && this.patchFile(patch.path, patch.edits)) invalidated = true;
         if (!this.wake) return;
         if (invalidated) this.resume(0);
         else postMessage({ cmd: 'unchanged', id: this.id });
@@ -376,6 +418,11 @@ self.onmessage = e => {
         case 'files':
             updateFiles(data);
             if (session?.live) session.update(data);
+            break;
+
+        case 'patch':
+            patchFile(data.path, data.edits);
+            if (session?.live) session.update({}, data);
             break;
 
         case 'cursor':
