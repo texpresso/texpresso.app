@@ -103,14 +103,14 @@
     <div class="bar">
       <span class="title">Files</span>
       <button class="icon" id="new-file" title="New file">+</button>
-      <button class="icon" id="upload" title="Upload files">⇪</button>
+      <button class="icon" id="upload" title="Upload files, or a project as .zip">⇪</button>
       <button class="icon" id="upload-folder" title="Upload a folder">📁</button>
       <input type="file" id="upload-input" multiple hidden>
       <input type="file" id="upload-folder-input" webkitdirectory hidden>
       <button class="icon" id="download" title="Download the project (.zip)">⇩</button>
     </div>
     <ul id="files"></ul>
-    <div class="hint">Drop files or folders anywhere to add them.
+    <div class="hint">Drop files, folders or a .zip anywhere to add them.
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
   </aside>
   <section id="editor">
@@ -157,7 +157,7 @@
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
-    import { makeZip } from './ui/zip.js';
+    import { makeZip, readZip, isZip } from './ui/zip.js';
     import { EditorView, EditorState, basicSetup, keymap, indentWithTab, StreamLanguage, stex }
         from './vendor/codemirror/codemirror.js';
 
@@ -486,22 +486,56 @@
         if (openPath !== to) openFile(to);
     }
 
-    // Uploads, from the file input or drag and drop (with folders)
-    function addFiles(entries) {
-        // A single folder holding a document (a .tex file with \documentclass
-        // at its top) is a project: its contents go to the root. Other
-        // folders keep their name (figures/...).
+    const isDocument = ([path, data]) => /^[^/]+\.tex$/.test(path) && /\\documentclass/.test(decodeText(data));
+
+    // A single folder holding a document (a .tex file with \documentclass at
+    // its top) is a project: its contents go to the root. Other folders keep
+    // their name (figures/...).
+    function projectRoot(entries) {
         const tops = new Set(entries.map(([path]) => path.split('/')[0]));
-        if (tops.size === 1 && entries.every(([path]) => path.includes('/'))) {
-            const prefix = [...tops][0].length + 1;
-            const isProject = entries.some(([path, data]) =>
-                /^[^/]+\.tex$/.test(path.slice(prefix)) && /\\documentclass/.test(decodeText(data)));
-            if (isProject) entries = entries.map(([path, data]) => [path.slice(prefix), data]);
+        if (tops.size !== 1 || !entries.every(([path]) => path.includes('/'))) return entries;
+        const prefix = [...tops][0].length + 1;
+        const inner = entries.map(([path, data]) => [path.slice(prefix), data]);
+        return inner.some(isDocument) ? inner : entries;
+    }
+
+    // Files of an archive, without those of the system (macOS metadata...)
+    async function zipFiles(data) {
+        const entries = (await readZip(data))
+            .filter(([path]) => !/(^|\/)(__MACOSX\/|\.DS_Store$|Thumbs\.db$)/.test(path));
+        return projectRoot(entries);
+    }
+
+    // Uploads, from the file input or drag and drop (with folders). Zip
+    // archives at the top are expanded; one holding a document can replace
+    // the project.
+    async function addFiles(entries) {
+        let replace = false;
+        const expanded = [];
+        for (const [path, data] of entries) {
+            if (path.includes('/') || !/\.zip$/i.test(path) || !isZip(data)) {
+                expanded.push([path, data]);
+                continue;
+            }
+            let files;
+            try {
+                files = await zipFiles(data);
+            } catch (err) {
+                setStatus(`Cannot open ${path}: ${err.message}`);
+                return;
+            }
+            if (files.some(isDocument) && project.files.size && !replace)
+                replace = confirm(`Replace the current project with the files of ${path}?\n` +
+                                  '(Cancel adds them to the current project.)');
+            expanded.push(...files);
         }
-        entries = entries.map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
+        entries = projectRoot(expanded)
+            .map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
         if (!entries.length) return;
+        if (replace) await project.clear();
         project.putAll(entries);
-        if (!openPath) openFile(project.main ?? entries[0][0]);
+        if (replace) project.setMain(project.guessMain());
+        if (!openPath || replace) openFile(project.main ?? entries[0][0]);
         setStatus(`Added ${entries.length} file(s)`);
     }
 
