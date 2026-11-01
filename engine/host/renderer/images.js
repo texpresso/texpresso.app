@@ -77,11 +77,15 @@ export class ImageManager {
         return this.files.get(file);
     }
 
-    // The file changed: load it again when needed
+    // The file changed: load it again when needed. The document can name it
+    // with another case.
     forget(file) {
-        this.files.delete(file);
+        const lower = file.toLowerCase();
+        for (const name of this.files.keys())
+            if (name.replace(/^(?:\.\/+)+/, '').toLowerCase() === lower) this.files.delete(name);
         for (const key of this.renders.keys())
-            if (key.startsWith(file + '\n')) this.renders.delete(key);
+            if (key.slice(0, key.indexOf('\n')).replace(/^(?:\.\/+)+/, '').toLowerCase() === lower)
+                this.renders.delete(key);
     }
 
     // The rectangle { x, y, width, height } covered by a picture in its image
