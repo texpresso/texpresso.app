@@ -315,6 +315,17 @@ export class XdvViewer {
         return this.doc.pages.length;
     }
 
+    // The page interpreted, without drawing: { width, height, items, links, dests }
+    async layout(index) {
+        await this.fonts.prepareMetrics(this.doc);
+        return interpretPage(this.bytes, this.doc, index, def => this.fonts.metrics(def));
+    }
+
+    // The page of a destination (hyperref), or -1
+    destPage(name) {
+        return this.doc.pages.findIndex(page => page.dests?.includes(name));
+    }
+
     async renderPage(index, canvas, zoom = 1) {
         const { doc, bytes, fonts, images } = this;
         await fonts.prepareMetrics(doc);

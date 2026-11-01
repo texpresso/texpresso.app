@@ -11,6 +11,9 @@
 //   preview.goto(index)
 //   preview.setSingle(true)               // one page at a time (slides)
 //   preview.pointAt(clientX, clientY) / preview.highlight(index, rects)
+//   preview.gotoPoint(index, y)           // y in bp from the top of the page
+//
+// Links of the drawn pages are followed on click with onLink(action).
 
 const CSS_PX_PER_BP = 96 / 72;
 const GAP = 16; // px between pages, and around them
@@ -23,11 +26,12 @@ function sameBytes(a, b) {
 }
 
 export class Preview {
-    constructor(container, viewer, { onPage = () => {}, onZoom = () => {} } = {}) {
+    constructor(container, viewer, { onPage = () => {}, onZoom = () => {}, onLink = () => {} } = {}) {
         this.container = container;
         this.viewer = viewer;
         this.onPage = onPage;
         this.onZoom = onZoom;
+        this.onLink = onLink;
         this.mode = 'fit-width';
         this.scale = 1;          // resolved zoom
         this.pages = [];         // { el, canvas, size, drawn: { bytes, scale } }
@@ -59,6 +63,21 @@ export class Preview {
         }).observe(container);
 
         container.addEventListener('scroll', () => this.trackPage(), { passive: true });
+
+        // Links: a pointer over them, followed on click (but not when the
+        // click is part of a double-click, which goes to the source)
+        let pendingLink = null;
+        container.addEventListener('mousemove', e => {
+            const link = this.linkAt(e.clientX, e.clientY);
+            container.style.cursor = link ? 'pointer' : '';
+            container.title = link?.action.uri ?? '';
+        });
+        container.addEventListener('click', e => {
+            clearTimeout(pendingLink);
+            const link = e.detail === 1 && this.linkAt(e.clientX, e.clientY);
+            if (link) pendingLink = setTimeout(() => this.onLink(link.action), 250);
+        });
+        container.addEventListener('dblclick', () => clearTimeout(pendingLink));
         // Ctrl + wheel (and pinch on touchpads) zooms. With a single page that
         // fits, the wheel moves between pages.
         container.addEventListener('wheel', e => {
@@ -265,8 +284,9 @@ export class Preview {
                 page.el.append(page.canvas);
             }
             try {
-                await this.viewer.renderPage(i, page.canvas, this.scale);
+                page.links = (await this.viewer.renderPage(i, page.canvas, this.scale)).links ?? [];
             } catch (err) {
+                page.links = [];
                 console.error(`renderer: page ${i + 1}:`, err);
             }
             page.drawn = { bytes: pageBytes.slice(), scale: this.scale };
@@ -294,6 +314,25 @@ export class Preview {
                      y: (clientY - r.top) / r.height * size.height };
         }
         return null;
+    }
+
+    // The link under a client position, among those of drawn pages
+    linkAt(clientX, clientY) {
+        const point = this.pointAt(clientX, clientY);
+        if (!point) return null;
+        const links = this.pages[point.index].drawn && this.pages[point.index].links;
+        return links?.find(link => link.rects.some(r =>
+            point.x >= r.x0 - 1 && point.x <= r.x1 + 1 && point.y >= r.y0 - 1 && point.y <= r.y1 + 1)) ?? null;
+    }
+
+    // Scroll to a point of a page (a destination), near the top
+    gotoPoint(index, y) {
+        index = Math.max(0, Math.min(index, this.pages.length - 1));
+        const page = this.pages[index];
+        if (!page) return;
+        if (this.single) return this.goto(index);
+        const k = page.size ? page.el.offsetHeight / page.size.height : 0;
+        this.container.scrollTop = Math.max(0, page.el.offsetTop + y * k - GAP);
     }
 
     // Show rectangles of a page (in bp), scrolling them into view if needed.
