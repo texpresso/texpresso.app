@@ -109,6 +109,9 @@
   button.icon[aria-pressed=true] { color: var(--info); background: var(--active); }
   #frames { max-width: 12rem; font-size: .85rem; }
   .cm-author { text-decoration: underline 2px var(--author); text-underline-offset: 3px; text-decoration-skip-ink: none; }
+  #author-tip { position: fixed; z-index: 30; pointer-events: none; padding: .15rem .45rem; border-radius: 4px;
+                background: var(--author); color: #111; font-size: .85rem; box-shadow: 0 1px 4px rgba(0,0,0,.3);
+                white-space: nowrap; transform: translate(-50%, -100%); }
   #pages:focus { outline: none; }
   /* Slides: one page at a time */
   #pages.single { justify-content: safe center; background: #5a5a5a; }
@@ -290,6 +293,7 @@
 </nav>
 <!-- Over the on-screen keyboard: what TeX needs and keyboards hide -->
 <div id="keys" aria-label="TeX keys"></div>
+<div id="author-tip" role="status" hidden></div>
 <div id="drop">Drop files to add them to the project</div>
 <div id="lock" hidden>
   <div class="box" role="alertdialog" aria-labelledby="lock-message">
@@ -1132,6 +1136,28 @@
         $('authors').setAttribute('aria-pressed', String(showAuthors));
         refreshAuthors(editor);
     });
+
+    // Without a pointer to hover the text, a tap shows its author's name
+    let authorTipTimer = null;
+    const hideAuthorTip = () => {
+        clearTimeout(authorTipTimer);
+        $('author-tip').hidden = true;
+    };
+    $('source').addEventListener('pointerup', e => {
+        hideAuthorTip();
+        const mark = e.pointerType !== 'mouse' && e.target.closest?.('.cm-author');
+        if (!mark) return;
+        const rects = [...mark.getClientRects()];
+        const rect = rects.find(r => e.clientY >= r.top && e.clientY <= r.bottom) ?? rects[0];
+        const tip = $('author-tip');
+        tip.textContent = mark.title;
+        tip.style.setProperty('--author', mark.style.getPropertyValue('--author'));
+        tip.style.left = `${Math.min(Math.max(e.clientX, 60), innerWidth - 60)}px`;
+        tip.style.top = `${rect.top - 4}px`;
+        tip.hidden = false;
+        authorTipTimer = setTimeout(hideAuthorTip, 2000);
+    });
+    $('source').addEventListener('scroll', hideAuthorTip, { capture: true, passive: true });
 
     const shareDialog = $('share-dialog');
     function renderShare() {
