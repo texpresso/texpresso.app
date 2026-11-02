@@ -1,15 +1,24 @@
-// The files of the project, kept in IndexedDB so that they survive reloads.
+// The projects, kept in IndexedDB so that they survive reloads.
 //
-//   const project = await Project.open();
+//   const project = await Project.open(id);   // or the last one used
+//   project.id, project.name
 //   project.files          // path → Uint8Array
 //   project.main           // the file to compile
 //   project.put(path, data) / remove(path) / rename(from, to) / setMain(path)
+//   await project.flush()  // write pending changes
+//
+//   await Project.list()                 // [{ id, name, modified }]
+//   await Project.create(name, entries)  // the id of a new project
+//   await Project.setName(id, name) / Project.delete(id)
 //
 // Listeners registered with onChange(f) are called as f({ put, remove }) with
 // the paths that changed; meta changes (main file...) call f({}).
+//
+// Stores: projects (id → { id, name, created, modified }), files ([id, path]
+// → bytes), meta (id → { main, open, ... }), state ('current' → id).
 
 // Kept from the former name of the app, so stored projects are not lost
-const DB_NAME = 'texstation', DB_VERSION = 1;
+const DB_NAME = 'texstation', DB_VERSION = 2;
 const SAVE_DELAY = 300;
 
 const TEXT_EXTENSIONS = new Set([
@@ -61,24 +70,69 @@ function request(req) {
     });
 }
 
-async function openDb() {
-    if (!globalThis.indexedDB) return null;
-    try {
-        const req = indexedDB.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = () => {
-            req.result.createObjectStore('files');
-            req.result.createObjectStore('meta');
+const newId = () => crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+// The keys of the files of a project: [id, path] for any path
+const projectKeys = id => IDBKeyRange.bound([id], [id, []]);
+
+function upgrade(db, tx, oldVersion) {
+    if (oldVersion < 1) {
+        db.createObjectStore('files');
+        db.createObjectStore('meta');
+    }
+    if (oldVersion < 2) {
+        // Version 1 had a single project: its files become those of the
+        // first project
+        const projects = db.createObjectStore('projects');
+        db.createObjectStore('state');
+        const files = tx.objectStore('files'), meta = tx.objectStore('meta');
+        const id = newId(), now = Date.now();
+        files.getAllKeys().onsuccess = keys => {
+            keys = keys.target.result;
+            files.getAll().onsuccess = values => {
+                values = values.target.result;
+                keys.forEach((key, i) => {
+                    files.put(values[i], [id, key]);
+                    files.delete(key);
+                });
+                meta.get('project').onsuccess = saved => {
+                    saved = saved.target.result;
+                    meta.delete('project');
+                    if (!keys.length && !saved) return;
+                    if (saved) meta.put(saved, id);
+                    projects.put({ id, name: 'My project', created: now, modified: now }, id);
+                };
+            };
         };
-        return await request(req);
-    } catch (err) {
-        console.warn('project: cannot open IndexedDB, files will not be saved:', err);
-        return null;
     }
 }
 
+let dbPromise = null;
+function openDb() {
+    return dbPromise ??= (async () => {
+        if (!globalThis.indexedDB) return null;
+        try {
+            const req = indexedDB.open(DB_NAME, DB_VERSION);
+            req.onupgradeneeded = e => upgrade(req.result, req.transaction, e.oldVersion);
+            return await request(req);
+        } catch (err) {
+            console.warn('project: cannot open IndexedDB, files will not be saved:', err);
+            return null;
+        }
+    })();
+}
+
+const done = tx => new Promise((resolve, reject) => {
+    tx.oncomplete = resolve;
+    tx.onerror = tx.onabort = () => reject(tx.error);
+});
+
 export class Project {
-    constructor(db) {
+    constructor(db, record) {
         this.db = db;
+        this.id = record.id;
+        this.name = record.name;
+        this.record = record;
         this.files = new Map();
         this.meta = { main: null, open: null };
         this.listeners = [];
@@ -86,22 +140,91 @@ export class Project {
         this.saveTimer = null;
     }
 
-    static async open() {
-        const project = new Project(await openDb());
-        if (project.db) {
-            const tx = project.db.transaction(['files', 'meta'], 'readonly');
-            const files = tx.objectStore('files'), meta = tx.objectStore('meta');
-            const [keys, values, saved] = await Promise.all([
-                request(files.getAllKeys()), request(files.getAll()), request(meta.get('project')),
-            ]);
-            keys.forEach((key, i) => project.files.set(key, values[i]));
-            if (saved) Object.assign(project.meta, saved);
+    static async list() {
+        const db = await openDb();
+        if (!db) return [];
+        return request(db.transaction('projects').objectStore('projects').getAll());
+    }
+
+    // A new project, with files given as [path, bytes]: its id
+    static async create(name, entries = []) {
+        const db = await openDb();
+        const id = newId(), now = Date.now();
+        if (!db) return id;
+        const tx = db.transaction(['projects', 'files'], 'readwrite');
+        tx.objectStore('projects').put({ id, name, created: now, modified: now }, id);
+        for (const [path, data] of entries) tx.objectStore('files').put(data, [id, path]);
+        await done(tx);
+        return id;
+    }
+
+    static async setName(id, name) {
+        const db = await openDb();
+        if (!db) return;
+        const tx = db.transaction('projects', 'readwrite');
+        const store = tx.objectStore('projects');
+        const record = await request(store.get(id));
+        if (record) store.put({ ...record, name }, id);
+        await done(tx);
+    }
+
+    static async delete(id) {
+        const db = await openDb();
+        if (!db) return;
+        const tx = db.transaction(['projects', 'files', 'meta'], 'readwrite');
+        tx.objectStore('projects').delete(id);
+        tx.objectStore('files').delete(projectKeys(id));
+        tx.objectStore('meta').delete(id);
+        await done(tx);
+    }
+
+    // The project with this id, else the one used last, else a new one
+    static async open(id = null) {
+        const db = await openDb();
+        if (!db) return Project.loaded(new Project(null, { id: 'local', name: 'Project' }));
+        const get = (store, key) => request(db.transaction(store).objectStore(store).get(key));
+        let record = id && await get('projects', id);
+        if (!record) {
+            const current = await get('state', 'current');
+            record = current && await get('projects', current);
         }
+        if (!record) record = (await Project.list()).sort((a, b) => b.modified - a.modified)[0];
+        if (!record) record = await get('projects', await Project.create('My project'));
+        const project = new Project(db, record);
+        const tx = db.transaction(['files', 'meta', 'state'], 'readwrite');
+        const files = tx.objectStore('files'), meta = tx.objectStore('meta');
+        const [keys, values, saved] = await Promise.all([
+            request(files.getAllKeys(projectKeys(record.id))), request(files.getAll(projectKeys(record.id))),
+            request(meta.get(record.id)),
+        ]);
+        tx.objectStore('state').put(record.id, 'current');
+        keys.forEach(([, path], i) => project.files.set(path, values[i]));
+        if (saved) Object.assign(project.meta, saved);
+        // Created with files: the main file is guessed
+        if (project.files.size && !project.files.has(project.meta.main))
+            project.setMain(project.guessMain(), { silent: true });
+        return Project.loaded(project);
+    }
+
+    static loaded(project) {
         // Save pending changes when the page is hidden (or closed)
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') project.flush();
         });
         return project;
+    }
+
+    // Forget pending changes and save nothing more (the project is deleted)
+    discard() {
+        clearTimeout(this.saveTimer);
+        this.unsaved.clear();
+        this.metaUnsaved = false;
+        this.db = null;
+    }
+
+    async setName(name) {
+        this.name = name;
+        await Project.setName(this.id, name);
     }
 
     get main() { return this.meta.main; }
@@ -181,9 +304,9 @@ export class Project {
         this.meta = { main: null, open: null };
         if (this.db) {
             const tx = this.db.transaction(['files', 'meta'], 'readwrite');
-            tx.objectStore('files').clear();
-            tx.objectStore('meta').clear();
-            await new Promise(resolve => tx.oncomplete = tx.onerror = resolve);
+            tx.objectStore('files').delete(projectKeys(this.id));
+            tx.objectStore('meta').delete(this.id);
+            await done(tx).catch(() => {});
         }
         this.notify({ remove: paths });
     }
@@ -203,19 +326,22 @@ export class Project {
         this.saveTimer = setTimeout(() => this.flush(), SAVE_DELAY);
     }
 
+    // Resolves once written
     flush() {
         clearTimeout(this.saveTimer);
         this.saveTimer = null;
-        if (!this.db || (!this.unsaved.size && !this.metaUnsaved)) return;
-        const tx = this.db.transaction(['files', 'meta'], 'readwrite');
+        if (!this.db || (!this.unsaved.size && !this.metaUnsaved)) return Promise.resolve();
+        const tx = this.db.transaction(['files', 'meta', 'projects'], 'readwrite');
         const files = tx.objectStore('files');
         for (const [path, data] of this.unsaved) {
-            if (data) files.put(data, path);
-            else files.delete(path);
+            if (data) files.put(data, [this.id, path]);
+            else files.delete([this.id, path]);
         }
-        if (this.metaUnsaved) tx.objectStore('meta').put({ ...this.meta }, 'project');
+        if (this.metaUnsaved) tx.objectStore('meta').put({ ...this.meta }, this.id);
+        this.record = { ...this.record, name: this.name, modified: Date.now() };
+        tx.objectStore('projects').put(this.record, this.id);
         this.unsaved.clear();
         this.metaUnsaved = false;
-        tx.onerror = () => console.warn('project: cannot save:', tx.error);
+        return done(tx).catch(err => console.warn('project: cannot save:', err));
     }
 }
