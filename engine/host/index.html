@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>TeXpresso</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
@@ -32,7 +32,11 @@
     --pages: #3a3c40; --slides: #2a2b2e; --veil: rgba(20, 21, 24, .8); --drop: #dde6f5;
     color-scheme: dark;
   }
-  html { height: 100%; }
+  /* The page is an app: fingers scroll the panes, and do not zoom, move or
+     reload the page (pinch zooms the preview, see ui/preview.js) */
+  html { height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: pan-x pan-y; }
+  body { overflow: hidden; overscroll-behavior: none; }
+  .cm-scroller, #files, #problems, #stdout, #pages, #binary { overscroll-behavior: contain; }
   /* --keyboard: the height of the on-screen keyboard, over the page */
   body { height: calc(100% - var(--keyboard, 0px)); margin: 0; }
   body { font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); }
@@ -1671,6 +1675,11 @@
         });
     applyLayout();
     window.addEventListener('resize', applyLayout);
+
+    // Safari zooms the page with pinch gestures despite user-scalable=no
+    // (touch-action stops them in recent versions)
+    for (const type of ['gesturestart', 'gesturechange'])
+        document.addEventListener(type, e => e.preventDefault(), { passive: false });
 
     // On-screen keyboards: the page is laid out above them, with a bar of
     // the keys TeX needs, which they hide (\ { } $...). Nothing changes with
