@@ -9,7 +9,8 @@
 #   app     build the app and deploy it                           per change of the app
 #   check   fetch what a browser would and check the headers
 #
-# CONF is a shell file setting (see deploy.conf.example):
+# CONF is a shell file setting (see deploy.conf.example), in which $CONF_DIR
+# is its directory:
 #   APP_URL         address of the app, e.g. https://example.com/tex/
 #   DATA_URL        public address of the bucket, e.g. https://data.example.com
 #   BUCKET          name of the R2 bucket
@@ -44,7 +45,9 @@ REPO=$(dirname "$ENGINE")
 
 CONF=$1; shift
 [ -f "$CONF" ] || { echo "$0: $CONF: no such file" >&2; exit 1; }
-. "$(cd "$(dirname "$CONF")" && pwd)/$(basename "$CONF")"
+# The configuration can refer to files next to it as $CONF_DIR/...
+CONF_DIR=$(cd "$(dirname "$CONF")" && pwd)
+. "$CONF_DIR/$(basename "$CONF")"
 
 : "${APP_URL:?APP_URL is not set}" "${DATA_URL:?DATA_URL is not set}" "${BUCKET:?BUCKET is not set}"
 BUNDLE_VERSION=${BUNDLE_VERSION:-v1}
