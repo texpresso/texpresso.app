@@ -206,7 +206,8 @@ check() {
   ko() { echo "FAIL $*"; fail=1; }
   # header NAME < headers
   header() { tr -d '\r' | sed -n "s/^$1: *//Ip" | head -1; }
-  get() { curl -s -o /dev/null -D - "$@"; }
+  # The headers of the final response (not those of 103 Early Hints)
+  get() { curl -s -o /dev/null -D - "$@" | awk '/^HTTP\// { h = "" } { h = h $0 "\n" } END { printf "%s", h }'; }
 
   say "app $APP_URL"
   h=$(get "$APP_URL")
