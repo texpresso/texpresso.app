@@ -30,7 +30,9 @@ command -v rclone > /dev/null || { echo "$0: rclone not found" >&2; exit 1; }
 copy() {
   list=$1; shift
   echo "== $(wc -l < "$list") files from $list"
-  rclone copy "$BUNDLE" "$DEST" --files-from-raw "$list" \
+  # The bucket exists: do not try to create it, which a token for objects
+  # only may not do
+  rclone copy "$BUNDLE" "$DEST" --files-from-raw "$list" --s3-no-check-bucket \
     --transfers 64 --checkers 64 --progress --header-upload "$CACHE" "$@"
 }
 copy "$BUNDLE.br.lst" --header-upload 'Content-Encoding: br'

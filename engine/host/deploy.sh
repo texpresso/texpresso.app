@@ -73,6 +73,8 @@ BUNDLE_URL=$DATA_URL/$BUNDLE_VERSION/
 LIST_URL=$DATA_URL/$BUNDLE_VERSION.lst
 REMOTE=$RCLONE_REMOTE:$BUCKET
 IMMUTABLE='Cache-Control: public, max-age=31536000, immutable'
+# Uploads use --s3-no-check-bucket: setup creates the bucket, and a token
+# for objects only may not create buckets, which rclone otherwise tries
 
 mkdir -p "$OUT"
 say() { printf '\n== %s\n' "$*"; }
@@ -127,7 +129,7 @@ bundle() {
   say "file list $BUNDLE_VERSION.lst"
   LC_ALL=C sort "$OUT/bundle-br.br.lst" "$OUT/bundle-br.raw.lst" > "$OUT/$BUNDLE_VERSION.lst"
   brotli -q 11 -f -o "$OUT/$BUNDLE_VERSION.lst.br" "$OUT/$BUNDLE_VERSION.lst"
-  rclone copyto "$OUT/$BUNDLE_VERSION.lst.br" "$REMOTE/$BUNDLE_VERSION.lst" \
+  rclone copyto "$OUT/$BUNDLE_VERSION.lst.br" "$REMOTE/$BUNDLE_VERSION.lst" --s3-no-check-bucket \
     --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \
     --header-upload "$IMMUTABLE"
 }
@@ -139,7 +141,7 @@ format() {
   else
     say "format $fmt"
     brotli -q 11 -f -o "$OUT/format.br" "$FORMAT"
-    rclone copyto "$OUT/format.br" "$REMOTE/$fmt" \
+    rclone copyto "$OUT/format.br" "$REMOTE/$fmt" --s3-no-check-bucket \
       --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: application/octet-stream' \
       --header-upload "$IMMUTABLE"
   fi
