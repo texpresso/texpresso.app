@@ -10,6 +10,8 @@
 //   preview.setZoom('fit-width' | 'fit-page' | number)   // also by pinch and Ctrl + wheel
 //   preview.goto(index)
 //   preview.setSingle(true)               // one page at a time (slides)
+//   preview.highlight(index, rects)       // a moment, scrolled to
+//   preview.mark(index, rects, { scroll }) // lasting (index null: none)
 //   preview.pointAt(clientX, clientY) / preview.highlight(index, rects)
 //   preview.gotoPoint(index, y)           // y in bp from the top of the page
 //
@@ -415,24 +417,50 @@ export class Preview {
         const page = this.pages[index];
         if (!page?.size) return;
         if (this.single && index !== this.current) this.showOnly(index);
+        for (const div of this.place(page, rects, 'highlight'))
+            div.addEventListener('animationend', () => div.remove());
+        // Scroll when the rectangles are not well inside the viewport
+        this.reveal(page, rects, this.container.clientHeight / 6);
+    }
+
+    // A lasting mark on rectangles of a page (the place of the cursor), or
+    // none (index null). With scroll, the preview scrolls if it is not on
+    // screen.
+    mark(index, rects, { scroll = false } = {}) {
+        const page = index === null ? null : this.pages[index];
+        if (!page?.size) {
+            this.place(null, [], 'cursor-mark');
+            return;
+        }
+        this.place(page, rects, 'cursor-mark');
+        if (scroll && !this.single) this.reveal(page, rects, 0);
+    }
+
+    // Boxes over rectangles of a page (in bp), replacing those of this class
+    place(page, rects, className) {
+        for (const old of this.container.querySelectorAll(`.${className}`)) old.remove();
+        if (!page) return [];
         const { width, height } = page.size;
-        for (const old of this.container.querySelectorAll('.highlight')) old.remove();
-        for (const r of rects) {
+        return rects.map(r => {
             const div = document.createElement('div');
-            div.className = 'highlight';
+            div.className = className;
             const pad = 1.5; // bp
             div.style.left = `${(r.x0 - pad) / width * 100}%`;
             div.style.top = `${(r.y0 - pad) / height * 100}%`;
             div.style.width = `${(r.x1 - r.x0 + 2 * pad) / width * 100}%`;
             div.style.height = `${(Math.max(r.y1 - r.y0, 6) + 2 * pad) / height * 100}%`;
-            div.addEventListener('animationend', () => div.remove());
             page.el.append(div);
-        }
-        // Scroll when the first rectangle is not well inside the viewport
-        const c = this.container, k = page.el.offsetHeight / height;
+            return div;
+        });
+    }
+
+    // Scroll when rectangles of a page are less than margin inside the
+    // viewport: they come at a third of its height
+    reveal(page, rects, margin) {
+        if (!rects.length) return;
+        const c = this.container, k = page.el.offsetHeight / page.size.height;
         const top = page.el.offsetTop + Math.min(...rects.map(r => r.y0)) * k;
         const bottom = page.el.offsetTop + Math.max(...rects.map(r => r.y1)) * k;
-        const margin = c.clientHeight / 6;
         if (top < c.scrollTop + margin || bottom > c.scrollTop + c.clientHeight - margin)
             c.scrollTop = Math.max(0, (top + bottom) / 2 - c.clientHeight / 3);
     }

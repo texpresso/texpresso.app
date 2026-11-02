@@ -8,28 +8,47 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#ffffff">
+<script>
+  // The theme before the page shows (see settings in the module below)
+  try {
+    const theme = JSON.parse(localStorage.getItem('texpresso.settings'))?.theme ?? 'auto';
+    const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  } catch {}
+</script>
 <style>
   :root {
     --border: #d0d0d0; --muted: #666; --bar: #f3f3f3; --hover: #e8eef7; --active: #d6e4f7;
     --error: #c62828; --warning: #b26a00; --info: #4a6fa5;
+    --bg: white; --fg: #222; --strong: #000; --ok: #2e7d32; --star: #d4a000; --output: #fafafa;
+    --pages: #c8c8c8; --slides: #5a5a5a; --veil: rgba(240, 240, 240, .82); --drop: #234;
+    color-scheme: light;
+  }
+  /* Dark theme (see settings): the pages of the document stay white */
+  :root[data-theme=dark] {
+    --border: #3b3f45; --muted: #9aa0a8; --bar: #25272b; --hover: #2d3746; --active: #2b4263;
+    --error: #ef6461; --warning: #f0b450; --info: #6d97d8;
+    --bg: #1c1d20; --fg: #d8d8d8; --strong: #fff; --ok: #6cc070; --star: #e8c040; --output: #17181a;
+    --pages: #3a3c40; --slides: #2a2b2e; --veil: rgba(20, 21, 24, .8); --drop: #dde6f5;
+    color-scheme: dark;
   }
   html { height: 100%; }
   /* --keyboard: the height of the on-screen keyboard, over the page */
   body { height: calc(100% - var(--keyboard, 0px)); margin: 0; }
-  body { font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; background: white; color: #222; }
+  body { font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); }
   button, select, input { font: inherit; }
-  button { border: 1px solid var(--border); background: white; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
+  button { border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
   button:hover:not(:disabled) { background: var(--hover); }
   button.icon { border: none; background: none; padding: .1rem .35rem; color: var(--muted); }
   #upload-folder { filter: grayscale(1); opacity: .7; }
-  button.icon:hover { color: #000; }
+  button.icon:hover { color: var(--strong); }
 
   header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
   header .brand { font-weight: 600; }
   #project { max-width: 14rem; }
   header .project { display: flex; align-items: center; gap: .1rem; }
   #status { width: 1.2rem; text-align: center; font-weight: 700; color: var(--muted); cursor: default; }
-  #status.ok { color: #2e7d32; }
+  #status.ok { color: var(--ok); }
   #status.error { color: var(--error); }
   #notice { flex: 1; color: var(--muted); font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
             opacity: 0; transition: opacity .4s; }
@@ -61,7 +80,7 @@
   #files li.dir { color: var(--muted); font-size: .85rem; }
   #files li .actions { display: none; }
   #files li.file:hover .actions { display: flex; }
-  #files li .main-mark { color: #d4a000; margin: 0 .2rem; }
+  #files li .main-mark { color: var(--star); margin: 0 .2rem; }
   #files li .kind { width: 1.8rem; color: var(--muted); font-size: .75rem; flex: none; }
   #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
 
@@ -94,12 +113,12 @@
   #problems .empty { color: var(--muted); }
   #problem-count .e { color: var(--error); }
   #problem-count .w { color: var(--warning); }
-  #stdout { margin: 0; padding: .5rem; overflow: auto; flex: 1; background: #fafafa; font-size: 12px; }
+  #stdout { margin: 0; padding: .5rem; overflow: auto; flex: 1; background: var(--output); font-size: 12px; }
 
   /* Preview */
   #preview { display: flex; flex-direction: column; min-height: 0; }
   #preview .bar input { width: 2.5rem; text-align: right; }
-  #pages { flex: 1; overflow: auto; background: #c8c8c8; padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
+  #pages { flex: 1; overflow: auto; background: var(--pages); padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
   #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
   #pages .highlight { position: absolute; pointer-events: none; border-radius: 2px;
     background: rgba(255, 200, 0, .35); outline: 1px solid rgba(230, 160, 0, .8);
@@ -108,13 +127,30 @@
   #editor > .bar .spacer { flex: 1; }
   button.icon[aria-pressed=true] { color: var(--info); background: var(--active); }
   #frames { max-width: 12rem; font-size: .85rem; }
+  /* The place of the cursor in the preview (see settings) */
+  #pages .cursor-mark { position: absolute; pointer-events: none; border-radius: 2px;
+    background: rgba(74, 111, 165, .16); box-shadow: -3px 0 0 var(--info); }
+
+  /* The preview on the left (or above), the editor on the right (see settings) */
+  body.swap #preview { order: 1; }
+  body.swap #editor { order: 2; border-right: none !important; }
+  body.swap:not([data-orient=rows]) #preview { border-right: 1px solid var(--border); }
+  body.swap:not([data-orient=rows]) #split-editor { right: auto; left: -4px; }
+  body.swap[data-orient=rows] #preview { border-top: none; }
+  body.swap[data-orient=rows] #editor { border-top: 1px solid var(--border); }
+  body.swap[data-orient=rows] #split-editor { bottom: auto; top: -4px; }
+
+  #settings-dialog fieldset { border: none; margin: .4rem 0 0; padding: 0; }
+  #settings-dialog legend { padding: 0; margin-bottom: .1rem; }
+  #settings-dialog fieldset label { display: inline-flex; margin-right: .8rem; }
+  #settings-dialog .hint { color: var(--muted); font-size: .8rem; margin: -.2rem 0 .3rem 1.6rem; }
   .cm-author { text-decoration: underline 2px var(--author); text-underline-offset: 3px; text-decoration-skip-ink: none; }
   #author-tip { position: fixed; z-index: 30; pointer-events: none; padding: .15rem .45rem; border-radius: 4px;
                 background: var(--author); color: #111; font-size: .85rem; box-shadow: 0 1px 4px rgba(0,0,0,.3);
                 white-space: nowrap; transform: translate(-50%, -100%); }
   #pages:focus { outline: none; }
   /* Slides: one page at a time */
-  #pages.single { justify-content: safe center; background: #5a5a5a; }
+  #pages.single { justify-content: safe center; background: var(--slides); }
   #pages:fullscreen { background: black; padding: 0; gap: 0; }
   #pages:fullscreen .page { box-shadow: none; }
   #pages .page canvas { display: block; width: 100% !important; height: 100% !important; }
@@ -144,7 +180,7 @@
   body[data-view]:not([data-view=both]) #split-editor { display: none; }
   /* The drawer: over the panes */
   body[data-layout=compact] #sidebar { position: fixed; z-index: 15; left: 0; bottom: var(--keyboard, 0px); top: var(--header, 2.5rem);
-    width: min(18rem, 85vw); background: white; box-shadow: 2px 0 12px rgba(0,0,0,.2);
+    width: min(18rem, 85vw); background: var(--bg); box-shadow: 2px 0 12px rgba(0,0,0,.2);
     transform: translateX(-105%); transition: transform .2s; visibility: hidden; }
   body[data-layout=compact].drawer #sidebar { transform: none; visibility: visible; }
   body[data-layout=single]:not([data-view=files]) #sidebar { display: none; }
@@ -173,12 +209,14 @@
     .splitter.cols { width: 24px; right: -12px; }
     .splitter.rows { height: 24px; top: -12px; }
     body[data-orient=rows] #split-editor { height: 24px; bottom: -12px; }
+    body.swap:not([data-orient=rows]) #split-editor { left: -12px; }
+    body.swap[data-orient=rows] #split-editor { bottom: auto; top: -12px; }
     .bar { min-height: 2.4rem; }
   }
   #pages { touch-action: pan-x pan-y; }
 
   /* Dialogs */
-  dialog { border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem; box-shadow: 0 4px 24px rgba(0,0,0,.25); max-width: min(30rem, calc(100vw - 3rem)); }
+  dialog { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem; box-shadow: 0 4px 24px rgba(0,0,0,.25); max-width: min(30rem, calc(100vw - 3rem)); }
   dialog::backdrop { background: rgba(0,0,0,.2); }
   dialog .dlg-title { font-weight: 600; margin: 0 0 .2rem; overflow-wrap: anywhere; }
   dialog .dlg-note { color: var(--muted); font-size: .85rem; margin: 0 0 .7rem; }
@@ -194,13 +232,13 @@
   #binary .zip-list { margin: .6rem 0 0; padding-left: 1.2rem; font-size: .85rem; columns: 2; }
 
   #drop { position: fixed; inset: 0; background: rgba(74,111,165,.25); border: 3px dashed var(--info); display: none;
-          align-items: center; justify-content: center; font-size: 1.4rem; color: #234; pointer-events: none; }
+          align-items: center; justify-content: center; font-size: 1.4rem; color: var(--drop); pointer-events: none; }
   body.dragging #drop { display: flex; }
 
   /* The project is edited in another tab */
-  #lock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: rgba(240, 240, 240, .82);
+  #lock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--veil);
           display: flex; align-items: center; justify-content: center; }
-  #lock .box { background: white; border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem;
+  #lock .box { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem;
                box-shadow: 0 4px 24px rgba(0,0,0,.2); max-width: 26rem; }
   #lock .box p { margin: 0 0 .8rem; }
   #lock .box .buttons { display: flex; justify-content: flex-end; }
@@ -221,6 +259,7 @@
   <button id="run" class="secondary" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <span id="notice" aria-live="polite"></span>
+  <button class="icon secondary" id="settings" title="Settings" aria-label="Settings">⚙</button>
   <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
   <button class="icon" id="more" title="More" aria-label="More" aria-expanded="false">⋯</button>
 </header>
@@ -301,6 +340,21 @@
     <div class="buttons"><button class="primary" id="lock-claim">Edit here</button></div>
   </div>
 </div>
+<dialog id="settings-dialog">
+  <form method="dialog">
+    <p class="dlg-title">Settings</p>
+    <p class="dlg-note">Kept in this browser.</p>
+    <label><input type="checkbox" name="cursor"> Show the place of the cursor in the preview</label>
+    <p class="hint">The preview scrolls to keep it on screen as you move or type.</p>
+    <label><input type="checkbox" name="swap"> Preview on the left</label>
+    <fieldset><legend>Theme</legend>
+      <label><input type="radio" name="theme" value="auto"> Auto</label>
+      <label><input type="radio" name="theme" value="light"> Light</label>
+      <label><input type="radio" name="theme" value="dark"> Dark</label>
+    </fieldset>
+    <div class="buttons"><button value="close" class="primary">Close</button></div>
+  </form>
+</dialog>
 <dialog id="share-dialog">
   <form method="dialog">
     <p class="dlg-title">Share this project</p>
@@ -344,8 +398,8 @@
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
     import { BUNDLE_URL, SIGNALING_URL, ICE_SERVERS } from './config.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
-    import { EditorView, EditorState, EditorSelection, basicSetup, collabSetup, yCollab, keymap, indentWithTab,
-        StreamLanguage, stex } from './vendor/codemirror/codemirror.js';
+    import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
+        indentWithTab, StreamLanguage, stex, oneDark } from './vendor/codemirror/codemirror.js';
 
     // -----------------------------------------------------------
     // Main thread – creates a module worker and talks to it.
@@ -399,6 +453,18 @@
         noticeTimer = setTimeout(() => noticeEl.classList.remove('shown'), isError ? 8000 : 4000);
     }
 
+    // Settings of this browser (the ⚙ dialog): the place of the cursor in the
+    // preview, the preview on the left, the theme (auto follows the system)
+    const SETTINGS_KEY = 'texpresso.settings';
+    const settings = { cursor: false, swap: false, theme: 'auto' };
+    try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {}); } catch {}
+    const saveSettings = () => {
+        try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
+    };
+    const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    const isDark = () => settings.theme === 'dark' || (settings.theme === 'auto' && systemDark.matches);
+    document.body.classList.toggle('swap', settings.swap);
+
     // The project in the address (#project=id), else the one used last. A
     // link to a shared project (#join=room.key) opens the project of this
     // room, or a new one that gets its files from the other peers.
@@ -425,7 +491,9 @@
     let openPath = null;
     const edited = new Set(); // paths edited, not yet saved in the project
 
+    const editorTheme = new Compartment(); // see setTheme
     const common = [
+        editorTheme.of([]),
         keymap.of([indentWithTab, { key: 'Alt-Enter', run: () => { showInPreview(); return true; } }]),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
@@ -574,6 +642,7 @@
         $('binary').hidden = text;
         if (text) {
             editor.setState(stateOf(path));
+            editor.dispatch({ effects: editorTheme.reconfigure(isDark() ? oneDark : []) });
             if (line) {
                 const doc = editor.state.doc;
                 const pos = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
@@ -586,6 +655,8 @@
         renderFiles();
         updateFrames();
         follow();
+        cursorMoved = true;
+        markCursor();
     }
 
     // Preview of files that are not text
@@ -1077,6 +1148,48 @@
     }
 
     // -----------------------------------------------------------
+    // Settings
+    // -----------------------------------------------------------
+    function setTheme() {
+        const dark = isDark();
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        document.querySelector('meta[name=theme-color]').content = dark ? '#1c1d20' : '#ffffff';
+        editor.dispatch({ effects: editorTheme.reconfigure(dark ? oneDark : []) });
+    }
+    systemDark.addEventListener('change', () => settings.theme === 'auto' && setTheme());
+
+    const settingsForm = $('settings-dialog').querySelector('form');
+    $('settings').addEventListener('click', () => {
+        settingsForm.cursor.checked = settings.cursor;
+        settingsForm.swap.checked = settings.swap;
+        settingsForm.theme.value = settings.theme;
+        $('settings-dialog').showModal();
+    });
+    // Changes apply at once
+    settingsForm.addEventListener('change', () => {
+        settings.cursor = settingsForm.cursor.checked;
+        settings.swap = settingsForm.swap.checked;
+        settings.theme = settingsForm.theme.value;
+        saveSettings();
+        document.body.classList.toggle('swap', settings.swap);
+        applyLayout();
+        setTheme();
+        markCursor({ scroll: true });
+    });
+
+    // The place of the cursor in the preview, kept on screen when the
+    // cursor moves or the text changes (not when the preview scrolls)
+    let cursorMoved = false; // since the preview last scrolled to the mark
+    function markCursor({ scroll = false } = {}) {
+        if (!settings.cursor || !openPath || $('source').hidden) return preview.mark(null);
+        const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+        const found = previewAt(openPath, line);
+        if (!found) return preview.mark(null);
+        preview.mark(found.page, found.rects, { scroll: scroll || cursorMoved });
+        cursorMoved = false;
+    }
+
+    // -----------------------------------------------------------
     // Sharing (see ui/collab.js): while this tab edits a shared project, it
     // is connected to the other peers, and the editor edits the shared texts
     // -----------------------------------------------------------
@@ -1429,7 +1542,11 @@
     // editor and the preview of compact are side by side in landscape, one
     // above the other in portrait.
     let layoutMode = 'wide', orient = 'cols', view = null; // view: files, edit, both or pdf
-    const fraction = f => `minmax(0, ${f}fr) minmax(0, ${1 - f}fr)`;
+    // f is the editor's: the preview comes first when swapped
+    const fraction = f => {
+        if (settings.swap) f = 1 - f;
+        return `minmax(0, ${f}fr) minmax(0, ${1 - f}fr)`;
+    };
     function applyLayout() {
         const body = document.body;
         layoutMode = innerWidth >= 1100 ? 'wide' : innerWidth >= 700 ? 'compact' : 'single';
@@ -1536,7 +1653,10 @@
     splitter($('split-sidebar'), 'cols', () => sidebarEl.offsetWidth, w => { layout.sidebar = limits.sidebar(w); });
     // The editor's width (or height), as a fraction of the editor and the
     // preview
-    splitter($('split-editor'), () => orient, () => orient === 'cols' ? editorEl.offsetWidth : editorEl.offsetHeight, w => {
+    // (on the other side of the editor when swapped: moves the other way)
+    const swapSign = () => settings.swap ? -1 : 1;
+    splitter($('split-editor'), () => orient, () => swapSign() * (orient === 'cols' ? editorEl.offsetWidth : editorEl.offsetHeight), w => {
+        w *= swapSign();
         if (orient === 'cols') layout.split = limits.split(w / (editorEl.offsetWidth + $('preview').offsetWidth));
         else layout.splitRows = limits.split(w / (editorEl.offsetHeight + $('preview').offsetHeight));
     });
@@ -1906,6 +2026,7 @@
                 // ... and not when a later update overtook this one
                 if (complete && preview.bytes === bytes) preview.trim();
                 if (followPending) follow();
+                if (settings.cursor) markCursor();
                 return preview.count;
             }));
         }, delay));
@@ -2142,10 +2263,12 @@
     let slidesTimer = null;
     function onSlidesEdit() {
         clearTimeout(slidesTimer);
+        cursorMoved = true;
         slidesTimer = setTimeout(() => {
             if (openPath === project.main) updateSlides();
             updateFrames();
             follow();
+            markCursor();
         }, 300);
     }
 
@@ -2155,7 +2278,7 @@
         setFile: (path, contents) => project.put(path, contents),
         removeFile: path => project.remove(path),
         addFiles, projectZip, slides: () => slides, Project, openProject,
-        layout: () => ({ mode: layoutMode, orient, view }), setView, setKeyboard,
+        layout: () => ({ mode: layoutMode, orient, view }), setView, setKeyboard, settings,
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
