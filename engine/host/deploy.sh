@@ -123,8 +123,18 @@ bundle() {
   say "compressing $BUNDLE_DIR"
   "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$OUT/bundle-br"
 
-  say "uploading to $REMOTE/$BUNDLE_VERSION"
-  BUNDLE="$OUT/bundle-br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN"
+  # Uploading compares every file with the bucket, twice: skip it when the
+  # same files were uploaded there already (remove the stamp to force it)
+  stamp=$OUT/uploaded-$(printf '%s' "$BUCKET-$BUNDLE_VERSION" | tr -c 'A-Za-z0-9._-' _)
+  fingerprint=$( (echo "$REMOTE/$BUNDLE_VERSION"
+    cd "$OUT/bundle-br" && find . -type f -printf '%P %s %T@\n' | LC_ALL=C sort) | sha256sum | cut -c1-64)
+  if [ "$(cat "$stamp" 2>/dev/null)" = "$fingerprint" ]; then
+    say "$REMOTE/$BUNDLE_VERSION: these files were uploaded already ($stamp)"
+  else
+    say "uploading to $REMOTE/$BUNDLE_VERSION"
+    rm -f "$stamp"
+    BUNDLE="$OUT/bundle-br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN"
+  fi
 
   say "file list $BUNDLE_VERSION.lst"
   LC_ALL=C sort "$OUT/bundle-br.br.lst" "$OUT/bundle-br.raw.lst" > "$OUT/$BUNDLE_VERSION.lst"
@@ -132,6 +142,7 @@ bundle() {
   rclone copyto "$OUT/$BUNDLE_VERSION.lst.br" "$REMOTE/$BUNDLE_VERSION.lst" --s3-no-check-bucket \
     --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \
     --header-upload "$IMMUTABLE"
+  echo "$fingerprint" > "$stamp"
 }
 
 format() {
