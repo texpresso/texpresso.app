@@ -30,6 +30,16 @@
   #notice.error { color: var(--error); }
 
   main { flex: 1; display: grid; grid-template-columns: 13rem minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+  /* Handles to resize the panes, over their borders */
+  .splitter { position: absolute; z-index: 5; touch-action: none; }
+  .splitter.cols { top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; }
+  .splitter.rows { left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; }
+  .splitter:hover, .splitter:focus-visible, .splitter.dragging { background: rgba(74, 111, 165, .35); outline: none; }
+  body.resizing { user-select: none; }
+  body.resizing.cols { cursor: col-resize; }
+  body.resizing.rows { cursor: row-resize; }
+  #sidebar, #editor, #bottom { position: relative; }
+  #bottom.collapsed .splitter { display: none; }
   .bar { display: flex; align-items: center; gap: .3rem; padding: .25rem .5rem; background: var(--bar); border-bottom: 1px solid var(--border); min-height: 1.8rem; box-sizing: border-box; }
   .bar .title { flex: 1; font-weight: 600; font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -126,6 +136,8 @@
 </header>
 <main>
   <aside id="sidebar">
+    <div class="splitter cols" id="split-sidebar" role="separator" aria-orientation="vertical" tabindex="0"
+         title="Drag to resize (double-click: default size)"></div>
     <div class="bar">
       <span class="title">Files</span>
       <button class="icon" id="new-file" title="New file">+</button>
@@ -140,6 +152,8 @@
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
   </aside>
   <section id="editor">
+    <div class="splitter cols" id="split-editor" role="separator" aria-orientation="vertical" tabindex="0"
+         title="Drag to resize (double-click: default size)"></div>
     <div class="bar"><span class="title" id="file-title"></span><span class="spacer"></span>
       <select id="frames" aria-label="Frames" title="Frames of this file" hidden></select>
       <button class="icon" id="new-frame" title="New frame after this one" hidden>+ Frame</button>
@@ -147,6 +161,8 @@
     <div id="source"></div>
     <div id="binary" hidden></div>
     <div id="bottom">
+      <div class="splitter rows" id="split-bottom" role="separator" aria-orientation="horizontal" tabindex="0"
+           title="Drag to resize (double-click: default size)"></div>
       <div class="bar">
         <button class="tab active" data-tab="problems">Problems <span id="problem-count"></span></button>
         <button class="tab" data-tab="stdout">Output</button>
@@ -912,6 +928,84 @@
         const collapsed = $('bottom').classList.toggle('collapsed');
         $('toggle-bottom').textContent = collapsed ? '▴' : '▾';
     });
+
+    // -----------------------------------------------------------
+    // Pane sizes: the file list and the problems in px, the editor as a
+    // fraction of the space it shares with the preview. Remembered in this
+    // browser.
+    // -----------------------------------------------------------
+    const LAYOUT_KEY = 'texpresso.layout';
+    const layoutDefaults = { sidebar: null, split: 0.5, bottom: null };
+    const layout = { ...layoutDefaults };
+    try { Object.assign(layout, JSON.parse(localStorage.getItem(LAYOUT_KEY)) ?? {}); } catch {}
+    const mainEl = document.querySelector('main');
+    const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), Math.max(lo, hi));
+
+    const limits = {
+        sidebar: w => clamp(w, 120, mainEl.clientWidth * 0.4),
+        split: f => clamp(f, 0.15, 0.85),
+        bottom: h => clamp(h, 60, $('editor').clientHeight - 120),
+    };
+    function applyLayout() {
+        const sidebar = layout.sidebar === null ? '13rem' : `${limits.sidebar(layout.sidebar)}px`;
+        const split = limits.split(layout.split);
+        mainEl.style.gridTemplateColumns = `${sidebar} minmax(0, ${split}fr) minmax(0, ${1 - split}fr)`;
+        $('bottom').style.height = layout.bottom === null ? '' : `${limits.bottom(layout.bottom)}px`;
+    }
+    function saveLayout() {
+        try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch {}
+    }
+
+    // A handle sets a size from the pointer position (or the arrow keys)
+    function splitter(el, axis, size, set) {
+        let start = null;
+        el.addEventListener('pointerdown', e => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            try { el.setPointerCapture(e.pointerId); } catch {} // not for synthetic events
+            start = { pos: axis === 'cols' ? e.clientX : e.clientY, size: size() };
+            el.classList.add('dragging');
+            document.body.classList.add('resizing', axis);
+        });
+        el.addEventListener('pointermove', e => {
+            if (!start) return;
+            set(start.size + (axis === 'cols' ? e.clientX : e.clientY) - start.pos);
+            applyLayout();
+        });
+        const end = () => {
+            if (!start) return;
+            start = null;
+            el.classList.remove('dragging');
+            document.body.classList.remove('resizing', axis);
+            saveLayout();
+        };
+        el.addEventListener('pointerup', end);
+        el.addEventListener('pointercancel', end);
+        el.addEventListener('keydown', e => {
+            const step = { ArrowLeft: -16, ArrowUp: -16, ArrowRight: 16, ArrowDown: 16 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            set(size() + step);
+            applyLayout();
+            saveLayout();
+        });
+    }
+    const sidebarEl = $('sidebar'), editorEl = $('editor'), bottomEl = $('bottom');
+    splitter($('split-sidebar'), 'cols', () => sidebarEl.offsetWidth, w => { layout.sidebar = limits.sidebar(w); });
+    // The editor's width, as a fraction of the editor and the preview
+    splitter($('split-editor'), 'cols', () => editorEl.offsetWidth, w => {
+        layout.split = limits.split(w / (editorEl.offsetWidth + $('preview').offsetWidth));
+    });
+    // The bottom pane grows upwards
+    splitter($('split-bottom'), 'rows', () => -bottomEl.offsetHeight, h => { layout.bottom = limits.bottom(-h); });
+    for (const [id, key] of [['split-sidebar', 'sidebar'], ['split-editor', 'split'], ['split-bottom', 'bottom']])
+        $(id).addEventListener('dblclick', () => {
+            layout[key] = layoutDefaults[key];
+            applyLayout();
+            saveLayout();
+        });
+    applyLayout();
+    window.addEventListener('resize', applyLayout);
 
     // -----------------------------------------------------------
     // Preview
