@@ -110,10 +110,11 @@ Build the engine and the format first:
 
 Then:
 
-    engine/host/deploy.sh my.conf app check
+    engine/host/deploy.sh my.conf format app check
 
-- `app` uploads the format under a name made from its contents, unless
-  that format is already in the bucket. It then builds the site in
+- `format` uploads the format under a name made from its contents, unless
+  that format is already in the bucket.
+- `app` builds the site in
   `engine/build/deploy/app`, writes its `config.js`, `_headers`
   (COOP/COEP) and `wrangler.jsonc`, and runs `wrangler deploy`.
   - When `APP_URL` has a path, the Worker gets two routes in the zone:
@@ -136,7 +137,7 @@ placeholder record: type `AAAA`, name `@` (or the subdomain), content
 
 ## Everything at once
 
-    engine/host/deploy.sh my.conf setup bundle app check
+    engine/host/deploy.sh my.conf setup bundle format app check
 
 ## Trying it locally
 
@@ -160,3 +161,9 @@ placeholder record: type `AAAA`, name `@` (or the subdomain), content
 - **In the browser**, "SharedArrayBuffer is not defined" or a blocked
   request in the console means the cross-origin isolation is broken. Look
   for the request that has no CORS header.
+
+## The app alone, before the bucket
+
+`app` does not need the bucket: it deploys a page that points to where
+the data will be. The page loads, but compiling fails until `setup`,
+`bundle` and `format` are done.
