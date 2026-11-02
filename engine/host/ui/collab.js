@@ -26,6 +26,7 @@ const CONNECT_TIMEOUT = 20000;     // a peer that does not connect by then is dr
 const CHUNK = 16 * 1024;           // bytes per data channel message
 const HIGH_WATER = 1 << 20;        // pause sending above this buffered amount
 const MSG_SYNC = 0, MSG_AWARENESS = 1;
+const NOBODY = 0; // the Yjs client of the files as they were when shared
 
 // -----------------------------------------------------------
 // Links
@@ -418,6 +419,12 @@ export class Shared {
         this.meta = this.doc.getMap('meta');
         this.awareness = new awarenessProtocol.Awareness(this.doc);
         this.undoManagers = new Map(); // path → Y.UndoManager
+        // The users of the clients seen since the page was opened, kept when
+        // they leave: client → { name, color } (see authors.js)
+        this.authors = new Map();
+        this.awareness.on('change', () => {
+            for (const [client, state] of this.awareness.getStates()) if (state.user) this.authors.set(client, state.user);
+        });
         this.provider = null;
         this.applying = false; // changes from the document are put in the project
         this.persistence = new IndexeddbPersistence(`texpresso-share-${share.room}`, this.doc);
@@ -429,12 +436,18 @@ export class Shared {
     // first time it is shared), else make the project like it
     async start(seed = false) {
         await this.persistence.whenSynced;
-        if (seed) this.doc.transact(() => {
-            for (const path of this.project.files.keys()) this.putFile(path);
-            this.meta.set('main', this.project.main);
-            this.meta.set('name', this.project.name);
-        });
-        else this.pull();
+        if (seed) {
+            // The files as they are when shared were written by nobody:
+            // their text is not marked as the sharer's (see authors.js)
+            const own = this.doc.clientID;
+            this.doc.clientID = NOBODY;
+            this.doc.transact(() => {
+                for (const path of this.project.files.keys()) this.putFile(path);
+                this.meta.set('main', this.project.main);
+                this.meta.set('name', this.project.name);
+            });
+            this.doc.clientID = own;
+        } else this.pull();
         this.files.observeDeep((events, txn) => !txn.local && this.onRemote(events));
         this.meta.observe((event, txn) => !txn.local && this.onRemoteMeta(event));
         this.project.onChange(change => this.applying || this.destroyed || this.onLocal(change));
