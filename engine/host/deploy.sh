@@ -105,7 +105,11 @@ EOF
   fi
 
   say "rclone remote $RCLONE_REMOTE"
-  rclone lsf "$REMOTE" --max-depth 1 > /dev/null && echo "ok"
+  if ! rclone lsf "$REMOTE" --max-depth 1 > /dev/null; then
+    echo "$0: rclone cannot read $REMOTE: check the remote $RCLONE_REMOTE in ${RCLONE_CONFIG:-rclone's configuration}" >&2
+    exit 1
+  fi
+  echo "ok"
   cat <<EOF
 
 Left to do in the dashboard, once (see DEPLOY.md):
