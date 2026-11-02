@@ -21,6 +21,8 @@
 
   header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
   header .brand { font-weight: 600; }
+  #project { max-width: 14rem; }
+  header .project { display: flex; align-items: center; gap: .1rem; }
   #status { width: 1.2rem; text-align: center; font-weight: 700; color: var(--muted); cursor: default; }
   #status.ok { color: #2e7d32; }
   #status.error { color: var(--error); }
@@ -129,6 +131,10 @@
 
 <header>
   <span class="brand">TeXpresso</span>
+  <span class="project"><select id="project" aria-label="Project" title="Projects in this browser"></select>
+    <button class="icon" id="new-project" title="New project">+</button>
+    <button class="icon" id="rename-project" title="Rename this project">✎</button>
+    <button class="icon" id="delete-project" title="Delete this project">🗑</button></span>
   <label>Main file <select id="main"></select></label>
   <button id="run" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
@@ -200,7 +206,7 @@
   <form method="dialog">
     <p class="dlg-title"></p>
     <p class="dlg-note"></p>
-    <label data-choice="project"><input type="radio" name="choice" value="project"> Open it as the project (replaces the current files)</label>
+    <label data-choice="project"><input type="radio" name="choice" value="project"> Open it as a new project</label>
     <label data-choice="root"><input type="radio" name="choice" value="root"> Add its files to the project</label>
     <label data-choice="folder"><input type="radio" name="choice" value="folder"> Extract into the folder
       <input type="text" name="folder" aria-label="Folder" spellcheck="false"></label>
@@ -273,7 +279,16 @@
         noticeTimer = setTimeout(() => noticeEl.classList.remove('shown'), isError ? 8000 : 4000);
     }
 
-    const project = await Project.open();
+    // The project in the address (#project=id), else the one used last
+    const hashParams = () => new URLSearchParams(location.hash.slice(1));
+    const project = await Project.open(hashParams().get('project'));
+    {
+        const params = hashParams();
+        if (params.get('project') !== project.id) {
+            params.set('project', project.id);
+            history.replaceState(null, '', '#' + params);
+        }
+    }
 
     // -----------------------------------------------------------
     // Editor: one state per text file, keeping undo history and selection
@@ -358,7 +373,7 @@
         unsaved.clear();
     }
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') { saveEdits(); project.flush(); }
+        if (document.visibilityState === 'hidden' && !leaving) { saveEdits(); project.flush(); }
     });
 
     // Save the edited texts in the project; the engine gets them with the
@@ -610,7 +625,7 @@
         .filter(([path]) => !/(^|\/)(__MACOSX\/|\.DS_Store$|Thumbs\.db$)/.test(path));
 
     // Where the files of an archive go: { choice, folder } or null (cancel).
-    // choice is 'project' (replace the project), 'root', 'folder' or 'keep'.
+    // choice is 'project' (a new project), 'root', 'folder' or 'keep'.
     function askZip(name, files, choices, folderName = name.replace(/\.zip$/i, '')) {
         const dialog = $('zip-dialog'), form = dialog.querySelector('form');
         const hasDocument = projectRoot(files).some(isDocument);
@@ -663,7 +678,6 @@
     // Uploads, from the file input or drag and drop (with folders). For a zip
     // archive at the top, the user chooses where its files go.
     async function addFiles(entries) {
-        let replace = false;
         const plain = [], expanded = [];
         for (const [path, data] of entries) {
             if (path.includes('/') || !/\.zip$/i.test(path) || !isZip(data)) {
@@ -685,17 +699,18 @@
             }
             const placed = placeZip(files, answer);
             if (!placed) continue;
-            if (answer.choice === 'project') replace = true;
+            if (answer.choice === 'project') {
+                const files = placed.map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
+                return openProject(await Project.create(path.replace(/\.zip$/i, ''), files));
+            }
             expanded.push(...placed);
         }
         entries = [...projectRoot(plain), ...expanded]
             .map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
         if (!entries.length) return;
-        if (replace) await project.clear();
-        else if (!confirmReplace(entries)) return;
+        if (!confirmReplace(entries)) return;
         project.putAll(entries);
-        if (replace) project.setMain(project.guessMain());
-        if (!openPath || replace) openFile(project.main ?? entries[0][0]);
+        if (!openPath) openFile(project.main ?? entries[0][0]);
         notify(`Added ${entries.length} file(s)`);
     }
 
@@ -761,9 +776,10 @@
         if (!project.files.size) return notify('No files to download');
         const blob = await projectZip();
         const main = project.main?.split('/').pop().replace(/\.tex$/, '');
+        const name = project.name.replace(/[\\/:*?"<>|]+/g, '-').trim() || main || 'project';
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `${main || 'project'}.zip`;
+        a.download = `${name}.zip`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     }
@@ -797,6 +813,49 @@
         if (!confirm('Remove all the files of the project, and start again from the example?')) return;
         await project.clear();
         await seed();
+    });
+
+    // -----------------------------------------------------------
+    // Projects: switching opens the page again on the other one
+    // -----------------------------------------------------------
+    async function renderProjects() {
+        const list = (await Project.list()).sort((a, b) => a.name.localeCompare(b.name));
+        const select = $('project');
+        select.replaceChildren(...list.map(p => new Option(p.name, p.id, false, p.id === project.id)));
+        if (!list.some(p => p.id === project.id)) select.append(new Option(project.name, project.id, false, true));
+        document.title = `${project.name} — TeXpresso`;
+    }
+    function openProject(id) {
+        const params = hashParams();
+        params.set('project', id);
+        location.hash = '#' + params; // see hashchange
+    }
+    let leaving = false;
+    window.addEventListener('hashchange', async () => {
+        const id = hashParams().get('project');
+        if (leaving || !id || id === project.id) return;
+        leaving = true;
+        saveEdits();
+        await project.flush();
+        location.reload();
+    });
+    $('project').addEventListener('change', e => openProject(e.target.value));
+    $('new-project').addEventListener('click', async () => {
+        const name = prompt('Name of the new project:', 'Untitled')?.trim();
+        if (name) openProject(await Project.create(name));
+    });
+    $('rename-project').addEventListener('click', async () => {
+        const name = prompt('New name of the project:', project.name)?.trim();
+        if (!name || name === project.name) return;
+        await project.setName(name);
+        renderProjects();
+    });
+    $('delete-project').addEventListener('click', async () => {
+        if (!confirm(`Delete the project "${project.name}" and all its files? This cannot be undone.`)) return;
+        project.discard();
+        await Project.delete(project.id);
+        const others = (await Project.list()).sort((a, b) => b.modified - a.modified);
+        openProject(others[0]?.id ?? await Project.create('My project'));
     });
 
     // A new project starts with the example document
@@ -1532,7 +1591,7 @@
         project, openFile, compile, idle, getText, setText, editor, preview, renderPages, run,
         setFile: (path, contents) => project.put(path, contents),
         removeFile: path => project.remove(path),
-        addFiles, projectZip, slides: () => slides,
+        addFiles, projectZip, slides: () => slides, Project, openProject,
         dvi: () => dvi.data,
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
         problems: () => problems,
@@ -1657,6 +1716,7 @@
     // Start
     // -----------------------------------------------------------
     await seed();
+    renderProjects();
     renderMainSelect();
     updateProblems();
     updateSlides();
