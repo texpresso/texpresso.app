@@ -19,3 +19,6 @@ BUCKET=texpresso-data
 #ENGINE_BUILD=../build/release
 #OUT=../build/deploy
 #WRANGLER="npx --yes wrangler@4"
+
+# rclone's configuration, here next to this file ($CONF_DIR is its directory)
+#export RCLONE_CONFIG="$CONF_DIR/rclone.conf"
