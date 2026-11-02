@@ -141,7 +141,7 @@
   body[data-view=edit] #preview, body[data-view=pdf] #editor, body[data-view=files] #editor,
   body[data-view=files] #preview { display: none; }
   body[data-orient=rows] #split-editor { top: auto; bottom: -4px; left: 0; right: 0; width: auto; height: 8px; cursor: row-resize; }
-  body:not([data-view=both]) #split-editor { display: none; }
+  body[data-view]:not([data-view=both]) #split-editor { display: none; }
   /* The drawer: over the panes */
   body[data-layout=compact] #sidebar { position: fixed; z-index: 15; left: 0; bottom: var(--keyboard, 0px); top: var(--header, 2.5rem);
     width: min(18rem, 85vw); background: white; box-shadow: 2px 0 12px rgba(0,0,0,.2);
@@ -1227,7 +1227,6 @@
 
     function run(name) {
         const id = nextId++;
-        stdout.textContent = '';
         for (const output of Object.values(channels)) output.truncate(0);
         return new Promise((resolve, reject) => {
             pending.set(id, { resolve, reject });
@@ -1237,14 +1236,22 @@
 
     // Outputs of the current run, assembled from offset-tagged chunks. An
     // empty chunk truncates: the engine rolled back to that position.
+    //
+    // Like the pages, the text outputs (problems, terminal) show what the
+    // engine wrote up to where it is, then the rest of what they showed
+    // before it rolled back, from the next line (separator), until the
+    // engine reaches the end (finish).
     class Output {
-        constructor() {
+        constructor(separator = null) {
             this.bytes = new Uint8Array(0);
             this.length = 0;
             this.changed = 0; // first offset changed since takeChanged()
             this.version = 0; // incremented by every change
+            this.separator = separator; // of lines, for outputs that keep what they showed
+            this.kept = new Uint8Array(0);
         }
         truncate(offset) {
+            if (this.separator !== null && offset < this.length) this.kept = this.shown().slice();
             this.version++;
             this.length = Math.min(this.length, offset);
             this.changed = Math.min(this.changed, offset);
@@ -1263,6 +1270,24 @@
             this.length = Math.max(this.length, end);
         }
         get data() { return this.bytes.subarray(0, this.length); }
+        // The output, then the lines kept after it
+        shown() {
+            const live = this.data, sep = this.separator;
+            if (this.kept.length <= live.length) return live;
+            const end = this.kept.indexOf(sep, Math.max(0, live.length - 1));
+            if (end < 0 || end + 1 === this.kept.length) return live;
+            const tail = this.kept.subarray(end + 1);
+            const glue = live.length && live[live.length - 1] !== sep ? 1 : 0;
+            const shown = new Uint8Array(live.length + glue + tail.length);
+            shown.set(live);
+            if (glue) shown[live.length] = sep;
+            shown.set(tail, live.length + glue);
+            return shown;
+        }
+        finish() {
+            this.kept = new Uint8Array(0);
+            this.version++;
+        }
         takeChanged() {
             const changed = this.changed;
             this.changed = Infinity;
@@ -1271,7 +1296,37 @@
     }
     // enum output_channel in dmain.c
     const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_SYN = 2, CHAN_OUT = 3, CHAN_DIAG = 4;
-    const dvi = new Output(), log = new Output(), terminal = new Output(), diag = new Output(), syn = new Output();
+    const NEWLINE = 10, RECORD_END = 0; // records of the diagnostics, see ui/diagnostics.js
+    const dvi = new Output(), log = new Output(NEWLINE), terminal = new Output(NEWLINE), diag = new Output(RECORD_END),
+        syn = new Output();
+
+    // The problems and the terminal follow the outputs, at most every
+    // OUTPUT_DELAY ms during a run
+    const OUTPUT_DELAY = 250;
+    let outputTimer = null, shownVersions = '';
+    function scheduleOutputs() {
+        outputTimer ??= setTimeout(renderOutputs, OUTPUT_DELAY);
+    }
+    function renderOutputs() {
+        clearTimeout(outputTimer);
+        outputTimer = null;
+        const versions = `${log.version} ${diag.version} ${fatalMessage}`;
+        if (versions !== shownVersions) {
+            shownVersions = versions;
+            updateProblems();
+        }
+        const text = decoder.decode(terminal.shown());
+        if (stdout.textContent !== text) {
+            const atEnd = stdout.scrollTop + stdout.clientHeight >= stdout.scrollHeight - 4;
+            stdout.textContent = text;
+            if (atEnd) stdout.scrollTop = stdout.scrollHeight;
+        }
+    }
+    // The engine reached the end: forget what it did not write again
+    function finishOutputs() {
+        for (const output of [log, terminal, diag]) output.finish();
+        renderOutputs();
+    }
     const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_SYN]: syn, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag };
 
     // -----------------------------------------------------------
@@ -1280,7 +1335,7 @@
     let problems = [], fatalMessage = null;
 
     function updateProblems() {
-        problems = collectProblems(diag.data, decoder.decode(log.data), fatalMessage)
+        problems = collectProblems(diag.shown(), decoder.decode(log.shown()), fatalMessage)
             .map(p => ({ ...p, file: projectFile(p.file) }));
         const errors = problems.filter(p => p.severity === 'error').length;
         const warnings = problems.length - errors;
@@ -1295,8 +1350,17 @@
         if (errors) badge('e', `${errors} ✕`);
         if (warnings) badge('w', `${warnings} ⚠`);
         const icons = { error: '✕', warning: '⚠', info: 'ⓘ' };
+        // The rows that stay are kept as they are
+        const rows = new Map([...problemsEl.children].map(li => [li.dataset.key, li]));
         problemsEl.replaceChildren(...problems.map(p => {
+            const key = `${p.severity}\n${p.file}\n${p.line}\n${p.message}`;
+            const row = rows.get(key);
+            if (row) {
+                rows.delete(key);
+                return row;
+            }
             const li = document.createElement('li');
+            li.dataset.key = key;
             li.className = p.severity;
             li.innerHTML = '<span class="sev"></span><span class="loc"></span><span class="msg"></span>';
             li.querySelector('.sev').textContent = icons[p.severity];
@@ -1960,7 +2024,7 @@
         } else if (failure || result?.fatal) {
             // A failed run keeps the pages it did not reach.
             fatalMessage = failure ?? result.fatal;
-            updateProblems();
+            renderOutputs();
             await scheduleRender();
             const ms = Math.round(performance.now() - changeStart);
             const texError = firstError();
@@ -1997,7 +2061,7 @@
     async function onDone() {
         busy = false;
         fatalMessage = null;
-        updateProblems();
+        finishOutputs();
         // A document with errors may have lost pages by mistake: keep them
         finished = firstError() ? -1 : dvi.version;
         await scheduleRender();
@@ -2013,7 +2077,7 @@
     // The engine seems to loop, it waits for a change.
     async function onPaused() {
         busy = false;
-        updateProblems();
+        renderOutputs();
         await scheduleRender();
         const texError = firstError();
         report(`Paused: TeX seems to loop${texError ? ' (' + texError + ')' : ''}; waiting for an edit`, true);
@@ -2024,7 +2088,7 @@
     async function onFailed(message) {
         busy = false;
         fatalMessage = message;
-        updateProblems();
+        renderOutputs();
         await scheduleRender();
         const ms = Math.round(performance.now() - changeStart);
         report(`Stopped after ${ms} ms: ${firstError() ?? message}; waiting for an edit`, true);
@@ -2093,7 +2157,7 @@
         addFiles, projectZip, slides: () => slides, Project, openProject,
         layout: () => ({ mode: layoutMode, orient, view }), setView, setKeyboard,
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
-        dvi: () => dvi.data,
+        dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
         problems: () => problems,
         worker: () => worker,
@@ -2110,15 +2174,9 @@
             const output = channels[data.channel];
             if (!output) return;
             const chunk = new Uint8Array(data.data);
-            if (output === terminal) {
-                const append = data.offset === terminal.length;
-                terminal.write(data.offset, chunk);
-                if (append) stdout.textContent += decoder.decode(chunk);
-                else stdout.textContent = decoder.decode(terminal.data);
-            } else {
-                output.write(data.offset, chunk);
-                if (output === dvi && busy) scheduleRender();
-            }
+            output.write(data.offset, chunk);
+            if (output === dvi && busy) scheduleRender();
+            if (output === log || output === diag || output === terminal) scheduleOutputs();
             return;
         }
 
@@ -2223,7 +2281,7 @@
     renderShare();
     renderProjects();
     renderMainSelect();
-    updateProblems();
+    renderOutputs();
     updateSlides();
     openFile(project.meta.open ?? project.main ?? project.paths()[0] ?? null);
     startWorker();
