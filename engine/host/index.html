@@ -108,6 +108,7 @@
   #editor > .bar .spacer { flex: 1; }
   button.icon[aria-pressed=true] { color: var(--info); background: var(--active); }
   #frames { max-width: 12rem; font-size: .85rem; }
+  .cm-author { text-decoration: underline 2px var(--author); text-underline-offset: 3px; text-decoration-skip-ink: none; }
   #pages:focus { outline: none; }
   /* Slides: one page at a time */
   #pages.single { justify-content: safe center; background: #5a5a5a; }
@@ -243,6 +244,8 @@
     <div class="bar"><span class="title" id="file-title"></span><span class="spacer"></span>
       <select id="frames" aria-label="Frames" title="Frames of this file" hidden></select>
       <button class="icon" id="new-frame" title="New frame after this one" hidden>+ Frame</button>
+      <button class="icon" id="authors" aria-pressed="true" hidden
+              title="Who wrote what: underline the text of the others with their color (since they opened the project)">A̲</button>
       <button class="icon" id="to-preview" title="Show this line in the preview (Alt+Enter). Double-click the preview to come back.">⇥</button></div>
     <div id="source"></div>
     <div id="binary" hidden></div>
@@ -336,8 +339,9 @@
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
     import { BUNDLE_URL, SIGNALING_URL, ICE_SERVERS } from './config.js';
-    import { EditorView, EditorState, basicSetup, collabSetup, yCollab, keymap, indentWithTab, StreamLanguage, stex }
-        from './vendor/codemirror/codemirror.js';
+    import { authorship, refreshAuthors } from './ui/authors.js';
+    import { EditorView, EditorState, EditorSelection, basicSetup, collabSetup, yCollab, keymap, indentWithTab,
+        StreamLanguage, stex } from './vendor/codemirror/codemirror.js';
 
     // -----------------------------------------------------------
     // Main thread – creates a module worker and talks to it.
@@ -439,7 +443,8 @@
         if (!state) {
             state = ytext
                 ? EditorState.create({ doc: ytext.toString(), extensions: [
-                    collabSetup, yCollab(ytext, shared.awareness, { undoManager: shared.undoManager(path) }), ...common] })
+                    collabSetup, yCollab(ytext, shared.awareness, { undoManager: shared.undoManager(path) }),
+                    authorship(ytext, shared, () => showAuthors), ...common] })
                 : EditorState.create({ doc: decodeText(project.files.get(path)), extensions });
             states.set(path, state);
             stateTexts.set(path, ytext);
@@ -1117,9 +1122,21 @@
         renderShare();
     }
 
+    // Who wrote what: the text of the others underlined with their color
+    let showAuthors = true;
+    try { showAuthors = localStorage.getItem('texpresso.authors') !== 'off'; } catch {}
+    $('authors').setAttribute('aria-pressed', String(showAuthors));
+    $('authors').addEventListener('click', () => {
+        showAuthors = !showAuthors;
+        try { localStorage.setItem('texpresso.authors', showAuthors ? 'on' : 'off'); } catch {}
+        $('authors').setAttribute('aria-pressed', String(showAuthors));
+        refreshAuthors(editor);
+    });
+
     const shareDialog = $('share-dialog');
     function renderShare() {
         const button = $('share'), users = shared?.users() ?? [], peers = shared?.peers ?? 0;
+        $('authors').hidden = !shared;
         button.classList.toggle('on', !!shared);
         button.textContent = !shared ? 'Share' : peers ? `Shared · ${peers + 1}` : 'Shared';
         button.title = !shared ? 'Edit this project with others'
@@ -1468,7 +1485,6 @@
     $('source').addEventListener('focusout', () => document.body.classList.remove('editing'));
 
     // Pairs go around the selection
-    const EditorSelection = editor.state.selection.constructor;
     function typeKey(key) {
         const [open, close = ''] = key.length === 2 ? [...key] : [key];
         editor.dispatch({
