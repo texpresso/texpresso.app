@@ -21,8 +21,13 @@
 
   header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
   header .brand { font-weight: 600; }
-  #status { flex: 1; color: var(--muted); font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status { width: 1.2rem; text-align: center; font-weight: 700; color: var(--muted); cursor: default; }
+  #status.ok { color: #2e7d32; }
   #status.error { color: var(--error); }
+  #notice { flex: 1; color: var(--muted); font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            opacity: 0; transition: opacity .4s; }
+  #notice.shown { opacity: 1; transition: none; }
+  #notice.error { color: var(--error); }
 
   main { flex: 1; display: grid; grid-template-columns: 13rem minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
   .bar { display: flex; align-items: center; gap: .3rem; padding: .25rem .5rem; background: var(--bar); border-bottom: 1px solid var(--border); min-height: 1.8rem; box-sizing: border-box; }
@@ -116,7 +121,8 @@
   <span class="brand">TeXpresso</span>
   <label>Main file <select id="main"></select></label>
   <button id="run" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
-  <span id="status">Loading…</span>
+  <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
+  <span id="notice" aria-live="polite"></span>
 </header>
 <main>
   <aside id="sidebar">
@@ -216,13 +222,39 @@
 
     let worker = null, ready = false; // see startWorker
     const $ = id => document.getElementById(id);
-    const runBtn = $('run'), mainSelect = $('main'), statusEl = $('status');
+    const runBtn = $('run'), mainSelect = $('main'), statusEl = $('status'), noticeEl = $('notice');
     const stdout = $('stdout'), problemsEl = $('problems');
     const encoder = new TextEncoder(), decoder = new TextDecoder();
 
-    function setStatus(text, isError = false) {
-        statusEl.textContent = text;
-        statusEl.classList.toggle('error', isError);
+    // The state of the document, as a mark that changes only when the state
+    // lasts, not at every keystroke: compiling shows after a second, errors
+    // after a moment (the time to finish typing a command), success at once.
+    // The details are its tooltip.
+    const MARKS = { busy: '⋯', ok: '✓', error: '✕' };
+    const MARK_DELAY = { busy: 1000, error: 1500, ok: 0 };
+    let markState = 'busy', markTimer = null;
+    function setStatus(state, text) {
+        statusEl.title = text;
+        statusEl.setAttribute('aria-label', text);
+        clearTimeout(markTimer);
+        if (state === markState) return;
+        const show = () => {
+            markState = state;
+            statusEl.textContent = MARKS[state];
+            statusEl.className = state;
+        };
+        if (MARK_DELAY[state]) markTimer = setTimeout(show, MARK_DELAY[state]);
+        else show();
+    }
+
+    // Messages about what the user did: shown for a while, then faded out
+    let noticeTimer = null;
+    function notify(text, isError = false) {
+        noticeEl.textContent = text;
+        noticeEl.classList.toggle('error', isError);
+        noticeEl.classList.add('shown');
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => noticeEl.classList.remove('shown'), isError ? 8000 : 4000);
     }
 
     const project = await Project.open();
@@ -626,7 +658,7 @@
             try {
                 files = await zipFiles(data);
             } catch (err) {
-                setStatus(`Cannot open ${path}: ${err.message}`, true);
+                notify(`Cannot open ${path}: ${err.message}`, true);
                 continue;
             }
             const answer = await askZip(path, files, ['project', 'root', 'folder', 'keep']);
@@ -648,7 +680,7 @@
         project.putAll(entries);
         if (replace) project.setMain(project.guessMain());
         if (!openPath || replace) openFile(project.main ?? entries[0][0]);
-        setStatus(`Added ${entries.length} file(s)`);
+        notify(`Added ${entries.length} file(s)`);
     }
 
     // Expand an archive of the project
@@ -657,7 +689,7 @@
         try {
             files = await zipFiles(project.files.get(path));
         } catch (err) {
-            setStatus(`Cannot open ${path}: ${err.message}`, true);
+            notify(`Cannot open ${path}: ${err.message}`, true);
             return;
         }
         const answer = await askZip(path, files, ['root', 'folder']);
@@ -667,7 +699,7 @@
         entries = entries.map(([p, data]) => [normalizePath(p), data]).filter(([p]) => p);
         if (!entries.length || !confirmReplace(entries)) return;
         project.putAll(entries);
-        setStatus(`Extracted ${entries.length} file(s) from ${path}`);
+        notify(`Extracted ${entries.length} file(s) from ${path}`);
     }
 
     const readFile = file => file.arrayBuffer().then(b => new Uint8Array(b));
@@ -710,7 +742,7 @@
             .map(([path, data]) => [path, typeof data === 'string' ? encoder.encode(data) : data]));
     }
     async function downloadProject() {
-        if (!project.files.size) return setStatus('No files to download');
+        if (!project.files.size) return notify('No files to download');
         const blob = await projectZip();
         const main = project.main?.split('/').pop().replace(/\.tex$/, '');
         const a = document.createElement('a');
@@ -929,11 +961,11 @@
     async function followLink(action) {
         if (action.uri) {
             if (/^(https?|mailto|ftp):/i.test(action.uri)) window.open(action.uri, '_blank', 'noopener');
-            else setStatus(`Link to ${action.uri}`);
+            else notify(`Link to ${action.uri}`);
             return;
         }
         const index = viewer.destPage(action.dest);
-        if (index < 0) return setStatus(`Destination not found: ${action.dest}`);
+        if (index < 0) return notify(`Destination not found: ${action.dest}`);
         const page = await viewer.layout(index);
         const dest = page.dests.get(action.dest);
         // hyperref puts destinations a little above their material
@@ -1110,7 +1142,7 @@
         const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
         const found = previewAt(openPath, line);
         if (found) preview.highlight(found.page, found.rects);
-        else setStatus(`${openPath}:${line} is not in the preview`);
+        else notify(`${openPath}:${line} is not in the preview`);
         return !!found;
     }
     $('to-preview').addEventListener('click', () => { showInPreview(); editor.focus(); });
@@ -1179,12 +1211,12 @@
     let busy = false;        // the engine is working on the latest change
     let stopping = false;    // the run was asked to stop, to start again
     let dirty = false, debounce = null;
-    let changeStart = 0, lastDuration = 0, lastStatus = ['Ready', false];
+    let changeStart = 0, lastDuration = 0, lastStatus = ['ok', 'Ready'];
     let idleWaiters = [];
 
     function report(text, isError = false) {
-        lastStatus = [text, isError];
-        setStatus(text, isError);
+        lastStatus = [isError ? 'error' : 'ok', text];
+        setStatus(...lastStatus);
     }
 
     function notifyIdle() {
@@ -1253,7 +1285,7 @@
             if (sent) {
                 busy = true;
                 changeStart = performance.now();
-                setStatus('Compiling…');
+                setStatus('busy', 'Compiling…');
             } else
                 notifyIdle();
             return;
@@ -1263,7 +1295,7 @@
         busy = live = true;
         fatalMessage = null;
         changeStart = performance.now();
-        setStatus('Compiling…');
+        setStatus('busy', 'Compiling…');
         let result = null, failure = null;
         try {
             result = await run(name);
@@ -1450,7 +1482,7 @@
                 incremental = data.backend === 'jspi';
                 ready = true;
                 runBtn.disabled = false;
-                setStatus('Ready');
+                setStatus('ok', 'Ready');
                 if (!live) compile();
                 break;
 
@@ -1483,7 +1515,7 @@
 
             case 'error':
                 console.error('🚨 Worker reported error:', data.message);
-                if (data.id === undefined) setStatus(data.message, true);
+                if (data.id === undefined) setStatus('error', data.message);
                 for (const [id, p] of pending) {
                     if (data.id !== undefined && data.id !== id) continue;
                     p.reject(new Error(data.message));
