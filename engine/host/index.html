@@ -5,12 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TeXpresso</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff">
 <style>
   :root {
     --border: #d0d0d0; --muted: #666; --bar: #f3f3f3; --hover: #e8eef7; --active: #d6e4f7;
     --error: #c62828; --warning: #b26a00; --info: #4a6fa5;
   }
-  html, body { height: 100%; margin: 0; }
+  html { height: 100%; }
+  /* --keyboard: the height of the on-screen keyboard, over the page */
+  body { height: calc(100% - var(--keyboard, 0px)); margin: 0; }
   body { font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; background: white; color: #222; }
   button, select, input { font: inherit; }
   button { border: 1px solid var(--border); background: white; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
@@ -110,8 +115,66 @@
   #pages:fullscreen .page { box-shadow: none; }
   #pages .page canvas { display: block; width: 100% !important; height: 100% !important; }
 
+  /* Small screens. Layouts (body[data-layout]): wide, the panes side by
+     side; compact, the files in a drawer, the editor and the preview side
+     by side (data-orient=cols) or one above the other (rows); single, one
+     pane at a time. data-view tells which panes are shown. */
+  #drawer, #more, #views, #keys { display: none; }
+  body:not([data-layout=wide]) #drawer { display: inline-block; }
+  body[data-layout=single] #more { display: inline-block; }
+  body[data-layout=single] header { flex-wrap: wrap; row-gap: .3rem; }
+  body[data-layout=single] header:not(.more) .secondary { display: none; }
+  body[data-layout=single] header.more .secondary { order: 1; }
+  body[data-layout=single] #notice { display: none; }
+  body[data-layout=single] #project { max-width: 9rem; }
+  header { position: relative; }
+  #status { cursor: pointer; }
+
+  body:not([data-layout=wide]) #split-sidebar { display: none; }
+  body:not([data-layout=wide]) #editor { border-right: none; }
+  body[data-orient=cols] #editor { border-right: 1px solid var(--border); }
+  body[data-orient=rows] #preview { border-top: 1px solid var(--border); }
+  body[data-view=edit] #preview, body[data-view=pdf] #editor, body[data-view=files] #editor,
+  body[data-view=files] #preview { display: none; }
+  body[data-orient=rows] #split-editor { top: auto; bottom: -4px; left: 0; right: 0; width: auto; height: 8px; cursor: row-resize; }
+  body:not([data-view=both]) #split-editor { display: none; }
+  /* The drawer: over the panes */
+  body[data-layout=compact] #sidebar { position: fixed; z-index: 15; left: 0; bottom: var(--keyboard, 0px); top: var(--header, 2.5rem);
+    width: min(18rem, 85vw); background: white; box-shadow: 2px 0 12px rgba(0,0,0,.2);
+    transform: translateX(-105%); transition: transform .2s; visibility: hidden; }
+  body[data-layout=compact].drawer #sidebar { transform: none; visibility: visible; }
+  body[data-layout=single]:not([data-view=files]) #sidebar { display: none; }
+  body[data-layout=single][data-view=files] #sidebar { border-right: none; }
+
+  #views { flex: none; justify-content: center; gap: .3rem; padding: .3rem; border-top: 1px solid var(--border); background: var(--bar); }
+  body:not([data-layout=wide]):not(.keyboard) #views { display: flex; }
+  #views button { flex: 1; max-width: 8rem; }
+  #views button[aria-pressed=true] { background: var(--active); border-color: var(--info); font-weight: 600; }
+  body[data-layout=single] #views [data-view=both] { display: none; }
+
+  #keys { flex: none; gap: .25rem; padding: .25rem; overflow-x: auto; border-top: 1px solid var(--border); background: var(--bar); }
+  body.keyboard.editing #keys { display: flex; }
+  #keys button { flex: 1 0 1.9rem; min-height: 2.4rem; font: 16px ui-monospace, monospace; padding: 0; }
+  /* While typing, the editor gets the room the keyboard leaves */
+  body.keyboard.editing #bottom { display: none; }
+
+  /* Touch: targets for a finger */
+  @media (pointer: coarse) {
+    button, select { min-height: 2.2rem; }
+    button.icon { min-width: 2.2rem; }
+    #bottom .tab { min-height: 2rem; }
+    #files li { min-height: 2.4rem; }
+    #files li.file.active .actions { display: flex; }
+    #problems li { padding: .45rem .6rem; }
+    .splitter.cols { width: 24px; right: -12px; }
+    .splitter.rows { height: 24px; top: -12px; }
+    body[data-orient=rows] #split-editor { height: 24px; bottom: -12px; }
+    .bar { min-height: 2.4rem; }
+  }
+  #pages { touch-action: pan-x pan-y; }
+
   /* Dialogs */
-  dialog { border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem; box-shadow: 0 4px 24px rgba(0,0,0,.25); max-width: 30rem; }
+  dialog { border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem; box-shadow: 0 4px 24px rgba(0,0,0,.25); max-width: min(30rem, calc(100vw - 3rem)); }
   dialog::backdrop { background: rgba(0,0,0,.2); }
   dialog .dlg-title { font-weight: 600; margin: 0 0 .2rem; overflow-wrap: anywhere; }
   dialog .dlg-note { color: var(--muted); font-size: .85rem; margin: 0 0 .7rem; }
@@ -143,16 +206,19 @@
 <body>
 
 <header>
-  <span class="brand">TeXpresso</span>
+  <button class="icon" id="drawer" title="Files" aria-label="Files" aria-expanded="false">☰</button>
+  <span class="brand secondary">TeXpresso</span>
   <span class="project"><select id="project" aria-label="Project" title="Projects in this browser"></select>
-    <button class="icon" id="new-project" title="New project">+</button>
-    <button class="icon" id="rename-project" title="Rename this project">✎</button>
-    <button class="icon" id="delete-project" title="Delete this project">🗑</button>
+    <button class="icon secondary" id="new-project" title="New project">+</button>
+    <button class="icon secondary" id="rename-project" title="Rename this project">✎</button>
+    <button class="icon secondary" id="delete-project" title="Delete this project">🗑</button>
     <button id="share" title="Edit this project with others">Share</button></span>
-  <label>Main file <select id="main"></select></label>
-  <button id="run" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
+  <label class="secondary">Main file <select id="main"></select></label>
+  <button id="run" class="secondary" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <span id="notice" aria-live="polite"></span>
+  <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
+  <button class="icon" id="more" title="More" aria-label="More" aria-expanded="false">⋯</button>
 </header>
 <main>
   <aside id="sidebar">
@@ -215,6 +281,12 @@
     <div id="pages" tabindex="-1"></div>
   </section>
 </main>
+<!-- Small screens: the panes shown -->
+<nav id="views" aria-label="Panes">
+  <button data-view="files">Files</button><button data-view="edit">Edit</button><button data-view="both">Both</button><button data-view="pdf">PDF</button>
+</nav>
+<!-- Over the on-screen keyboard: what TeX needs and keyboards hide -->
+<div id="keys" aria-label="TeX keys"></div>
 <div id="drop">Drop files to add them to the project</div>
 <div id="lock" hidden>
   <div class="box" role="alertdialog" aria-labelledby="lock-message">
@@ -635,7 +707,10 @@
             action('✕', 'Delete', () => {
                 if (confirm(`Delete ${path}?`)) project.remove(path);
             });
-            li.addEventListener('click', () => openFile(path));
+            li.addEventListener('click', () => {
+                openFile(path);
+                reveal('edit');
+            });
             rows.push(li);
         }
         $('files').replaceChildren(...rows);
@@ -1187,7 +1262,10 @@
             if (p.file && project.files.has(p.file)) {
                 li.classList.add('link');
                 li.title = 'Show in the editor';
-                li.addEventListener('click', () => openFile(p.file, p.line));
+                li.addEventListener('click', () => {
+                    openFile(p.file, p.line);
+                    reveal('edit');
+                });
             }
             return li;
         }));
@@ -1228,7 +1306,7 @@
     // browser.
     // -----------------------------------------------------------
     const LAYOUT_KEY = 'texpresso.layout';
-    const layoutDefaults = { sidebar: null, split: 0.5, bottom: null };
+    const layoutDefaults = { sidebar: null, split: 0.5, splitRows: 0.5, bottom: null, view: null };
     const layout = { ...layoutDefaults };
     try { Object.assign(layout, JSON.parse(localStorage.getItem(LAYOUT_KEY)) ?? {}); } catch {}
     const mainEl = document.querySelector('main');
@@ -1239,23 +1317,87 @@
         split: f => clamp(f, 0.15, 0.85),
         bottom: h => clamp(h, 60, $('editor').clientHeight - 120),
     };
+    // Small screens (see the CSS): wide, compact (the files in a drawer)
+    // or single (one pane at a time), from the size of the window. The
+    // editor and the preview of compact are side by side in landscape, one
+    // above the other in portrait.
+    let layoutMode = 'wide', orient = 'cols', view = null; // view: files, edit, both or pdf
+    const fraction = f => `minmax(0, ${f}fr) minmax(0, ${1 - f}fr)`;
     function applyLayout() {
+        const body = document.body;
+        layoutMode = innerWidth >= 1100 ? 'wide' : innerWidth >= 700 ? 'compact' : 'single';
+        orient = layoutMode === 'wide' || (layoutMode === 'compact' && innerWidth > innerHeight) ? 'cols' : 'rows';
+        body.dataset.layout = layoutMode;
+        if (layoutMode === 'wide') {
+            delete body.dataset.orient;
+            delete body.dataset.view;
+            body.classList.remove('drawer');
+        } else {
+            body.dataset.orient = orient;
+            // Files is a pane of its own only on the smallest screens
+            if (!view || (view === 'both' && layoutMode === 'single') || (view === 'files' && layoutMode === 'compact'))
+                view = layoutMode === 'single' ? (layout.view === 'pdf' ? 'pdf' : 'edit') : layout.view ?? 'both';
+            body.dataset.view = view;
+            for (const b of document.querySelectorAll('#views button'))
+                b.setAttribute('aria-pressed', String(b.dataset.view === view || (b.dataset.view === 'files' && body.classList.contains('drawer'))));
+        }
+        document.documentElement.style.setProperty('--header', `${document.querySelector('header').offsetHeight}px`);
         const sidebar = layout.sidebar === null ? '13rem' : `${limits.sidebar(layout.sidebar)}px`;
-        const split = limits.split(layout.split);
-        mainEl.style.gridTemplateColumns = `${sidebar} minmax(0, ${split}fr) minmax(0, ${1 - split}fr)`;
+        const both = layoutMode === 'wide' || view === 'both';
+        mainEl.style.gridTemplateColumns = layoutMode === 'wide' ? `${sidebar} ${fraction(limits.split(layout.split))}`
+            : both && orient === 'cols' ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)';
+        mainEl.style.gridTemplateRows = both && orient === 'rows' ? fraction(limits.split(layout.splitRows)) : '';
         $('bottom').style.height = layout.bottom === null ? '' : `${limits.bottom(layout.bottom)}px`;
     }
+
+    function setView(v) {
+        if (v === 'files' && layoutMode === 'compact') return toggleDrawer();
+        view = v;
+        if (v !== 'files') {
+            layout.view = v;
+            saveLayout();
+        }
+        toggleDrawer(false);
+        if (v === 'edit' || v === 'both') requestAnimationFrame(() => editor.requestMeasure());
+    }
+    function toggleDrawer(open = !document.body.classList.contains('drawer')) {
+        document.body.classList.toggle('drawer', open && layoutMode === 'compact');
+        $('drawer').setAttribute('aria-expanded', String(open));
+        applyLayout();
+    }
+    // Show the editor or the preview, if hidden
+    function reveal(pane) {
+        toggleDrawer(false);
+        if (layoutMode === 'wide' || view === 'both' || view === pane) return;
+        setView(layoutMode === 'compact' ? 'both' : pane);
+    }
+    for (const b of document.querySelectorAll('#views button'))
+        b.addEventListener('click', () => setView(b.dataset.view));
+    $('drawer').addEventListener('click', () => layoutMode === 'single'
+        ? setView(view === 'files' ? layout.view ?? 'edit' : 'files') : toggleDrawer());
+    // Taps outside the drawer close it
+    mainEl.addEventListener('pointerdown', e => {
+        if (document.body.classList.contains('drawer') && !$('sidebar').contains(e.target)) toggleDrawer(false);
+    });
+    $('more').addEventListener('click', () => {
+        const open = document.querySelector('header').classList.toggle('more');
+        $('more').setAttribute('aria-expanded', String(open));
+        applyLayout();
+    });
+    // The details of the status, without a pointer to hover it
+    statusEl.addEventListener('click', () => notify(statusEl.title, statusEl.classList.contains('error')));
     function saveLayout() {
         try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch {}
     }
 
     // A handle sets a size from the pointer position (or the arrow keys)
-    function splitter(el, axis, size, set) {
-        let start = null;
+    function splitter(el, axisOf, size, set) {
+        let start = null, axis = null;
         el.addEventListener('pointerdown', e => {
             if (e.button !== 0) return;
             e.preventDefault();
             try { el.setPointerCapture(e.pointerId); } catch {} // not for synthetic events
+            axis = typeof axisOf === 'function' ? axisOf() : axisOf;
             start = { pos: axis === 'cols' ? e.clientX : e.clientY, size: size() };
             el.classList.add('dragging');
             document.body.classList.add('resizing', axis);
@@ -1285,20 +1427,70 @@
     }
     const sidebarEl = $('sidebar'), editorEl = $('editor'), bottomEl = $('bottom');
     splitter($('split-sidebar'), 'cols', () => sidebarEl.offsetWidth, w => { layout.sidebar = limits.sidebar(w); });
-    // The editor's width, as a fraction of the editor and the preview
-    splitter($('split-editor'), 'cols', () => editorEl.offsetWidth, w => {
-        layout.split = limits.split(w / (editorEl.offsetWidth + $('preview').offsetWidth));
+    // The editor's width (or height), as a fraction of the editor and the
+    // preview
+    splitter($('split-editor'), () => orient, () => orient === 'cols' ? editorEl.offsetWidth : editorEl.offsetHeight, w => {
+        if (orient === 'cols') layout.split = limits.split(w / (editorEl.offsetWidth + $('preview').offsetWidth));
+        else layout.splitRows = limits.split(w / (editorEl.offsetHeight + $('preview').offsetHeight));
     });
     // The bottom pane grows upwards
     splitter($('split-bottom'), 'rows', () => -bottomEl.offsetHeight, h => { layout.bottom = limits.bottom(-h); });
     for (const [id, key] of [['split-sidebar', 'sidebar'], ['split-editor', 'split'], ['split-bottom', 'bottom']])
         $(id).addEventListener('dblclick', () => {
-            layout[key] = layoutDefaults[key];
+            const k = key === 'split' && orient === 'rows' ? 'splitRows' : key;
+            layout[k] = layoutDefaults[k];
             applyLayout();
             saveLayout();
         });
     applyLayout();
     window.addEventListener('resize', applyLayout);
+
+    // On-screen keyboards: the page is laid out above them, with a bar of
+    // the keys TeX needs, which they hide (\ { } $...). Nothing changes with
+    // a hardware keyboard.
+    function setKeyboard(height) {
+        height = Math.max(0, Math.round(height));
+        document.documentElement.style.setProperty('--keyboard', `${height}px`);
+        document.body.classList.toggle('keyboard', height > 80);
+        if (height) scrollTo(0, 0);
+        applyLayout();
+    }
+    if (navigator.virtualKeyboard) {
+        navigator.virtualKeyboard.overlaysContent = true;
+        navigator.virtualKeyboard.addEventListener('geometrychange',
+            () => setKeyboard(navigator.virtualKeyboard.boundingRect.height));
+    } else if (window.visualViewport && matchMedia('(pointer: coarse)').matches) {
+        // Safari: the keyboard shrinks the visual viewport only
+        visualViewport.addEventListener('resize',
+            () => setKeyboard(innerHeight - visualViewport.height - visualViewport.offsetTop));
+    }
+    $('source').addEventListener('focusin', () => document.body.classList.add('editing'));
+    $('source').addEventListener('focusout', () => document.body.classList.remove('editing'));
+
+    // Pairs go around the selection
+    const EditorSelection = editor.state.selection.constructor;
+    function typeKey(key) {
+        const [open, close = ''] = key.length === 2 ? [...key] : [key];
+        editor.dispatch({
+            ...editor.state.changeByRange(range => ({
+                changes: [{ from: range.from, insert: open }, { from: range.to, insert: close }],
+                range: EditorSelection.range(range.anchor + open.length, range.head + open.length),
+            })),
+            userEvent: 'input.type', scrollIntoView: true,
+        });
+    }
+    for (const [key, title, f] of [
+        ...['\\', '{}', '[]', '$', '^', '_', '&', '%', '~', '#'].map(key => [key, key, () => typeKey(key)]),
+        ['⇥', 'Show this line in the preview', () => showInPreview()],
+    ]) {
+        const b = document.createElement('button');
+        b.textContent = key;
+        b.title = title;
+        b.tabIndex = -1;
+        b.addEventListener('pointerdown', e => e.preventDefault()); // keeps the focus, and the keyboard
+        b.addEventListener('click', f);
+        $('keys').append(b);
+    }
 
     // -----------------------------------------------------------
     // Preview
@@ -1496,12 +1688,42 @@
         return found && { file: projectFile(found.file), line: found.line };
     }
 
-    $('pages').addEventListener('dblclick', e => {
-        const point = preview.pointAt(e.clientX, e.clientY);
-        if (!point) return;
-        e.preventDefault();
+    function toSource(clientX, clientY) {
+        const point = preview.pointAt(clientX, clientY);
+        if (!point) return false;
         const found = sourceAt(point.index, point.x, point.y);
-        if (found) openFile(found.file, found.line);
+        if (found) {
+            openFile(found.file, found.line);
+            reveal('edit');
+        }
+        return true;
+    }
+    $('pages').addEventListener('dblclick', e => {
+        if (toSource(e.clientX, e.clientY)) e.preventDefault();
+    });
+    // On touch screens, a long press
+    let press = null;
+    const endPress = () => {
+        clearTimeout(press?.timer);
+        press = null;
+    };
+    $('pages').addEventListener('touchstart', e => {
+        endPress();
+        if (e.touches.length !== 1) return;
+        const { clientX, clientY } = e.touches[0];
+        press = { x: clientX, y: clientY, timer: setTimeout(() => {
+            press = null;
+            if (toSource(clientX, clientY)) navigator.vibrate?.(10);
+        }, 500) };
+    }, { passive: true });
+    $('pages').addEventListener('touchmove', e => {
+        const t = e.touches[0];
+        if (press && (e.touches.length !== 1 || Math.hypot(t.clientX - press.x, t.clientY - press.y) > 10)) endPress();
+    }, { passive: true });
+    $('pages').addEventListener('touchend', endPress);
+    $('pages').addEventListener('touchcancel', endPress);
+    $('pages').addEventListener('contextmenu', e => {
+        if (matchMedia('(pointer: coarse)').matches) e.preventDefault();
     });
 
     // Place of a source line in the preview: { page, line, rects } or null.
@@ -1519,6 +1741,7 @@
 
     function showInPreview() {
         if (!openPath || $('source').hidden) return false;
+        reveal('pdf');
         if (slides) {
             const page = slideOfCursor();
             if (page !== null) {
@@ -1826,6 +2049,7 @@
         setFile: (path, contents) => project.put(path, contents),
         removeFile: path => project.remove(path),
         addFiles, projectZip, slides: () => slides, Project, openProject,
+        layout: () => ({ mode: layoutMode, orient, view }), setView, setKeyboard,
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data,
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
@@ -1961,6 +2185,23 @@
     updateSlides();
     openFile(project.meta.open ?? project.main ?? project.paths()[0] ?? null);
     startWorker();
+
+    // An installable app (manifest.webmanifest) that works offline (sw.js)
+    navigator.serviceWorker?.register('sw.js').catch(err => console.warn('service worker:', err));
+    let installPrompt = null;
+    window.addEventListener('beforeinstallprompt', e => {
+        e.preventDefault();
+        installPrompt = e;
+        $('install').hidden = false;
+    });
+    $('install').addEventListener('click', async () => {
+        $('install').hidden = true;
+        await installPrompt?.prompt();
+        installPrompt = null;
+    });
+    window.addEventListener('appinstalled', () => $('install').hidden = true);
+    // Installed: the projects are kept even when the device is short of space
+    if (matchMedia('(display-mode: standalone)').matches) navigator.storage?.persist?.();
 
     mainSelect.addEventListener('change', () => project.setMain(mainSelect.value || null));
     // Start again: the auxiliary files of the run are forgotten

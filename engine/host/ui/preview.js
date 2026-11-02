@@ -7,7 +7,7 @@
 //
 //   const preview = new Preview(container, viewer, { onPage });
 //   preview.update(bytes, changedFrom);   // after the XDV changed, resolves once drawn
-//   preview.setZoom('fit-width' | 'fit-page' | number)
+//   preview.setZoom('fit-width' | 'fit-page' | number)   // also by pinch and Ctrl + wheel
 //   preview.goto(index)
 //   preview.setSingle(true)               // one page at a time (slides)
 //   preview.pointAt(clientX, clientY) / preview.highlight(index, rects)
@@ -93,6 +93,38 @@ export class Preview {
             this.wheelTime = e.timeStamp;
             this.goto(this.current + Math.sign(e.deltaY));
         }, { passive: false });
+        // Pinch zooms (the page itself does not, see touch-action). With one
+        // page at a time, a swipe moves between pages.
+        let pinch = null, swipe = null;
+        const spread = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        container.addEventListener('touchstart', e => {
+            if (e.touches.length === 2) pinch = { spread: spread(e.touches), scale: this.scale, frame: null };
+            const t = e.touches[0];
+            swipe = e.touches.length === 1 && this.single ? { x: t.clientX, y: t.clientY, scroll: container.scrollLeft } : null;
+        }, { passive: true });
+        container.addEventListener('touchmove', e => {
+            if (!pinch || e.touches.length !== 2) return;
+            e.preventDefault();
+            const [a, b] = e.touches;
+            pinch.zoom = pinch.scale * spread(e.touches) / pinch.spread;
+            pinch.center = { clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2 };
+            pinch.frame ??= requestAnimationFrame(() => {
+                if (!pinch) return;
+                pinch.frame = null;
+                this.setZoom(pinch.zoom, pinch.center);
+            });
+        }, { passive: false });
+        const endPinch = e => {
+            if (e.touches.length < 2) pinch = null;
+            const t = e.changedTouches[0];
+            if (swipe && e.type === 'touchend' && t && container.scrollLeft === swipe.scroll) {
+                const dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+                if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) this.goto(this.current - Math.sign(dx));
+            }
+            swipe = null;
+        };
+        container.addEventListener('touchend', endPinch);
+        container.addEventListener('touchcancel', endPinch);
     }
 
     get count() { return this.pages.length; }
