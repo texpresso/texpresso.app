@@ -1,4 +1,4 @@
-# texpresso
+# TeXpresso
 
 Structure of the repository:
 - [bundle/](bundle/)
