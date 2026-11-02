@@ -267,8 +267,13 @@ check() {
   [ -n "$fmt" ] && data "$fmt" "$(sha256sum "$FORMAT" | cut -c1-64)" || ko "no format in config.js"
   data "$LIST_URL"
   data "${BUNDLE_URL}article.cls"
-  c=$(get -H 'Accept-Encoding: br' "${BUNDLE_URL}article.cls" | header cf-cache-status)
-  [ "$c" = HIT ] && ok "bundle files are cached" || ko "${BUNDLE_URL}article.cls: cf-cache-status '${c:-none}' on a second request: add the cache rule"
+  # Right after it is filled, the cache may not answer yet: try a few times
+  for i in 1 2 3 4 5; do
+    c=$(get -H 'Accept-Encoding: br' "${BUNDLE_URL}article.cls" | header cf-cache-status)
+    [ "$c" != HIT ] || break
+    sleep 1
+  done
+  [ "$c" = HIT ] && ok "bundle files are cached" || ko "${BUNDLE_URL}article.cls: cf-cache-status '${c:-none}' on 5 more requests: add the cache rule"
   [ $fail = 0 ] && say "all good: $APP_URL" || say "some checks failed"
   return $fail
 }
