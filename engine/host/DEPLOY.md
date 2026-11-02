@@ -142,6 +142,18 @@ placeholder record: type `AAAA`, name `@` (or the subdomain), content
 
     engine/host/deploy.sh my.conf setup bundle format app check
 
+## Installing and offline
+
+The app can be installed (`manifest.webmanifest`): Chrome and Edge offer
+it in the address bar, Android in the menu (Add to home screen), Safari in
+Share > Add to Dock / Home Screen. Its service worker (`sw.js`) keeps a copy
+of what the app fetched:
+- the app's files are fetched from the network first, so a deployment is
+  used at the next load, and from the copy when offline;
+- the bundle and the format, uploaded as immutable, come from the copy
+  once fetched. Offline, a document compiles with the packages it used
+  before.
+
 ## Shared projects
 
 A shared project is edited by several browsers at once. They exchange
