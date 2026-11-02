@@ -1178,8 +1178,8 @@
     // Output arrives in many small chunks: render at most once per frame
     // (now when the engine waits for the page).
     // Pages past the end of the output are removed only when the output is
-    // that of a finished run: finished is the version of the DVI when the
-    // run ended. Once a newer change rolls back, the output is truncated
+    // that of a run that finished without errors: finished is the version of
+    // the DVI when the run ended. Once a newer change rolls back, the output is truncated
     // until the engine reaches the end again.
     let renderRequest = null, finished = -1;
     function scheduleRender(delay = 16) {
@@ -1346,8 +1346,10 @@
         busy = false;
         fatalMessage = null;
         updateProblems();
-        finished = dvi.version;
-        const count = await scheduleRender();
+        // A document with errors may have lost pages by mistake: keep them
+        finished = firstError() ? -1 : dvi.version;
+        await scheduleRender();
+        const count = viewer.doc.pages.length; // not the pages kept
         const ms = Math.round(performance.now() - changeStart);
         const texError = firstError();
         if (texError) report(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
