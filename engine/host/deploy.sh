@@ -168,7 +168,7 @@ app() {
   rm -rf "$OUT/app"
   mkdir -p "$dir"
   rsync -a --exclude '*.map' --exclude build.sh \
-    "$HOST/index.html" "$HOST/worker.js" "$HOST/main.tex" \
+    "$HOST/index.html" "$HOST/worker.js" "$HOST/main.tex" "$HOST/favicon.svg" \
     "$HOST/renderer" "$HOST/ui" "$HOST/vendor" "$dir/"
   for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm; do
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
