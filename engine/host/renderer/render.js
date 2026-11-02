@@ -3,8 +3,11 @@
 //   const viewer = new XdvViewer(loadFile);
 //   viewer.update(bytes);                      // possibly incomplete XDV
 //   await viewer.renderPage(0, canvas, zoom);  // zoom 1 = 96 dpi
+//   await viewer.renderPage(0, canvas, zoom, { width, height })
 //
 // zoom can also be a function of the page width (in bp), e.g. to fit a width.
+// The canvas has devicePixelRatio pixels per CSS pixel, or the given size in
+// pixels: the size it is displayed at, so that it is not resampled.
 
 import { XdvScanner, interpretPage } from './xdv.js';
 import { FontManager } from './fonts.js';
@@ -326,7 +329,7 @@ export class XdvViewer {
         return this.doc.pages.findIndex(page => page.dests?.includes(name));
     }
 
-    async renderPage(index, canvas, zoom = 1) {
+    async renderPage(index, canvas, zoom = 1, pixels = null) {
         const { doc, bytes, fonts, images } = this;
         await fonts.prepareMetrics(doc);
         const page = interpretPage(bytes, doc, index, def => fonts.metrics(def));
@@ -334,7 +337,9 @@ export class XdvViewer {
 
         // Canvas pixels per bp
         const dpr = globalThis.devicePixelRatio ?? 1;
-        const k = CSS_PX_PER_BP * zoom * dpr;
+        const width = pixels?.width ?? Math.ceil(page.width * CSS_PX_PER_BP * zoom * dpr);
+        const height = pixels?.height ?? Math.ceil(page.height * CSS_PX_PER_BP * zoom * dpr);
+        const kx = width / page.width, ky = height / page.height, k = Math.max(kx, ky);
 
         const faces = new Set(), pictures = [];
         visit(page.items, item => {
@@ -356,8 +361,8 @@ export class XdvViewer {
                 if (drawable) placed.set(item, { drawable, matrix, clip });
             }),
         ]);
-        canvas.width = Math.ceil(page.width * k);
-        canvas.height = Math.ceil(page.height * k);
+        canvas.width = width;
+        canvas.height = height;
         canvas.style.width = `${canvas.width / dpr}px`;
         canvas.style.height = `${canvas.height / dpr}px`;
 
@@ -368,7 +373,7 @@ export class XdvViewer {
         ctx.fillStyle = 'white';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        const painter = new Painter(canvas, scale(k, k), { fonts, store: doc.store, images: placed });
+        const painter = new Painter(canvas, scale(kx, ky), { fonts, store: doc.store, images: placed });
         ctx.save();
         painter.draw(page.items);
         painter.finish();
