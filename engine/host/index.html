@@ -783,13 +783,16 @@
             this.length = 0;
             this.changed = 0; // first offset changed since takeChanged()
         }
+            this.version = 0; // incremented by every change
         truncate(offset) {
             this.length = Math.min(this.length, offset);
+            this.version++;
             this.changed = Math.min(this.changed, offset);
         }
         write(offset, chunk) {
             if (!chunk.byteLength) return this.truncate(offset);
             this.changed = Math.min(this.changed, offset);
+            this.version++;
             const end = offset + chunk.byteLength;
             if (end > this.bytes.byteLength) {
                 const grown = new Uint8Array(Math.max(end, this.bytes.byteLength * 2));
@@ -1140,19 +1143,19 @@
     }
 
     // Output arrives in many small chunks: render at most once per frame
-    // (now when the engine waits for the page)
-    let renderRequest = null, trimRequested = false;
-    function scheduleRender(trim = false, delay = 16) {
-        trimRequested ||= trim;
+    // (now when the engine waits for the page).
+    // Pages past the end of the output are removed only when the output is
+    // that of a finished run: finished is the version of the DVI when the
+    // run ended. Once a newer change rolls back, the output is truncated
+    // until the engine reaches the end again.
+    let renderRequest = null, finished = -1;
+    function scheduleRender(delay = 16) {
         renderRequest ??= new Promise(resolve => setTimeout(() => {
             renderRequest = null;
-            const t = trimRequested;
-            trimRequested = false;
-            resolve(preview.update(dvi.data.slice(), dvi.takeChanged()).then(() => {
-                // Only a finished document has fewer pages: a change sent
-                // since the end of the run (busy again) may have truncated
-                // the output already
-                if (t && !busy) preview.trim();
+            const complete = dvi.version === finished, bytes = dvi.data.slice();
+            resolve(preview.update(bytes, dvi.takeChanged()).then(() => {
+                // ... and not when a later update overtook this one
+                if (complete && preview.bytes === bytes) preview.trim();
                 if (followPending) follow();
                 return preview.count;
             }));
@@ -1162,7 +1165,7 @@
     const rendered = () => Promise.resolve(renderRequest).then(() => preview.rendering);
 
     async function renderPages() {
-        await scheduleRender(true);
+        await scheduleRender();
         await preview.invalidate();
         return preview.count;
     }
@@ -1310,7 +1313,8 @@
         busy = false;
         fatalMessage = null;
         updateProblems();
-        const count = await scheduleRender(true);
+        finished = dvi.version;
+        const count = await scheduleRender();
         const ms = Math.round(performance.now() - changeStart);
         const texError = firstError();
         if (texError) report(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
@@ -1433,7 +1437,7 @@
             // The page shown is complete: draw it now. If it did not change,
             // nothing is drawn: answer once drawing is over.
             waitingDraw = data.page;
-            scheduleRender(false, 0);
+            scheduleRender(0);
             rendered().then(() => { if (waitingDraw === data.page) drawnPage(); });
             return;
         }
