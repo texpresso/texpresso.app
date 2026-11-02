@@ -5,6 +5,7 @@ bundle (about 135,000 files, 2.9 GB) and the format are too many and too
 big for a Worker. They go in an R2 bucket, served on its own domain:
 
     https://example.com/tex/          the app (a Worker with static assets)
+      signal/ROOM                       signalling for shared projects
     https://data.example.com/         the bucket
       v1/article.cls ...                the bundle, brotli-compressed
       v1.lst                            the names of its files
@@ -116,7 +117,8 @@ Then:
   that format is already in the bucket.
 - `app` builds the site in
   `engine/build/deploy/app`, writes its `config.js`, `_headers`
-  (COOP/COEP) and `wrangler.jsonc`, and runs `wrangler deploy`.
+  (COOP/COEP) and `wrangler.jsonc`, and runs `wrangler deploy`. The
+  Worker's script is `cloudflare/worker.js` (see Shared projects below).
   - When `APP_URL` has a path, the Worker gets two routes in the zone:
     `host/path` and `host/path/*`. Anything else on the host is untouched.
   - When `APP_URL` is a whole host, the Worker is attached to it as a
@@ -127,6 +129,7 @@ Then:
   - the redirect from `/path` to `/path/`;
   - the Content-Type of the wasm files;
   - `config.js`;
+  - the signalling endpoint (a WebSocket handshake);
   - the format, the list and one bundle file: brotli encoding, CORS, and
     cached on a second request.
 
@@ -138,6 +141,33 @@ placeholder record: type `AAAA`, name `@` (or the subdomain), content
 ## Everything at once
 
     engine/host/deploy.sh my.conf setup bundle format app check
+
+## Shared projects
+
+A shared project is edited by several browsers at once. They exchange
+the files directly (WebRTC); the Worker only helps them find each other.
+Its script, `cloudflare/worker.js`, answers WebSockets at
+`APP_URL/signal/ROOM`, with a Durable Object per room that relays the
+messages of a peer to the others. The messages are encrypted with a key
+that is in the shared link but never sent to the server.
+
+`app` sets this up: the Durable Object is declared in `wrangler.jsonc`
+and created by the first `wrangler deploy`. There is nothing to do in the
+dashboard. It runs on the free plan: Durable Objects backed by SQLite are
+included, and the rooms hibernate while nobody is signalling (connected
+peers send nothing through the server once they have found each other).
+The free plan's daily limits on requests and duration apply; they are
+counted in Workers & Pages > texpresso > Metrics.
+
+The peers find their own address through a STUN server, set in
+`config.js` (`iceServers`; Cloudflare's by default). Two peers that are
+both behind strict NATs, as on some corporate or mobile networks, cannot
+connect without a TURN server: they would wait, each seeing only itself.
+
+`signaling` in `config.js` is relative to the app (`signal/`). The local
+server (`server.py`) has no signalling: sharing works on a deployment, or
+with the deployed site served by `npx wrangler@4 dev` from
+`engine/build/deploy/app`.
 
 ## Trying it locally
 
@@ -158,6 +188,9 @@ placeholder record: type `AAAA`, name `@` (or the subdomain), content
 - **COOP/COEP missing**: the page is not served by the Worker's assets.
   Check the routes in Workers & Pages > texpresso > Settings > Domains &
   Routes.
+- **"FAIL signal/"**: the Worker does not run for `APP_URL/signal/...`.
+  Check the routes, and that `wrangler deploy` reported the `ROOMS`
+  Durable Object binding.
 - **In the browser**, "SharedArrayBuffer is not defined" or a blocked
   request in the console means the cross-origin isolation is broken. Look
   for the request that has no CORS header.

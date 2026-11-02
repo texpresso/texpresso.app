@@ -120,6 +120,10 @@
   dialog .buttons { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
   dialog button.primary { background: var(--info); border-color: var(--info); color: white; }
   dialog button.primary:hover { background: #3b5d8f; }
+  #share-dialog:not(.on) .share-on, #share-dialog.on .share-off { display: none; }
+  #share-users .user::before { content: '●'; color: var(--color); margin-right: .2rem; }
+  #share-users .user + .user { margin-left: .6rem; }
+  #share.on { border-color: var(--info); color: var(--info); }
   #binary .zip-list { margin: .6rem 0 0; padding-left: 1.2rem; font-size: .85rem; columns: 2; }
 
   #drop { position: fixed; inset: 0; background: rgba(74,111,165,.25); border: 3px dashed var(--info); display: none;
@@ -143,7 +147,8 @@
   <span class="project"><select id="project" aria-label="Project" title="Projects in this browser"></select>
     <button class="icon" id="new-project" title="New project">+</button>
     <button class="icon" id="rename-project" title="Rename this project">✎</button>
-    <button class="icon" id="delete-project" title="Delete this project">🗑</button></span>
+    <button class="icon" id="delete-project" title="Delete this project">🗑</button>
+    <button id="share" title="Edit this project with others">Share</button></span>
   <label>Main file <select id="main"></select></label>
   <button id="run" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
@@ -217,6 +222,25 @@
     <div class="buttons"><button class="primary" id="lock-claim">Edit here</button></div>
   </div>
 </div>
+<dialog id="share-dialog">
+  <form method="dialog">
+    <p class="dlg-title">Share this project</p>
+    <div class="share-off">
+      <p class="dlg-note">Anyone with the link can edit the project with you. The files go directly from
+        browser to browser, while the project is open in both. The server that connects them
+        sees neither the files nor the key of the link.</p>
+      <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="share" class="primary">Share</button></div>
+    </div>
+    <div class="share-on">
+      <p class="dlg-note">Anyone with this link can edit the project:</p>
+      <label><input type="text" id="share-link" readonly aria-label="Link" spellcheck="false">
+        <button type="button" id="share-copy">Copy</button></label>
+      <label>Your name <input type="text" id="share-name" maxlength="40" spellcheck="false"></label>
+      <p class="dlg-note" id="share-users"></p>
+      <div class="buttons"><button value="stop" id="share-stop">Stop sharing</button><button value="close" class="primary">Close</button></div>
+    </div>
+  </form>
+</dialog>
 <dialog id="zip-dialog">
   <form method="dialog">
     <p class="dlg-title"></p>
@@ -238,8 +262,9 @@
     import { Synctex } from './ui/synctex.js';
     import { makeZip, readZip, isZip } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
-    import { BUNDLE_URL } from './config.js';
-    import { EditorView, EditorState, basicSetup, keymap, indentWithTab, StreamLanguage, stex }
+    import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
+    import { BUNDLE_URL, SIGNALING_URL, ICE_SERVERS } from './config.js';
+    import { EditorView, EditorState, basicSetup, collabSetup, yCollab, keymap, indentWithTab, StreamLanguage, stex }
         from './vendor/codemirror/codemirror.js';
 
     // -----------------------------------------------------------
@@ -294,16 +319,24 @@
         noticeTimer = setTimeout(() => noticeEl.classList.remove('shown'), isError ? 8000 : 4000);
     }
 
-    // The project in the address (#project=id), else the one used last
+    // The project in the address (#project=id), else the one used last. A
+    // link to a shared project (#join=room.key) opens the project of this
+    // room, or a new one that gets its files from the other peers.
     const hashParams = () => new URLSearchParams(location.hash.slice(1));
-    const project = await Project.open(hashParams().get('project'));
+    const join = parseJoin(hashParams().get('join'));
+    const project = await Project.open(join
+        ? (await Project.list()).find(p => p.share?.room === join.room)?.id
+            ?? await Project.create('Shared project', [], { share: join })
+        : hashParams().get('project'));
     {
         const params = hashParams();
-        if (params.get('project') !== project.id) {
+        if (params.get('project') !== project.id || params.has('join')) {
+            params.delete('join');
             params.set('project', project.id);
             history.replaceState(null, '', '#' + params);
         }
     }
+    let shared = null; // the Shared of the project while it is shared and this tab edits it
 
     // -----------------------------------------------------------
     // Editor: one state per text file, keeping undo history and selection
@@ -312,8 +345,7 @@
     let openPath = null;
     const edited = new Set(); // paths edited, not yet saved in the project
 
-    const extensions = [
-        basicSetup,
+    const common = [
         keymap.of([indentWithTab, { key: 'Alt-Enter', run: () => { showInPreview(); return true; } }]),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
@@ -322,13 +354,23 @@
             else if (update.selectionSet) onCursor();
         }),
     ];
+    const extensions = [basicSetup, ...common];
     const editor = new EditorView({ parent: $('source'), state: EditorState.create({ extensions }) });
 
+    // The files of a shared project are edited in their Y.Text, with an
+    // undo history of the edits made here (see ui/collab.js)
+    const stateTexts = new Map(); // path → the Y.Text of its state
     function stateOf(path) {
         let state = states.get(path);
+        const ytext = shared?.text(path) ?? null;
+        if (state && (stateTexts.get(path) ?? null) !== ytext) state = null;
         if (!state) {
-            state = EditorState.create({ doc: decodeText(project.files.get(path)), extensions });
+            state = ytext
+                ? EditorState.create({ doc: ytext.toString(), extensions: [
+                    collabSetup, yCollab(ytext, shared.awareness, { undoManager: shared.undoManager(path) }), ...common] })
+                : EditorState.create({ doc: decodeText(project.files.get(path)), extensions });
             states.set(path, state);
+            stateTexts.set(path, ytext);
         }
         return state;
     }
@@ -531,7 +573,8 @@
         }
         // The engine cannot forget a file: start again
         if (remove.length || main !== undefined) needRestart = true;
-        if (remove.includes(openPath)) openFile(project.main ?? project.paths()[0] ?? null);
+        if (remove.includes(openPath) || (!openPath && put.length))
+            openFile(project.main ?? project.paths()[0] ?? null);
         renderFiles();
         renderMainSelect();
         updateSlides();
@@ -848,7 +891,8 @@
     let leaving = false;
     window.addEventListener('hashchange', async () => {
         const id = hashParams().get('project');
-        if (leaving || !id || id === project.id) return;
+        // A link to a shared project: see the start
+        if (leaving || (!hashParams().has('join') && (!id || id === project.id))) return;
         leaving = true;
         saveEdits();
         await project.flush();
@@ -863,11 +907,15 @@
         const name = prompt('New name of the project:', project.name)?.trim();
         if (!name || name === project.name) return;
         await project.setName(name);
+        shared?.setName(name);
         renderProjects();
     });
     $('delete-project').addEventListener('click', async () => {
         if (!confirm(`Delete the project "${project.name}" and all its files? This cannot be undone.`)) return;
         project.discard();
+        await shared?.clear();
+        shared = null;
+        if (project.share) await forgetShare(project.share);
         await Project.delete(project.id);
         const others = (await Project.list()).sort((a, b) => b.modified - a.modified);
         openProject(others[0]?.id ?? await Project.create('My project'));
@@ -891,6 +939,8 @@
                 // Stolen by a tab that could not wait: save nothing more
                 releaseLock = null;
                 project.discard();
+                shared?.destroy();
+                shared = null;
                 lockedOut('This project was opened in another tab.');
             });
         });
@@ -901,6 +951,8 @@
         saveEdits();
         await project.flush();
         project.discard();
+        await shared?.destroy();
+        shared = null;
         const release = releaseLock;
         releaseLock = null;
         lockedOut('This project was opened in another tab.');
@@ -911,6 +963,7 @@
         $('lock-message').textContent = `${message} To avoid conflicting changes, a project is edited in one tab at a time.`;
         $('lock').style.top = `${document.querySelector('header').offsetHeight}px`;
         $('lock').hidden = false;
+        $('share').disabled = true;
         document.querySelector('main').inert = true;
         document.activeElement?.blur();
     }
@@ -938,6 +991,106 @@
         project.discard();
         lockedOut('This project is open in another tab.');
     }
+
+    // -----------------------------------------------------------
+    // Sharing (see ui/collab.js): while this tab edits a shared project, it
+    // is connected to the other peers, and the editor edits the shared texts
+    // -----------------------------------------------------------
+    async function startShared(seed = false) {
+        shared = new Shared(project, project.share, {
+            isOpen: path => path === openPath && !!stateTexts.get(path) && stateTexts.get(path) === shared.text(path),
+            signaling: SIGNALING_URL, iceServers: ICE_SERVERS,
+            onPeers: renderShare,
+            onName: async name => {
+                await project.setName(name);
+                renderProjects();
+            },
+        });
+        shared.awareness.on('change', renderShare);
+        await shared.start(seed);
+        shared.connect();
+    }
+
+    // The editor states, made again (shared or not)
+    function rebindStates() {
+        flushEdits();
+        states.clear();
+        stateTexts.clear();
+        const path = openPath;
+        openPath = null;
+        openFile(path);
+    }
+
+    async function startSharing() {
+        if (shared || !releaseLock) return;
+        flushEdits();
+        await project.setShare(newShare());
+        await startShared(true);
+        rebindStates();
+        renderShare();
+    }
+
+    // The project stays here as it is; the others keep their copy
+    async function stopSharing() {
+        if (!shared) return;
+        flushEdits();
+        const old = shared;
+        shared = null;
+        await old.clear();
+        await project.setShare(null);
+        rebindStates();
+        renderShare();
+    }
+
+    const shareDialog = $('share-dialog');
+    function renderShare() {
+        const button = $('share'), users = shared?.users() ?? [], peers = shared?.peers ?? 0;
+        button.classList.toggle('on', !!shared);
+        button.textContent = !shared ? 'Share' : peers ? `Shared · ${peers + 1}` : 'Shared';
+        button.title = !shared ? 'Edit this project with others'
+            : peers ? `Editing with ${users.filter(u => !u.self).map(u => u.name).join(', ') || `${peers} other(s)`}`
+            : 'Shared: nobody else has it open';
+        if (!shareDialog.open) return;
+        shareDialog.classList.toggle('on', !!shared);
+        if (!shared) return;
+        $('share-link').value = shareLink(project.share);
+        if (document.activeElement !== $('share-name')) $('share-name').value = getUser().name;
+        $('share-users').replaceChildren(peers ? 'Here: ' : 'Nobody else has the project open.', ...users.map(user => {
+            const el = document.createElement('span');
+            el.className = 'user';
+            el.style.setProperty('--color', user.color);
+            el.textContent = user.self ? `${user.name} (you)` : user.name;
+            return el;
+        }).filter(() => peers));
+    }
+    function openShareDialog() {
+        shareDialog.returnValue = '';
+        shareDialog.showModal();
+        renderShare();
+    }
+    $('share').addEventListener('click', openShareDialog);
+    shareDialog.addEventListener('close', async () => {
+        if (shareDialog.returnValue === 'share') {
+            await startSharing();
+            openShareDialog();
+        } else if (shareDialog.returnValue === 'stop'
+                   && confirm('Stop sharing this project? It stays in this browser as it is now, and the others keep their copy.'))
+            await stopSharing();
+    });
+    $('share-copy').addEventListener('click', async () => {
+        $('share-link').select();
+        try {
+            await navigator.clipboard.writeText($('share-link').value);
+            notify('Link copied');
+        } catch {
+            document.execCommand('copy');
+        }
+    });
+    $('share-name').addEventListener('change', e => {
+        const name = e.target.value.trim();
+        if (name) shared?.setUserName(name);
+        renderShare();
+    });
 
     // A new project starts with the example document
     async function seed() {
@@ -1673,6 +1826,7 @@
         setFile: (path, contents) => project.put(path, contents),
         removeFile: path => project.remove(path),
         addFiles, projectZip, slides: () => slides, Project, openProject,
+        shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data,
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
         problems: () => problems,
@@ -1796,7 +1950,11 @@
     // -----------------------------------------------------------
     // Start
     // -----------------------------------------------------------
-    await seed();
+    // A shared project gets its files from its document, a new one from
+    // the example
+    if (project.share && releaseLock) await startShared();
+    else if (!project.share) await seed();
+    renderShare();
     renderProjects();
     renderMainSelect();
     updateProblems();
