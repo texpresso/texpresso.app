@@ -1,22 +1,82 @@
-\documentclass[12pt]{article}
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{xcolor}
+\usepackage[colorlinks,linkcolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+\newtheorem{theorem}{Theorem}
+
+\title{Welcome to \TeX presso}
+\author{A \LaTeX\ editor that compiles as you type}
+\date{}
 
 \begin{document}
+\maketitle
 
-  This is a very simple file, though it does include some mathematical
-  symbols, $\beta, x$ and $y$,  and some equations,
- \begin{equation}
- \frac{1}{2} + \frac{1}{5} =  \frac{7}{10}.
-  \end{equation}
+\tableofcontents
 
- The equations are automatically numbered:
+\section{Type, and watch}
+\label{sec:type}
+
+Every change is compiled as you type: there is no button to press.
+Try it: change this sentence, and the page on the right follows.
+Only the part of the document after your edit is computed again,
+which is why even long documents stay responsive.
+
+Mistakes are shown below the editor, with a link to their line.
+Try removing the closing brace of \verb|\emph{this}| to see one.
+
+\section{Moving around}
+\label{sec:move}
+
+\begin{itemize}
+  \item Press \textbf{Alt+Enter} in the editor to show the current line
+    in the preview.
+  \item \textbf{Double-click} the preview to jump to the source of what
+    you clicked.
+  \item Links are clickable: Section~\ref{sec:math} is one, and so is
+    the equation~\eqref{eq:gauss} below.
+\end{itemize}
+
+\section{Mathematics}
+\label{sec:math}
+
+Inline formulas like $e^{i\pi} + 1 = 0$ sit in the text, and displayed
+equations are numbered automatically:
 \begin{equation}
-  1 + 1 = 2 \Rightarrow E = m c^2.
+  \label{eq:gauss}
+  \int_{-\infty}^{+\infty} e^{-x^2}\,dx = \sqrt{\pi}.
 \end{equation}
+Aligned equations, with \verb|align|:
+\begin{align}
+  (a + b)^2 &= a^2 + 2ab + b^2, \\
+  \sum_{k=1}^{n} k &= \frac{n(n+1)}{2}.
+\end{align}
 
-  \LaTeX\ can handle complicated mathematical expressions.
- \begin{equation}
- \int_0^\infty \cos (k t) e^{-s t} d t = \frac{s}{s^2 + k^2}
- \end{equation}
- if $s > 0$.
+\begin{theorem}[Euclid]
+  There are infinitely many prime numbers.
+\end{theorem}
+
+\begin{proof}
+  Given primes $p_1, \dots, p_n$, the number $p_1 p_2 \cdots p_n + 1$ is
+  divisible by none of them, so it has a prime factor not in the list.
+\end{proof}
+
+\section{Your projects}
+\label{sec:projects}
+
+Projects are kept in your browser. With the buttons of the file list,
+you can add files or a whole folder, open a \texttt{.zip}, and download
+the project as a \texttt{.zip} to keep a copy.
+
+References and the table of contents are updated by compiling again
+when needed. If they ever look wrong, \textbf{Rebuild} starts afresh.
+
+For \texttt{beamer} presentations, the slides button of the preview
+shows one slide at a time, following the frame you are editing.
+
+\bigskip
+\noindent To start your own document, add a new file or upload yours;
+\textbf{Reset} brings this one back. \TeX presso is free software:
+\url{https://github.com/let-def/texpresso}.
 
 \end{document}
