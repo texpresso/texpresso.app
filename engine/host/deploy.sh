@@ -176,11 +176,10 @@ app() {
 
   # config.js with the addresses of this deployment
   awk -v bundle="$BUNDLE_URL" -v list="$LIST_URL" -v format="$DATA_URL/$fmt" '
-    /^const config = \{/ { print; skip = 1
-      printf "    bundle: \x27%s\x27,\n    bundleList: \x27%s\x27,\n    format: \x27%s\x27,\n", bundle, list, format
-      next }
-    skip && /^\};/ { skip = 0 }
-    !skip' "$HOST/config.js" > "$dir/config.js"
+    /^    bundle: /     { printf "    bundle: \x27%s\x27,\n", bundle; next }
+    /^    bundleList: / { printf "    bundleList: \x27%s\x27,\n", list; next }
+    /^    format: /     { printf "    format: \x27%s\x27,\n", format; next }
+    { print }' "$HOST/config.js" > "$dir/config.js"
 
   # SharedArrayBuffer and JSPI need a cross-origin isolated page
   cat > "$site/_headers" <<EOF
@@ -189,12 +188,8 @@ app() {
   Cross-Origin-Embedder-Policy: require-corp
 EOF
 
-  # Only runs for addresses that are not assets
-  cat > "$OUT/app/worker.js" <<'EOF'
-export default {
-  fetch: () => new Response('Not found', { status: 404 }),
-};
-EOF
+  # Runs for addresses that are not assets: signalling for shared projects
+  cp "$HOST/cloudflare/worker.js" "$OUT/app/worker.js"
 
   if [ -n "$APP_PATH" ]; then
     routes="{ \"pattern\": \"$APP_HOST/$APP_PATH\", \"zone_name\": \"$ZONE\" },
@@ -209,6 +204,8 @@ EOF
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "assets": { "directory": "assets", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
+  "durable_objects": { "bindings": [ { "name": "ROOMS", "class_name": "Room" } ] },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": [ "Room" ] } ],
   "routes": [
     $routes
   ]
@@ -245,6 +242,11 @@ check() {
   config=$(curl -s "${APP_URL}config.js")
   fmt=$(printf '%s\n' "$config" | sed -n "s/^ *format: '\(.*\)',/\1/p")
   printf '%s\n' "$config" | grep -qF "$BUNDLE_URL" && ok "config.js: bundle at $BUNDLE_URL" || ko "config.js does not point to $BUNDLE_URL"
+  # Signalling for shared projects: a WebSocket handshake (HTTP/1.1, as
+  # browsers do)
+  code=$(curl -s --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "${APP_URL}signal/deploy-check")
+  [ "$code" = 101 ] && ok "signal/: WebSocket accepted" || ko "signal/: HTTP $code, expected 101 (WebSocket)"
 
   say "data $DATA_URL"
   # data URL [SHA256]: brotli-encoded, readable by the app, cached

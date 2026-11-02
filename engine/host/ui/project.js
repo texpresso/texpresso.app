@@ -2,19 +2,20 @@
 //
 //   const project = await Project.open(id);   // or the last one used
 //   project.id, project.name
+//   project.share          // { room, key } if shared (see collab.js), else null
 //   project.files          // path → Uint8Array
 //   project.main           // the file to compile
 //   project.put(path, data) / remove(path) / rename(from, to) / setMain(path)
 //   await project.flush()  // write pending changes
 //
 //   await Project.list()                 // [{ id, name, modified }]
-//   await Project.create(name, entries)  // the id of a new project
+//   await Project.create(name, entries, { share })  // the id of a new project
 //   await Project.setName(id, name) / Project.delete(id)
 //
 // Listeners registered with onChange(f) are called as f({ put, remove }) with
 // the paths that changed; meta changes (main file...) call f({}).
 //
-// Stores: projects (id → { id, name, created, modified }), files ([id, path]
+// Stores: projects (id → { id, name, created, modified, share }), files ([id, path]
 // → bytes), meta (id → { main, open, ... }), state ('current' → id).
 
 // Kept from the former name of the app, so stored projects are not lost
@@ -132,6 +133,7 @@ export class Project {
         this.db = db;
         this.id = record.id;
         this.name = record.name;
+        this.share = record.share ?? null;
         this.record = record;
         this.files = new Map();
         this.meta = { main: null, open: null };
@@ -147,24 +149,28 @@ export class Project {
     }
 
     // A new project, with files given as [path, bytes]: its id
-    static async create(name, entries = []) {
+    static async create(name, entries = [], { share = null } = {}) {
         const db = await openDb();
         const id = newId(), now = Date.now();
         if (!db) return id;
         const tx = db.transaction(['projects', 'files'], 'readwrite');
-        tx.objectStore('projects').put({ id, name, created: now, modified: now }, id);
+        tx.objectStore('projects').put({ id, name, created: now, modified: now, ...share && { share } }, id);
         for (const [path, data] of entries) tx.objectStore('files').put(data, [id, path]);
         await done(tx);
         return id;
     }
 
     static async setName(id, name) {
+        await Project.update(id, { name });
+    }
+
+    static async update(id, values) {
         const db = await openDb();
         if (!db) return;
         const tx = db.transaction('projects', 'readwrite');
         const store = tx.objectStore('projects');
         const record = await request(store.get(id));
-        if (record) store.put({ ...record, name }, id);
+        if (record) store.put({ ...record, ...values }, id);
         await done(tx);
     }
 
@@ -224,7 +230,15 @@ export class Project {
 
     async setName(name) {
         this.name = name;
-        await Project.setName(this.id, name);
+        this.record = { ...this.record, name };
+        await Project.update(this.id, { name });
+    }
+
+    // Shared as { room, key }, or no more (null)
+    async setShare(share) {
+        this.share = share;
+        this.record = { ...this.record, share: share ?? undefined };
+        await Project.update(this.id, { share: share ?? undefined });
     }
 
     get main() { return this.meta.main; }
