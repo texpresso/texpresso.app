@@ -19,6 +19,8 @@ const CSS_PX_PER_BP = 96 / 72;
 const GAP = 16; // px between pages, and around them
 export const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
+const samePixels = (a, b) => a?.width === b.width && a?.height === b.height;
+
 function sameBytes(a, b) {
     if (!a || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -35,7 +37,7 @@ export class Preview {
         this.onDraw = onDraw;   // after a page is drawn: onDraw(index)
         this.mode = 'fit-width';
         this.scale = 1;          // resolved zoom
-        this.pages = [];         // { el, canvas, size, drawn: { bytes, scale } }
+        this.pages = [];         // { el, canvas, size, pixels, drawn: { bytes, pixels } }
         this.bytes = new Uint8Array(0);
         this.visible = new Set();
         this.current = -1;
@@ -53,6 +55,30 @@ export class Preview {
             }
             this.schedule();
         }, { root: container, rootMargin: '100% 0px' });
+
+        // The size of the pages in device pixels, as they are displayed: their
+        // canvas has this size, so that it is not resampled (which blurs it
+        // when devicePixelRatio is not an integer). Changes with the zoom of
+        // the browser or the scale of the screen too.
+        this.pixelObserver = new ResizeObserver(entries => {
+            let changed = false;
+            for (const e of entries) {
+                const page = this.pages[+e.target.dataset.index];
+                const box = e.devicePixelContentBoxSize?.[0];
+                if (!page || !box) continue;
+                page.pixels = { width: box.inlineSize, height: box.blockSize };
+                if (page.drawn && !samePixels(page.drawn.pixels, this.pixelsOf(page))) changed = true;
+            }
+            if (changed) this.schedule();
+        });
+
+        // Without that observer (Safari), a new devicePixelRatio
+        const watchRatio = () => matchMedia(`(resolution: ${globalThis.devicePixelRatio ?? 1}dppx)`)
+            .addEventListener('change', () => {
+                watchRatio();
+                this.schedule();
+            }, { once: true });
+        watchRatio();
 
         let width = container.clientWidth, height = container.clientHeight;
         new ResizeObserver(() => {
@@ -151,7 +177,10 @@ export class Preview {
                 el.hidden = this.single && i !== this.current;
                 this.container.append(el);
                 this.observer.observe(el);
-                page = this.pages[i] = { el, canvas: null, size: null, drawn: null };
+                try {
+                    this.pixelObserver.observe(el, { box: 'device-pixel-content-box' });
+                } catch {} // Safari: estimated (see pixelsOf)
+                page = this.pages[i] = { el, canvas: null, size: null, pixels: null, drawn: null };
             }
             const { width, height } = docPages[i].size;
             if (!page.size || page.size.width !== width || page.size.height !== height) {
@@ -168,6 +197,7 @@ export class Preview {
         while (this.pages.length > count) {
             const page = this.pages.pop();
             this.observer.unobserve(page.el);
+            this.pixelObserver.unobserve(page.el);
             page.el.remove();
             this.visible.delete(this.pages.length);
         }
@@ -310,19 +340,20 @@ export class Preview {
         for (const i of order) {
             const page = this.pages[i];
             const pageBytes = bytes.subarray(docPages[i].start, docPages[i].end);
-            if (page.drawn && page.drawn.scale === this.scale && sameBytes(page.drawn.bytes, pageBytes))
+            const pixels = this.pixelsOf(page);
+            if (page.drawn && samePixels(page.drawn.pixels, pixels) && sameBytes(page.drawn.bytes, pageBytes))
                 continue;
             if (!page.canvas) {
                 page.canvas = document.createElement('canvas');
                 page.el.append(page.canvas);
             }
             try {
-                page.links = (await this.viewer.renderPage(i, page.canvas, this.scale)).links ?? [];
+                page.links = (await this.viewer.renderPage(i, page.canvas, this.scale, pixels)).links ?? [];
             } catch (err) {
                 page.links = [];
                 console.error(`renderer: page ${i + 1}:`, err);
             }
-            page.drawn = { bytes: pageBytes.slice(), scale: this.scale };
+            page.drawn = { bytes: pageBytes.slice(), pixels };
             this.onDraw(i);
             if (this.again && this.bytes !== bytes) return; // newer output
         }
@@ -335,6 +366,15 @@ export class Preview {
                 page.drawn = null;
             }
         }
+    }
+
+    // The size of a page in device pixels: as observed, unless it changed
+    // since (the observer comes after a new zoom), else estimated
+    pixelsOf(page) {
+        const dpr = globalThis.devicePixelRatio ?? 1, r = page.el.getBoundingClientRect();
+        const estimate = { width: Math.max(1, Math.round(r.width * dpr)), height: Math.max(1, Math.round(r.height * dpr)) };
+        const p = page.pixels;
+        return p && Math.abs(p.width - estimate.width) <= 1 && Math.abs(p.height - estimate.height) <= 1 ? p : estimate;
     }
 
     // The page under a client position, and the point there in bp:
