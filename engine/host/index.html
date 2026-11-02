@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TeXpresso</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <style>
   :root {
     --border: #d0d0d0; --muted: #666; --bar: #f3f3f3; --hover: #e8eef7; --active: #d6e4f7;
@@ -782,17 +783,17 @@
             this.bytes = new Uint8Array(0);
             this.length = 0;
             this.changed = 0; // first offset changed since takeChanged()
-        }
             this.version = 0; // incremented by every change
+        }
         truncate(offset) {
-            this.length = Math.min(this.length, offset);
             this.version++;
+            this.length = Math.min(this.length, offset);
             this.changed = Math.min(this.changed, offset);
         }
         write(offset, chunk) {
             if (!chunk.byteLength) return this.truncate(offset);
-            this.changed = Math.min(this.changed, offset);
             this.version++;
+            this.changed = Math.min(this.changed, offset);
             const end = offset + chunk.byteLength;
             if (end > this.bytes.byteLength) {
                 const grown = new Uint8Array(Math.max(end, this.bytes.byteLength * 2));
