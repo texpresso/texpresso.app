@@ -5,7 +5,8 @@
 # Usage: deploy.sh CONF COMMAND...
 #   setup   create the bucket and let the app read it (CORS)     once
 #   bundle  compress the bundle, upload it with its file list     per bundle version
-#   app     upload the format, build the app and deploy it        per change of the app
+#   format  upload the format                                     per change of the engine
+#   app     build the app and deploy it                           per change of the app
 #   check   fetch what a browser would and check the headers
 #
 # CONF is a shell file setting (see deploy.conf.example):
@@ -124,7 +125,7 @@ bundle() {
     --header-upload "$IMMUTABLE"
 }
 
-app() {
+format() {
   fmt=$(format_name)
   if [ -n "$(rclone lsf "$REMOTE/$fmt" 2>/dev/null)" ]; then
     say "format $fmt: already uploaded"
@@ -135,6 +136,11 @@ app() {
       --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: application/octet-stream' \
       --header-upload "$IMMUTABLE"
   fi
+}
+
+app() {
+  # The format the app will load; upload it with the format command
+  fmt=$(format_name)
 
   say "building $OUT/app"
   site=$OUT/app/assets
@@ -248,7 +254,7 @@ check() {
 
 for command; do
   case $command in
-    setup|bundle|app|check) $command ;;
+    setup|bundle|format|app|check) $command ;;
     *) usage ;;
   esac
 done
