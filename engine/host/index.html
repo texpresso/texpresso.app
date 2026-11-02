@@ -125,6 +125,15 @@
   #drop { position: fixed; inset: 0; background: rgba(74,111,165,.25); border: 3px dashed var(--info); display: none;
           align-items: center; justify-content: center; font-size: 1.4rem; color: #234; pointer-events: none; }
   body.dragging #drop { display: flex; }
+
+  /* The project is edited in another tab */
+  #lock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: rgba(240, 240, 240, .82);
+          display: flex; align-items: center; justify-content: center; }
+  #lock .box { background: white; border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem;
+               box-shadow: 0 4px 24px rgba(0,0,0,.2); max-width: 26rem; }
+  #lock .box p { margin: 0 0 .8rem; }
+  #lock .box .buttons { display: flex; justify-content: flex-end; }
+  #lock button.primary { background: var(--info); border-color: var(--info); color: white; }
 </style>
 </head>
 <body>
@@ -202,6 +211,12 @@
   </section>
 </main>
 <div id="drop">Drop files to add them to the project</div>
+<div id="lock" hidden>
+  <div class="box" role="alertdialog" aria-labelledby="lock-message">
+    <p id="lock-message"></p>
+    <div class="buttons"><button class="primary" id="lock-claim">Edit here</button></div>
+  </div>
+</div>
 <dialog id="zip-dialog">
   <form method="dialog">
     <p class="dlg-title"></p>
@@ -857,6 +872,72 @@
         const others = (await Project.list()).sort((a, b) => b.modified - a.modified);
         openProject(others[0]?.id ?? await Project.create('My project'));
     });
+
+    // -----------------------------------------------------------
+    // One tab at a time edits a project: the others show an overlay, with a
+    // button to take over. The tab that gives way saves its edits first.
+    // -----------------------------------------------------------
+    const lockName = `texpresso-project-${project.id}`;
+    const lockChannel = globalThis.BroadcastChannel && new BroadcastChannel('texpresso-locks');
+    let releaseLock = null; // set while this tab holds the lock
+
+    function holdLock(options) {
+        return new Promise(granted => {
+            navigator.locks.request(lockName, options, lock => {
+                if (!lock) return granted(false); // ifAvailable, and taken
+                granted(true);
+                return new Promise(resolve => releaseLock = resolve);
+            }).catch(() => {
+                // Stolen by a tab that could not wait: save nothing more
+                releaseLock = null;
+                project.discard();
+                lockedOut('This project was opened in another tab.');
+            });
+        });
+    }
+
+    async function giveWay() {
+        if (!releaseLock) return;
+        saveEdits();
+        await project.flush();
+        project.discard();
+        const release = releaseLock;
+        releaseLock = null;
+        lockedOut('This project was opened in another tab.');
+        release();
+    }
+
+    function lockedOut(message) {
+        $('lock-message').textContent = `${message} To avoid conflicting changes, a project is edited in one tab at a time.`;
+        $('lock').style.top = `${document.querySelector('header').offsetHeight}px`;
+        $('lock').hidden = false;
+        document.querySelector('main').inert = true;
+        document.activeElement?.blur();
+    }
+
+    lockChannel?.addEventListener('message', e => {
+        if (e.data.claim === lockName) giveWay();
+    });
+
+    // Take the lock from the tab holding it, then start again with the files
+    // it saved
+    $('lock-claim').addEventListener('click', async () => {
+        $('lock-claim').disabled = true;
+        lockChannel?.postMessage({ claim: lockName });
+        const waited = await Promise.race([
+            holdLock({}).then(() => true),
+            new Promise(resolve => setTimeout(() => resolve(false), 2000)),
+        ]);
+        if (!waited) await holdLock({ steal: true });
+        leaving = true;
+        location.reload();
+    });
+
+    // Without the lock, nothing is saved: the other tab has the latest files
+    if (navigator.locks && !await holdLock({ ifAvailable: true })) {
+        project.discard();
+        lockedOut('This project is open in another tab.');
+    }
 
     // A new project starts with the example document
     async function seed() {
