@@ -125,6 +125,8 @@
   #feedback-dialog .meta { display: block; font-size: .7rem; opacity: .75; text-align: right; margin-top: .15rem; }
   #feedback-dialog .meta button { font-size: inherit; padding: 0 .3rem; margin-left: .3rem; }
   #feedback-dialog .day { align-self: center; color: var(--muted); font-size: .72rem; }
+  #feedback-dialog a { color: var(--info); }
+  #feedback-dialog .note { align-self: flex-start; max-width: 85%; color: var(--muted); font-size: .75rem; padding: 0 .3rem; }
   #feedback-dialog .contact { display: flex; flex-direction: column; gap: .3rem; margin-top: .4rem; white-space: normal; }
   #feedback-dialog .contact input { width: 100%; box-sizing: border-box; }
   #feedback-dialog .contact div { display: flex; justify-content: flex-end; gap: .4rem; }
@@ -410,6 +412,9 @@
     <label><input type="checkbox" name="cursor"> Show the place of the cursor in the preview</label>
     <p class="hint">The preview scrolls to keep it on screen as you move or type.</p>
     <label><input type="checkbox" name="swap"> Preview on the left</label>
+    <label><input type="checkbox" name="crashes"> Send crash reports</label>
+    <p class="hint" id="crashes-hint">When the engine or the app fails: the error, the app's version and the browser,
+      never your documents. Repeats are sent once a day.</p>
     <fieldset><legend>Theme</legend>
       <label><input type="radio" name="theme" value="auto"> Auto</label>
       <label><input type="radio" name="theme" value="light"> Light</label>
@@ -474,8 +479,9 @@
     import { makeZip, readZip, isZip } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
-    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, VERSION } from './config.js';
+    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, VERSION } from './config.js';
     import { setupFeedback } from './ui/feedback.js';
+    import { setupCrashes } from './ui/crashes.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
     import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
@@ -534,9 +540,10 @@
     }
 
     // Settings of this browser (the ⚙ dialog): the place of the cursor in the
-    // preview, the preview on the left, the theme (auto follows the system)
+    // preview, the preview on the left, the theme (auto follows the system),
+    // crash reports
     const SETTINGS_KEY = 'texpresso.settings';
-    const settings = { cursor: false, swap: false, theme: 'auto' };
+    const settings = { cursor: false, swap: false, theme: 'auto', crashes: true };
     try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {}); } catch {}
     const saveSettings = () => {
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
@@ -571,7 +578,10 @@
     // Feedback, while in beta (see ui/feedback.js): in the sidebar, and in
     // the header where the sidebar is hidden
     if (FEEDBACK_URL) {
-        const feedback = setupFeedback($('feedback-dialog'), { url: FEEDBACK_URL, version: VERSION, bundle: () => bundle.name });
+        const feedback = setupFeedback($('feedback-dialog'), {
+            url: FEEDBACK_URL, version: VERSION, bundle: () => bundle.name,
+            crashes: !!CRASH_URL, settings: () => $('settings').click(),
+        });
         $('feedback-box').hidden = $('feedback-open').hidden = false;
         $('feedback-sidebar').addEventListener('click', feedback.open);
         // The note can be acknowledged once, for this browser: the button stays
@@ -583,6 +593,13 @@
         });
         $('feedback-open').addEventListener('click', feedback.open);
     }
+
+    // Crash reports (see ui/crashes.js), unless turned off in the settings
+    const crashes = CRASH_URL && setupCrashes({
+        url: CRASH_URL, version: VERSION, bundle: () => bundle.name,
+        backend: () => ready ? (incremental ? 'jspi' : 'sync') : null, enabled: () => settings.crashes,
+    });
+    const reportCrash = (kind, message, stack) => crashes?.report(kind, message, stack);
 
     // -----------------------------------------------------------
     // Editor: one state per text file, keeping undo history and selection
@@ -1274,6 +1291,8 @@
     $('settings').addEventListener('click', () => {
         settingsForm.cursor.checked = settings.cursor;
         settingsForm.swap.checked = settings.swap;
+        settingsForm.crashes.checked = settings.crashes;
+        settingsForm.crashes.closest('label').hidden = $('crashes-hint').hidden = !CRASH_URL;
         settingsForm.theme.value = settings.theme;
         renderBundles();
         $('settings-dialog').showModal();
@@ -1302,6 +1321,7 @@
         if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
         settings.cursor = settingsForm.cursor.checked;
         settings.swap = settingsForm.swap.checked;
+        settings.crashes = settingsForm.crashes.checked;
         settings.theme = settingsForm.theme.value;
         saveSettings();
         document.body.classList.toggle('swap', settings.swap);
@@ -2308,6 +2328,8 @@
             result = await run(name);
         } catch (err) {
             failure = err.message;
+            // The engine failed (not stopped by the app)
+            if (err.fromWorker) reportCrash('engine', err.message, err.workerStack);
         }
         live = busy = false;
         if (stopping) {
@@ -2541,10 +2563,13 @@
 
             case 'error':
                 console.error('🚨 Worker reported error:', data.message);
-                if (data.id === undefined) setStatus('error', data.message);
+                if (data.id === undefined) {
+                    setStatus('error', data.message);
+                    reportCrash('load', data.message, data.stack);
+                }
                 for (const [id, p] of pending) {
                     if (data.id !== undefined && data.id !== id) continue;
-                    p.reject(new Error(data.message));
+                    p.reject(Object.assign(new Error(data.message), { fromWorker: true, workerStack: data.stack }));
                     pending.delete(id);
                 }
                 break;
@@ -2566,6 +2591,7 @@
         worker.onerror = ev => {
             // This catches errors that bypass the worker’s own handler
             console.error('🛑 Uncaught worker error:', ev.message, ev);
+            reportCrash('worker', ev.message, ev.error?.stack ?? `${ev.filename}:${ev.lineno}:${ev.colno}`);
         };
         flushEdits();
         pendingPut.clear();

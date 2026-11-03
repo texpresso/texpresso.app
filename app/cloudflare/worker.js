@@ -5,6 +5,8 @@
 //                              each other (see ui/collab.js)
 //   <app path>/feedback        POST: a message of the feedback form, saved in
 //                              the D1 database DB (see feedback.js)
+//   <app path>/crash           POST: a crash report, saved there too (see
+//                              crashes.js)
 //   the site's functions       Pages Functions of site/ (see site.js)
 //
 // The site's redirects (site/public/_redirects) are answered before it.
@@ -16,6 +18,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { feedback } from './feedback.js';
+import { crashes } from './crashes.js';
 import { SITE_ROUTES } from './site.js';
 
 const ROOM = /\/signal\/([A-Za-z0-9_-]{8,64})$/;
@@ -27,6 +30,7 @@ export default {
         const url = new URL(request.url);
         const app = env.APP_PATH ? `/${env.APP_PATH}/` : '/';
         if (url.pathname === app + 'feedback') return feedback(request, env);
+        if (url.pathname === app + 'crash') return crashes(request, env);
         const room = ROOM.exec(url.pathname)?.[1];
         if (room) {
             if (request.headers.get('Upgrade') !== 'websocket')

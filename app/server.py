@@ -29,6 +29,8 @@ import time
 # The messages of the feedback form, as the deployed app saves them in D1
 # (cloudflare/feedback.js): one JSON object per line
 FEEDBACK = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build', 'feedback.jsonl')
+# The crash reports (cloudflare/crashes.js), likewise, without throttling
+CRASHES = os.path.join(os.path.dirname(FEEDBACK), 'crashes.jsonl')
 
 
 class ReuseAddrHTTPServer(HTTPServer):
@@ -103,14 +105,23 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
             format % args))
 
     def do_POST(self):
-        if not urlsplit(self.path).path.endswith('/feedback'):
+        path = urlsplit(self.path).path
+        if not path.endswith(('/feedback', '/crash')):
             self.send_error(404, "Not found")
             return
         try:
             body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'null')
         except ValueError:
             body = None
-        if not isinstance(body, dict):
+        if path.endswith('/crash'):
+            if not isinstance(body, dict) or not body.get('kind') or not body.get('message'):
+                reply = 400, {'ok': False, 'error': 'Not a crash report.'}
+            else:
+                os.makedirs(os.path.dirname(CRASHES), exist_ok=True)
+                with open(CRASHES, 'a', encoding='utf-8') as f:
+                    f.write(json.dumps({'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), **body}) + '\n')
+                reply = 200, {'ok': True}
+        elif not isinstance(body, dict):
             reply = 400, {'ok': False, 'error': 'The message could not be read.'}
         elif not any(str(body.get(k) or '').strip() for k in ('message', 'name', 'email')):
             reply = 400, {'ok': False, 'error': 'Write a message first.'}

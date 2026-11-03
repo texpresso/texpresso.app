@@ -18,6 +18,11 @@ wrong or new, and its consequences. Known problems are in
   remembered by the browser. Saved in a D1 table with the app's version,
   the project's bundle and a random id of the browser, to filter spam.
   The box's note can be acknowledged (×): the button stays, alone.
+- **Crash reports**: the engine failing (or failing to load) and the
+  app's uncaught errors are sent to the same database with their stack,
+  the version, bundle, backend and browser, never the document; a crash
+  once a day per browser, its repeats counted, and merged by the server.
+  Turned off in the settings; the feedback panel says so.
 - **One deployment for the site and the app**: the landing page is in
   `site/` (its static files, Pages Functions and redirects); the Worker
   serves it at the root of the host, the app at `/beta/`, and

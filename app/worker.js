@@ -348,7 +348,7 @@ let wasm = Promise.all([
     return instantiate;
 }).catch(err => {
     console.error('❌ Worker: WASM init failed', err);
-    postMessage({ cmd: 'error', message: err.message });
+    postMessage({ cmd: 'error', message: err.message, stack: err.stack });
 });
 
 // -----------------------------------------------------------------
@@ -636,7 +636,7 @@ self.onmessage = e => {
                 .then(({ success, fatal }) => postMessage({ cmd: 'result', id: data.id, success, fatal }))
                 .catch(err => {
                     if (session) session.live = false;
-                    postMessage({ cmd: 'error', id: data.id, message: err.message });
+                    postMessage({ cmd: 'error', id: data.id, message: err.message, stack: err.stack });
                 });
             break;
 
