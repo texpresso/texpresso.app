@@ -6,7 +6,9 @@
 // the first message, optional: sent alone, they belong to the messages of
 // the same uid.
 //
-//   setupFeedback(dialog, { url, version, bundle })  bundle() → its name
+//   setupFeedback(dialog, { url, version, bundle, crashes, settings })
+//     bundle() → its name; crashes: crash reports are on (said below the
+//     greeting, with settings() opening the settings to turn them off)
 //   → open(): shows the panel
 
 const UID_KEY = 'texpresso.feedback.uid';
@@ -18,7 +20,7 @@ const GREETING = 'Hi! TeXpresso is in beta. What works, what doesn’t, what do 
 const ASK_CONTACT = 'Thanks, we read everything! If you would like an answer, leave an e-mail (optional).';
 
 let sessionUid = null;
-function browserUid() {
+export function browserUid() {
     try {
         let uid = localStorage.getItem(UID_KEY);
         if (!uid) localStorage.setItem(UID_KEY, uid = crypto.randomUUID());
@@ -44,7 +46,7 @@ const el = (tag, cls, text) => {
 const time = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const day = at => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
 
-export function setupFeedback(dialog, { url, version, bundle }) {
+export function setupFeedback(dialog, { url, version, bundle, crashes = false, settings = null }) {
     const log = dialog.querySelector('.log');
     const form = dialog.querySelector('.compose');
     const input = form.elements.message;
@@ -166,6 +168,14 @@ export function setupFeedback(dialog, { url, version, bundle }) {
 
     // The greeting, then what this browser sent before
     them(GREETING);
+    if (crashes) {
+        const note = el('div', 'note', 'Crashes are reported automatically: the error, never your documents. ');
+        const link = el('a', null, 'Turn off in Settings');
+        link.href = '#';
+        link.addEventListener('click', e => { e.preventDefault(); settings?.(); });
+        note.append(link, '.');
+        log.append(note);
+    }
     for (const { text, at } of load(LOG_KEY, [])) me(text, at).meta.textContent = `${time(at)} ✓`;
 
     function fit() {

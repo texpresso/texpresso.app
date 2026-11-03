@@ -13,10 +13,10 @@ const UID = /^[A-Za-z0-9_-]{8,64}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PER_HOUR = 20; // messages of one uid
 
-const json = (body, status = 200) => new Response(JSON.stringify(body), {
+export const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
 });
-const fail = (status, error) => json({ ok: false, error }, status);
+export const fail = (status, error) => json({ ok: false, error }, status);
 
 export async function feedback(request, env) {
     if (request.method !== 'POST') return fail(405, 'Use POST to send feedback.');

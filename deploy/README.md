@@ -377,6 +377,29 @@ Reading them:
     npx wrangler@4 d1 execute DATABASE_NAME --remote \
       --command "DELETE FROM feedback WHERE uid = '...'"
 
+**Crash reports.** When the engine fails (a wasm trap, an exception of
+its worker), fails to load, or a script of the app throws, the app sends
+a report to `APP_URL/crash` (`app/ui/crashes.js`,
+`app/cloudflare/crashes.js`): the error and its stack, the version, the
+bundle, the engine's backend, the browser's user agent, the country and
+the browser's `uid`, never the document. TeX's errors are the document's,
+not crashes. They are throttled: a browser sends a crash once a day, with
+how many times it happened since, at most 5 reports per page; the server
+adds the repeats of a crash (same kind, message and first frame) from the
+same browser within a week to the `count` of its row, and makes at most
+20 rows a day per browser. People can turn them off in the settings; the
+feedback panel says so. Reading them:
+
+    # the crashes, the most frequent first
+    npx wrangler@4 d1 execute DATABASE_NAME --remote --command "SELECT kind, message, SUM(count) AS times,
+      COUNT(DISTINCT uid) AS browsers, MAX(last_at) AS last, MAX(version) AS version
+      FROM crashes GROUP BY signature ORDER BY browsers DESC, times DESC LIMIT 30"
+    # one of them, with its stack and browsers
+    npx wrangler@4 d1 execute DATABASE_NAME --remote \
+      --command "SELECT last_at, count, version, bundle, backend, agent, stack FROM crashes WHERE message LIKE '%...%'"
+
+Locally, `server.py` appends them to `build/crashes.jsonl`.
+
 The addresses of the waitlist (`site/functions/api/subscribe.js`) are in
 the table `subscribers`:
 

@@ -37,6 +37,9 @@ const config = {
     // cloudflare/feedback.js; locally server.py keeps them in
     // build/feedback.jsonl), null for no form; and the version sent with them
     feedback: 'feedback',
+    // Where crash reports go (POST, see cloudflare/crashes.js and
+    // ui/crashes.js; locally build/crashes.jsonl), null for none
+    crashes: 'crash',
     version: 'dev',
 };
 
@@ -51,4 +54,5 @@ export const DEFAULT_BUNDLE = config.defaultBundle;
 export const SIGNALING_URL = resolve(config.signaling.replace(/\/*$/, '/')).replace(/^http/, 'ws');
 export const ICE_SERVERS = config.iceServers;
 export const FEEDBACK_URL = config.feedback ? resolve(config.feedback) : null;
+export const CRASH_URL = config.crashes ? resolve(config.crashes) : null;
 export const VERSION = config.version;

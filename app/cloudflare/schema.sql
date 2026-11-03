@@ -16,3 +16,24 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_uid ON feedback (uid, created_at);
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback (created_at);
+
+-- Crash reports (crashes.js): one row per crash (signature: its kind,
+-- message and first frame) and browser (uid), count adding its repeats.
+CREATE TABLE IF NOT EXISTS crashes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  uid        TEXT    NOT NULL,
+  signature  TEXT    NOT NULL,
+  first_at   TEXT    NOT NULL,
+  last_at    TEXT    NOT NULL,
+  count      INTEGER NOT NULL,
+  kind       TEXT    NOT NULL,
+  message    TEXT    NOT NULL,
+  stack      TEXT,
+  version    TEXT,
+  bundle     TEXT,
+  backend    TEXT,
+  agent      TEXT,
+  country    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crashes_uid ON crashes (uid, signature, last_at);
+CREATE INDEX IF NOT EXISTS idx_crashes_signature ON crashes (signature, last_at);

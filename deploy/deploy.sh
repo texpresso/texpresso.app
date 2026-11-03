@@ -476,8 +476,10 @@ EOF
     skip { if (/^    \},/) skip = 0; next }
     /^    defaultBundle: / { printf "    defaultBundle: \x27%s\x27,\n", fallback; next }
     /^    feedback: / { printf "    feedback: %s,\n", feedback; next }
+    /^    crashes: / { printf "    crashes: %s,\n", crashes; next }
     /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
-    { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" version="$VERSION" \
+    { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" \
+      crashes="$([ -n "$DATABASE_ID" ] && echo "'crash'" || echo null)" version="$VERSION" \
     "$APP/config.js" > "$dir/config.js"
 
   # The site's headers, with the app's: SharedArrayBuffer and JSPI need a
@@ -501,7 +503,7 @@ EOF
 
   # Runs for addresses that are not assets (nor redirects): signalling,
   # feedback and the site's functions
-  cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/site.js" "$OUT/app/"
+  cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/crashes.js" "$APP/cloudflare/site.js" "$OUT/app/"
   if [ -d "$SITE/functions" ]; then
     site_functions > "$OUT/app/site.js" || exit 1
   fi
@@ -582,6 +584,14 @@ check() {
     esac
     printf '%s\n' "$config" | grep -q "^    feedback: 'feedback'," && ok "config.js: feedback form on" ||
       ko "config.js: no feedback form: deploy app again"
+    # Crash reports: an empty one is refused (nothing saved)
+    r=$(curl -s -X POST -H 'Content-Type: application/json' -H "Origin: $ORIGIN" --data '{}' "${APP_URL}crash")
+    case $r in
+      *'Not a crash report'*) ok "crash: the Worker takes crash reports" ;;
+      *) ko "crash: '$r', expected the refusal of an empty report" ;;
+    esac
+    printf '%s\n' "$config" | grep -q "^    crashes: 'crash'," && ok "config.js: crash reports on" ||
+      ko "config.js: no crash reports: deploy app again"
   fi
   say "site $ORIGIN/"
   s=$(get "$ORIGIN/" | head -1 | tr -d '\r' | cut -d' ' -f2)
