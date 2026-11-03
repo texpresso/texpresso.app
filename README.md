@@ -11,9 +11,12 @@ Structure of the repository:
 - [engine/host/](engine/host/)
   The web app (`index.html`, `ui/`, `renderer/`, `worker.js`) and the
   scripts to make its data and deploy it.
+- [bundles/](bundles/)
+  What the TeX data files are made from: TeX Live archives pinned by hash,
+  the tectonic spec, and `build.py` to make them.
 - `bundle-2026/` (not in the repository)
   The TeX data files, flat: one directory, files looked up by name. Made
-  from TeX Live 2026 by `engine/host/make-bundle.py`, see below.
+  by `bundles/build.py bundle-2026`, see below.
 - [TODO.md](TODO.md)
   Deferred work.
 - [tests/](tests/)
@@ -68,20 +71,18 @@ list (`bundle.lst`), its prefetch lists (`bundle.deps`) and the format.
 
 ## The bundle
 
-`engine/host/make-bundle.py` makes a flat bundle from a TeX Live texmf tree,
-following a [tectonic bundle spec](https://github.com/tectonic-typesetting/tectonic-texlive-bundles)
-(`bundle.toml`, `include/`, `patches/`):
-
 ``` sh
-# the texmf archive of TeX Live, extracted, e.g. from
-# https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/
-tar xf texlive-20260301-texmf.tar.xz
-engine/host/make-bundle.py texlive2024-0312 texlive-20260301-texmf bundle-2026
-cp bundle-2026.lst engine/host/bundle.lst
-make -C engine format
-engine/host/make-prefetch.py bundle-2026
-cp bundle-2026.deps engine/host/bundle.deps
+bundles/build.py bundle-2026             # says where to download the archive
+bundles/build.py --download bundle-2026  # or downloads it (5 GB)
 ```
+
+`bundles/bundles.toml` pins the TeX Live texmf archive (by its sha256) and
+the [tectonic bundle spec](https://github.com/tectonic-typesetting/tectonic-texlive-bundles)
+(`bundles/specs/`: `bundle.toml`, `include/`, `patches/`). The script
+checks and extracts the archive, then runs the steps below, skipping those
+already done; nothing it makes is in git.
+
+`engine/host/make-bundle.py` makes the flat bundle from the texmf tree:
 
 - The spec's `ignore` patterns drop files.
 - Of the files with the same name, the bundle keeps the one tectonic's

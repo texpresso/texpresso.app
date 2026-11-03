@@ -43,7 +43,9 @@ writes a `config.js` with the addresses of the bucket.
        secret_access_key = <Secret Access Key>
        endpoint = https://<account id>.r2.cloudflarestorage.com
 
-   The account ID is shown on the R2 overview page.
+   The account ID is shown on the R2 overview page. Or keep the keys in
+   a password manager only, and let the configuration file read them when
+   deploying (see `deploy.conf.example`).
 
 ## Once: configuration
 
@@ -55,6 +57,17 @@ Copy `deploy.conf.example` somewhere outside the repository and fill it in:
     ZONE_ID=<zone id>      # optional, from the domain's overview page
 
 All other settings have defaults; see the top of `deploy.sh`.
+
+Where to keep it: the file says where to deploy, not how to get in, so it
+can go in a private git repository of deployment settings (with an
+`rclone.conf`, if any). Keys should not be in any repository, private or
+not, in clear: every clone and backup would have them. Keep them in a
+password manager that the configuration reads (`pass`, `op read`...), or
+encrypt them in that repository (sops with age, git-crypt). `release` warns
+when the configuration or `RCLONE_CONFIG` is tracked by git.
+
+In this repository, `.gitignore` ignores `*.conf` (but the example) and
+`rclone.conf`.
 
 ## Once: the bucket
 
@@ -117,11 +130,10 @@ The bundle is made from a TeX Live texmf tree by `make-bundle.py`,
 following a tectonic bundle spec (which files, in which order, and the
 patches):
 
-    engine/host/make-bundle.py texlive2024-0312 texlive-20260301-texmf bundle-2026
-    cp bundle-2026.lst engine/host/bundle.lst
-    make -C engine format
-    engine/host/make-prefetch.py bundle-2026     # bundle-2026.deps
-    cp bundle-2026.deps engine/host/bundle.deps
+    bundles/build.py bundle-2026
+
+which runs `make-bundle.py`, the format and `make-prefetch.py`, from the
+TeX Live archive pinned in `bundles/bundles.toml` (see bundles/README.md).
 
 `bundle` also uploads the prefetch lists (`DEPS`, default
 `bundle-2026.deps`), named by their contents (`v1-HASH.deps`): they can be

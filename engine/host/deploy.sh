@@ -409,6 +409,13 @@ EOF
     warn "$REPO is not a git repository"
   fi
 
+  # Settings and keys belong outside the repository
+  for f in "$CONF" ${RCLONE_CONFIG:-}; do
+    if git -C "$(dirname "$f")" ls-files --error-unmatch "$(basename "$f")" > /dev/null 2>&1; then
+      warn "$f is in a git repository: check that it is private (DEPLOY.md)"
+    fi
+  done
+
   say "tools and logins"
   for t in make emcc pkg-config rclone brotli curl rsync sha256sum awk; do
     command -v "$t" > /dev/null 2>&1 || bad "$t not found"
