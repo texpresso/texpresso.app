@@ -22,7 +22,7 @@
 // event loop. With the sync backend, each run starts from scratch.
 
 import { BUNDLES, DEFAULT_BUNDLE } from './config.js';
-import { Prefetcher, RETRY_DELAYS, retryable, fetchRetrying, unhash, forget, retryUrl, loadList, fileUrl as listUrl, parseDeps, preambleFiles } from './ui/prefetch.js';
+import { Prefetcher, RETRY_DELAYS, STARTUP_DELAYS, retryable, fetchRetrying, unhash, forget, retryUrl, loadList, fileUrl as listUrl, parseDeps, preambleFiles } from './ui/prefetch.js';
 import { sha256 } from './ui/sha256.js';
 
 function pickBackend() {
@@ -72,7 +72,7 @@ console.log(`🟢 Worker: bundle ${BUNDLE.name}`);
 // name → address of its folder. Files are downloaded once it is known: TeX
 // starts after it, prefetching waits for it.
 let bundleList = new Map();
-let bundleSet = loadList(BUNDLE).then(list => bundleList = list);
+let bundleSet = loadList(BUNDLE, STARTUP_DELAYS).then(list => bundleList = list);
 const fileUrl = name => listUrl(bundleList, name);
 
 // Bundle files are listed in the bundle: a failure to download one is a
@@ -317,10 +317,24 @@ function makeHost(M, set, fetchBundleFile, session) {
 const backend = pickBackend();
 console.log(`🟢 Worker: using ${backend} backend`);
 
-let format = fetch(BUNDLE.format).then(response => {
-    if (!response.ok) throw new Error(`${BUNDLE.format}: HTTP error ${response.status}`);
-    return response.arrayBuffer().then(buffer => new Uint8Array(buffer));
+// What the engine cannot start without is tried again for longer: over an
+// unstable connection, the first attempts may fail (see STARTUP_DELAYS)
+let format = fetchRetrying(BUNDLE.format, false, STARTUP_DELAYS).then(({ data, detail }) => {
+    if (!data) throw new Error(`${BUNDLE.format}: ${detail ?? 'not found'}`);
+    return data;
 });
+async function compileRetrying(url) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await WebAssembly.compileStreaming(fetch(retryUrl(url, attempt)));
+        } catch (err) {
+            // Not the network: the same again
+            if (err instanceof WebAssembly.CompileError || attempt === STARTUP_DELAYS.length) throw err;
+            console.warn(`${url}: ${err.message}, trying again`);
+            await new Promise(resolve => setTimeout(resolve, STARTUP_DELAYS[attempt]));
+        }
+    }
+}
 
 // tex_start can only run once per instance, so each run gets a fresh one.
 // The compiled module is shared: only instantiation is repeated.
@@ -328,8 +342,9 @@ const build = backend === 'jspi' ? 'dxetex-bin-jspi' : 'dxetex-bin';
 
 let wasm = Promise.all([
     import(`./${build}.js`),
-    WebAssembly.compileStreaming(fetch(`${build}.wasm`)),
+    compileRetrying(`${build}.wasm`),
     bundleSet,
+    format, // ready when the engine is
 ]).then(([{ default: factory }, compiled, set]) => {
     const fetchBundleFile = backend === 'jspi' ? fetchBundleFileAsync : fetchBundleFileSync;
     const instantiate = () => factory({
