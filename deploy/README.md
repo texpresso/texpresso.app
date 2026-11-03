@@ -354,6 +354,18 @@ tables of `site/schema.sql` and `app/cloudflare/schema.sql` there (each
 `CREATE ... IF NOT EXISTS`). Without it, the app shows no feedback form,
 and the site's functions fail.
 
+**Queries.** `deploy/db.sh CONF QUERY` asks the database of a
+configuration the usual questions (`-l`: the local one of `wrangler dev`):
+
+    deploy/db.sh my.conf count            # subscribers, messages, crashes
+    deploy/db.sh my.conf subscribers      # the waitlist
+    deploy/db.sh my.conf feedback 20      # the last messages
+    deploy/db.sh my.conf conversations    # the messages by browser, with its e-mail
+    deploy/db.sh my.conf crashes          # the crashes seen by the most browsers
+    deploy/db.sh my.conf crash unreachable  # their reports: stack, browser...
+    deploy/db.sh my.conf forget UID       # delete a browser's messages and reports
+    deploy/db.sh my.conf sql 'SELECT ...'
+
 **Feedback.** While the app is in beta, a chat panel is open at first
 (then as people leave it), and a button below the file list (in the
 header on small screens) opens it again: people write
