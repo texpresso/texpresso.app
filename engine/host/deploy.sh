@@ -37,6 +37,9 @@
 #   ENGINE_BUILD    the engine build to deploy (default: ../build/release)
 #   OUT             working directory (default: ../build/deploy)
 #   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
+#   RECHECK         set: bundle compresses and uploads again every file that
+#                   changed, instead of trusting what earlier runs recorded
+#                   (minutes for the compressed copy, more for the bucket)
 #
 # Bucket layout:
 #   BUNDLE_VERSION/NAME          the bundle files
@@ -129,7 +132,7 @@ EOF
 
   say "rclone remote $RCLONE_REMOTE"
   if ! rclone lsf "$REMOTE" --max-depth 1 > /dev/null; then
-    echo "$0: rclone cannot read $REMOTE: check the remote $RCLONE_REMOTE in ${RCLONE_CONFIG:-rclone's configuration}" >&2
+    echo "$0: rclone cannot read $REMOTE: check the remote $RCLONE_REMOTE in ${RCLONE_CONFIG:-the rclone configuration}" >&2
     exit 1
   fi
   echo "ok"
@@ -144,24 +147,44 @@ bundle() {
   # One compressed copy per bundle: their files all date from 1970, so an
   # older bundle's copy would look up to date
   br=$OUT/$(basename "$(realpath "$BUNDLE_DIR")")-br
-  say "compressing $BUNDLE_DIR"
-  "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$br"
+  # Checking that every file of the copy is up to date takes minutes: skip
+  # it when the copy was completed from this bundle (its SHA256SUM, see
+  # make-bundle.py), unless RECHECK is set
+  sum=$(cat "$BUNDLE_DIR/SHA256SUM" 2>/dev/null || true)
+  if [ -z "${RECHECK:-}" ] && [ -n "$sum" ] && [ "$(cat "$br.done" 2>/dev/null)" = "$sum" ] &&
+     [ -f "$br.br.lst" ] && [ -f "$br.raw.lst" ]; then
+    say "$br: compressed from this bundle already (RECHECK=1 to check every file)"
+  else
+    say "compressing $BUNDLE_DIR"
+    rm -f "$br.done"
+    "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$br"
+    [ -z "$sum" ] || echo "$sum" > "$br.done"
+  fi
 
   # Uploading compares every file with the bucket, twice: skip it when the
   # same files were uploaded there already (remove the stamp to force it)
   stamp=$OUT/uploaded-$(printf '%s' "$BUCKET-$BUNDLE_VERSION" | tr -c 'A-Za-z0-9._-' _)
   fingerprint=$( (echo "$REMOTE/$BUNDLE_VERSION"
     cd "$br" && find . -type f -printf '%P %s %T@\n' | LC_ALL=C sort) | sha256sum | cut -c1-64)
-  if [ "$(cat "$stamp" 2>/dev/null)" = "$fingerprint" ]; then
-    say "$REMOTE/$BUNDLE_VERSION: these files were uploaded already ($stamp)"
+  if [ -z "${RECHECK:-}" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$fingerprint" ]; then
+    say "$REMOTE/$BUNDLE_VERSION: these files were uploaded already (RECHECK=1 to check every file)"
     DONE="${DONE}bundle  already in $REMOTE/$BUNDLE_VERSION
 "
   else
     say "uploading to $REMOTE/$BUNDLE_VERSION"
     rm -f "$stamp"
-    BUNDLE="$br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN"
-    DONE="${DONE}bundle  uploaded to $REMOTE/$BUNDLE_VERSION
+    status=0
+    BUNDLE="$br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN" || status=$?
+    case $status in
+      0) DONE="${DONE}bundle  uploaded to $REMOTE/$BUNDLE_VERSION
+" ;;
+      # The files are there: remembered, the checks of check say more
+      3) DONE="${DONE}bundle  uploaded to $REMOTE/$BUNDLE_VERSION, but $BUNDLE_URL does not serve them as expected (see above)
 "
+         echo "$0: uploaded, but $BUNDLE_URL does not serve the files as expected (see above)" >&2 ;;
+      *) exit "$status" ;;
+    esac
+    echo "$fingerprint" > "$stamp"
   fi
 
   say "file list $BUNDLE_VERSION.lst"
@@ -170,7 +193,6 @@ bundle() {
   rclone copyto "$OUT/$BUNDLE_VERSION.lst.br" "$REMOTE/$BUNDLE_VERSION.lst" --s3-no-check-bucket \
     --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \
     --header-upload "$IMMUTABLE"
-  echo "$fingerprint" > "$stamp"
 
   deps=$(deps_name)
   if [ -z "$deps" ]; then
@@ -264,7 +286,8 @@ EOF
 
   say "deploying $WORKER_NAME on $APP_URL"
   (cd "$OUT/app" && $WRANGLER deploy)
-  DONE="${DONE}app     deployed on $APP_URL ($(git -C "$REPO" describe --always --dirty 2>/dev/null || echo 'no git'))
+  version=$(git -C "$REPO" describe --always --dirty 2>/dev/null || echo "no git")
+  DONE="${DONE}app     deployed on $APP_URL ($version)
 "
 }
 
@@ -418,8 +441,12 @@ EOF
     fi
     br=$OUT/$(basename "$(realpath "$BUNDLE_DIR")")-br
     stamp=$OUT/uploaded-$(printf '%s' "$BUCKET-$BUNDLE_VERSION" | tr -c 'A-Za-z0-9._-' _)
-    if [ -f "$stamp" ]; then
-      echo "  uploaded to $REMOTE/$BUNDLE_VERSION before: only checked again"
+    if [ -n "${RECHECK:-}" ]; then
+      echo "  RECHECK: every file compared again with $br and $REMOTE/$BUNDLE_VERSION"
+    elif [ -f "$stamp" ] && [ "$(cat "$br.done" 2>/dev/null)" = "$(cat "$BUNDLE_DIR/SHA256SUM")" ]; then
+      echo "  uploaded to $REMOTE/$BUNDLE_VERSION before: skipped (RECHECK=1 to check every file)"
+    elif [ -f "$stamp" ]; then
+      echo "  uploaded to $REMOTE/$BUNDLE_VERSION before: the compressed copy is checked again"
     elif [ -d "$br" ]; then
       echo "  to upload to $REMOTE/$BUNDLE_VERSION; compressed copy in $br (resumed)"
     else

@@ -13,6 +13,9 @@
 # with its lists BUNDLE.br.lst and BUNDLE.raw.lst. Other rclone options go
 # in its environment variables, e.g. RCLONE_DRY_RUN=true.
 #
+# Exit status: 0 uploaded and checked; 1 the upload failed or is
+# incomplete; 3 uploaded, but what URL serves is not as expected.
+#
 # Files are immutable: upload a changed bundle under a new prefix (v2...)
 # rather than over the old one, so that caches never mix versions.
 
@@ -27,21 +30,52 @@ for f in "$BUNDLE.br.lst" "$BUNDLE.raw.lst"; do
 done
 command -v rclone > /dev/null || { echo "$0: rclone not found" >&2; exit 1; }
 
+# One listing of DEST (names and sizes) says what is missing: rclone copy
+# would otherwise compare every file, with a request per file on R2.
+# FILE SIZE lines, sorted
+remote() {
+  # A failure must stop here: an empty listing would upload everything again
+  rclone lsf -R --files-only --format ps --separator ' ' --s3-no-check-bucket "$DEST" > "$tmp/listing" ||
+    { echo "$0: cannot list $DEST" >&2; exit 1; }
+  LC_ALL=C sort "$tmp/listing"
+}
+local_sizes() {
+  (cd "$BUNDLE" && find . \( -type f -o -xtype f \) -printf '%P %s\n') | LC_ALL=C sort
+}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+local_sizes > "$tmp/local"
+
+echo "== listing $DEST"
+remote > "$tmp/remote" || exit 1
+# Missing, or of another size (an upload cut short)
+LC_ALL=C comm -23 "$tmp/local" "$tmp/remote" | cut -d' ' -f1 > "$tmp/todo"
+echo "$(wc -l < "$tmp/remote") files there, $(wc -l < "$tmp/todo") to upload"
+
 copy() {
   list=$1; shift
-  echo "== $(wc -l < "$list") files from $list"
+  LC_ALL=C sort "$list" | LC_ALL=C comm -12 - "$tmp/todo" > "$tmp/part"
+  [ -s "$tmp/part" ] || return 0
+  echo "== $(wc -l < "$tmp/part") files of $list"
   # The bucket exists: do not try to create it, which a token for objects
-  # only may not do
-  rclone copy "$BUNDLE" "$DEST" --files-from-raw "$list" --s3-no-check-bucket \
-    --transfers 64 --checkers 64 --progress --header-upload "$CACHE" "$@"
+  # only may not do. What to upload is known: no comparison
+  rclone copy "$BUNDLE" "$DEST" --files-from-raw "$tmp/part" --s3-no-check-bucket --no-check-dest \
+    --transfers 64 --progress --header-upload "$CACHE" "$@"
 }
-copy "$BUNDLE.br.lst" --header-upload 'Content-Encoding: br'
-copy "$BUNDLE.raw.lst"
+if [ -s "$tmp/todo" ]; then
+  LC_ALL=C sort -o "$tmp/todo" "$tmp/todo"
+  copy "$BUNDLE.br.lst" --header-upload 'Content-Encoding: br'
+  copy "$BUNDLE.raw.lst"
 
-echo "== checking the upload"
-for list in "$BUNDLE.br.lst" "$BUNDLE.raw.lst"; do
-  rclone check "$BUNDLE" "$DEST" --files-from-raw "$list" --one-way --checkers 64
-done
+  echo "== checking the upload"
+  remote > "$tmp/remote" || exit 1
+  LC_ALL=C comm -23 "$tmp/local" "$tmp/remote" > "$tmp/left"
+  if [ -s "$tmp/left" ]; then
+    echo "$0: $(wc -l < "$tmp/left") files missing or of another size in $DEST, e.g. $(head -1 "$tmp/left"): run again" >&2
+    exit 1
+  fi
+  echo "ok"
+fi
 
 [ -n "$URL" ] || exit 0
 
@@ -69,4 +103,4 @@ for file in article.cls amsmath.sty cmr10.tfm "$(sed -n 1p "$BUNDLE.br.lst")"; d
 done
 raw=$(sed -n 1p "$BUNDLE.raw.lst")
 [ -z "$raw" ] || probe "$raw" ''
-exit $fail
+[ $fail = 0 ] || exit 3
