@@ -8,21 +8,20 @@ const config = {
     // bundles/bundles.toml). A project uses one; new projects the default.
     //   files   address of the files
     //   list    their names, one per line; deployed, '@folder' lines say
-    //           in which folder of files/ the names after them are
+    //           in which folder of files/ the names after them are, and
+    //           its first line how they are stored (see ui/prefetch.js)
     //   deps    what to download together (make-prefetch.py)
     //   format  the format, made from the bundle for this build of the engine
-    //   hashed  files start with their sha256 (deploy.sh)
     bundles: {
-        tl2026: {
+        tt2026: {
             title: 'TeX Live 2026',
-            files: 'bundles/tl2026/',
-            list: 'bundles/tl2026.lst',
-            deps: 'bundles/tl2026.deps',
+            files: 'bundles/tt2026/',
+            list: 'bundles/tt2026.lst',
+            deps: 'bundles/tt2026.deps',
             format: 'build/txetex.fmt',
-            hashed: false,
         },
     },
-    defaultBundle: 'tl2026',
+    defaultBundle: 'tt2026',
     // Shared projects: where peers find each other (a WebSocket service, see
     // cloudflare/worker.js), and how they connect through NATs
     signaling: 'signal/',
@@ -30,9 +29,9 @@ const config = {
 };
 
 const resolve = url => new URL(url, import.meta.url).href;
-// name → { name, title, files, list, deps, format, hashed }, addresses resolved
+// name → { name, title, files, list, deps, format }, addresses resolved
 export const BUNDLES = new Map(Object.entries(config.bundles).map(([name, b]) => [name, {
-    name, title: b.title || name, hashed: !!b.hashed,
+    name, title: b.title || name,
     files: resolve(b.files.replace(/\/*$/, '/')), list: resolve(b.list),
     deps: b.deps ? resolve(b.deps) : null, format: resolve(b.format),
 }]));

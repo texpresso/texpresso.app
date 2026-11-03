@@ -171,7 +171,7 @@ distclean:
 # engine from xelatex.ini. It is built when missing; "make format" rebuilds
 # it, e.g. after a change of the engine's memory layout. The generator looks
 # up files in its directory, then in ../bundle (a link to $(BUNDLE)).
-BUNDLE ?= ../bundles/tl2026
+BUNDLE ?= ../bundles/tt2026
 FORMAT := ../build/txetex.fmt
 FORMAT_ENGINE := $(BUILD_DIRECTORY)/release/dxetex-bin.exe
 FORMAT_DIR := ../build/format

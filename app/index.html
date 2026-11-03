@@ -409,7 +409,7 @@
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
     import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS } from './config.js';
-    import { Prefetcher, fetchRetrying, loadList } from './ui/prefetch.js';
+    import { Prefetcher, fetchRetrying, loadList, fileUrl } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
     import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
         indentWithTab, StreamLanguage, stex, oneDark } from './vendor/codemirror/codemirror.js';
@@ -1795,8 +1795,8 @@
         return new Map();
     });
     const bundleFiles = new Prefetcher(async name => {
-        const folder = (await bundleList).get(name);
-        return folder === undefined ? null : (await fetchRetrying(folder + name, bundle.hashed)).data;
+        const list = await bundleList;
+        return list.has(name) ? (await fetchRetrying(fileUrl(list, name), list.hashed)).data : null;
     }, 6);
 
     // Bundle files downloading, next to the status mark: those of the worker

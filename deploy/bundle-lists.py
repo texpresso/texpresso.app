@@ -8,20 +8,25 @@ Usage:
       checked against BUNDLE/SHA256SUM (see make-bundle.py). Skipped when
       OUT was made from this bundle already.
   bundle-lists.py list NAME SUMS [LIST SUMS]...
-      Prints the list of the bundle NAME, whose files SUMS has. The LIST
-      SUMS pairs are those of the bundles before it, as in the bucket: a
-      file of one of them with the same name and contents stays in its
-      folder. The list is:
-          # NAME SHA256SUM
+      Prints the list of the bundle NAME (e.g. tt2026/v1, a revision of
+      tt2026), whose files SUMS has. The LIST SUMS pairs are those of the
+      bundles before it, as in the bucket: a file of one of them with the
+      same name and contents stays in its folder. The list is:
+          # NAME SHA256SUM ~h
           @FOLDER
           FILE...
-      where FOLDER is the bundle storing the files after it, under files/.
+      where FOLDER is the bundle storing the files after it, under files/,
+      each as FILE~h: the file, with its sha256 on a first line (~h, the
+      SUFFIX of the header).
 
 The bundles of a bucket form a chain: a list, once uploaded, does not
 change, and the folders it names are never removed while it is served.
 """
 
 import hashlib, os, sys
+
+# How deploy.sh stores the files: FILE~h, with their sha256 first
+SUFFIX = '~h'
 
 
 def read_sums(path):
@@ -95,7 +100,7 @@ def make_list(name, sums_path, earlier):
     for file, sha in own.items():
         groups.setdefault(stored.get((file, sha), name), []).append(file)
     out = sys.stdout
-    out.write(f'# {name} {digest(own)}\n')
+    out.write(f'# {name} {digest(own)} {SUFFIX}\n')
     for folder in sorted(groups, key=lambda f: (f != name, f)):
         out.write(f'@{folder}\n')
         for file in sorted(groups[folder], key=str.encode):

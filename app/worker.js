@@ -22,7 +22,7 @@
 // event loop. With the sync backend, each run starts from scratch.
 
 import { BUNDLES, DEFAULT_BUNDLE } from './config.js';
-import { Prefetcher, RETRY_DELAYS, retryable, fetchRetrying, unhash, forget, retryUrl, loadList, parseDeps, preambleFiles } from './ui/prefetch.js';
+import { Prefetcher, RETRY_DELAYS, retryable, fetchRetrying, unhash, forget, retryUrl, loadList, fileUrl as listUrl, parseDeps, preambleFiles } from './ui/prefetch.js';
 import { sha256 } from './ui/sha256.js';
 
 function pickBackend() {
@@ -73,7 +73,7 @@ console.log(`🟢 Worker: bundle ${BUNDLE.name}`);
 // starts after it, prefetching waits for it.
 let bundleList = new Map();
 let bundleSet = loadList(BUNDLE).then(list => bundleList = list);
-const fileUrl = name => bundleList.get(name) + name;
+const fileUrl = name => listUrl(bundleList, name);
 
 // Bundle files are listed in the bundle: a failure to download one is a
 // network problem, not a missing file. Failures are tried again (see
@@ -91,7 +91,7 @@ function downloadFailed(name, detail) {
 // The page draws, with fonts: those TeX reads too are passed to it as they
 // arrive, it downloads the others (Type 1 fonts, encodings, pdftex.map).
 const prefetcher = new Prefetcher(async (name, background) => {
-    const { data, detail } = await fetchRetrying(fileUrl(name), BUNDLE.hashed);
+    const { data, detail } = await fetchRetrying(fileUrl(name), bundleList.hashed);
     // In the background, a failure is reported when TeX asks
     if (detail && !background) downloadFailed(name, detail);
     if (data) shareFont(name, data);
@@ -197,7 +197,7 @@ function fetchSync(name) {
             xhr.send();
             if (xhr.status === 200) {
                 const bytes = new Uint8Array(xhr.response);
-                const data = BUNDLE.hashed ? unhash(bytes, sha256) : bytes;
+                const data = bundleList.hashed ? unhash(bytes, sha256) : bytes;
                 if (data) {
                     prefetcher.put(name, data);
                     shareFont(name, data);

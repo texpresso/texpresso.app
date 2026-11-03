@@ -4,7 +4,7 @@
 #
 # Usage: compress-bundle.sh [SRC [DST]]     (default: bundle bundle-br)
 #
-# DST gets every file of SRC under the same name: compressed when brotli
+# DST gets every file of SRC under the same name (but see HASHED): compressed when brotli
 # makes it smaller, copied as is otherwise (already compressed formats,
 # tiny files). Two lists next to DST say which is which, for uploading:
 #   DST.br.lst    to serve with Content-Encoding: br
@@ -12,8 +12,8 @@
 # Files up to date in DST are skipped, so an interrupted run can resume.
 #
 # HASHED=1: each file of DST starts with the sha256 of the original, on a
-# line (64 hex digits, \n); the app checks and removes it (hashed in
-# config.js). Use another DST than for files without.
+# line (64 hex digits, \n), and is named FILE~h; the app checks and removes
+# the line (the list says ~h, see bundle-lists.py).
 #
 # FILES: a file naming, one per line, the files of SRC to compress, instead
 # of all (deploy.sh: those a bundle does not share with earlier ones).
@@ -38,7 +38,8 @@ work='
 set -eu
 src=$1 dst=$2; shift 2
 for f; do
-  s=$src/$f d=$dst/$f
+  n=$f${HASHED:+\~h}
+  s=$src/$f d=$dst/$n
   if [ ! -e "$d" ] || [ "$s" -nt "$d" ]; then
     mkdir -p "$(dirname "$d")"
     # What is served, before compression
@@ -61,7 +62,7 @@ for f; do
   size=$(stat -L -c %s "$s") stored=$(stat -c %s "$d")
   # Compressed when smaller than what is served (with the hash line)
   served=$size; [ -z "$HASHED" ] || served=$((size + 65))
-  if [ "$stored" -lt "$served" ]; then echo "br $size $stored $f"; else echo "raw $size $stored $f"; fi
+  if [ "$stored" -lt "$served" ]; then echo "br $size $stored $n"; else echo "raw $size $stored $n"; fi
 done
 '
 

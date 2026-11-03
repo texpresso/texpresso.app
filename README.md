@@ -15,7 +15,7 @@ Structure of the repository:
 - [bundles/](bundles/)
   The TeX data files: which TeX Live archives they are made from
   (`bundles.toml`, pinned by hash), the tectonic spec, and the scripts
-  making them. The bundles themselves (`bundles/tl2026/`, flat: one
+  making them. The bundles themselves (`bundles/tt2026/`, flat: one
   directory, files looked up by name) are made here, not in git.
 - [deploy/](deploy/)
   Deployment on Cloudflare: `deploy.sh` and its helpers, see
@@ -43,7 +43,7 @@ The top-level `Makefile` runs the usual tasks (`make help`): `make engine`,
 
 1. Clone the repository.
 2. Make the bundle (below), or put an existing flat bundle at
-   `bundles/tl2026/`.
+   `bundles/tt2026/`.
 3. [Emscripten](https://emscripten.org/docs/getting_started/downloads.html):
    the wasm targets need `emcc`/`em++` in the `PATH`. The native engine
    needs `freetype2`, `harfbuzz`, `graphite2`, `fontconfig`, `icu-uc` and
@@ -61,7 +61,7 @@ The top-level `Makefile` runs the usual tasks (`make help`): `make engine`,
    make format
    ```
    It is made by the native release engine from the bundle (`BUNDLE`,
-   default `bundles/tl2026`). Make it again after a change of the bundle or
+   default `bundles/tt2026`). Make it again after a change of the bundle or
    of the engine's memory layout.
 
 For the OCaml parts, in `legacy/`:
@@ -80,16 +80,16 @@ make serve      # or: cd app && python3 server.py . ..
 repository for the other files (`bundles/`, `build/`), with the headers
 that make the page cross-origin isolated (needed by SharedArrayBuffer and
 JSPI). `app/config.js` says which bundles the app offers, and where it
-finds each one's files, its file list (`bundles/tl2026.lst`), its
-prefetch lists (`bundles/tl2026.deps`) and its format. Each project
+finds each one's files, its file list (`bundles/tt2026.lst`), its
+prefetch lists (`bundles/tt2026.deps`) and its format. Each project
 records the name of its bundle; new ones get the default
 (`defaultBundle`), and the settings (⚙) switch a project to another.
 
 ## The bundle
 
 ``` sh
-bundles/build.py tl2026             # (make bundle) says where to download the archive
-bundles/build.py --download tl2026  # or downloads it (5 GB)
+bundles/build.py tt2026             # (make bundle) says where to download the archive
+bundles/build.py --download tt2026  # or downloads it (5 GB)
 ```
 
 `bundles/bundles.toml` pins the TeX Live texmf archive (by its sha256) and
@@ -111,11 +111,12 @@ already done; nothing it makes is in git.
   files.
 
 It takes about a minute. A bundle is known by its name, which projects
-record: once deployed, it does not change. A new archive or a changed spec
-is a new bundle in `bundles.toml` (`tl2027`, `tl2026.1`...), which needs
-its own format.
+record (`tt`, for tectonic: TeX Live as tectonic's spec makes it). A new
+TeX Live is a new bundle in `bundles.toml` (`tt2027`), which projects
+switch to in their settings; a fix of a bundle is a new `revision` of it,
+which projects use as soon as it is deployed. Each needs its own format.
 
-`bundles/make-prefetch.py` then makes `tl2026.deps`, what the app
+`bundles/make-prefetch.py` then makes `tt2026.deps`, what the app
 downloads together (TeX asks for files one at a time, each a round trip):
 
 - for each package and class, the files a document loading only it reads,
@@ -159,9 +160,10 @@ deploy/deploy.sh my.conf check          # what a browser would fetch
 The scripts, in `deploy/`:
 - `deploy.sh`: the commands above. `release` runs them all (see
   [deploy/README.md](deploy/README.md#everything-at-once)). `bundle` uploads
-  each bundle of `BUNDLES` (default `tl2026`) not in the bucket yet: the
-  files no bundle before it has, compressed, under `files/NAME/`, then its
-  list `NAME.lst`, which says the folder of each file. `format` makes the
+  the revision of each bundle of `BUNDLES` (default `tt2026`) not in the
+  bucket yet: the files no bundle before it has, compressed, under
+  `files/NAME/vREVISION/` as `FILE~h` (with their sha256 on a first line),
+  then its list `NAME/vREVISION.lst`, which says the folder of each file. `format` makes the
   format of each bundle when the engine changed, and uploads it under a
   name made from its hash. `app` copies the app and the wasm engine of
   `ENGINE_BUILD` (default `build/engine/release`), writes a `config.js`

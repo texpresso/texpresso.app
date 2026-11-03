@@ -22,7 +22,8 @@
 //   unhash(bytes, sha256) → the contents, or null when they do not match
 //
 //   await loadList(bundle) → Map(name → address of its folder): the files of
-//   a bundle of config.js, from its list (see parseList)
+//   a bundle of config.js, from its list (see parseList); fileUrl(list,
+//   name) is the address of one, list.hashed whether it has a hash line
 //   parseDeps(text) → Map(name → files): the lists, '*' for the startup set
 //   preambleFiles(tex) → files named by \documentclass and \usepackage
 
@@ -180,9 +181,18 @@ export async function fetchRetrying(url, hashed = false) {
 // The list of a bundle: names, one per line. Deployed, a bundle stores
 // once the files it shares with the bundles before it (see deploy.sh): an
 // '@folder' line says that the names after it are in that folder of the
-// files' address. '#' lines are comments.
+// files' address. '#' lines are comments; the first, '# NAME SHA256SUM
+// SUFFIX', says how the files are stored: under their name and SUFFIX,
+// '~h' for files starting with their sha256 (none: as they are). '~'
+// needs no encoding in addresses.
+const SUFFIXES = { '': false, '~h': true }; // suffix → hashed
 export function parseList(text, files) {
     const list = new Map();
+    const header = text.startsWith('#') ? text.slice(0, text.indexOf('\n') >>> 0).split(' ') : [];
+    const suffix = header[3] ?? '';
+    if (!(suffix in SUFFIXES)) throw new Error(`files stored as NAME${suffix}, which this app does not read`);
+    list.suffix = suffix;
+    list.hashed = SUFFIXES[suffix];
     let base = files;
     for (const line of text.split('\n')) {
         if (!line || line[0] === '#') continue;
@@ -191,11 +201,17 @@ export function parseList(text, files) {
     }
     return list;
 }
+// The address of a file of the list: its folder, its name, the suffix
+export const fileUrl = (list, name) => list.get(name) + name + list.suffix;
 
 export async function loadList(bundle) {
     const { data, detail } = await fetchRetrying(bundle.list);
     if (!data) throw new Error(`${bundle.list}: ${detail ?? 'not found'}`);
-    return parseList(new TextDecoder().decode(data), bundle.files);
+    try {
+        return parseList(new TextDecoder().decode(data), bundle.files);
+    } catch (err) {
+        throw new Error(`${bundle.list}: ${err.message}`);
+    }
 }
 
 export function parseDeps(text) {
