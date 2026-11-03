@@ -472,19 +472,24 @@ EOF
     { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" version="$VERSION" \
     "$APP/config.js" > "$dir/config.js"
 
-  # The site's headers, then the app's: SharedArrayBuffer and JSPI need a
+  # The site's headers, with the app's: SharedArrayBuffer and JSPI need a
   # cross-origin isolated page, and the app runs wasm and workers, and reads
-  # the bucket, which a policy of the site (for its own pages) would forbid
-  {
-    if [ -f "$SITE/public/_headers" ]; then cat "$SITE/public/_headers"; echo; fi
-    cat <<EOF
-/${APP_PATH:+$APP_PATH/}*
+  # the bucket, which a policy of the site (for its own pages) would forbid.
+  # Of two rules with the same pattern, only one applies: the app's headers
+  # go in the site's rule for its folder, if any
+  rule="/$APP_PATH/*"
+  cat > "$OUT/app-headers" <<EOF
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   ! Content-Security-Policy
   ! X-Frame-Options
 EOF
-  } > "$site/_headers"
+  {
+    [ ! -f "$SITE/public/_headers" ] || cat "$SITE/public/_headers"
+    grep -qxF "$rule" "$SITE/public/_headers" 2>/dev/null || { echo; echo "$rule"; }
+  } | awk -v rule="$rule" -v app="$OUT/app-headers" '
+    { print }
+    $0 == rule { while ((getline line < app) > 0) print line }' > "$site/_headers"
 
   # Runs for addresses that are not assets (nor redirects): signalling,
   # feedback and the site's functions
