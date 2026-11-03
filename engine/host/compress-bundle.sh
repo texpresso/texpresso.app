@@ -11,6 +11,10 @@
 #   DST.raw.lst   to serve as is
 # Files up to date in DST are skipped, so an interrupted run can resume.
 #
+# HASHED=1: each file of DST starts with the sha256 of the original, on a
+# line (64 hex digits, \n); the app checks and removes it (BUNDLE_HASHED
+# in config.js). Use another DST than for files without.
+#
 # Upload with, e.g.:
 #   rclone copy bundle-br r2:BUCKET/v1 --files-from bundle-br.br.lst \
 #     --header-upload "Content-Encoding: br" --header-upload "Cache-Control: ..."
@@ -21,6 +25,7 @@ set -eu
 SRC=${1:-bundle}
 DST=${2:-bundle-br}
 JOBS=$(nproc)
+export HASHED=${HASHED:-}
 
 [ -d "$SRC" ] || { echo "$0: $SRC: not a directory" >&2; exit 1; }
 mkdir -p "$DST"
@@ -33,19 +38,27 @@ for f; do
   s=$src/$f d=$dst/$f
   if [ ! -e "$d" ] || [ "$s" -nt "$d" ]; then
     mkdir -p "$(dirname "$d")"
+    # What is served, before compression
+    if [ -n "$HASHED" ]; then
+      { sha256sum < "$s" | cut -c1-64; cat "$s"; } > "$d.src"
+    else
+      cp -L "$s" "$d.src"
+    fi
     case $f in
       *.pdf|*.png|*.jpg|*.jpeg|*.gif|*.gz|*.bz2|*.xz|*.zip|*.br|*.woff|*.woff2)
-        cp -L "$s" "$d.tmp" ;;
+        mv -f "$d.src" "$d.tmp" ;;
       *)
-        brotli -q 11 -c "$s" > "$d.tmp"
+        brotli -q 11 -c "$d.src" > "$d.tmp"
         # Not worth it: keep the original
-        [ "$(stat -c %s "$d.tmp")" -lt "$(stat -L -c %s "$s")" ] || cp -L "$s" "$d.tmp" ;;
+        if [ "$(stat -c %s "$d.tmp")" -lt "$(stat -c %s "$d.src")" ]; then rm -f "$d.src"; else mv -f "$d.src" "$d.tmp"; fi ;;
     esac
     touch -r "$s" "$d.tmp"
     mv -f "$d.tmp" "$d"
   fi
   size=$(stat -L -c %s "$s") stored=$(stat -c %s "$d")
-  if [ "$stored" -lt "$size" ]; then echo "br $size $stored $f"; else echo "raw $size $stored $f"; fi
+  # Compressed when smaller than what is served (with the hash line)
+  served=$size; [ -z "$HASHED" ] || served=$((size + 65))
+  if [ "$stored" -lt "$served" ]; then echo "br $size $stored $f"; else echo "raw $size $stored $f"; fi
 done
 '
 

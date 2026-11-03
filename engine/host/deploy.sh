@@ -32,6 +32,10 @@
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
 #   BUNDLE_DIR      the bundle (default: bundle-2026/ at the top of the repository)
 #   FORMAT          the format (default: txetex.fmt next to this script)
+#   BUNDLE_HASHED   1 (default): each bundle file starts with its sha256,
+#                   checked by the app, so that a body cut short is not
+#                   taken for the file; 0: plain files, as uploaded before.
+#                   A version of the bundle holds one kind only
 #   DEPS            the prefetch lists (default: BUNDLE_DIR.deps, see
 #                   make-prefetch.py)
 #   ENGINE_BUILD    the engine build to deploy (default: ../build/release)
@@ -73,6 +77,8 @@ RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 BUNDLE_DIR=${BUNDLE_DIR:-$REPO/bundle-2026}
 FORMAT=${FORMAT:-$HOST/txetex.fmt}
 DEPS=${DEPS:-${BUNDLE_DIR%/}.deps}
+BUNDLE_HASHED=${BUNDLE_HASHED:-1}
+[ "$BUNDLE_HASHED" != 0 ] || BUNDLE_HASHED=
 ENGINE_BUILD=${ENGINE_BUILD:-$ENGINE/build/release}
 OUT=${OUT:-$ENGINE/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
@@ -96,6 +102,25 @@ IMMUTABLE='Cache-Control: public, max-age=31536000, immutable'
 
 mkdir -p "$OUT"
 say() { printf '\n== %s\n' "$*"; }
+
+# The compressed copy of the bundle: one per bundle and kind of files
+br_dir() {
+  echo "$OUT/$(basename "$(realpath "$BUNDLE_DIR")")${BUNDLE_HASHED:+-hashed}-br"
+}
+
+# The kind of files under BUNDLE_VERSION in the bucket: hashed, plain or
+# none (from article.cls)
+remote_kind() {
+  rclone cat --s3-no-check-bucket "$REMOTE/$BUNDLE_VERSION/article.cls" > "$OUT/sample" 2>/dev/null || : > "$OUT/sample"
+  # Stored compressed, or as is
+  head=$({ brotli -dc < "$OUT/sample" 2>/dev/null || cat "$OUT/sample"; } | head -c 65 | tr -d '\n')
+  case $head in
+    '') echo none ;;
+    *[!0-9a-f]*) echo plain ;;
+    *) [ ${#head} = 64 ] && echo hashed || echo plain ;;
+  esac
+}
+wanted_kind() { [ -n "$BUNDLE_HASHED" ] && echo hashed || echo plain; }
 
 # The name of the prefetch lists in the bucket, from their contents (none
 # without the file)
@@ -146,7 +171,14 @@ EOF
 bundle() {
   # One compressed copy per bundle: their files all date from 1970, so an
   # older bundle's copy would look up to date
-  br=$OUT/$(basename "$(realpath "$BUNDLE_DIR")")-br
+  br=$(br_dir)
+  # A version holds one kind of files: the app reads them all the same way
+  kind=$(remote_kind)
+  if [ "$kind" != none ] && [ "$kind" != "$(wanted_kind)" ]; then
+    echo "$0: $REMOTE/$BUNDLE_VERSION holds $kind files, and BUNDLE_HASHED asks for $(wanted_kind) ones:" >&2
+    echo "  set a new BUNDLE_VERSION (e.g. v2), or BUNDLE_HASHED=$([ -n "$BUNDLE_HASHED" ] && echo 0 || echo 1) to keep this one" >&2
+    exit 1
+  fi
   # Checking that every file of the copy is up to date takes minutes: skip
   # it when the copy was completed from this bundle (its SHA256SUM, see
   # make-bundle.py), unless RECHECK is set
@@ -157,7 +189,7 @@ bundle() {
   else
     say "compressing $BUNDLE_DIR"
     rm -f "$br.done"
-    "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$br"
+    HASHED=$BUNDLE_HASHED "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$br"
     [ -z "$sum" ] || echo "$sum" > "$br.done"
   fi
 
@@ -245,10 +277,11 @@ app() {
   # config.js with the addresses of this deployment
   deps=$(deps_name)
   awk -v bundle="$BUNDLE_URL" -v list="$LIST_URL" -v format="$DATA_URL/$fmt" \
-      -v deps="${deps:+$DATA_URL/$deps}" '
+      -v deps="${deps:+$DATA_URL/$deps}" -v hashed="${BUNDLE_HASHED:+true}" '
     /^    bundle: /     { printf "    bundle: \x27%s\x27,\n", bundle; next }
     /^    bundleList: / { printf "    bundleList: \x27%s\x27,\n", list; next }
     /^    bundleDeps: / { printf "    bundleDeps: \x27%s\x27,\n", deps; next }
+    /^    bundleHashed: / { printf "    bundleHashed: %s,\n", hashed ? hashed : "false"; next }
     /^    format: /     { printf "    format: \x27%s\x27,\n", format; next }
     { print }' "$HOST/config.js" > "$dir/config.js"
 
@@ -345,6 +378,12 @@ check() {
   deps=$(deps_name)
   if [ -n "$deps" ]; then data "$DATA_URL/$deps"; else ko "no prefetch lists ($DEPS)"; fi
   data "${BUNDLE_URL}article.cls"
+  # The files are of the kind config.js says
+  head=$(curl -s --compressed "${BUNDLE_URL}article.cls" | head -c 65 | tr -d '\n')
+  case $head in *[!0-9a-f]*) served=plain ;; *) [ ${#head} = 64 ] && served=hashed || served=plain ;; esac
+  expected=plain; printf '%s\n' "$config" | grep -q '^ *bundleHashed: true' && expected=hashed
+  [ "$served" = "$expected" ] && ok "bundle files: $served, as config.js says" ||
+    ko "bundle files are $served, config.js expects $expected: deploy app again"
   # Right after it is filled, the cache may not answer yet: try a few times
   for i in 1 2 3 4 5; do
     c=$(get -H 'Accept-Encoding: br' "${BUNDLE_URL}article.cls" | header cf-cache-status)
@@ -385,6 +424,7 @@ release() {
   DATA_URL        $DATA_URL
   BUCKET          $BUCKET (rclone: $REMOTE)
   BUNDLE_VERSION  $BUNDLE_VERSION -> $BUNDLE_URL
+  BUNDLE_HASHED   ${BUNDLE_HASHED:-0}
   WORKER_NAME     $WORKER_NAME (zone $ZONE)
   ZONE_ID         ${ZONE_ID:-(not set)}
   EXTRA_ORIGINS   ${EXTRA_ORIGINS:-(none)}
@@ -446,7 +486,13 @@ EOF
     else
       warn "engine/host/bundle.lst does not list these files (the local app uses it; the deployed app uses the list uploaded with the bundle)"
     fi
-    br=$OUT/$(basename "$(realpath "$BUNDLE_DIR")")-br
+    br=$(br_dir)
+    kind=$(remote_kind)
+    if [ "$kind" != none ] && [ "$kind" != "$(wanted_kind)" ]; then
+      bad "$REMOTE/$BUNDLE_VERSION holds $kind files, BUNDLE_HASHED asks for $(wanted_kind): set a new BUNDLE_VERSION"
+    else
+      echo "  files with their sha256: ${BUNDLE_HASHED:+yes}${BUNDLE_HASHED:-no} (BUNDLE_HASHED)"
+    fi
     stamp=$OUT/uploaded-$(printf '%s' "$BUCKET-$BUNDLE_VERSION" | tr -c 'A-Za-z0-9._-' _)
     if [ -n "${RECHECK:-}" ]; then
       echo "  RECHECK: every file compared again with $br and $REMOTE/$BUNDLE_VERSION"

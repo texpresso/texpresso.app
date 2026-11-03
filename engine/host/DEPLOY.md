@@ -115,6 +115,15 @@ This does three things:
   again.
 - Uploads the list of files as `BUNDLE_VERSION.lst`.
 
+Each file is stored with its sha256 on a first line (`BUNDLE_HASHED=1`,
+the default), which the app checks and removes: a body cut short on the way
+(by a proxy speaking HTTP/1.1, for instance, which browsers may accept) is
+downloaded again instead of being read, and cached, as the file. A version
+holds one kind of files: `bundle` refuses to add hashed files to a version
+uploaded without (before this), and says to set a new `BUNDLE_VERSION`, or
+`BUNDLE_HASHED=0` to keep it. The compressed copy is then
+`engine/build/deploy/bundle-2026-hashed-br`.
+
 Later runs skip what is done: the compressed copy when it was completed
 from this bundle (its `SHA256SUM`), the upload when the same files were
 uploaded to this bucket and version (stamps in `engine/build/deploy`).
