@@ -1,13 +1,21 @@
-// The feedback form (index.html, #feedback-dialog): a message, and
-// optionally a name and an e-mail, sent to FEEDBACK_URL (config.js; saved
-// by cloudflare/feedback.js) with the version of the app, the bundle of the
-// project and a random id of this browser (uid), never the document.
+// The feedback chat (index.html, #feedback-dialog): a panel in a corner
+// where people write as in a messenger, a few words at a time. Each message
+// goes to FEEDBACK_URL (config.js; saved by cloudflare/feedback.js) with
+// the version of the app, the bundle of the project and a random id of this
+// browser (uid), never the document. A name and an e-mail are asked after
+// the first message, optional: sent alone, they belong to the messages of
+// the same uid.
 //
 //   setupFeedback(dialog, { url, version, bundle })  bundle() → its name
-//   → open(): shows the form
+//   → open(): shows the panel
 
 const UID_KEY = 'texpresso.feedback.uid';
-const FROM_KEY = 'texpresso.feedback.from'; // { name, email } last sent
+const FROM_KEY = 'texpresso.feedback.from';  // { name, email } given
+const LOG_KEY = 'texpresso.feedback.log';    // [{ text, at }] sent from this browser
+const LOG_MAX = 50;
+
+const GREETING = 'Hi! TeXpresso is in beta. What works, what doesn’t, what do you miss? A few words are enough.';
+const ASK_CONTACT = 'Thanks, we read everything! If you would like an answer, leave an e-mail (optional).';
 
 let sessionUid = null;
 function browserUid() {
@@ -20,59 +28,179 @@ function browserUid() {
     }
 }
 
+function load(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+function save(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+};
+const time = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const day = at => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+
 export function setupFeedback(dialog, { url, version, bundle }) {
-    const form = dialog.querySelector('form');
-    const fields = form.elements; // form.name would be the form's
-    const status = dialog.querySelector('.status');
-    const send = dialog.querySelector('button[value=send]');
-    dialog.querySelector('.sent-with').textContent =
-        `Sent with it: the version of the app (${version}) and the TeX Live of this project.`;
+    const log = dialog.querySelector('.log');
+    const form = dialog.querySelector('.compose');
+    const input = form.elements.message;
+    const send = form.querySelector('.send');
+    let from = load(FROM_KEY, {});
+    let asked = false;   // the contact question, once per page
+    let lastDay = null;
 
-    function open() {
-        try {
-            const from = JSON.parse(localStorage.getItem(FROM_KEY)) ?? {};
-            fields.name.value ||= from.name ?? '';
-            fields.email.value ||= from.email ?? '';
-        } catch {}
-        status.textContent = '';
-        dialog.showModal();
-        fields.message.focus();
+    // Below the messages: what is sent, and where answers go (kept in this
+    // browser, sent with each message: typed once)
+    const foot = dialog.querySelector('.foot');
+    function showFrom() {
+        foot.textContent = `Sent with the app’s version (${version}) and this project’s TeX Live, never your documents.`;
+        if (!from.email) return;
+        const change = el('a', null, 'change');
+        change.href = '#';
+        change.addEventListener('click', e => { e.preventDefault(); askContact(true); });
+        foot.append(el('br'), `We answer at ${from.email} · `, change);
     }
+    showFrom();
 
-    form.addEventListener('submit', async e => {
-        if (e.submitter?.value !== 'send') return;
-        e.preventDefault();
-        const message = fields.message.value.trim();
-        if (!message) {
-            status.textContent = 'Write a message first.';
-            return fields.message.focus();
-        }
-        const name = fields.name.value.trim(), email = fields.email.value.trim();
-        send.disabled = true;
-        status.textContent = 'Sending…';
-        let reply;
+    async function post(fields) {
         try {
             const resp = await fetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ message, name, email, uid: browserUid(), version, bundle: bundle(),
-                                       website: fields.website.value }),
+                body: JSON.stringify({ message: '', ...fields, uid: browserUid(), version, bundle: bundle(),
+                                       website: form.elements.website.value }),
             });
-            reply = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
-        } catch (err) {
-            reply = { ok: false, error: 'The message could not be sent: check the connection, and try again.' };
+            return await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
+        } catch {
+            return { ok: false, error: 'Not sent: check the connection.' };
         }
-        send.disabled = false;
+    }
+
+    function scroll() {
+        log.scrollTop = log.scrollHeight;
+    }
+    function dayMark(at) {
+        const d = day(at);
+        if (d !== lastDay) log.append(el('div', 'day', d === day(Date.now()) ? 'Today' : d));
+        lastDay = d;
+    }
+    function them(text) {
+        const m = el('div', 'msg them', text);
+        log.append(m);
+        scroll();
+        return m;
+    }
+    function me(text, at) {
+        dayMark(at);
+        const m = el('div', 'msg me', text);
+        const meta = el('span', 'meta', time(at));
+        m.append(meta);
+        log.append(m);
+        scroll();
+        return { m, meta };
+    }
+
+    // A message: shown at once, then sent; a failed one can be sent again
+    async function deliver(text, bubble) {
+        const at = Date.now();
+        const { m, meta } = bubble ?? me(text, at);
+        m.classList.remove('failed');
+        meta.textContent = 'sending…';
+        const reply = await post({ message: text, name: from.name, email: from.email });
         if (!reply.ok) {
-            status.textContent = reply.error ?? 'The message could not be sent.';
+            m.classList.add('failed');
+            meta.textContent = reply.error ?? 'Not sent.';
+            const retry = el('button', null, 'Retry');
+            retry.type = 'button';
+            retry.addEventListener('click', () => deliver(text, { m, meta }));
+            meta.append(retry);
             return;
         }
-        try { localStorage.setItem(FROM_KEY, JSON.stringify({ name, email })); } catch {}
-        fields.message.value = '';
-        status.textContent = '';
-        dialog.close();
-        dialog.dispatchEvent(new Event('sent'));
+        meta.textContent = `${time(at)} ✓`;
+        const sent = load(LOG_KEY, []);
+        sent.push({ text, at });
+        save(LOG_KEY, sent.slice(-LOG_MAX));
+        if (!from.email && !asked) {
+            asked = true;
+            askContact();
+        }
+    }
+
+    function askContact(changing = false) {
+        dialog.querySelector('form.contact')?.closest('.msg').remove();
+        const m = them(changing ? 'Where should we answer?' : ASK_CONTACT);
+        const f = el('form', 'contact');
+        const name = el('input'); name.name = 'name'; name.placeholder = 'Name'; name.maxLength = 200;
+        name.autocomplete = 'name'; name.value = from.name ?? '';
+        const email = el('input'); email.name = 'email'; email.type = 'email'; email.placeholder = 'E-mail';
+        email.maxLength = 254; email.autocomplete = 'email'; email.value = from.email ?? '';
+        const buttons = el('div');
+        const ok = el('button', null, 'Save');
+        buttons.append(ok);
+        f.append(name, email, buttons);
+        m.append(f);
+        scroll();
+        f.addEventListener('submit', async e => {
+            e.preventDefault();
+            const given = { name: name.value.trim(), email: email.value.trim() };
+            if (!given.email && !given.name && !from.email) return email.focus();
+            ok.disabled = true;
+            const reply = await post(given);
+            ok.disabled = false;
+            if (!reply.ok) {
+                ok.textContent = 'Save again';
+                return them(reply.error ?? 'Not saved.');
+            }
+            from = given;
+            save(FROM_KEY, from);
+            showFrom();
+            f.remove();
+            them(from.email ? `Got it, we will answer at ${from.email}.` : from.name ? `Thanks, ${from.name}!` : 'Got it, no e-mail.');
+            input.focus();
+        });
+    }
+
+    // The greeting, then what this browser sent before
+    them(GREETING);
+    for (const { text, at } of load(LOG_KEY, [])) me(text, at).meta.textContent = `${time(at)} ✓`;
+
+    function fit() {
+        input.style.height = 'auto';
+        input.style.height = `${input.scrollHeight + 2}px`;
+        send.disabled = !input.value.trim();
+    }
+    input.addEventListener('input', fit);
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            form.requestSubmit();
+        }
+    });
+    form.addEventListener('submit', e => {
+        e.preventDefault();
+        const text = input.value.trim();
+        if (!text) return;
+        input.value = '';
+        fit();
+        deliver(text);
     });
 
+    // A panel, not a modal dialog: Esc and × close it
+    const close = () => dialog.close();
+    dialog.querySelector('header .close').addEventListener('click', close);
+    dialog.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+
+    function open() {
+        if (dialog.open) return input.focus();
+        dialog.show();
+        scroll();
+        input.focus();
+    }
     return { open };
 }

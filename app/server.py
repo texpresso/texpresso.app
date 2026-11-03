@@ -112,7 +112,7 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
             body = None
         if not isinstance(body, dict):
             reply = 400, {'ok': False, 'error': 'The message could not be read.'}
-        elif not str(body.get('message', '')).strip():
+        elif not any(str(body.get(k) or '').strip() for k in ('message', 'name', 'email')):
             reply = 400, {'ok': False, 'error': 'Write a message first.'}
         else:
             os.makedirs(os.path.dirname(FEEDBACK), exist_ok=True)

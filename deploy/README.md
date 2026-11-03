@@ -355,8 +355,11 @@ tables of `site/schema.sql` and `app/cloudflare/schema.sql` there (each
 and the site's functions fail.
 
 **Feedback.** While the app is in beta, a box below the file list (a
-button in the header on small screens) opens a form: a message, and
-optionally a name and an e-mail. It goes to `APP_URL/feedback`
+button in the header on small screens) opens a chat panel: people write
+as in a messenger, each message sent at once. After the first one, a
+name and an e-mail are asked, optional; given, they are saved alone (an
+empty `message`), then sent with each later message: the messages of one
+`uid` are one conversation. Each goes to `APP_URL/feedback`
 (`app/cloudflare/feedback.js`) and is saved in the table `feedback`, with
 the version of the app, the bundle of the project, the country (from
 Cloudflare) and a random id of the browser (`uid`), never the document.
@@ -366,6 +369,10 @@ Reading them:
 
     npx wrangler@4 d1 execute DATABASE_NAME --remote \
       --command "SELECT created_at, name, email, message, version, bundle FROM feedback ORDER BY created_at DESC LIMIT 50"
+    # by conversation: each browser's messages, with the e-mail it gave
+    npx wrangler@4 d1 execute DATABASE_NAME --remote --command "SELECT uid, created_at, message,
+      (SELECT email FROM feedback c WHERE c.uid = f.uid AND email IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS contact
+      FROM feedback f WHERE message <> '' ORDER BY uid, created_at"
     # all the messages of one browser, e.g. to delete spam
     npx wrangler@4 d1 execute DATABASE_NAME --remote \
       --command "DELETE FROM feedback WHERE uid = '...'"

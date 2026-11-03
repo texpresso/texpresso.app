@@ -2,7 +2,8 @@
 // saved in the table feedback of the D1 database DB (schema.sql).
 //
 // The body is JSON: { message, name?, email?, uid, version?, bundle?,
-// website? }. uid is a random id the browser keeps: the messages of one
+// website? }. A name or an e-mail without a message is the contact of the
+// messages of that uid (asked after the first one). uid is a random id the browser keeps: the messages of one
 // browser can be found, or deleted, together. website is a field people
 // do not see: a bot filling it is answered as if its message was saved.
 // (TURNSTILE_SECRET is the site's: the form has no Turnstile widget.)
@@ -37,7 +38,7 @@ export async function feedback(request, env) {
     const field = name => String(body[name] ?? '').trim();
     const message = field('message'), name = field('name'), email = field('email');
     const uid = field('uid'), version = field('version'), bundle = field('bundle');
-    if (!message) return fail(400, 'Write a message first.');
+    if (!message && !name && !email) return fail(400, 'Write a message first.');
     for (const [key, value] of Object.entries({ message, name, email, version, bundle }))
         if (value.length > LIMITS[key]) return fail(400, `The ${key} is too long (at most ${LIMITS[key]} characters).`);
     if (email && !EMAIL.test(email)) return fail(400, 'Enter an e-mail address like name@example.com, or none.');
