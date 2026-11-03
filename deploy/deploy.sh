@@ -1,6 +1,7 @@
 #!/bin/sh
 # Deploy texpresso on Cloudflare: the app as a Worker serving static
-# assets, the bundles and their formats in an R2 bucket with its own domain.
+# assets (with the site of its host, if any), the bundles and their formats
+# in an R2 bucket with its own domain.
 #
 # Usage: deploy.sh [-y] [-n] CONF COMMAND...
 #   release everything after setup, checked first: prints the
@@ -29,6 +30,15 @@
 #   DEFAULT_BUNDLE  the bundle of new projects (default: the last of BUNDLES)
 #   BUNDLES_DIR     where the bundles are, as NAME/ and NAME.deps (default:
 #                   bundles/, see bundles/build.py)
+#   SITE_DIR        the site served at the root of the app's host, e.g. the
+#                   landing page: its public/ (static files, _headers) and
+#                   functions/ (Pages Functions, plain paths only). The
+#                   Worker then serves the whole host (a custom domain)
+#   OLD_PATHS       former paths of the app, redirected to APP_URL, e.g. test
+#   DATABASE_NAME   the D1 database of the app, made beforehand (wrangler d1
+#   DATABASE_ID     create NAME): the feedback form saves its messages
+#                   there (app/cloudflare/schema.sql), and the site's
+#                   functions find it as DB. Without, no feedback form
 #   WORKER_NAME     name of the Worker (default texpresso)
 #   ZONE            Cloudflare zone of the app (default: the last two labels
 #                   of its host name)
@@ -89,6 +99,10 @@ BUNDLES=${BUNDLES:-"tt2022 tt2026"}
 DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
 BUNDLES_DIR=${BUNDLES_DIR:-$REPO/bundles}
 WORKER_NAME=${WORKER_NAME:-texpresso}
+SITE_DIR=${SITE_DIR:-}
+OLD_PATHS=${OLD_PATHS:-}
+DATABASE_NAME=${DATABASE_NAME:-}
+DATABASE_ID=${DATABASE_ID:-}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/release}
 OUT=${OUT:-$REPO/build/deploy}
@@ -102,6 +116,22 @@ DATA_URL=${DATA_URL%/}
 ORIGIN=$(printf '%s\n' "$APP_URL" | sed -E 's|^(https?://[^/]+).*|\1|')
 APP_HOST=${ORIGIN#*://}
 APP_PATH=${APP_URL#"$ORIGIN"/}; APP_PATH=${APP_PATH%/}
+die() { echo "$0: $*" >&2; exit 1; }
+if [ -n "$SITE_DIR" ]; then
+  [ -d "$SITE_DIR/public" ] || die "SITE_DIR $SITE_DIR has no public/"
+  SITE_DIR=$(cd "$SITE_DIR" && pwd)
+  [ -n "$APP_PATH" ] || die "with SITE_DIR, the app needs a path of its own (APP_URL $APP_URL)"
+fi
+for p in $OLD_PATHS; do
+  case $p in *[!A-Za-z0-9._-]*) die "OLD_PATHS: '$p' is not a path of one segment" ;; esac
+  [ "$p" != "$APP_PATH" ] || die "OLD_PATHS: $p is the app's path"
+done
+if [ -n "$DATABASE_NAME$DATABASE_ID" ] && { [ -z "$DATABASE_NAME" ] || [ -z "$DATABASE_ID" ]; }; then
+  die "set both DATABASE_NAME and DATABASE_ID, or neither"
+fi
+
+# The version of the app, shown with the feedback it sends
+VERSION=$(git -C "$REPO" describe --always --dirty 2>/dev/null || echo "no git")
 ZONE=${ZONE:-$(printf '%s\n' "${APP_HOST%:*}" | awk -F. '{ print (NF > 1 ? $(NF-1) "." : "") $NF }')}
 
 REMOTE=$RCLONE_REMOTE:$BUCKET
@@ -383,12 +413,36 @@ format() {
   done
 }
 
+# The Pages Functions of the site, as site.js for the Worker: functions/A/B.js
+# serves /A/B, functions/A/index.js /A
+site_functions() {
+  echo "// The Pages Functions of $SITE_DIR (deploy.sh)"
+  routes= i=0
+  for f in $(cd "$SITE_DIR/functions" && find . -name '*.js' | sort); do
+    f=${f#./}
+    case $f in
+      *'['*|*_middleware.js) echo "$0: $SITE_DIR/functions/$f: only plain paths are served (no [param], no middleware)" >&2; return 1 ;;
+    esac
+    path=/${f%.js}; path=${path%/index}
+    echo "import * as f$i from './functions/$f';"
+    routes="$routes    '${path:-/}': f$i,
+"
+    i=$((i + 1))
+  done
+  printf 'export const SITE_ROUTES = {\n%s};\n' "$routes"
+}
+
 app() {
   say "building $OUT/app"
   site=$OUT/app/assets
   dir=$site${APP_PATH:+/$APP_PATH}
   rm -rf "$OUT/app"
   mkdir -p "$dir"
+  # The site first: the app's files go over it, in its folder
+  if [ -n "$SITE_DIR" ]; then
+    rsync -a --exclude _headers "$SITE_DIR/public/" "$site/"
+    [ ! -d "$SITE_DIR/functions" ] || rsync -a "$SITE_DIR/functions/" "$OUT/app/functions/"
+  fi
   rsync -a --exclude '*.map' --exclude build.sh \
     "$APP/index.html" "$APP/worker.js" "$APP/main.tex" "$APP/favicon.svg" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
@@ -420,31 +474,55 @@ EOF
     /^    bundles: \{/ { skip = 1; while ((getline line < bundles) > 0) print line; next }
     skip { if (/^    \},/) skip = 0; next }
     /^    defaultBundle: / { printf "    defaultBundle: \x27%s\x27,\n", fallback; next }
-    { print }' "$APP/config.js" > "$dir/config.js"
+    /^    feedback: / { printf "    feedback: %s,\n", feedback; next }
+    /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
+    { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" version="$VERSION" \
+    "$APP/config.js" > "$dir/config.js"
 
-  # SharedArrayBuffer and JSPI need a cross-origin isolated page
-  cat > "$site/_headers" <<EOF
+  # The site's headers, then the app's: SharedArrayBuffer and JSPI need a
+  # cross-origin isolated page, and the app runs wasm and workers, and reads
+  # the bucket, which a policy of the site (for its own pages) would forbid
+  {
+    if [ -n "$SITE_DIR" ] && [ -f "$SITE_DIR/public/_headers" ]; then cat "$SITE_DIR/public/_headers"; echo; fi
+    cat <<EOF
 /${APP_PATH:+$APP_PATH/}*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
+  ! Content-Security-Policy
+  ! X-Frame-Options
 EOF
+  } > "$site/_headers"
 
-  # Runs for addresses that are not assets: signalling for shared projects
-  cp "$APP/cloudflare/worker.js" "$OUT/app/worker.js"
-
-  if [ -n "$APP_PATH" ]; then
-    routes="{ \"pattern\": \"$APP_HOST/$APP_PATH\", \"zone_name\": \"$ZONE\" },
-    { \"pattern\": \"$APP_HOST/$APP_PATH/*\", \"zone_name\": \"$ZONE\" }"
-  else
-    routes="{ \"pattern\": \"$APP_HOST\", \"custom_domain\": true }"
+  # Runs for addresses that are not assets: signalling, feedback, the old
+  # paths and the site's functions
+  cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/site.js" "$OUT/app/"
+  if [ -n "$SITE_DIR" ] && [ -d "$SITE_DIR/functions" ]; then
+    site_functions > "$OUT/app/site.js" || exit 1
   fi
+
+  # The Worker serves the whole host with a site; otherwise the app's path
+  # and the old ones
+  if [ -n "$SITE_DIR" ] || [ -z "$APP_PATH" ]; then
+    routes="{ \"pattern\": \"$APP_HOST\", \"custom_domain\": true }"
+  else
+    routes=
+    for p in $APP_PATH $OLD_PATHS; do
+      routes="$routes${routes:+,
+    }{ \"pattern\": \"$APP_HOST/$p\", \"zone_name\": \"$ZONE\" },
+    { \"pattern\": \"$APP_HOST/$p/*\", \"zone_name\": \"$ZONE\" }"
+    done
+  fi
+  database=
+  [ -z "$DATABASE_ID" ] || database="
+  \"d1_databases\": [ { \"binding\": \"DB\", \"database_name\": \"$DATABASE_NAME\", \"database_id\": \"$DATABASE_ID\" } ],"
   cat > "$OUT/app/wrangler.jsonc" <<EOF
 {
   "name": "$WORKER_NAME",
   "main": "worker.js",
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
-  "assets": { "directory": "assets", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
+  "assets": { "directory": "assets", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
+  "vars": { "APP_PATH": "$APP_PATH", "OLD_PATHS": "$OLD_PATHS" },$database
   "durable_objects": { "bindings": [ { "name": "ROOMS", "class_name": "Room" } ] },
   "migrations": [ { "tag": "v1", "new_sqlite_classes": [ "Room" ] } ],
   "routes": [
@@ -453,11 +531,16 @@ EOF
 }
 EOF
   echo "$(find "$site" -type f | wc -l) files, $(du -sh "$site" | cut -f1)"
+  [ -z "${BUILD_ONLY:-}" ] || return 0
 
-  say "deploying $WORKER_NAME on $APP_URL"
+  if [ -n "$DATABASE_ID" ]; then
+    say "database $DATABASE_NAME: the app's tables"
+    (cd "$OUT/app" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --file "$APP/cloudflare/schema.sql")
+  fi
+
+  say "deploying $WORKER_NAME on $APP_URL${SITE_DIR:+, with the site of $SITE_DIR at $ORIGIN/}"
   (cd "$OUT/app" && $WRANGLER deploy)
-  version=$(git -C "$REPO" describe --always --dirty 2>/dev/null || echo "no git")
-  DONE="${DONE}app     deployed on $APP_URL ($version), bundles $BUNDLES, default $DEFAULT_BUNDLE
+  DONE="${DONE}app     deployed on $APP_URL ($VERSION), bundles $BUNDLES, default $DEFAULT_BUNDLE${SITE_DIR:+; site at $ORIGIN/}
 "
 }
 
@@ -491,6 +574,33 @@ check() {
   code=$(curl -s --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
     -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "${APP_URL}signal/deploy-check")
   [ "$code" = 101 ] && ok "signal/: WebSocket accepted" || ko "signal/: HTTP $code, expected 101 (WebSocket)"
+  # A policy of the site would stop the app
+  [ -z "$(printf '%s\n' "$h" | header content-security-policy)" ] && ok "no Content-Security-Policy on the app" ||
+    ko "the app is served with a Content-Security-Policy: check _headers"
+  # Feedback: an empty message is refused once the database is reached
+  # (nothing saved)
+  if [ -n "$DATABASE_ID" ]; then
+    r=$(curl -s -X POST -H 'Content-Type: application/json' -H "Origin: $ORIGIN" --data '{}' "${APP_URL}feedback")
+    case $r in
+      *'Write a message first'*) ok "feedback: the Worker reads the database" ;;
+      *) ko "feedback: '$r', expected the refusal of an empty message" ;;
+    esac
+    printf '%s\n' "$config" | grep -q "^    feedback: 'feedback'," && ok "config.js: feedback form on" ||
+      ko "config.js: no feedback form: deploy app again"
+  fi
+  for p in $OLD_PATHS; do
+    loc=$(get "$ORIGIN/$p/" | header location)
+    [ "$loc" = "$APP_URL" ] && ok "/$p/ redirects to $APP_URL" || ko "/$p/: Location '$loc', expected $APP_URL"
+  done
+  if [ -n "$SITE_DIR" ]; then
+    say "site $ORIGIN/ ($SITE_DIR)"
+    s=$(get "$ORIGIN/" | head -1 | tr -d '\r' | cut -d' ' -f2)
+    [ "$s" = 200 ] && ok "index.html" || ko "$ORIGIN/: HTTP $s"
+    for route in $(sed -n "s/^    '\(.*\)': f[0-9]*,$/\1/p" "$OUT/app/site.js" 2>/dev/null); do
+      s=$(get "$ORIGIN$route" | head -1 | tr -d '\r' | cut -d' ' -f2)
+      [ "$s" != 404 ] && [ -n "$s" ] && ok "$route: HTTP $s (served by the Worker)" || ko "$route: HTTP ${s:-none}"
+    done
+  fi
 
   # data URL [SHA256]: brotli-encoded, readable by the app, cached
   data() {
@@ -563,6 +673,9 @@ release() {
   BUNDLES         $BUNDLES
   DEFAULT_BUNDLE  $DEFAULT_BUNDLE
   BUNDLES_DIR     $BUNDLES_DIR
+  SITE_DIR        ${SITE_DIR:-(none)}
+  OLD_PATHS       ${OLD_PATHS:-(none)}
+  DATABASE_NAME   ${DATABASE_NAME:-(none: no feedback form)}${DATABASE_ID:+ ($DATABASE_ID)}
   WORKER_NAME     $WORKER_NAME (zone $ZONE)
   ZONE_ID         ${ZONE_ID:-(not set)}
   EXTRA_ORIGINS   ${EXTRA_ORIGINS:-(none)}
@@ -613,6 +726,19 @@ EOF
     fi
   else
     bad "rclone cannot read $REMOTE: run setup first, or check the remote $RCLONE_REMOTE"
+  fi
+
+  if [ -n "$DATABASE_NAME" ]; then
+    $WRANGLER d1 info "$DATABASE_NAME" > /dev/null 2>&1 && echo "  ok   database $DATABASE_NAME" ||
+      bad "database $DATABASE_NAME not found: $WRANGLER d1 create $DATABASE_NAME"
+  fi
+  if [ -n "$SITE_DIR" ]; then
+    say "site $SITE_DIR"
+    echo "  public/: $(find "$SITE_DIR/public" -type f | wc -l) files; functions: $(cd "$SITE_DIR" && find functions -name '*.js' 2>/dev/null | tr '\n' ' ')"
+    [ ! -f "$SITE_DIR/wrangler.toml" ] ||
+      echo "  note $SITE_DIR has its own wrangler.toml: if $APP_HOST is still a custom domain of that Pages project, remove it there first (deploy/README.md)"
+    [ -d "$SITE_DIR/.git" ] && [ -n "$(git -C "$SITE_DIR" status --porcelain --untracked-files=no)" ] &&
+      warn "$SITE_DIR has uncommitted changes, deployed as they are"
   fi
 
   case " $BUNDLES " in *" $DEFAULT_BUNDLE "*) ;; *) bad "DEFAULT_BUNDLE $DEFAULT_BUNDLE is not one of BUNDLES" ;; esac

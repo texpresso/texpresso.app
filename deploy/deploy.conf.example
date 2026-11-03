@@ -13,6 +13,14 @@ BUCKET=texpresso-data
 #BUNDLES="tt2022 tt2026"
 #DEFAULT_BUNDLE=tt2026
 
+# The site at the root of the host (e.g. the landing page: public/ and
+# functions/), the former paths of the app, redirected to it, and the D1
+# database of the feedback form (and of the site's functions, as DB)
+#SITE_DIR="$CONF_DIR/../site"
+#OLD_PATHS="test"
+#DATABASE_NAME=texpresso
+#DATABASE_ID=<id printed by wrangler d1 create>
+
 # Optional, with their defaults
 #BUNDLES_DIR=$REPO/bundles      # where NAME/ and NAME.deps are
 #WORKER_NAME=texpresso

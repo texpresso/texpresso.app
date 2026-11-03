@@ -22,6 +22,12 @@ import argparse
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import unquote, urlsplit
 import socket
+import json
+import time
+
+# The messages of the feedback form, as the deployed app saves them in D1
+# (cloudflare/feedback.js): one JSON object per line
+FEEDBACK = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build', 'feedback.jsonl')
 
 
 class ReuseAddrHTTPServer(HTTPServer):
@@ -100,6 +106,30 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
             self.client_address[0],
             self.log_date_time_string(),
             format % args))
+
+    def do_POST(self):
+        if urlsplit(self.path).path != '/feedback':
+            self.send_error(404, "Not found")
+            return
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'null')
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            reply = 400, {'ok': False, 'error': 'The message could not be read.'}
+        elif not str(body.get('message', '')).strip():
+            reply = 400, {'ok': False, 'error': 'Write a message first.'}
+        else:
+            os.makedirs(os.path.dirname(FEEDBACK), exist_ok=True)
+            with open(FEEDBACK, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), **body}) + '\n')
+            reply = 200, {'ok': True}
+        data = json.dumps(reply[1]).encode()
+        self.send_response(reply[0])
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def end_headers(self):
         for h, v in self.security_headers.items():
