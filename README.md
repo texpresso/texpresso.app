@@ -14,6 +14,8 @@ Structure of the repository:
 - `bundle-2026/` (not in the repository)
   The TeX data files, flat: one directory, files looked up by name. Made
   from TeX Live 2026 by `engine/host/make-bundle.py`, see below.
+- [TODO.md](TODO.md)
+  Deferred work.
 - [tests/](tests/)
   Tests for the different components; `tests/engine` is a test suite made
   of arXiv papers.
