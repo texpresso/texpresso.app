@@ -45,8 +45,10 @@ READ = re.compile(r'^read \d+ bytes of \.\./bundle/(.*)$', re.M)
 def compile_reads(directory, name, timeout=60):
     """Bundle files read compiling directory/name, in order, once each."""
     try:
+        # The reads are on stdout. Not with stderr: a line written there can
+        # land in the middle of one of them, which is then lost
         r = subprocess.run([EXE, FORMAT, name], cwd=directory, timeout=timeout,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         log = r.stdout.decode('utf-8', 'replace')
     except subprocess.TimeoutExpired as e:
         log = (e.stdout or b'').decode('utf-8', 'replace')
