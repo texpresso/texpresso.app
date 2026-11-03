@@ -112,7 +112,11 @@
     width: min(22rem, calc(100vw - 2rem)); height: min(30rem, calc(100vh - 5rem)); max-width: none; overflow: hidden; }
   #feedback-dialog[open] { display: flex; flex-direction: column; }
   #feedback-dialog > header { display: flex; align-items: center; gap: .5rem; padding: .5rem .5rem .5rem .8rem;
-    border-bottom: 1px solid var(--border); background: var(--beta); }
+    border-bottom: 1px solid var(--border); background: var(--beta); cursor: pointer; user-select: none; }
+  /* Collapsed (a click on the header): the header alone */
+  #feedback-dialog.collapsed { height: auto; }
+  #feedback-dialog.collapsed > :not(header) { display: none; }
+  #feedback-dialog.collapsed > header { border-bottom: none; }
   #feedback-dialog > header div { flex: 1; line-height: 1.2; }
   #feedback-dialog > header small { display: block; color: var(--muted); font-size: .75rem; }
   #feedback-dialog > header button { border: none; background: none; font-size: 1.1rem; color: var(--muted); }
@@ -428,7 +432,7 @@
   </form>
 </dialog>
 <dialog id="feedback-dialog" aria-label="Feedback">
-  <header><div><strong>TeXpresso</strong><small>beta · we read every message</small></div>
+  <header title="Show or hide the conversation"><div><strong>TeXpresso</strong><small>beta · we read every message</small></div>
     <button class="close" title="Close (Esc)" aria-label="Close">×</button></header>
   <div class="log" role="log" aria-live="polite"></div>
   <form class="compose">

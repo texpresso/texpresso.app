@@ -9,7 +9,8 @@
 //   setupFeedback(dialog, { url, version, bundle, crashes, settings })
 //     bundle() → its name; crashes: crash reports are on (said below the
 //     greeting, with settings() opening the settings to turn them off)
-//   → open(): shows the panel
+//   → open(): shows the panel, expanded (a click on its header collapses
+//     it to the header, or expands it)
 
 const UID_KEY = 'texpresso.feedback.uid';
 const FROM_KEY = 'texpresso.feedback.from';  // { name, email } given
@@ -201,13 +202,20 @@ export function setupFeedback(dialog, { url, version, bundle, crashes = false, s
 
     // A panel, not a modal dialog: Esc and × close it
     const close = () => dialog.close();
-    dialog.querySelector('header .close').addEventListener('click', close);
+    const header = dialog.querySelector('header');
+    header.querySelector('.close').addEventListener('click', e => { e.stopPropagation(); close(); });
+    header.addEventListener('click', () => {
+        if (dialog.classList.toggle('collapsed')) return;
+        scroll();
+        input.focus();
+    });
     dialog.addEventListener('keydown', e => {
         if (e.key === 'Escape') { e.preventDefault(); close(); }
     });
 
     function open() {
-        if (dialog.open) return input.focus();
+        dialog.classList.remove('collapsed');
+        if (dialog.open) return scroll(), input.focus();
         dialog.show();
         scroll();
         input.focus();
