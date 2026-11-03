@@ -5,7 +5,7 @@
 // website? }. uid is a random id the browser keeps: the messages of one
 // browser can be found, or deleted, together. website is a field people
 // do not see: a bot filling it is answered as if its message was saved.
-// TURNSTILE_SECRET, if set, requires a Turnstile token (turnstileToken).
+// (TURNSTILE_SECRET is the site's: the form has no Turnstile widget.)
 
 const LIMITS = { message: 10000, name: 200, email: 254, version: 100, bundle: 50 };
 const UID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -42,17 +42,6 @@ export async function feedback(request, env) {
         if (value.length > LIMITS[key]) return fail(400, `The ${key} is too long (at most ${LIMITS[key]} characters).`);
     if (email && !EMAIL.test(email)) return fail(400, 'Enter an e-mail address like name@example.com, or none.');
     if (!UID.test(uid)) return fail(400, 'The message could not be read.');
-
-    if (env.TURNSTILE_SECRET) {
-        const form = new FormData();
-        form.append('secret', env.TURNSTILE_SECRET);
-        form.append('response', String(body.turnstileToken ?? ''));
-        const ip = request.headers.get('CF-Connecting-IP');
-        if (ip) form.append('remoteip', ip);
-        const verify = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: form })
-            .then(r => r.json()).catch(() => ({ success: false }));
-        if (!verify.success) return fail(400, 'The verification check failed. Reload the page and try again.');
-    }
 
     try {
         const now = new Date();

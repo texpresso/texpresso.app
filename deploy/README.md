@@ -351,8 +351,8 @@ optionally a name and an e-mail. It goes to `APP_URL/feedback`
 the version of the app, the bundle of the project, the country (from
 Cloudflare) and a random id of the browser (`uid`), never the document.
 A browser may send 20 messages an hour; a hidden field catches simple
-bots. If spam comes anyway, set the secret `TURNSTILE_SECRET` (see
-below). Reading them:
+bots (the form has no Turnstile check yet: to add if spam comes anyway).
+Reading them:
 
     npx wrangler@4 d1 execute DATABASE_NAME --remote \
       --command "SELECT created_at, name, email, message, version, bundle FROM feedback ORDER BY created_at DESC LIMIT 50"
@@ -363,8 +363,8 @@ below). Reading them:
 Or in the dashboard: Storage & Databases > D1 > the database > Console.
 Locally, `server.py` appends the messages to `build/feedback.jsonl`.
 
-**Secrets.** The site's functions and the feedback read
-`TURNSTILE_SECRET` when it is set, as a secret of the Worker:
+**Secrets.** The site's functions read theirs (the landing page's
+`TURNSTILE_SECRET`) as secrets of the Worker:
 
     npx wrangler@4 secret put TURNSTILE_SECRET --name WORKER_NAME
 
