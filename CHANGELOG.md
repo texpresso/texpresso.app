@@ -28,6 +28,13 @@ wrong or new, and its consequences. Known problems are in
   the browser is online again. The page's own copy of the list is loaded
   again when it failed (it was an empty list for the session: fonts the
   page downloads were missing).
+- **The service worker no longer stands between the app and the network
+  when the browser's storage fails**: it went to its cache before every
+  request, and a failure there failed the request ("NetworkError"), every
+  retry too, while other sites worked. Its copy of a response keeps it
+  alive until written (`waitUntil`). Load failures are reported with
+  whether a service worker controlled the page, and whether the browser
+  was online.
 - The browser's notice of a ResizeObserver loop is not a crash: the
   preview lays out at the next frame, and crash reports leave it out.
 - **Prefetch lists lost files at random.** `make-prefetch.py` read the

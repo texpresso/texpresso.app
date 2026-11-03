@@ -2605,7 +2605,10 @@
                 console.error('🚨 Worker reported error:', data.message);
                 if (data.id === undefined) {
                     setStatus('error', `${data.message}. Trying again…`);
-                    reportCrash('load', data.message, data.stack);
+                    // With what may explain a failure to download: the service
+                    // worker, the network as the browser sees it
+                    reportCrash('load', data.message, `${data.stack ?? ''}\nservice worker: `
+                        + `${navigator.serviceWorker?.controller ? 'yes' : 'no'}, online: ${navigator.onLine}`);
                     retryLoad();
                 }
                 for (const [id, p] of pending) {

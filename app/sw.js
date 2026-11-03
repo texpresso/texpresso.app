@@ -18,18 +18,28 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
     const request = e.request;
     if (request.method !== 'GET' || !/^https?:/.test(request.url) || request.headers.has('range')) return;
-    e.respondWith(respond(request));
+    e.respondWith(respond(request, e));
 });
 
-async function respond(request) {
-    const cache = await caches.open(CACHE);
-    // The page, whatever its query (?backend=...)
-    const cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' });
+// The cache is a help, never an obstacle: when the browser's storage fails
+// (a broken profile, a full disk, a private window), requests go to the
+// network as if there were no service worker. The copy put in the cache
+// keeps the service worker alive until it is written (waitUntil): a long
+// download otherwise outlasts its idle timeout.
+async function respond(request, event) {
+    let cache = null, cached = null;
+    try {
+        cache = await caches.open(CACHE);
+        // The page, whatever its query (?backend=...)
+        cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' });
+    } catch (err) {
+        console.warn('service worker: no cache,', err);
+    }
     if (cached && /\bimmutable\b/.test(cached.headers.get('Cache-Control') ?? '')) return cached;
     try {
         const response = await fetch(request);
-        if (response.ok && response.status === 200 && response.type !== 'opaque')
-            cache.put(request, response.clone()).catch(() => {});
+        if (cache && response.ok && response.status === 200 && response.type !== 'opaque')
+            event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
         return response;
     } catch (err) {
         if (cached) return cached;
