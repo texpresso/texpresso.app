@@ -109,7 +109,7 @@ In this repository, `.gitignore` ignores `*.conf` (but the example) and
 
     deploy/deploy.sh my.conf bundle
 
-`BUNDLES` (default `tt2026`) names the bundles the app offers, oldest
+`BUNDLES` (default `tt2022 tt2026`) names the bundles the app offers, oldest
 first, each made by `bundles/build.py NAME` in `bundles/` (or in
 `BUNDLES_DIR`). Below, ID is a bundle at its revision, `NAME/vREV`
 (`tt2026/v1`). For each one not in the bucket yet, `bundle`:

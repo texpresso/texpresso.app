@@ -7,6 +7,7 @@
 /bundles/*.lst
 /bundles/*.deps
 /bundles/texlive-*-texmf.tar.xz*
+/bundles/tlextras-*.tar*
 
 # The earlier bundle and the desktop TeXpresso, not in this repository
 /bundle/

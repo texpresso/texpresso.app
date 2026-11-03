@@ -160,7 +160,7 @@ deploy/deploy.sh my.conf check          # what a browser would fetch
 The scripts, in `deploy/`:
 - `deploy.sh`: the commands above. `release` runs them all (see
   [deploy/README.md](deploy/README.md#everything-at-once)). `bundle` uploads
-  the revision of each bundle of `BUNDLES` (default `tt2026`) not in the
+  the revision of each bundle of `BUNDLES` (default `tt2022 tt2026`) not in the
   bucket yet: the files no bundle before it has, compressed, under
   `files/NAME/vREVISION/` as `FILE~h` (with their sha256 on a first line),
   then its list `NAME/vREVISION.lst`, which says the folder of each file. `format` makes the

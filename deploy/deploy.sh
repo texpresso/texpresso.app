@@ -21,7 +21,7 @@
 #   DATA_URL        public address of the bucket, e.g. https://data.example.com
 #   BUCKET          name of the R2 bucket
 #   BUNDLES         the bundles the app offers (bundles/bundles.toml), oldest
-#                   first (default: tt2026), each at the revision that
+#                   first (default: tt2022 tt2026), each at the revision that
 #                   bundles.toml says. A bundle stores in the bucket only
 #                   the files the bundles before it, and its earlier
 #                   revisions, do not have: keep them in this order, and add
@@ -85,7 +85,7 @@ for old in BUNDLE_VERSION BUNDLE_DIR BUNDLE_HASHED FORMAT DEPS; do
     exit 1
   fi
 done
-BUNDLES=${BUNDLES:-tt2026}
+BUNDLES=${BUNDLES:-"tt2022 tt2026"}
 DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
 BUNDLES_DIR=${BUNDLES_DIR:-$REPO/bundles}
 WORKER_NAME=${WORKER_NAME:-texpresso}

@@ -23,9 +23,9 @@ They are added to the lists.
 BUNDLE.deps: one line per list, `NAME FILE...`; NAME `*` is the startup
 set. Lines starting with # are comments.
 
-The engine is build/engine/release/dxetex-bin.exe with the format
-build/txetex.fmt (made from BUNDLE: `make -C engine format`). It runs
-in build/prefetch; the whole takes a few minutes.
+The engine is build/engine/release/dxetex-bin.exe with the format FORMAT
+(default build/txetex.fmt), made from BUNDLE (`make -C engine format`).
+It runs in build/prefetch; the whole takes a few minutes.
 """
 
 import os, re, shutil, subprocess, sys
@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 SHARE = 0.2
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(REPO, 'build/engine/release/dxetex-bin.exe')
-FORMAT = os.path.join(REPO, 'build/txetex.fmt')
+FORMAT = os.environ.get('FORMAT') or os.path.join(REPO, 'build/txetex.fmt')
 WORK = os.path.join(REPO, 'build/prefetch')
 
 BODY = '\\begin{document}\nText \\textbf{bold} \\emph{it} $x^2+\\alpha$\n\\end{document}\n'
@@ -110,9 +110,11 @@ def main(bundle, corpus=os.path.join(REPO, 'tests/engine')):
         os.remove(link)
     os.symlink(bundle, link)
     os.makedirs(os.path.join(WORK, 'packages'), exist_ok=True)
-    # The engine looks in ../bundle
-    if not os.path.lexists(os.path.join(WORK, 'packages', 'bundle')):
-        os.symlink(link, os.path.join(WORK, 'packages', 'bundle'))
+    # The engine looks in ../bundle: relative, the link survives moving WORK
+    up = os.path.join(WORK, 'packages', 'bundle')
+    if os.path.lexists(up):
+        os.remove(up)
+    os.symlink(os.path.join('..', 'bundle'), up)
 
     fonts = font_map(bundle)
     def with_renderer(files):

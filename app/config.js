@@ -13,6 +13,13 @@ const config = {
     //   deps    what to download together (make-prefetch.py)
     //   format  the format, made from the bundle for this build of the engine
     bundles: {
+        tt2022: {
+            title: 'TeX Live 2022',
+            files: 'bundles/tt2022/',
+            list: 'bundles/tt2022.lst',
+            deps: 'bundles/tt2022.deps',
+            format: 'build/txetex-tt2022.fmt',
+        },
         tt2026: {
             title: 'TeX Live 2026',
             files: 'bundles/tt2026/',
