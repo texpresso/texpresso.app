@@ -7,6 +7,21 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-03
 
+- **Edits not saved after the browser closed the database.** Browsers
+  close IndexedDB connections on their own (Firefox when a page is
+  frozen, Safari in the background, site data cleared); the project kept
+  its connection, and every save failed from then on, until a reload. A
+  closed connection is now opened again, and the pending changes saved on
+  it. Found by the crash reports ("The database connection is closing").
+- **Unstable connections stopped the engine from loading.** Its list was
+  tried 4 times in 4 s, its format (24 MB) and wasm once; one failure and
+  the engine never loaded, until a reload. They are tried for about 40 s
+  now, then the page starts the worker again 15 s later, or as soon as
+  the browser is online again. The page's own copy of the list is loaded
+  again when it failed (it was an empty list for the session: fonts the
+  page downloads were missing).
+- The browser's notice of a ResizeObserver loop is not a crash: the
+  preview lays out at the next frame, and crash reports leave it out.
 - **Prefetch lists lost files at random.** `make-prefetch.py` read the
   engine's stdout and stderr through one pipe, and a line of one could
   land in the middle of a line of the other: the file it named was not in

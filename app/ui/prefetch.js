@@ -125,6 +125,9 @@ export class Prefetcher {
 // Failures (an exception, HTTP 0, 429 or 5xx) are tried again after these
 // delays (ms).
 export const RETRY_DELAYS = [250, 1000, 3000];
+// For what the engine cannot start without (its list, format and wasm):
+// longer, over an unstable connection
+export const STARTUP_DELAYS = [250, 1000, 3000, 5000, 10000, 20000];
 export const retryable = status => status === 0 || status === 429 || status >= 500;
 
 const HASH_LINE = 65; // 64 hex digits and \n
@@ -151,7 +154,7 @@ export function forget(url) {
 }
 export const retryUrl = (url, attempt) => attempt ? `${url}?retry=${attempt}` : url;
 
-export async function fetchRetrying(url, hashed = false) {
+export async function fetchRetrying(url, hashed = false, delays = RETRY_DELAYS) {
     let detail;
     for (let attempt = 0; ; attempt++) {
         try {
@@ -172,9 +175,9 @@ export async function fetchRetrying(url, hashed = false) {
             // Also a body cut short: arrayBuffer() rejects
             detail = `${err.name}: ${err.message}`;
         }
-        if (attempt === RETRY_DELAYS.length) return { data: null, detail };
+        if (attempt === delays.length) return { data: null, detail };
         console.warn(`${url}: ${detail}, trying again`);
-        await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS[attempt]));
+        await new Promise(resolve => setTimeout(resolve, delays[attempt]));
     }
 }
 
@@ -204,8 +207,8 @@ export function parseList(text, files) {
 // The address of a file of the list: its folder, its name, the suffix
 export const fileUrl = (list, name) => list.get(name) + name + list.suffix;
 
-export async function loadList(bundle) {
-    const { data, detail } = await fetchRetrying(bundle.list);
+export async function loadList(bundle, delays = RETRY_DELAYS) {
+    const { data, detail } = await fetchRetrying(bundle.list, false, delays);
     if (!data) throw new Error(`${bundle.list}: ${detail ?? 'not found'}`);
     try {
         return parseList(new TextDecoder().decode(data), bundle.files);

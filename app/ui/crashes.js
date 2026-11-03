@@ -68,7 +68,9 @@ export function setupCrashes({ url, version, bundle, backend, enabled }) {
 
     // Uncaught errors of the page, from the app's scripts only (not those
     // of extensions)
+    // (but the browser's notice of a ResizeObserver loop: not an error)
     addEventListener('error', e => {
+        if (/^ResizeObserver loop/.test(e.message)) return;
         if (e.filename?.startsWith(base))
             report('page', e.error?.message ?? e.message, e.error?.stack ?? `${e.filename}:${e.lineno}:${e.colno}`);
     });

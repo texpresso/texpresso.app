@@ -478,7 +478,7 @@
     import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, VERSION } from './config.js';
     import { setupFeedback } from './ui/feedback.js';
     import { setupCrashes } from './ui/crashes.js';
-    import { Prefetcher, fetchRetrying, loadList, fileUrl } from './ui/prefetch.js';
+    import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
     import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
         indentWithTab, StreamLanguage, stex, oneDark } from './vendor/codemirror/codemirror.js';
@@ -1895,13 +1895,16 @@
 
     // Bundle files of the renderer: downloaded ahead when the worker says
     // they will be needed (see ui/prefetch.js)
-    const bundleList = loadList(bundle).catch(err => {
+    // The list, loaded again at the next file if it could not be
+    let bundleList = null;
+    const listOfBundle = () => bundleList ??= loadList(bundle, STARTUP_DELAYS).catch(err => {
         console.error(err);
-        return new Map();
+        bundleList = null;
+        return null;
     });
     const bundleFiles = new Prefetcher(async name => {
-        const list = await bundleList;
-        return list.has(name) ? (await fetchRetrying(fileUrl(list, name), list.hashed)).data : null;
+        const list = await listOfBundle();
+        return list?.has(name) ? (await fetchRetrying(fileUrl(list, name), list.hashed)).data : null;
     }, 6);
 
     // Bundle files downloading, next to the status mark: those of the worker
@@ -2566,8 +2569,9 @@
             case 'error':
                 console.error('🚨 Worker reported error:', data.message);
                 if (data.id === undefined) {
-                    setStatus('error', data.message);
+                    setStatus('error', `${data.message}. Trying again…`);
                     reportCrash('load', data.message, data.stack);
+                    retryLoad();
                 }
                 for (const [id, p] of pending) {
                     if (data.id !== undefined && data.id !== id) continue;
@@ -2601,6 +2605,22 @@
         sentTexts.clear();
         if (project.files.size)
             worker.postMessage({ cmd: 'files', put: Object.fromEntries(project.files) });
+    }
+
+    // The engine could not load (over an unstable connection, after its own
+    // attempts): a new worker in a while, or as soon as the browser is
+    // online again. What arrived is in the service worker's cache.
+    const LOAD_RETRY = 15000;
+    let loadRetry = null;
+    function retryLoad() {
+        const again = () => {
+            clearTimeout(loadRetry);
+            removeEventListener('online', again);
+            if (!ready) restartWorker('loading failed');
+        };
+        clearTimeout(loadRetry);
+        loadRetry = setTimeout(again, LOAD_RETRY);
+        addEventListener('online', again, { once: true });
     }
 
     // The engine cannot be interrupted: terminate the worker, and start a

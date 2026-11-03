@@ -82,13 +82,19 @@ export class Preview {
             }, { once: true });
         watchRatio();
 
-        let width = container.clientWidth, height = container.clientHeight;
+        // The layout follows at the next frame: in the observer, pages made
+        // taller by fit-width bring a scrollbar, which narrows the container
+        // again in the same frame (a loop the browser complains about)
+        let width = container.clientWidth, height = container.clientHeight, frame = 0;
         new ResizeObserver(() => {
-            if (container.clientWidth === width && container.clientHeight === height) return;
-            width = container.clientWidth;
-            height = container.clientHeight;
-            if (this.mode !== 'fit-width' && this.mode !== 'fit-page') return;
-            this.relayout();
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+                if (container.clientWidth === width && container.clientHeight === height) return;
+                width = container.clientWidth;
+                height = container.clientHeight;
+                if (this.mode !== 'fit-width' && this.mode !== 'fit-page') return;
+                this.relayout();
+            });
         }).observe(container);
 
         container.addEventListener('scroll', () => this.trackPage(), { passive: true });

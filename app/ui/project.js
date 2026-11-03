@@ -112,19 +112,42 @@ function upgrade(db, tx, oldVersion) {
     }
 }
 
+// The browser may close the connection on its own (Firefox when the page
+// is frozen, Safari in the background, site data cleared...): a closed one
+// is opened again (see transaction, flush)
 let dbPromise = null;
 function openDb() {
-    return dbPromise ??= (async () => {
+    if (dbPromise) return dbPromise;
+    const promise = dbPromise = (async () => {
         if (!globalThis.indexedDB) return null;
         try {
             const req = indexedDB.open(DB_NAME, DB_VERSION);
             req.onupgradeneeded = e => upgrade(req.result, req.transaction, e.oldVersion);
-            return await request(req);
+            const db = await request(req);
+            db.onclose = () => { if (dbPromise === promise) dbPromise = null; };
+            return db;
         } catch (err) {
             console.warn('project: cannot open IndexedDB, files will not be saved:', err);
             return null;
         }
     })();
+    return promise;
+}
+
+const closing = err => err?.name === 'InvalidStateError';
+
+// A transaction of the database, on a new connection if it was closed
+async function transaction(stores, mode = 'readonly') {
+    for (let retried = false; ; retried = true) {
+        const db = await openDb();
+        if (!db) return null;
+        try {
+            return db.transaction(stores, mode);
+        } catch (err) {
+            if (!closing(err) || retried) throw err;
+            dbPromise = null;
+        }
+    }
 }
 
 // The bundle of the projects made before bundles had names
@@ -154,17 +177,15 @@ export class Project {
     }
 
     static async list() {
-        const db = await openDb();
-        if (!db) return [];
-        return request(db.transaction('projects').objectStore('projects').getAll());
+        const tx = await transaction('projects');
+        return tx ? request(tx.objectStore('projects').getAll()) : [];
     }
 
     // A new project, with files given as [path, bytes]: its id
     static async create(name, entries = [], { share = null, bundle = DEFAULT_BUNDLE } = {}) {
-        const db = await openDb();
         const id = newId(), now = Date.now();
-        if (!db) return id;
-        const tx = db.transaction(['projects', 'files'], 'readwrite');
+        const tx = await transaction(['projects', 'files'], 'readwrite');
+        if (!tx) return id;
         tx.objectStore('projects').put({ id, name, created: now, modified: now, bundle, ...share && { share } }, id);
         for (const [path, data] of entries) tx.objectStore('files').put(data, [id, path]);
         await done(tx);
@@ -176,9 +197,8 @@ export class Project {
     }
 
     static async update(id, values) {
-        const db = await openDb();
-        if (!db) return;
-        const tx = db.transaction('projects', 'readwrite');
+        const tx = await transaction('projects', 'readwrite');
+        if (!tx) return;
         const store = tx.objectStore('projects');
         const record = await request(store.get(id));
         if (record) store.put({ ...record, ...values }, id);
@@ -186,9 +206,8 @@ export class Project {
     }
 
     static async delete(id) {
-        const db = await openDb();
-        if (!db) return;
-        const tx = db.transaction(['projects', 'files', 'meta'], 'readwrite');
+        const tx = await transaction(['projects', 'files', 'meta'], 'readwrite');
+        if (!tx) return;
         tx.objectStore('projects').delete(id);
         tx.objectStore('files').delete(projectKeys(id));
         tx.objectStore('meta').delete(id);
@@ -199,7 +218,7 @@ export class Project {
     static async open(id = null) {
         const db = await openDb();
         if (!db) return Project.loaded(new Project(null, { id: 'local', name: 'Project', bundle: DEFAULT_BUNDLE }));
-        const get = (store, key) => request(db.transaction(store).objectStore(store).get(key));
+        const get = async (store, key) => request((await transaction(store)).objectStore(store).get(key));
         let record = id && await get('projects', id);
         if (!record) {
             const current = await get('state', 'current');
@@ -207,8 +226,8 @@ export class Project {
         }
         if (!record) record = (await Project.list()).sort((a, b) => b.modified - a.modified)[0];
         if (!record) record = await get('projects', await Project.create('My project'));
-        const project = new Project(db, record);
-        const tx = db.transaction(['files', 'meta', 'state'], 'readwrite');
+        const project = new Project(await openDb(), record);
+        const tx = await transaction(['files', 'meta', 'state'], 'readwrite');
         const files = tx.objectStore('files'), meta = tx.objectStore('meta');
         const [keys, values, saved] = await Promise.all([
             request(files.getAllKeys(projectKeys(record.id))), request(files.getAll(projectKeys(record.id))),
@@ -333,8 +352,8 @@ export class Project {
         this.files.clear();
         this.unsaved.clear();
         this.meta = { main: null, open: null };
-        if (this.db) {
-            const tx = this.db.transaction(['files', 'meta'], 'readwrite');
+        const tx = this.db && await transaction(['files', 'meta'], 'readwrite').catch(() => null);
+        if (tx) {
             tx.objectStore('files').delete(projectKeys(this.id));
             tx.objectStore('meta').delete(this.id);
             await done(tx).catch(() => {});
@@ -357,12 +376,26 @@ export class Project {
         this.saveTimer = setTimeout(() => this.flush(), SAVE_DELAY);
     }
 
-    // Resolves once written
-    flush() {
+    // Resolves once written. The transaction starts at once when it can:
+    // flush runs as the page is hidden, maybe closed
+    flush(retry = true) {
         clearTimeout(this.saveTimer);
         this.saveTimer = null;
         if (!this.db || (!this.unsaved.size && !this.metaUnsaved)) return Promise.resolve();
-        const tx = this.db.transaction(['files', 'meta', 'projects'], 'readwrite');
+        let tx;
+        try {
+            tx = this.db.transaction(['files', 'meta', 'projects'], 'readwrite');
+        } catch (err) {
+            // The browser closed the connection: on a new one, the changes
+            // still pending
+            if (!closing(err) || !retry) return Promise.resolve(console.warn('project: cannot save:', err));
+            if (dbPromise) dbPromise = null;
+            return openDb().then(db => {
+                if (!db || !this.db) return;
+                this.db = db;
+                return this.flush(false);
+            });
+        }
         const files = tx.objectStore('files');
         for (const [path, data] of this.unsaved) {
             if (data) files.put(data, [this.id, path]);
