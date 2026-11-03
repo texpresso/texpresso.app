@@ -15,7 +15,11 @@ wrong or new, and its consequences. Known problems are in
   `site/` (its static files, Pages Functions and redirects); the Worker
   serves it at the root of the host, the app at `/beta/`, and
   `site/public/_redirects` sends `/test/` there. Locally too:
-  http://localhost:8000/beta/.
+  http://localhost:8000/beta/. The private beta is kept out of search
+  engines (`robots.txt`, `X-Robots-Tag: noindex`).
+- **Two `_headers` rules with one pattern: only one applies.** The app's
+  headers now go in the site's rule for the app's folder, when there is
+  one.
 
 - **TeX Live 2022 offered again** (`tt2022`), next to 2026: tectonic's
   bundle the app used until now, as tectonic publishes it. Deployed
