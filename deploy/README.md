@@ -295,6 +295,44 @@ server (`server.py`) has no signalling: sharing works on a deployment, or
 with the deployed site served by `npx wrangler@4 dev` from
 `build/deploy/app`.
 
+## Costs
+
+R2 charges for storage and for requests, not for the bytes downloaded.
+Its free tier, each month (as of 2026; see Cloudflare's R2 pricing page):
+10 GB of storage, 1 million Class A operations (writes, listings) and 10
+million Class B operations (reads). Beyond: $0.015 per GB-month, $4.50 per
+million Class A, $0.36 per million Class B. Small files cost nothing
+more: there is no minimum size per object.
+
+- **Storage.** A bundle is 1.7 GB compressed; a later one adds only the
+  files it does not share with those before it (about 0.7 GB for TeX
+  Live 2022 to 2026). Several releases fit in 10 GB. Deleting is free.
+- **Uploads.** One write per file: about 157,000 for a first bundle, 16% of
+  a month's free writes (some $0.70 otherwise), once. `upload-bundle.sh`
+  lists the bucket (one request per 1,000 names) instead of checking each
+  file, and a bundle whose list is in the bucket is not uploaded again;
+  `RECHECK=1` costs listings only.
+- **Downloads.** Browsers read the bucket through its custom domain and
+  Cloudflare's cache: a cache hit does not reach R2, and costs nothing.
+  Only misses are reads (a file not yet cached at a location, or dropped
+  from it). A first compilation reads a few hundred files, kept afterwards
+  by the browser and the service worker: even without any cache hit, the
+  free reads cover some 30,000 first loads a month. Without the cache rule,
+  every request reaches R2: still cheap, but slower, which is why `check`
+  fails when files are not cached.
+- **The Worker.** Requests for the app's files (static assets) are free;
+  only `signal/` runs the Worker, within the daily limits of the free plan
+  (see Shared projects).
+
+To see where you are: R2 Object Storage > Overview in the dashboard shows
+the storage and the Class A and Class B operations of the current month,
+next to the free amounts, and each bucket's Metrics tab its own share.
+Usage beyond the free tier appears in Manage Account > Billing as billable
+usage, charged at the end of the month. Notifications (Manage Account >
+Notifications) can send an email when billable usage of a product passes
+an amount: one for R2 at a few dollars says when the free tier is left
+behind.
+
 ## Trying it locally
 
 `EXTRA_ORIGINS="http://localhost:8000"` in the configuration (then
