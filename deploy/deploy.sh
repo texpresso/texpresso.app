@@ -121,6 +121,14 @@ APP_PATH=${APP_URL#"$ORIGIN"/}; APP_PATH=${APP_PATH%/}
 die() { echo "$0: $*" >&2; exit 1; }
 [ -n "$APP_PATH" ] || die "APP_URL $APP_URL: the app is in a folder of the site's host (e.g. /beta/)"
 [ ! -e "$SITE/public/$APP_PATH" ] || die "site/public/$APP_PATH is in the way of the app (APP_URL $APP_URL)"
+# Redirects run before the assets: none may take the app's path
+if [ -f "$SITE/public/_redirects" ]; then
+  while read -r from to _; do
+    case $from in "/$APP_PATH"|"/$APP_PATH/"|"/$APP_PATH/"*|"/$APP_PATH*")
+      die "site/public/_redirects sends $from to $to: the app would not be reached at APP_URL $APP_URL" ;;
+    esac
+  done < "$SITE/public/_redirects"
+fi
 if [ -n "$DATABASE_NAME$DATABASE_ID" ] && { [ -z "$DATABASE_NAME" ] || [ -z "$DATABASE_ID" ]; }; then
   die "set both DATABASE_NAME and DATABASE_ID, or neither"
 fi
