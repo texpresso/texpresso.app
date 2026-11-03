@@ -150,6 +150,38 @@ placeholder record: type `AAAA`, name `@` (or the subdomain), content
 
 ## Everything at once
 
+After `setup`, once:
+
+    engine/host/deploy.sh my.conf release
+
+`release` does the whole deployment, checked first:
+
+1. It prints the configuration (every setting, defaults included), the
+   commit deployed, and what is left to do: whether the bundle has to be
+   compressed (15–20 minutes) or uploaded, whether the format has to be
+   made again.
+2. It checks, before changing anything: the tools (`emcc`, `rclone`,
+   `brotli`, wrangler...), that wrangler is logged in, that rclone reads
+   the bucket, that the bundle is one made by `make-bundle.py`. A failure
+   stops here. Uncommitted changes in the repository and an
+   `engine/host/bundle.lst` that does not list the bundle are warnings.
+3. It asks before going on (`-y` does not ask, `-n` stops after the
+   checks: `deploy.sh -n my.conf release`).
+4. It builds the engine of `ENGINE_BUILD` (`make profile-release` with the
+   native and wasm targets, without changing the profile `make`
+   remembers), and the native engine that makes the format.
+5. It makes the format again when the engine or the bundle changed since
+   it was last made by `release` (a stamp in `engine/build/deploy`). The
+   format depends on the engine's memory layout: an unchanged layout gives
+   the same file, which is then not uploaded again.
+6. It runs `bundle`, `format`, `app` and `check`, and ends with what was
+   uploaded, what was there already, and whether the checks passed.
+
+Each step skips what is done, so a `release` interrupted (or failed) can
+be run again.
+
+The commands one by one, as `release` runs them:
+
     engine/host/deploy.sh my.conf setup bundle format app check
 
 ## Installing and offline
