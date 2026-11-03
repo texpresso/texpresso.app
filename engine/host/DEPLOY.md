@@ -92,12 +92,20 @@ This does three things:
 - Compresses `bundle-2026/` (or `BUNDLE_DIR`) into
   `engine/build/deploy/bundle-2026-br`. Files that
   brotli does not make smaller are kept as is. The first time takes about
-  15–20 minutes; later runs only redo changed files.
+  15–20 minutes.
 - Uploads the files under `BUNDLE_VERSION/` with rclone, with
-  `Content-Encoding: br` on the compressed ones, and checks the upload.
-  It then fetches a few files from `DATA_URL` as a browser would. An
-  interrupted upload resumes when run again.
+  `Content-Encoding: br` on the compressed ones: one listing of the bucket
+  says which files are missing or of another size, only those are
+  uploaded, and a second listing checks them. It then fetches a few files
+  from `DATA_URL` as a browser would; a failure there is reported, and the
+  upload is still recorded as done. An interrupted upload resumes when run
+  again.
 - Uploads the list of files as `BUNDLE_VERSION.lst`.
+
+Later runs skip what is done: the compressed copy when it was completed
+from this bundle (its `SHA256SUM`), the upload when the same files were
+uploaded to this bucket and version (stamps in `engine/build/deploy`).
+`RECHECK=1` checks every file again, in the copy and in the bucket.
 
 Objects are cached as immutable. To change the bundle, set a new
 `BUNDLE_VERSION` (v2, ...), then run `bundle` and `app` again. The old
