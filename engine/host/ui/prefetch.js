@@ -1,0 +1,134 @@
+// Downloads of bundle files ahead of their use, shared by the engine worker
+// and the page (the renderer). TeX asks for files one at a time, each a
+// round trip: the lists made by make-prefetch.py say what else to download
+// at the same time.
+//
+//   const files = new Prefetcher(download, jobs)
+//   files.want(names)     // download in the background, in order
+//   await files.get(name) // its contents (null: missing), now
+//   files.ready(name)     // its contents if downloaded already
+//
+// download(name, background) → Promise<Uint8Array | null>. Contents are kept
+// for the lifetime of the Prefetcher: later runs use them again.
+//
+//   fetchRetrying(url) → { data, detail }: the contents (null when missing),
+//   tried again after network failures; detail says why it failed.
+//
+//   parseDeps(text) → Map(name → files): the lists, '*' for the startup set
+//   preambleFiles(tex) → files named by \documentclass and \usepackage
+
+export class Prefetcher {
+    constructor(download, jobs = 8) {
+        this.download = download;
+        this.jobs = jobs;
+        this.active = 0;          // background downloads running
+        this.queue = [];
+        this.queued = new Set();
+        this.files = new Map();   // name → Promise of the contents
+        this.done = new Map();    // name → contents, once downloaded
+    }
+
+    want(names) {
+        for (const name of names)
+            if (!this.files.has(name) && !this.queued.has(name)) {
+                this.queue.push(name);
+                this.queued.add(name);
+            }
+        this.pump();
+    }
+
+    async get(name) {
+        const pending = this.files.get(name);
+        if (pending) {
+            const data = await pending;
+            if (data) return data;
+            // A background download that failed: try in the foreground
+            this.files.delete(name);
+        }
+        this.queued.delete(name);
+        return this.start(name, false);
+    }
+
+    ready(name) {
+        return this.done.get(name);
+    }
+
+    // Contents obtained elsewhere (synchronous downloads)
+    put(name, data) {
+        this.queued.delete(name);
+        this.done.set(name, data);
+        this.files.set(name, Promise.resolve(data));
+    }
+
+    start(name, background) {
+        if (background) this.active++;
+        const p = this.download(name, background)
+            .catch(() => null)
+            .then(data => {
+                if (data) this.done.set(name, data);
+                else if (this.files.get(name) === p) this.files.delete(name);
+                return data;
+            })
+            .finally(() => {
+                if (!background) return;
+                this.active--;
+                this.pump();
+            });
+        this.files.set(name, p);
+        return p;
+    }
+
+    pump() {
+        while (this.active < this.jobs && this.queue.length) {
+            const name = this.queue.shift();
+            // Not when asked for meanwhile (get started it)
+            if (this.queued.delete(name) && !this.files.has(name)) this.start(name, true);
+        }
+    }
+}
+
+// Failures (an exception, HTTP 0, 429 or 5xx) are tried again after these
+// delays (ms).
+export const RETRY_DELAYS = [250, 1000, 3000];
+export const retryable = status => status === 0 || status === 429 || status >= 500;
+
+export async function fetchRetrying(url) {
+    let detail;
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const resp = await fetch(url);
+            if (resp.ok) return { data: new Uint8Array(await resp.arrayBuffer()) };
+            if (!retryable(resp.status)) return { data: null };
+            detail = `HTTP ${resp.status}`;
+        } catch (err) {
+            // Also a body cut short: arrayBuffer() rejects
+            detail = `${err.name}: ${err.message}`;
+        }
+        if (attempt === RETRY_DELAYS.length) return { data: null, detail };
+        console.warn(`${url}: ${detail}, trying again`);
+        await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS[attempt]));
+    }
+}
+
+export function parseDeps(text) {
+    const deps = new Map();
+    for (const line of text.split('\n')) {
+        if (!line || line[0] === '#') continue;
+        const [name, ...files] = line.split(' ');
+        deps.set(name, files);
+    }
+    return deps;
+}
+
+export function preambleFiles(tex) {
+    const end = tex.search(/\\begin\s*\{document\}/);
+    const head = (end < 0 ? tex : tex.slice(0, end)).replace(/(^|[^\\])%.*/g, '$1');
+    const files = [];
+    for (const [, cmd, args] of head.matchAll(
+        /\\(documentclass|usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}/g)) {
+        const ext = cmd === 'documentclass' ? '.cls' : '.sty';
+        for (const arg of args.split(','))
+            if (arg.trim()) files.push(arg.trim() + ext);
+    }
+    return files;
+}

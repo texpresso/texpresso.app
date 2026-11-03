@@ -21,7 +21,8 @@
 // are also applied while the engine runs: it polls regularly, yielding to the
 // event loop. With the sync backend, each run starts from scratch.
 
-import { BUNDLE_URL, BUNDLE_LIST_URL, FORMAT_URL } from './config.js';
+import { BUNDLE_URL, BUNDLE_LIST_URL, BUNDLE_DEPS_URL, FORMAT_URL } from './config.js';
+import { Prefetcher, RETRY_DELAYS, retryable, fetchRetrying, parseDeps, preambleFiles } from './ui/prefetch.js';
 
 function pickBackend() {
     const forced = new URLSearchParams(self.location.search).get('backend');
@@ -72,22 +73,87 @@ let bundleSet = fetch(BUNDLE_LIST_URL)
     .then(text => new Set(text.split('\n')));
 
 // Bundle files are listed in the bundle: a failure to download one is a
-// network problem, not a missing file. Failures (an exception, HTTP 0, 429
-// or 5xx) are tried again after these delays; then the page is told, and
-// the engine sees the file as missing.
-const RETRY_DELAYS = [250, 1000, 3000]; // ms
-const retryable = status => status === 0 || status === 429 || status >= 500;
-
-function downloadFailed(name, attempts, detail) {
-    console.error(`Bundle: ${BUNDLE_URL + name}: ${detail}, after ${attempts} attempts`);
+// network problem, not a missing file. Failures are tried again (see
+// fetchRetrying); then the page is told, and the engine sees the file as
+// missing.
+function downloadFailed(name, detail) {
+    console.error(`Bundle: ${BUNDLE_URL + name}: ${detail}, after ${RETRY_DELAYS.length + 1} attempts`);
     postMessage({ cmd: 'network', name, detail });
 }
 
-// Waiting in the synchronous backend: the worker has nothing else to do
-const sleeper = new Int32Array(new SharedArrayBuffer(4));
-const sleepSync = ms => Atomics.wait(sleeper, 0, 0, ms);
+// Downloads ahead (see ui/prefetch.js and make-prefetch.py): the startup
+// set, the packages named in the preamble, and with each file the files it
+// leads TeX to read.
+//
+// The page draws, with fonts: those TeX reads too are passed to it as they
+// arrive, it downloads the others (Type 1 fonts, encodings, pdftex.map).
+const prefetcher = new Prefetcher(async (name, background) => {
+    const { data, detail } = await fetchRetrying(BUNDLE_URL + name);
+    // In the background, a failure is reported when TeX asks
+    if (detail && !background) downloadFailed(name, detail);
+    if (data) shareFont(name, data);
+    return data;
+}, 32);
+const PAGE_ONLY = /\.(pfb|enc)$|^pdftex\.map$/;
+const FONT = /\.(tfm|otf|ttf|ttc|otc)$/i;
+
+function shareFont(name, data) {
+    if (FONT.test(name)) postMessage({ cmd: 'file', name, data });
+}
+
+let deps = new Map();
+let bundleDeps = fetch(BUNDLE_DEPS_URL)
+    .then(resp => resp.ok ? resp.text() : '')
+    .catch(() => '')
+    .then(text => {
+        deps = parseDeps(text);
+        if (!text) console.warn(`${BUNDLE_DEPS_URL}: no prefetch lists`);
+        prefetchList(deps.get('*'));
+    });
+
+// The sync backend blocks the worker while TeX runs, and downloads cannot
+// complete then: its first run waits for the startup set.
+const startupSet = bundleDeps.then(() => bundleSet).then(set =>
+    Promise.all((deps.get('*') ?? []).filter(f => set.has(f) && !PAGE_ONLY.test(f)).map(f => prefetcher.get(f))));
+
+function prefetchList(files) {
+    if (!files?.length) return;
+    bundleSet.then(set => {
+        files = files.filter(f => set.has(f));
+        prefetcher.want(files.filter(f => !PAGE_ONLY.test(f)));
+        const page = files.filter(f => PAGE_ONLY.test(f));
+        if (page.length) postMessage({ cmd: 'prefetch', names: page });
+    });
+}
+
+// A file TeX reads: download what it leads to, with it
+function follow(name) {
+    const files = deps.get(name);
+    if (files) prefetchList(files);
+}
+
+// The packages of the documents among the user files
+const scanned = new Map(); // path → files named in its preamble
+function prefetchPreambles(put) {
+    for (const [path, contents] of Object.entries(put)) {
+        if (!/\.(tex|ltx)$/i.test(path)) continue;
+        const text = typeof contents === 'string' ? contents : new TextDecoder().decode(contents.subarray(0, 65536));
+        if (!/\\documentclass/.test(text)) continue;
+        const files = preambleFiles(text);
+        const key = files.join(' ');
+        if (scanned.get(path) === key) continue;
+        scanned.set(path, key);
+        bundleDeps.then(() => {
+            prefetchList(files);
+            files.forEach(follow);
+        });
+    }
+}
 
 function fetchBundleFileSync(name) {
+    follow(name);
+    const ready = prefetcher.ready(name);
+    if (ready) return ready;
     let detail;
     for (let attempt = 0; ; attempt++) {
         const xhr = new XMLHttpRequest();
@@ -95,7 +161,12 @@ function fetchBundleFileSync(name) {
         xhr.responseType = 'arraybuffer';
         try {
             xhr.send();
-            if (xhr.status === 200) return new Uint8Array(xhr.response);
+            if (xhr.status === 200) {
+                const data = new Uint8Array(xhr.response);
+                prefetcher.put(name, data);
+                shareFont(name, data);
+                return data;
+            }
             if (!retryable(xhr.status)) return null;
             detail = `HTTP ${xhr.status}`;
         } catch (err) {
@@ -105,28 +176,17 @@ function fetchBundleFileSync(name) {
         console.warn(`Bundle: ${name}: ${detail}, trying again`);
         sleepSync(RETRY_DELAYS[attempt]);
     }
-    downloadFailed(name, RETRY_DELAYS.length + 1, detail);
+    downloadFailed(name, detail);
     return null;
 }
 
-async function fetchBundleFileAsync(name) {
-    let detail;
-    for (let attempt = 0; ; attempt++) {
-        try {
-            const resp = await fetch(BUNDLE_URL + name);
-            if (resp.ok) return new Uint8Array(await resp.arrayBuffer());
-            if (!retryable(resp.status)) return null;
-            detail = `HTTP ${resp.status}`;
-        } catch (err) {
-            // Also a body cut short: arrayBuffer() rejects
-            detail = `${err.name}: ${err.message}`;
-        }
-        if (attempt === RETRY_DELAYS.length) break;
-        console.warn(`Bundle: ${name}: ${detail}, trying again`);
-        await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS[attempt]));
-    }
-    downloadFailed(name, RETRY_DELAYS.length + 1, detail);
-    return null;
+// Waiting in the synchronous backend: the worker has nothing else to do
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+const sleepSync = ms => Atomics.wait(sleeper, 0, 0, ms);
+
+function fetchBundleFileAsync(name) {
+    follow(name);
+    return prefetcher.get(name);
 }
 
 // -----------------------------------------------------------------
@@ -502,6 +562,7 @@ self.onmessage = e => {
     switch (data.cmd) {
         case 'files':
             updateFiles(data);
+            if (data.put) prefetchPreambles(data.put);
             if (session?.live) session.update(data);
             break;
 
@@ -529,7 +590,7 @@ self.onmessage = e => {
                 postMessage({ cmd: 'error', id: data.id, message: 'Engine is already running' });
                 return;
             }
-            Promise.all([wasm, format])
+            Promise.all([wasm, format, backend === 'sync' && startupSet])
                 .then(([instantiate, fmt]) => start(instantiate, fmt, data.name, data.id))
                 .then(({ success, fatal }) => postMessage({ cmd: 'result', id: data.id, success, fatal }))
                 .catch(err => {

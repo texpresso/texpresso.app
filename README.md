@@ -64,7 +64,7 @@ make -C engine serve      # or: cd engine/host && python3 server.py . ../../
 the repository for the other files (`bundle-2026/`), with the headers that
 make the page cross-origin isolated (needed by SharedArrayBuffer and JSPI).
 `engine/host/config.js` says where the app finds the bundle, its file
-list (`bundle.lst`) and the format.
+list (`bundle.lst`), its prefetch lists (`bundle.deps`) and the format.
 
 ## The bundle
 
@@ -79,6 +79,8 @@ tar xf texlive-20260301-texmf.tar.xz
 engine/host/make-bundle.py texlive2024-0312 texlive-20260301-texmf bundle-2026
 cp bundle-2026.lst engine/host/bundle.lst
 make -C engine format
+engine/host/make-prefetch.py bundle-2026
+cp bundle-2026.deps engine/host/bundle.deps
 ```
 
 - The spec's `ignore` patterns drop files.
@@ -93,6 +95,21 @@ make -C engine format
 
 It takes about a minute. A new bundle needs a new format, and, once
 deployed, a new place in the bucket (below).
+
+`engine/host/make-prefetch.py` then makes `bundle-2026.deps`, what the app
+downloads together (TeX asks for files one at a time, each a round trip):
+
+- for each package and class, the files a document loading only it reads,
+  compiled with the native engine;
+- a startup set: the files read by at least 20% of the documents of
+  `tests/engine` (mostly fonts);
+- with each TFM font, the Type 1 font and encoding the renderer draws it
+  with (from `pdftex.map`).
+
+At startup, the worker downloads the startup set and the packages of the
+document's preamble, and with each file it reads, that file's list
+(`engine/host/ui/prefetch.js`); the page downloads the renderer's share.
+It takes a few minutes, and needs the format made from the bundle.
 
 ## Deployment
 

@@ -401,6 +401,7 @@
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
     import { BUNDLE_URL, SIGNALING_URL, ICE_SERVERS } from './config.js';
+    import { Prefetcher, fetchRetrying } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
     import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
         indentWithTab, StreamLanguage, stex, oneDark } from './vendor/codemirror/codemirror.js';
@@ -1740,12 +1741,15 @@
         return null;
     }
 
+    // Bundle files of the renderer: downloaded ahead when the worker says
+    // they will be needed (see ui/prefetch.js)
+    const bundleFiles = new Prefetcher(async name => (await fetchRetrying(BUNDLE_URL + name)).data, 6);
+
     async function loadFile(name) {
         name = name.replace(/^(?:\.\/+)+/, '');
         const path = projectFileNocase(name);
         if (path) return project.files.get(path);
-        const resp = await fetch(BUNDLE_URL + name);
-        return resp.ok ? new Uint8Array(await resp.arrayBuffer()) : null;
+        return bundleFiles.get(name);
     }
 
     const viewer = new XdvViewer(loadFile);
@@ -2321,7 +2325,7 @@
             return;
         }
 
-        console.log('message', data);
+        if (data.cmd !== 'prefetch' && data.cmd !== 'file') console.log('message', data);
         switch (data.cmd) {
             case 'ready':
                 console.log(`🟢 Main: worker ready (${data.backend} backend)`);
@@ -2342,6 +2346,14 @@
 
             case 'failed':
                 onFailed(data.message);
+                break;
+
+            case 'prefetch':
+                bundleFiles.want(data.names);
+                break;
+
+            case 'file': // a font the worker downloaded
+                bundleFiles.put(data.name, data.data);
                 break;
 
             case 'network':

@@ -32,6 +32,8 @@
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
 #   BUNDLE_DIR      the bundle (default: bundle-2026/ at the top of the repository)
 #   FORMAT          the format (default: txetex.fmt next to this script)
+#   DEPS            the prefetch lists (default: BUNDLE_DIR.deps, see
+#                   make-prefetch.py)
 #   ENGINE_BUILD    the engine build to deploy (default: ../build/release)
 #   OUT             working directory (default: ../build/deploy)
 #   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
@@ -39,6 +41,7 @@
 # Bucket layout:
 #   BUNDLE_VERSION/NAME          the bundle files
 #   BUNDLE_VERSION.lst           their names
+#   BUNDLE_VERSION-HASH.deps     what to download together, named by contents
 #   format/txetex-HASH.fmt       the formats, named by their contents
 
 set -eu
@@ -66,6 +69,7 @@ WORKER_NAME=${WORKER_NAME:-texpresso}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 BUNDLE_DIR=${BUNDLE_DIR:-$REPO/bundle-2026}
 FORMAT=${FORMAT:-$HOST/txetex.fmt}
+DEPS=${DEPS:-${BUNDLE_DIR%/}.deps}
 ENGINE_BUILD=${ENGINE_BUILD:-$ENGINE/build/release}
 OUT=${OUT:-$ENGINE/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
@@ -89,6 +93,12 @@ IMMUTABLE='Cache-Control: public, max-age=31536000, immutable'
 
 mkdir -p "$OUT"
 say() { printf '\n== %s\n' "$*"; }
+
+# The name of the prefetch lists in the bucket, from their contents (none
+# without the file)
+deps_name() {
+  [ -f "$DEPS" ] && echo "$BUNDLE_VERSION-$(sha256sum "$DEPS" | cut -c1-16).deps" || true
+}
 
 # The name of the format in the bucket, from its contents
 format_name() {
@@ -161,6 +171,19 @@ bundle() {
     --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \
     --header-upload "$IMMUTABLE"
   echo "$fingerprint" > "$stamp"
+
+  deps=$(deps_name)
+  if [ -z "$deps" ]; then
+    say "no prefetch lists ($DEPS): the app downloads files one at a time"
+  elif [ -n "$(rclone lsf "$REMOTE/$deps" 2>/dev/null)" ]; then
+    say "prefetch lists $deps: already uploaded"
+  else
+    say "prefetch lists $deps"
+    brotli -q 11 -f -o "$OUT/deps.br" "$DEPS"
+    rclone copyto "$OUT/deps.br" "$REMOTE/$deps" --s3-no-check-bucket \
+      --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \
+      --header-upload "$IMMUTABLE"
+  fi
 }
 
 format() {
@@ -198,9 +221,12 @@ app() {
   done
 
   # config.js with the addresses of this deployment
-  awk -v bundle="$BUNDLE_URL" -v list="$LIST_URL" -v format="$DATA_URL/$fmt" '
+  deps=$(deps_name)
+  awk -v bundle="$BUNDLE_URL" -v list="$LIST_URL" -v format="$DATA_URL/$fmt" \
+      -v deps="${deps:+$DATA_URL/$deps}" '
     /^    bundle: /     { printf "    bundle: \x27%s\x27,\n", bundle; next }
     /^    bundleList: / { printf "    bundleList: \x27%s\x27,\n", list; next }
+    /^    bundleDeps: / { printf "    bundleDeps: \x27%s\x27,\n", deps; next }
     /^    format: /     { printf "    format: \x27%s\x27,\n", format; next }
     { print }' "$HOST/config.js" > "$dir/config.js"
 
@@ -293,6 +319,8 @@ check() {
   }
   [ -n "$fmt" ] && data "$fmt" "$(sha256sum "$FORMAT" | cut -c1-64)" || ko "no format in config.js"
   data "$LIST_URL"
+  deps=$(deps_name)
+  if [ -n "$deps" ]; then data "$DATA_URL/$deps"; else ko "no prefetch lists ($DEPS)"; fi
   data "${BUNDLE_URL}article.cls"
   # Right after it is filled, the cache may not answer yet: try a few times
   for i in 1 2 3 4 5; do
@@ -339,6 +367,7 @@ release() {
   EXTRA_ORIGINS   ${EXTRA_ORIGINS:-(none)}
   BUNDLE_DIR      $BUNDLE_DIR
   FORMAT          $FORMAT
+  DEPS            $DEPS
   ENGINE_BUILD    $ENGINE_BUILD (profile $PROFILE)
   OUT             $OUT
   WRANGLER        $WRANGLER
@@ -396,6 +425,12 @@ EOF
     else
       echo "  to compress (15-20 minutes) and upload to $REMOTE/$BUNDLE_VERSION"
     fi
+  fi
+
+  if [ -f "$DEPS" ]; then
+    echo "  prefetch lists $DEPS ($(grep -vc '^#' "$DEPS") lists)"
+  else
+    warn "no prefetch lists $DEPS: make-prefetch.py (the app then downloads files one at a time)"
   fi
 
   say "format"

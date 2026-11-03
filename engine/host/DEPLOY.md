@@ -111,6 +111,13 @@ patches):
 
     engine/host/make-bundle.py texlive2024-0312 texlive-20260301-texmf bundle-2026
     cp bundle-2026.lst engine/host/bundle.lst
+    make -C engine format
+    engine/host/make-prefetch.py bundle-2026     # bundle-2026.deps
+    cp bundle-2026.deps engine/host/bundle.deps
+
+`bundle` also uploads the prefetch lists (`DEPS`, default
+`bundle-2026.deps`), named by their contents (`v1-HASH.deps`): they can be
+made again without a new bundle version. `app` points `config.js` to them.
 
 ## Each change of the app
 
