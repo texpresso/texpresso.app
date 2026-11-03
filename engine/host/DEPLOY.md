@@ -1,7 +1,7 @@
 # Deploying texpresso on Cloudflare
 
 The app is a set of static files, served by a Cloudflare Worker. The TeX
-bundle (about 135,000 files, 2.9 GB) and the format are too many and too
+bundle (about 157,000 files, 3.7 GB) and the format are too many and too
 big for a Worker. They go in an R2 bucket, served on its own domain:
 
     https://example.com/tex/          the app (a Worker with static assets)
@@ -12,7 +12,8 @@ big for a Worker. They go in an R2 bucket, served on its own domain:
       format/txetex-HASH.fmt            the format
 
 The app finds its data through `config.js`. Locally, the defaults are
-`bundle/`, `bundle.lst` and `txetex.fmt` next to the page. `deploy.sh`
+`bundle-2026/` (at the top of the repository), `bundle.lst` and
+`txetex.fmt` next to the page. `deploy.sh`
 writes a `config.js` with the addresses of the bucket.
 
 ## Once: accounts and tools
@@ -88,7 +89,8 @@ All other settings have defaults; see the top of `deploy.sh`.
     engine/host/deploy.sh my.conf bundle
 
 This does three things:
-- Compresses `bundle/` into `engine/build/deploy/bundle-br`. Files that
+- Compresses `bundle-2026/` (or `BUNDLE_DIR`) into
+  `engine/build/deploy/bundle-2026-br`. Files that
   brotli does not make smaller are kept as is. The first time takes about
   15–20 minutes; later runs only redo changed files.
 - Uploads the files under `BUNDLE_VERSION/` with rclone, with
@@ -100,7 +102,15 @@ This does three things:
 Objects are cached as immutable. To change the bundle, set a new
 `BUNDLE_VERSION` (v2, ...), then run `bundle` and `app` again. The old
 version keeps working for pages that are still open, and can be deleted
-later.
+later. A new bucket on its own domain needs no new version: its addresses
+are new already.
+
+The bundle is made from a TeX Live texmf tree by `make-bundle.py`,
+following a tectonic bundle spec (which files, in which order, and the
+patches):
+
+    engine/host/make-bundle.py texlive2024-0312 texlive-20260301-texmf bundle-2026
+    cp bundle-2026.lst engine/host/bundle.lst
 
 ## Each change of the app
 

@@ -24,7 +24,7 @@
 #   EXTRA_ORIGINS   other origins allowed to read the bucket, e.g.
 #                   "http://localhost:8000" to try a local app on it
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
-#   BUNDLE_DIR      the bundle (default: bundle/ at the top of the repository)
+#   BUNDLE_DIR      the bundle (default: bundle-2026/ at the top of the repository)
 #   FORMAT          the format (default: txetex.fmt next to this script)
 #   ENGINE_BUILD    the engine build to deploy (default: ../build/release)
 #   OUT             working directory (default: ../build/deploy)
@@ -53,7 +53,7 @@ CONF_DIR=$(cd "$(dirname "$CONF")" && pwd)
 BUNDLE_VERSION=${BUNDLE_VERSION:-v1}
 WORKER_NAME=${WORKER_NAME:-texpresso}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
-BUNDLE_DIR=${BUNDLE_DIR:-$REPO/bundle}
+BUNDLE_DIR=${BUNDLE_DIR:-$REPO/bundle-2026}
 FORMAT=${FORMAT:-$HOST/txetex.fmt}
 ENGINE_BUILD=${ENGINE_BUILD:-$ENGINE/build/release}
 OUT=${OUT:-$ENGINE/build/deploy}
@@ -120,24 +120,27 @@ EOF
 }
 
 bundle() {
+  # One compressed copy per bundle: their files all date from 1970, so an
+  # older bundle's copy would look up to date
+  br=$OUT/$(basename "$(realpath "$BUNDLE_DIR")")-br
   say "compressing $BUNDLE_DIR"
-  "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$OUT/bundle-br"
+  "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$br"
 
   # Uploading compares every file with the bucket, twice: skip it when the
   # same files were uploaded there already (remove the stamp to force it)
   stamp=$OUT/uploaded-$(printf '%s' "$BUCKET-$BUNDLE_VERSION" | tr -c 'A-Za-z0-9._-' _)
   fingerprint=$( (echo "$REMOTE/$BUNDLE_VERSION"
-    cd "$OUT/bundle-br" && find . -type f -printf '%P %s %T@\n' | LC_ALL=C sort) | sha256sum | cut -c1-64)
+    cd "$br" && find . -type f -printf '%P %s %T@\n' | LC_ALL=C sort) | sha256sum | cut -c1-64)
   if [ "$(cat "$stamp" 2>/dev/null)" = "$fingerprint" ]; then
     say "$REMOTE/$BUNDLE_VERSION: these files were uploaded already ($stamp)"
   else
     say "uploading to $REMOTE/$BUNDLE_VERSION"
     rm -f "$stamp"
-    BUNDLE="$OUT/bundle-br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN"
+    BUNDLE="$br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN"
   fi
 
   say "file list $BUNDLE_VERSION.lst"
-  LC_ALL=C sort "$OUT/bundle-br.br.lst" "$OUT/bundle-br.raw.lst" > "$OUT/$BUNDLE_VERSION.lst"
+  LC_ALL=C sort "$br.br.lst" "$br.raw.lst" > "$OUT/$BUNDLE_VERSION.lst"
   brotli -q 11 -f -o "$OUT/$BUNDLE_VERSION.lst.br" "$OUT/$BUNDLE_VERSION.lst"
   rclone copyto "$OUT/$BUNDLE_VERSION.lst.br" "$REMOTE/$BUNDLE_VERSION.lst" --s3-no-check-bucket \
     --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \

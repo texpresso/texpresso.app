@@ -2,7 +2,7 @@
 // file; a deployment can replace it to serve the data from elsewhere (see
 // deploy.sh). Data on another origin needs CORS headers allowing the app.
 const config = {
-    bundle: 'bundle/',          // directory of the bundle files
+    bundle: 'bundle-2026/',     // directory of the bundle files
     bundleList: 'bundle.lst',   // names of the bundle files, one per line
     format: 'txetex.fmt',       // the format, made for this build of the engine
     // Shared projects: where peers find each other (a WebSocket service, see
