@@ -1,35 +1,150 @@
 # TeXpresso
 
+A web TeX editor around a backtrackable XeTeX compiled to WebAssembly: the
+document is typeset as you type, and an edit only reruns TeX from the last
+point it affects.
+
 Structure of the repository:
-- [bundle/](bundle/)
-  The path where TeX data files are stored.
-  They are not provided as part of the repository and can be initialized by
-  invoking `bundle/init.sh` (which download a few GBs).
 - [engine/](engine/)
-  The C codebase to turn TeX files into DVI files and generate formats. 
-  With native and wasm targets.
+  The C codebase of the engine (tXeTeX, from Tectonic's XeTeX), with native
+  and wasm targets. See [engine/README.md](engine/README.md).
+- [engine/host/](engine/host/)
+  The web app (`index.html`, `ui/`, `renderer/`, `worker.js`) and the
+  scripts to make its data and deploy it.
+- `bundle-2026/` (not in the repository)
+  The TeX data files, flat: one directory, files looked up by name. Made
+  from TeX Live 2026 by `engine/host/make-bundle.py`, see below.
 - [tests/](tests/)
-  Tests for the different components.
+  Tests for the different components; `tests/engine` is a test suite made
+  of arXiv papers.
+- [dvi-render/](dvi-render/), [http/](http/), [frontend/](frontend/)
+  An earlier renderer and frontend, in OCaml.
+- [texpresso/](texpresso/)
+  The desktop TeXpresso.
 
 ## Initial setup
 
-1. Clone the repository
-2. Populate bundle:
-   ``` sh
-   bundle/init.sh
-   ```
-3. [Emscripten](https://emscripten.org/docs/getting_started/downloads.html): the WASM targets depend on having the `emcc`/`em++` compiler in the `PATH`.
-4. **Building engine**
+1. Clone the repository.
+2. Make the bundle (below), or put an existing flat bundle at `bundle-2026/`.
+3. [Emscripten](https://emscripten.org/docs/getting_started/downloads.html):
+   the wasm targets need `emcc`/`em++` in the `PATH`. The native engine
+   needs `freetype2`, `harfbuzz`, `graphite2`, `fontconfig`, `icu-uc` and
+   `libpng`.
+4. Build the engine:
    ``` sh
    cd engine
-   make # Show build options
-   # Build (and remember options)
-   make -j8 PROFILE=debug
-   # Output in build/$(PROFILE)
+   make                   # show the build options
+   make -j8 PROFILE=debug # build (the profile is remembered)
    ```
+   The output is in `engine/build/$(PROFILE)`; `engine/build/default` links
+   to the last profile built, and the app in `engine/host` links to its
+   wasm files.
+5. Make the format (LaTeX preloaded), `engine/host/txetex.fmt`:
+   ``` sh
+   make -C engine format
+   ```
+   It is made by the native release engine from the bundle. Make it again
+   after a change of the bundle or of the engine's memory layout.
 
-For the part in ocaml, one needs to
+For the OCaml parts:
 ```sh
 opam switch create . 4.14.2 # optional step
 opam install js_of_ocaml uutf brr vg sexplib0 ppx_sexp_conv
 ```
+
+## Running the app locally
+
+``` sh
+make -C engine serve      # or: cd engine/host && python3 server.py . ../../
+```
+
+`server.py` serves `engine/host` on http://localhost:8000, then the top of
+the repository for the other files (`bundle-2026/`), with the headers that
+make the page cross-origin isolated (needed by SharedArrayBuffer and JSPI).
+`engine/host/config.js` says where the app finds the bundle, its file
+list (`bundle.lst`) and the format.
+
+## The bundle
+
+`engine/host/make-bundle.py` makes a flat bundle from a TeX Live texmf tree,
+following a [tectonic bundle spec](https://github.com/tectonic-typesetting/tectonic-texlive-bundles)
+(`bundle.toml`, `include/`, `patches/`):
+
+``` sh
+# the texmf archive of TeX Live, extracted, e.g. from
+# https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/
+tar xf texlive-20260301-texmf.tar.xz
+engine/host/make-bundle.py texlive2024-0312 texlive-20260301-texmf bundle-2026
+cp bundle-2026.lst engine/host/bundle.lst
+make -C engine format
+```
+
+- The spec's `ignore` patterns drop files.
+- Of the files with the same name, the bundle keeps the one tectonic's
+  search order finds first (the spec's `include/` files, then the TeX Live
+  directories in `search_order`). Files outside the search order are left
+  out.
+- The spec's patches are applied (tectonic's: no terminal input, a few
+  fonts by file name).
+- `SHA256SUM` holds a digest of the bundle, and `OUT.lst` the names of its
+  files.
+
+It takes about a minute. A new bundle needs a new format, and, once
+deployed, a new place in the bucket (below).
+
+## Deployment
+
+The app is deployed on Cloudflare: a Worker serving the static files and
+the signalling of shared projects, and an R2 bucket on its own domain for
+the bundle and the format. [engine/host/DEPLOY.md](engine/host/DEPLOY.md) has
+the whole procedure; in short:
+
+``` sh
+cp engine/host/deploy.conf.example my.conf   # APP_URL, DATA_URL, BUCKET...
+engine/host/deploy.sh my.conf setup          # once: the bucket and its CORS
+engine/host/deploy.sh my.conf bundle         # per bundle
+engine/host/deploy.sh my.conf format         # per format
+engine/host/deploy.sh my.conf app            # per change of the app
+engine/host/deploy.sh my.conf check          # what a browser would fetch
+```
+
+The scripts:
+- `deploy.sh`: the commands above. `bundle` compresses the bundle
+  (`BUNDLE_DIR`, default `bundle-2026/`) into
+  `engine/build/deploy/<bundle>-br`, uploads it under `BUNDLE_VERSION/`
+  (default `v1`) with its file list `BUNDLE_VERSION.lst`. `format` uploads
+  the format under a name made from its hash. `app` copies the app and the
+  wasm engine of `ENGINE_BUILD` (default `engine/build/release`), writes a
+  `config.js` with the bucket's addresses, and deploys the Worker with
+  wrangler. `check` fetches the app, the list, the format, a bundle file
+  and the signalling WebSocket, and checks their headers.
+- `compress-bundle.sh SRC DST`: brotli copy of a bundle, with the lists of
+  the files to serve compressed or as is. It skips the files up to date,
+  so an interrupted run resumes.
+- `upload-bundle.sh DEST [URL [ORIGIN]]`: uploads such a copy with rclone,
+  with `Content-Encoding: br` where needed and an immutable cache
+  lifetime, then checks a few files through `URL`.
+- `cloudflare/worker.js`: the Worker. It serves the static files and, at
+  `signal/ROOM`, relays the encrypted messages peers exchange to connect
+  to each other (a Durable Object per room).
+
+The bundle and the format are cached as immutable: a changed bundle goes
+under a new `BUNDLE_VERSION`, or in a new bucket on its own domain.
+
+## Maintenance
+
+- **CodeMirror and Yjs**: `engine/host/vendor/codemirror/build.sh` (needs
+  npm) rebuilds `codemirror.js`, one ES module with the packages
+  `entry.js` imports, and writes their versions to `versions.txt`.
+- **pdf.js**: vendored in `engine/host/vendor/pdfjs`, see its README.
+- **The service worker** (`engine/host/sw.js`) keeps the app usable
+  offline: app files are fetched from the network first, and immutable
+  files (bundle, format) come from its cache.
+- **Engine test suite**: `tests/engine` (see its README) builds arXiv
+  papers and compares the xdv files, e.g. `make -C tests/engine xdv`
+  with tectonic, or `xdv-xelatex`; `xdv-to-NAME`/`xdv-from-NAME` keep a
+  set of results under a name. The native engine also has a test driver:
+  `dxetex FORMAT input.tex VERSION...` replays the edits of the versions
+  incrementally, and `RANDOM_WALK=n` checks that rolling back gives the
+  same output (run `dxetex` for the details).
+- **Engine development tools**: see [engine/README.md](engine/README.md).
