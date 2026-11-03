@@ -54,6 +54,8 @@
   #status { width: 1.2rem; text-align: center; font-weight: 700; color: var(--muted); cursor: default; }
   #status.ok { color: var(--ok); }
   #status.error { color: var(--error); }
+  #downloads { color: var(--muted); font-size: .8rem; white-space: nowrap; overflow: hidden;
+               text-overflow: ellipsis; max-width: 14rem; }
   #notice { flex: 1; color: var(--muted); font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
             opacity: 0; transition: opacity .4s; }
   #notice.shown { opacity: 1; transition: none; }
@@ -170,6 +172,7 @@
   body[data-layout=single] header:not(.more) .secondary { display: none; }
   body[data-layout=single] header.more .secondary { order: 1; }
   body[data-layout=single] #notice { display: none; }
+  body[data-layout=single] #downloads { max-width: 7rem; }
   body[data-layout=single] #project { max-width: 9rem; }
   header { position: relative; }
   #status { cursor: pointer; }
@@ -262,6 +265,7 @@
   <label class="secondary">Main file <select id="main"></select></label>
   <button id="run" class="secondary" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
+  <span id="downloads" hidden></span>
   <span id="notice" aria-live="polite"></span>
   <button class="icon secondary" id="settings" title="Settings" aria-label="Settings">⚙</button>
   <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
@@ -1745,6 +1749,26 @@
     // they will be needed (see ui/prefetch.js)
     const bundleFiles = new Prefetcher(async name => (await fetchRetrying(BUNDLE_URL + name, BUNDLE_HASHED)).data, 6);
 
+    // Bundle files downloading, next to the status mark: those of the worker
+    // and of the renderer. The file waited for, or how many.
+    const downloadsEl = $('downloads');
+    const downloads = { worker: { name: null, count: 0 }, page: { name: null, count: 0 } };
+    function showDownloads() {
+        const { worker, page } = downloads;
+        const count = worker.count + page.count, name = worker.name ?? page.name;
+        downloadsEl.hidden = !count;
+        if (!count) return;
+        downloadsEl.textContent = name ? `↓ ${name}` : `↓ ${count} file${count > 1 ? 's' : ''}`;
+        downloadsEl.title = name
+            ? `Downloading ${name}` + (count > 1 ? ` (${count} files in all)` : '')
+            : `Downloading ${count} file${count > 1 ? 's' : ''} ahead`;
+    }
+    let pageReport = null;
+    bundleFiles.onChange = state => {
+        downloads.page = state;
+        pageReport ??= requestAnimationFrame(() => { pageReport = null; showDownloads(); });
+    };
+
     async function loadFile(name) {
         name = name.replace(/^(?:\.\/+)+/, '');
         const path = projectFileNocase(name);
@@ -2325,7 +2349,7 @@
             return;
         }
 
-        if (data.cmd !== 'prefetch' && data.cmd !== 'file') console.log('message', data);
+        if (!['prefetch', 'file', 'downloads'].includes(data.cmd)) console.log('message', data);
         switch (data.cmd) {
             case 'ready':
                 console.log(`🟢 Main: worker ready (${data.backend} backend)`);
@@ -2350,6 +2374,11 @@
 
             case 'prefetch':
                 bundleFiles.want(data.names);
+                break;
+
+            case 'downloads':
+                downloads.worker = { name: data.name, count: data.count };
+                showDownloads();
                 break;
 
             case 'file': // a font the worker downloaded
