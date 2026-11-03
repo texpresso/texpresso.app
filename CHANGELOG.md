@@ -29,8 +29,27 @@ wrong or new, and its consequences. Known problems are in
   per request, the first compilation takes 1.9 s instead of 9.0 s
   (8daf0a0).
 - **Crashes on single packages**: 26 of the 6,975 packages and classes
-  crash the native engine when loaded alone; `tests/packages/run.sh`
-  reproduces them (e5aa925, see TODO.md).
+  crashed the native engine when loaded alone (e5aa925). Now all of them
+  compile, but for `tugboat.sty` and `tugproc.sty`, which loop in TeX
+  Live's xelatex too. `tests/regressions/` has a short document for each
+  cause:
+  - *An error while another was being reported aborted the engine*
+    (14 packages). Some errors leave their message open for `error()` to
+    end (`\show...`, `scan_toks`), and `error()` did not end it. It does
+    now, and beginning a message ends one still open.
+  - *Errors were reported with their message twice* ("msg! msg"):
+    `error_here_with_diagnostic` captured its own heading. The page
+    removed the copy; the engine no longer makes it.
+  - *Math without its symbol fonts crashed* (7 packages). `check_font`
+    had its OpenType test inverted, and read the layout engine of TFM
+    fonts, which have none; the formula is now deleted with TeX's error.
+  - *A box in right-to-left text crashed* (3 packages, e.g.
+    `\beginR A \hbox{x} B\endR`): the C port of `hlist_out` lost a
+    `temp_ptr:=p` and reversed its LR stack node instead of the list,
+    corrupting memory.
+  - The native driver reported a loop at the first expansion poll (2^20
+    tokens in a cycle); it waits for 100 polls now, as the page waits
+    500 ms.
 
 ## 2026-11-02
 

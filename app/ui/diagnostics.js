@@ -25,13 +25,8 @@ export function parseDiagnostics(bytes) {
             line = +m[2];
             text = text.slice(m[0].length);
         }
-        // Messages can start with the "! " of the terminal, and the engine also
-        // captures the terminal echo of some messages: "msg! msg"
-        text = text.trim().replace(/^(?:!\s*)+/, '');
-        const dup = text.indexOf('! ');
-        if (dup > 0 && text.slice(dup + 2).startsWith(text.slice(0, dup).trim()))
-            text = text.slice(0, dup);
-        text = text.trim();
+        // The "! " of the terminal, should a message start with it
+        text = text.trim().replace(/^(?:!\s*)+/, '').trim();
         // Explanations of a warning come as more warnings, without location
         const last = problems.at(-1);
         if (!m && severity === 'warning' && last?.severity === 'warning' && /^[a-z]/.test(text)) {
