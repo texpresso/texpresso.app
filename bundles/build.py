@@ -12,17 +12,17 @@ Each step is skipped when its result is there:
   1. the archive (TEXLIVE.tar.xz), checked against its sha256; without it,
      this prints where to download it
   2. extracted (TEXLIVE/)
-  3. the bundle (NAME/, NAME.lst), by engine/host/make-bundle.py, checked
+  3. the bundle (NAME/, NAME.lst), by make-bundle.py, checked
      against the expected SHA256SUM
-  4. the format engine/host/txetex.fmt, by make -C engine format: that of
-     the local app, for its default bundle (engine/host/config.js);
-     deploy.sh makes its own formats, one per bundle
-  5. the prefetch lists (NAME.deps), by engine/host/make-prefetch.py
+  4. the format build/txetex.fmt, by make -C engine format: that of the
+     local app, for its default bundle (app/config.js); deploy/deploy.sh
+     makes its own formats, one per bundle
+  5. the prefetch lists (NAME.deps), by make-prefetch.py
 
 The local app reads NAME/, NAME.lst and NAME.deps where they are (see
-engine/host/config.js).
+app/config.js).
 
-Files are made at the top of the repository, or in TEXLIVE_DIR for the
+Files are made in bundles/, or in TEXLIVE_DIR for the
 archive and its extracted tree.
 """
 
@@ -30,7 +30,6 @@ import hashlib, os, shutil, subprocess, sys, tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-HOST = os.path.join(REPO, 'engine', 'host')
 
 
 def say(text):
@@ -78,10 +77,10 @@ def main(args):
     if name not in bundles:
         sys.exit(f'{name}: not in bundles.toml ({", ".join(bundles)})')
     b = bundles[name]
-    texlive_dir = os.environ.get('TEXLIVE_DIR', REPO)
+    texlive_dir = os.environ.get('TEXLIVE_DIR', HERE)
     archive = os.path.join(texlive_dir, b['texlive'] + '.tar.xz')
     tree = os.path.join(texlive_dir, b['texlive'])
-    bundle = os.path.join(REPO, name)
+    bundle = os.path.join(HERE, name)
 
     say(f'archive {archive}')
     if not os.path.exists(archive):
@@ -114,7 +113,7 @@ def main(args):
     if not os.path.exists(os.path.join(bundle, 'SHA256SUM')):
         if os.path.exists(bundle):
             shutil.rmtree(bundle)  # unfinished
-        run(sys.executable, os.path.join(HOST, 'make-bundle.py'),
+        run(sys.executable, os.path.join(HERE, 'make-bundle.py'),
             os.path.join(HERE, b['spec']), tree, bundle)
         made = True
     digest = open(os.path.join(bundle, 'SHA256SUM')).read().strip()
@@ -124,15 +123,15 @@ def main(args):
     else:
         print(f'ok, SHA256SUM {digest[:16]}')
 
-    say('format engine/host/txetex.fmt')
-    if made or not os.path.exists(os.path.join(HOST, 'txetex.fmt')):
-        run('make', '-C', os.path.join(REPO, 'engine'), 'format', f'BUNDLE=../{name}')
+    say('format build/txetex.fmt')
+    if made or not os.path.exists(os.path.join(REPO, 'build', 'txetex.fmt')):
+        run('make', '-C', os.path.join(REPO, 'engine'), 'format', f'BUNDLE=../bundles/{name}')
     else:
         print('there (make -C engine format to make it again)')
 
     say(f'prefetch lists {name}.deps')
     if made or not os.path.exists(bundle + '.deps'):
-        run(sys.executable, os.path.join(HOST, 'make-prefetch.py'), bundle)
+        run(sys.executable, os.path.join(HERE, 'make-prefetch.py'), bundle)
     else:
         print('there')
 

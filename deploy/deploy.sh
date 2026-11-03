@@ -26,7 +26,7 @@
 #                   them in this order, and add new ones at the end
 #   DEFAULT_BUNDLE  the bundle of new projects (default: the last of BUNDLES)
 #   BUNDLES_DIR     where the bundles are, as NAME/ and NAME.deps (default:
-#                   the top of the repository, see bundles/build.py)
+#                   bundles/, see bundles/build.py)
 #   WORKER_NAME     name of the Worker (default texpresso)
 #   ZONE            Cloudflare zone of the app (default: the last two labels
 #                   of its host name)
@@ -35,8 +35,8 @@
 #   EXTRA_ORIGINS   other origins allowed to read the bucket, e.g.
 #                   "http://localhost:8000" to try a local app on it
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
-#   ENGINE_BUILD    the engine build to deploy (default: ../build/release)
-#   OUT             working directory (default: ../build/deploy)
+#   ENGINE_BUILD    the engine build to deploy (default: build/engine/release)
+#   OUT             working directory (default: build/deploy)
 #   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
 #   RECHECK         set: bundle compares again every file of the bundles
 #                   with their compressed copy and with the bucket, instead
@@ -63,9 +63,10 @@ done
 shift $((OPTIND - 1))
 [ $# -ge 2 ] || usage
 
-HOST=$(cd "$(dirname "$0")" && pwd)
-ENGINE=$(dirname "$HOST")
-REPO=$(dirname "$ENGINE")
+DEPLOY=$(cd "$(dirname "$0")" && pwd)
+REPO=$(dirname "$DEPLOY")
+APP=$REPO/app
+ENGINE=$REPO/engine
 
 CONF=$1; shift
 [ -f "$CONF" ] || { echo "$0: $CONF: no such file" >&2; exit 1; }
@@ -83,11 +84,11 @@ for old in BUNDLE_VERSION BUNDLE_DIR BUNDLE_HASHED FORMAT DEPS; do
 done
 BUNDLES=${BUNDLES:-tl2026}
 DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
-BUNDLES_DIR=${BUNDLES_DIR:-$REPO}
+BUNDLES_DIR=${BUNDLES_DIR:-$REPO/bundles}
 WORKER_NAME=${WORKER_NAME:-texpresso}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
-ENGINE_BUILD=${ENGINE_BUILD:-$ENGINE/build/release}
-OUT=${OUT:-$ENGINE/build/deploy}
+ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/release}
+OUT=${OUT:-$REPO/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
 EXTRA_ORIGINS=${EXTRA_ORIGINS:-}
 ZONE_ID=${ZONE_ID:-}
@@ -110,10 +111,10 @@ CACHE=$OUT/bucket-$(printf '%s' "$BUCKET" | tr -c 'A-Za-z0-9._-' _)
 mkdir -p "$CACHE" "$OUT/formats"
 say() { printf '\n== %s\n' "$*"; }
 
-# The engine profile built for ENGINE_BUILD (engine/build/PROFILE), and the
+# The engine profile built for ENGINE_BUILD (build/engine/PROFILE), and the
 # native engine making the formats
 PROFILE=$(basename "$ENGINE_BUILD")
-FORMAT_ENGINE=$ENGINE/build/release/dxetex-bin.exe
+FORMAT_ENGINE=$REPO/build/engine/release/dxetex-bin.exe
 
 # The files of the bundle $1:
 #   B     its name          BDIR  the bundle      BDEPS  its prefetch lists
@@ -217,7 +218,7 @@ EOF
   echo "ok"
   cat <<EOF
 
-Left to do in the dashboard, once (see DEPLOY.md):
+Left to do in the dashboard, once (see deploy/README.md):
   a cache rule making $data_host eligible for cache
 EOF
 }
@@ -238,7 +239,7 @@ bundle_one() {
   [ -f "$BDIR/SHA256SUM" ] || { echo "$0: $BDIR: no bundle there (bundles/build.py $B)" >&2; exit 1; }
   # The bundles after it read its sums
   sums=$OUT/$B.sums
-  python3 "$HOST/bundle-lists.py" sums "$BDIR" "$sums"
+  python3 "$DEPLOY/bundle-lists.py" sums "$BDIR" "$sums"
   state=$(bucket_state)
   case $state in
     other)
@@ -260,7 +261,7 @@ bundle_one() {
     none)
       say "bundle $B: where its files are"
       # shellcheck disable=SC2086 # the earlier lists and sums, in pairs
-      python3 "$HOST/bundle-lists.py" list "$B" "$sums" $earlier > "$OUT/$B.lst" ;;
+      python3 "$DEPLOY/bundle-lists.py" list "$B" "$sums" $earlier > "$OUT/$B.lst" ;;
   esac
   list=$BLIST; [ "$state" = same ] || list=$OUT/$B.lst
 
@@ -275,13 +276,13 @@ bundle_one() {
   else
     say "bundle $B: compressing $(wc -l < "$OUT/$B.own") files of $BDIR"
     rm -f "$BR.done"
-    FILES=$OUT/$B.own HASHED=1 "$HOST/compress-bundle.sh" "$BDIR" "$BR"
+    FILES=$OUT/$B.own HASHED=1 "$DEPLOY/compress-bundle.sh" "$BDIR" "$BR"
     echo "$key" > "$BR.done"
   fi
 
   say "bundle $B: uploading to $REMOTE/files/$B"
   status=0
-  BUNDLE="$BR" "$HOST/upload-bundle.sh" "$REMOTE/files/$B" "$DATA_URL/files/$B" "$ORIGIN" || status=$?
+  BUNDLE="$BR" "$DEPLOY/upload-bundle.sh" "$REMOTE/files/$B" "$DATA_URL/files/$B" "$ORIGIN" || status=$?
   case $status in
     0) DONE="${DONE}bundle  $B uploaded to $REMOTE/files/$B
 " ;;
@@ -353,9 +354,9 @@ app() {
   rm -rf "$OUT/app"
   mkdir -p "$dir"
   rsync -a --exclude '*.map' --exclude build.sh \
-    "$HOST/index.html" "$HOST/worker.js" "$HOST/main.tex" "$HOST/favicon.svg" \
-    "$HOST/sw.js" "$HOST/manifest.webmanifest" "$HOST/icons" \
-    "$HOST/renderer" "$HOST/ui" "$HOST/vendor" "$dir/"
+    "$APP/index.html" "$APP/worker.js" "$APP/main.tex" "$APP/favicon.svg" \
+    "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
+    "$APP/renderer" "$APP/ui" "$APP/vendor" "$dir/"
   for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm; do
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
   done
@@ -384,7 +385,7 @@ EOF
     /^    bundles: \{/ { skip = 1; while ((getline line < bundles) > 0) print line; next }
     skip { if (/^    \},/) skip = 0; next }
     /^    defaultBundle: / { printf "    defaultBundle: \x27%s\x27,\n", fallback; next }
-    { print }' "$HOST/config.js" > "$dir/config.js"
+    { print }' "$APP/config.js" > "$dir/config.js"
 
   # SharedArrayBuffer and JSPI need a cross-origin isolated page
   cat > "$site/_headers" <<EOF
@@ -394,7 +395,7 @@ EOF
 EOF
 
   # Runs for addresses that are not assets: signalling for shared projects
-  cp "$HOST/cloudflare/worker.js" "$OUT/app/worker.js"
+  cp "$APP/cloudflare/worker.js" "$OUT/app/worker.js"
 
   if [ -n "$APP_PATH" ]; then
     routes="{ \"pattern\": \"$APP_HOST/$APP_PATH\", \"zone_name\": \"$ZONE\" },
@@ -546,7 +547,7 @@ EOF
   # Settings and keys belong outside the repository
   for f in "$CONF" ${RCLONE_CONFIG:-}; do
     if git -C "$(dirname "$f")" ls-files --error-unmatch "$(basename "$f")" > /dev/null 2>&1; then
-      warn "$f is in a git repository: check that it is private (DEPLOY.md)"
+      warn "$f is in a git repository: check that it is private (deploy/README.md)"
     fi
   done
 
@@ -570,7 +571,7 @@ EOF
   # The layout before bundles had names
   if in_bucket v1.lst; then
     echo "  note $REMOTE holds bundle files of the former layout (v1/, v1.lst, format/), which this app"
-    echo "       does not read: once it is deployed, they can be deleted (DEPLOY.md)"
+    echo "       does not read: once it is deployed, they can be deleted (deploy/README.md)"
   fi
 
   case " $BUNDLES " in *" $DEFAULT_BUNDLE "*) ;; *) bad "DEFAULT_BUNDLE $DEFAULT_BUNDLE is not one of BUNDLES" ;; esac
@@ -626,7 +627,7 @@ EOF
   say "building the engine ($PROFILE)"
   make -C "$ENGINE" -j"$(nproc)" "profile-$PROFILE" NO_NATIVE= NO_WASM= NATIVE_DCE=
   # The engine making the formats (a target of the engine's Makefile)
-  make -C "$ENGINE" -j"$(nproc)" build/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
+  make -C "$ENGINE" -j"$(nproc)" ../build/engine/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
 
   bundle
   format

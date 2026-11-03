@@ -8,51 +8,61 @@ Structure of the repository:
 - [engine/](engine/)
   The C codebase of the engine (tXeTeX, from Tectonic's XeTeX), with native
   and wasm targets. See [engine/README.md](engine/README.md).
-- [engine/host/](engine/host/)
-  The web app (`index.html`, `ui/`, `renderer/`, `worker.js`) and the
-  scripts to make its data and deploy it.
+- [app/](app/)
+  The web app: `index.html`, `ui/`, `renderer/`, `worker.js`, `config.js`
+  (where its data is), `server.py` (a local server), `cloudflare/` (the
+  Worker of a deployment).
 - [bundles/](bundles/)
-  What the TeX data files are made from: TeX Live archives pinned by hash,
-  the tectonic spec, and `build.py` to make them.
-- `tl2026/` (not in the repository)
-  The TeX data files, flat: one directory, files looked up by name. Made
-  by `bundles/build.py tl2026`, see below.
+  The TeX data files: which TeX Live archives they are made from
+  (`bundles.toml`, pinned by hash), the tectonic spec, and the scripts
+  making them. The bundles themselves (`bundles/tl2026/`, flat: one
+  directory, files looked up by name) are made here, not in git.
+- [deploy/](deploy/)
+  Deployment on Cloudflare: `deploy.sh` and its helpers, see
+  [deploy/README.md](deploy/README.md).
+- [tests/](tests/)
+  `tests/engine`, a test suite made of arXiv papers; `tests/packages`,
+  a document per package.
+- `build/` (not in git)
+  Everything made: the engine builds (`build/engine/PROFILE`), the format
+  of the local app (`build/txetex.fmt`), the working directories of the
+  scripts (`build/deploy`, `build/prefetch`...). Removing it loses no
+  source, only time.
+- [legacy/](legacy/)
+  An earlier renderer and frontend, in OCaml (`dvi-render/`, `http/`,
+  `frontend/`).
 - [TODO.md](TODO.md)
   Deferred work.
-- [tests/](tests/)
-  Tests for the different components; `tests/engine` is a test suite made
-  of arXiv papers.
-- [dvi-render/](dvi-render/), [http/](http/), [frontend/](frontend/)
-  An earlier renderer and frontend, in OCaml.
-- [texpresso/](texpresso/)
-  The desktop TeXpresso.
+
+The top-level `Makefile` runs the usual tasks (`make help`): `make engine`,
+`make format`, `make serve`, `make bundle`, `make deploy CONF=...`.
 
 ## Initial setup
 
 1. Clone the repository.
-2. Make the bundle (below), or put an existing flat bundle at `tl2026/`.
+2. Make the bundle (below), or put an existing flat bundle at
+   `bundles/tl2026/`.
 3. [Emscripten](https://emscripten.org/docs/getting_started/downloads.html):
    the wasm targets need `emcc`/`em++` in the `PATH`. The native engine
    needs `freetype2`, `harfbuzz`, `graphite2`, `fontconfig`, `icu-uc` and
    `libpng`.
 4. Build the engine:
    ``` sh
-   cd engine
-   make                   # show the build options
-   make -j8 PROFILE=debug # build (the profile is remembered)
+   make -C engine                   # show the build options
+   make -C engine -j8 PROFILE=debug # build (the profile is remembered)
    ```
-   The output is in `engine/build/$(PROFILE)`; `engine/build/default` links
-   to the last profile built, and the app in `engine/host` links to its
-   wasm files.
-5. Make the format (LaTeX preloaded), `engine/host/txetex.fmt`:
+   The output is in `build/engine/PROFILE`; `build/engine/default` links
+   to the last profile built, and the app links to its wasm files there.
+   Then `make engine` builds the remembered profile again.
+5. Make the format (LaTeX preloaded), `build/txetex.fmt`:
    ``` sh
-   make -C engine format
+   make format
    ```
    It is made by the native release engine from the bundle (`BUNDLE`,
-   default `tl2026`). Make it again after a change of the bundle or of the
-   engine's memory layout.
+   default `bundles/tl2026`). Make it again after a change of the bundle or
+   of the engine's memory layout.
 
-For the OCaml parts:
+For the OCaml parts, in `legacy/`:
 ```sh
 opam switch create . 4.14.2 # optional step
 opam install js_of_ocaml uutf brr vg sexplib0 ppx_sexp_conv
@@ -61,22 +71,22 @@ opam install js_of_ocaml uutf brr vg sexplib0 ppx_sexp_conv
 ## Running the app locally
 
 ``` sh
-make -C engine serve      # or: cd engine/host && python3 server.py . ../../
+make serve      # or: cd app && python3 server.py . ..
 ```
 
-`server.py` serves `engine/host` on http://localhost:8000, then the top of
-the repository for the other files (`tl2026/`), with the headers that
-make the page cross-origin isolated (needed by SharedArrayBuffer and JSPI).
-`engine/host/config.js` says which bundles the app offers, and where it
-finds each one's files, its file list (`tl2026.lst`), its prefetch lists
-(`tl2026.deps`) and its format. Each project records the name of its
-bundle; new ones get the default (`defaultBundle`), and the settings (⚙)
-switch a project to another.
+`server.py` serves `app/` on http://localhost:8000, then the top of the
+repository for the other files (`bundles/`, `build/`), with the headers
+that make the page cross-origin isolated (needed by SharedArrayBuffer and
+JSPI). `app/config.js` says which bundles the app offers, and where it
+finds each one's files, its file list (`bundles/tl2026.lst`), its
+prefetch lists (`bundles/tl2026.deps`) and its format. Each project
+records the name of its bundle; new ones get the default
+(`defaultBundle`), and the settings (⚙) switch a project to another.
 
 ## The bundle
 
 ``` sh
-bundles/build.py tl2026             # says where to download the archive
+bundles/build.py tl2026             # (make bundle) says where to download the archive
 bundles/build.py --download tl2026  # or downloads it (5 GB)
 ```
 
@@ -86,7 +96,7 @@ the [tectonic bundle spec](https://github.com/tectonic-typesetting/tectonic-texl
 checks and extracts the archive, then runs the steps below, skipping those
 already done; nothing it makes is in git.
 
-`engine/host/make-bundle.py` makes the flat bundle from the texmf tree:
+`bundles/make-bundle.py` makes the flat bundle from the texmf tree:
 
 - The spec's `ignore` patterns drop files.
 - Of the files with the same name, the bundle keeps the one tectonic's
@@ -103,7 +113,7 @@ record: once deployed, it does not change. A new archive or a changed spec
 is a new bundle in `bundles.toml` (`tl2027`, `tl2026.1`...), which needs
 its own format.
 
-`engine/host/make-prefetch.py` then makes `tl2026.deps`, what the app
+`bundles/make-prefetch.py` then makes `tl2026.deps`, what the app
 downloads together (TeX asks for files one at a time, each a round trip):
 
 - for each package and class, the files a document loading only it reads,
@@ -115,44 +125,44 @@ downloads together (TeX asks for files one at a time, each a round trip):
 
 At startup, the worker downloads the startup set and the packages of the
 document's preamble, and with each file it reads, that file's list
-(`engine/host/ui/prefetch.js`); the page downloads the renderer's share.
+(`app/ui/prefetch.js`); the page downloads the renderer's share.
 It takes a few minutes, and needs the format made from the bundle.
 
 ## Deployment
 
 The app is deployed on Cloudflare: a Worker serving the static files and
 the signalling of shared projects, and an R2 bucket on its own domain for
-the bundles and their formats. [engine/host/DEPLOY.md](engine/host/DEPLOY.md) has
+the bundles and their formats. [deploy/README.md](deploy/README.md) has
 the whole procedure; in short:
 
 ``` sh
-cp engine/host/deploy.conf.example my.conf   # APP_URL, DATA_URL, BUCKET...
-engine/host/deploy.sh my.conf setup          # once: the bucket and its CORS
-engine/host/deploy.sh my.conf release        # each deployment
+cp deploy/deploy.conf.example my.conf   # APP_URL, DATA_URL, BUCKET...
+deploy/deploy.sh my.conf setup          # once: the bucket and its CORS
+deploy/deploy.sh my.conf release        # each deployment
 ```
 
-`release` prints the configuration and what it will do, checks the tools,
-the logins and the bundles, asks, then builds the engine and runs the
-steps below. It
-warns about uncommitted changes. `-n` stops after the checks, `-y` does
+`release` (or `make deploy CONF=my.conf`) prints the configuration and
+what it will do, checks the tools, the logins and the bundles, asks, then
+builds the engine and runs the steps below. It warns about uncommitted
+changes. `-n` stops after the checks, `-y` does
 not ask. The steps can also be run one by one:
 
 ``` sh
-engine/host/deploy.sh my.conf bundle         # per new bundle
-engine/host/deploy.sh my.conf format         # per change of the engine
-engine/host/deploy.sh my.conf app            # per change of the app
-engine/host/deploy.sh my.conf check          # what a browser would fetch
+deploy/deploy.sh my.conf bundle         # per new bundle
+deploy/deploy.sh my.conf format         # per change of the engine
+deploy/deploy.sh my.conf app            # per change of the app
+deploy/deploy.sh my.conf check          # what a browser would fetch
 ```
 
-The scripts:
+The scripts, in `deploy/`:
 - `deploy.sh`: the commands above. `release` runs them all (see
-  [DEPLOY.md](engine/host/DEPLOY.md#everything-at-once)). `bundle` uploads
+  [deploy/README.md](deploy/README.md#everything-at-once)). `bundle` uploads
   each bundle of `BUNDLES` (default `tl2026`) not in the bucket yet: the
   files no bundle before it has, compressed, under `files/NAME/`, then its
   list `NAME.lst`, which says the folder of each file. `format` makes the
   format of each bundle when the engine changed, and uploads it under a
   name made from its hash. `app` copies the app and the wasm engine of
-  `ENGINE_BUILD` (default `engine/build/release`), writes a `config.js`
+  `ENGINE_BUILD` (default `build/engine/release`), writes a `config.js`
   with the bundles and the bucket's addresses, and deploys the Worker with
   wrangler. `check` fetches the app, the signalling WebSocket, and for
   each bundle its list, format and a file, and checks their headers.
@@ -160,26 +170,25 @@ The scripts:
   bucket, made from the lists of the bundles before it.
 - `compress-bundle.sh SRC DST`: brotli copy of a bundle (or of the files
   `FILES` names), with the lists of the files to serve compressed or as
-  is. It skips the files up to date,
-  so an interrupted run resumes.
+  is. It skips the files up to date, so an interrupted run resumes.
 - `upload-bundle.sh DEST [URL [ORIGIN]]`: uploads such a copy with rclone,
   with `Content-Encoding: br` where needed and an immutable cache
   lifetime, then checks a few files through `URL`.
-- `cloudflare/worker.js`: the Worker. It serves the static files and, at
+- `app/cloudflare/worker.js`: the Worker. It serves the static files and, at
   `signal/ROOM`, relays the encrypted messages peers exchange to connect
   to each other (a Durable Object per room).
 
 The bundles and the formats are cached as immutable: a changed bundle is
 a new bundle, with a new name (see
-[DEPLOY.md](engine/host/DEPLOY.md#adding-a-bundle)).
+[deploy/README.md](deploy/README.md#adding-a-bundle)).
 
 ## Maintenance
 
-- **CodeMirror and Yjs**: `engine/host/vendor/codemirror/build.sh` (needs
+- **CodeMirror and Yjs**: `app/vendor/codemirror/build.sh` (needs
   npm) rebuilds `codemirror.js`, one ES module with the packages
   `entry.js` imports, and writes their versions to `versions.txt`.
-- **pdf.js**: vendored in `engine/host/vendor/pdfjs`, see its README.
-- **The service worker** (`engine/host/sw.js`) keeps the app usable
+- **pdf.js**: vendored in `app/vendor/pdfjs`, see its README.
+- **The service worker** (`app/sw.js`) keeps the app usable
   offline: app files are fetched from the network first, and immutable
   files (bundle, format) come from its cache.
 - **Engine test suite**: `tests/engine` (see its README) builds arXiv
