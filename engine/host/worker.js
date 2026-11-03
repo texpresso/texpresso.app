@@ -95,6 +95,26 @@ const prefetcher = new Prefetcher(async (name, background) => {
     if (data) shareFont(name, data);
     return data;
 }, 32);
+// The page shows downloads in progress: at once when the file TeX waits for
+// changes, or when they start or end; counts at most every REPORT_MS
+const REPORT_MS = 200;
+let reported = { name: null, count: 0 }, reportTimer = null;
+function reportDownloads(state) {
+    const now = state.name !== reported.name || !state.count !== !reported.count;
+    reported = state;
+    if (now) {
+        clearTimeout(reportTimer);
+        reportTimer = null;
+        postMessage({ cmd: 'downloads', ...state });
+    } else {
+        reportTimer ??= setTimeout(() => {
+            reportTimer = null;
+            postMessage({ cmd: 'downloads', ...reported });
+        }, REPORT_MS);
+    }
+}
+prefetcher.onChange = reportDownloads;
+
 const PAGE_ONLY = /\.(pfb|enc)$|^pdftex\.map$/;
 const FONT = /\.(tfm|otf|ttf|ttc|otc)$/i;
 
@@ -114,8 +134,7 @@ let bundleDeps = fetch(BUNDLE_DEPS_URL)
 
 // The sync backend blocks the worker while TeX runs, and downloads cannot
 // complete then: its first run waits for the startup set.
-const startupSet = bundleDeps.then(() => bundleSet).then(set =>
-    Promise.all((deps.get('*') ?? []).filter(f => set.has(f) && !PAGE_ONLY.test(f)).map(f => prefetcher.get(f))));
+const startupSet = () => bundleDeps.then(() => bundleSet).then(() => prefetcher.idle());
 
 function prefetchList(files) {
     if (!files?.length) return;
@@ -155,6 +174,17 @@ function fetchBundleFileSync(name) {
     follow(name);
     const ready = prefetcher.ready(name);
     if (ready) return ready;
+    // Blocking: the page is told now (timers do not run until it returns)
+    const others = reported.name === name ? reported.count - 1 : reported.count;
+    postMessage({ cmd: 'downloads', name, count: others + 1 });
+    try {
+        return fetchSync(name);
+    } finally {
+        postMessage({ cmd: 'downloads', ...reported });
+    }
+}
+
+function fetchSync(name) {
     let detail;
     for (let attempt = 0; ; attempt++) {
         const url = retryUrl(BUNDLE_URL + name, attempt);
@@ -599,7 +629,7 @@ self.onmessage = e => {
                 postMessage({ cmd: 'error', id: data.id, message: 'Engine is already running' });
                 return;
             }
-            Promise.all([wasm, format, backend === 'sync' && startupSet])
+            Promise.all([wasm, format, backend === 'sync' && startupSet()])
                 .then(([instantiate, fmt]) => start(instantiate, fmt, data.name, data.id))
                 .then(({ success, fatal }) => postMessage({ cmd: 'result', id: data.id, success, fatal }))
                 .catch(err => {

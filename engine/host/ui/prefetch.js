@@ -7,6 +7,9 @@
 //   files.want(names)     // download in the background, in order
 //   await files.get(name) // its contents (null: missing), now
 //   files.ready(name)     // its contents if downloaded already
+//   await files.idle()    // until no background download is left
+//   files.onChange = ({ name, count }) => ...  // downloads in progress:
+//                         // count of them, name: the latest one asked for now
 //
 // download(name, background) → Promise<Uint8Array | null>. Contents are kept
 // for the lifetime of the Prefetcher: later runs use them again.
@@ -30,6 +33,20 @@ export class Prefetcher {
         this.queued = new Set();
         this.files = new Map();   // name → Promise of the contents
         this.done = new Map();    // name → contents, once downloaded
+        this.asked = [];          // names asked for and downloading, in order
+        this.onChange = null;
+        this.idlers = [];
+    }
+
+    idle() {
+        if (!this.active && !this.queue.length) return Promise.resolve();
+        return new Promise(resolve => this.idlers.push(resolve));
+    }
+
+    changed() {
+        if (!this.active && !this.queue.length) this.idlers.splice(0).forEach(resolve => resolve());
+        this.onChange?.({ name: this.asked.at(-1) ?? null,
+                          count: this.active + this.queue.length + this.asked.length });
     }
 
     want(names) {
@@ -42,15 +59,24 @@ export class Prefetcher {
     }
 
     async get(name) {
-        const pending = this.files.get(name);
-        if (pending) {
-            const data = await pending;
-            if (data) return data;
-            // A background download that failed: try in the foreground
-            this.files.delete(name);
+        const ready = this.done.get(name);
+        if (ready) return ready;
+        this.asked.push(name);
+        this.changed();
+        try {
+            const pending = this.files.get(name);
+            if (pending) {
+                const data = await pending;
+                if (data) return data;
+                // A background download that failed: try in the foreground
+                this.files.delete(name);
+            }
+            this.queued.delete(name);
+            return await this.start(name, false);
+        } finally {
+            this.asked.splice(this.asked.indexOf(name), 1);
+            this.changed();
         }
-        this.queued.delete(name);
-        return this.start(name, false);
     }
 
     ready(name) {
@@ -77,6 +103,7 @@ export class Prefetcher {
                 if (!background) return;
                 this.active--;
                 this.pump();
+                this.changed();
             });
         this.files.set(name, p);
         return p;
@@ -88,6 +115,7 @@ export class Prefetcher {
             // Not when asked for meanwhile (get started it)
             if (this.queued.delete(name) && !this.files.has(name)) this.start(name, true);
         }
+        this.changed();
     }
 }
 
