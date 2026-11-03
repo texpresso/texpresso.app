@@ -13,6 +13,14 @@ wrong or new, and its consequences. Known problems are in
   its connection, and every save failed from then on, until a reload. A
   closed connection is now opened again, and the pending changes saved on
   it. Found by the crash reports ("The database connection is closing").
+- **A new version of the database and the tabs of the former one.** A tab
+  asked to give the database to a newer version of the app (another tab
+  upgrading it) saves its edits, closes it and asks to be reloaded,
+  rather than blocking that tab; an older version opened afterwards says
+  the same, rather than running an empty project that saves nothing. A
+  tab blocked by former tabs that do not give way (the versions before
+  this one) asks to close them. On leaving, the edits not yet sent to the
+  engine are saved too: those of the last 50 ms were not.
 - **Unstable connections stopped the engine from loading.** Its list was
   tried 4 times in 4 s, its format (24 MB) and wasm once; one failure and
   the engine never loaded, until a reload. They are tried for about 40 s

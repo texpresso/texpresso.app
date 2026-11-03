@@ -115,19 +115,55 @@ function upgrade(db, tx, oldVersion) {
 // The browser may close the connection on its own (Firefox when the page
 // is frozen, Safari in the background, site data cleared...): a closed one
 // is opened again (see transaction, flush)
-let dbPromise = null;
+//
+// But not when a newer version of the app has the database: another tab
+// upgrading it (or deleting it) asks this one to close its connection,
+// else it waits; the database of an older version is not opened either.
+// This tab is then replaced: onReplaced() lets the page save its edits
+// (a transaction started at once still completes), then nothing is opened
+// again (it could recreate a deleted database). onBlocked() tells the page
+// when it waits for the tabs of a former version, that do not close.
+let dbPromise = null, replaced = false;
+const replacedListeners = [];
+let blockedListener = null;
+export function onReplaced(listener) {
+    if (replaced) listener();
+    else replacedListeners.push(listener);
+}
+export function onBlocked(listener) {
+    blockedListener = listener;
+}
+function replace() {
+    if (replaced) return;
+    replaced = true;
+    dbPromise = Promise.resolve(null);
+    for (const listener of replacedListeners.splice(0)) {
+        try { listener(); } catch (err) { console.error(err); }
+    }
+}
+
 function openDb() {
+    if (replaced) return Promise.resolve(null);
     if (dbPromise) return dbPromise;
     const promise = dbPromise = (async () => {
         if (!globalThis.indexedDB) return null;
         try {
             const req = indexedDB.open(DB_NAME, DB_VERSION);
             req.onupgradeneeded = e => upgrade(req.result, req.transaction, e.oldVersion);
+            req.onblocked = () => blockedListener?.();
             const db = await request(req);
             db.onclose = () => { if (dbPromise === promise) dbPromise = null; };
+            db.onversionchange = () => {
+                replace();
+                db.close();
+            };
             return db;
         } catch (err) {
-            console.warn('project: cannot open IndexedDB, files will not be saved:', err);
+            if (err?.name === 'VersionError') {
+                console.warn('project: the database is of a newer version of the app');
+                replace();
+            } else
+                console.warn('project: cannot open IndexedDB, files will not be saved:', err);
             return null;
         }
     })();
@@ -145,7 +181,7 @@ async function transaction(stores, mode = 'readonly') {
             return db.transaction(stores, mode);
         } catch (err) {
             if (!closing(err) || retried) throw err;
-            dbPromise = null;
+            if (!replaced) dbPromise = null;
         }
     }
 }
@@ -389,7 +425,7 @@ export class Project {
             // The browser closed the connection: on a new one, the changes
             // still pending
             if (!closing(err) || !retry) return Promise.resolve(console.warn('project: cannot save:', err));
-            if (dbPromise) dbPromise = null;
+            if (!replaced) dbPromise = null;
             return openDb().then(db => {
                 if (!db || !this.db) return;
                 this.db = db;
