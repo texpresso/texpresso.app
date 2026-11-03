@@ -1,0 +1,25 @@
+# The bundles: a TeX Live texmf archive, turned into a flat bundle by
+# engine/host/make-bundle.py following a tectonic spec (specs/). Build one
+# with bundles/build.py NAME.
+#
+#   texlive        the archive, without .tar.xz
+#   sha256         of the archive (checked against TeX Live's .sha512 when
+#                  added here)
+#   size_gb        its size, to warn before downloading
+#   urls           where to download it, tried in order. Current releases are
+#                  on CTAN mirrors (systems/texlive/Source/), older ones in
+#                  the historic archive (https://tug.org/historic/)
+#   spec           the tectonic spec, in this directory
+#   bundle_sha256  the SHA256SUM of the result: building again from the same
+#                  archive and spec gives the same bundle
+
+[bundle-2026]
+texlive = "texlive-20260301-texmf"
+sha256 = "349eb7c5c2c15333d77490a52934b053c6dcb88834f2224978f7a4edf67940e7"
+size_gb = 5.0
+urls = [
+    "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2026/texlive-20260301-texmf.tar.xz",
+    "https://mirrors.ctan.org/systems/texlive/Source/texlive-20260301-texmf.tar.xz",
+]
+spec = "specs/texlive2024-0312"
+bundle_sha256 = "c6e9c6f94084658173213bf0873fda013e1e5c424b71ad09520fe242338b8f31"

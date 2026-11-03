@@ -21,5 +21,19 @@ BUCKET=texpresso-data
 #OUT=../build/deploy
 #WRANGLER="npx --yes wrangler@4"
 
-# rclone's configuration, here next to this file ($CONF_DIR is its directory)
+# Keep this file outside the repository, e.g. in a private repository of
+# deployment settings. It holds no key: they stay in a password manager.
+
+# The R2 keys of rclone, either in rclone's configuration (here next to this
+# file; $CONF_DIR is its directory)...
 #export RCLONE_CONFIG="$CONF_DIR/rclone.conf"
+# ...or, without any file holding them, the remote defined here and the keys
+# read from a password manager (pass, 1Password's op, ...) when deploying:
+#export RCLONE_CONFIG_R2_TYPE=s3
+#export RCLONE_CONFIG_R2_PROVIDER=Cloudflare
+#export RCLONE_CONFIG_R2_ENDPOINT=https://<account id>.r2.cloudflarestorage.com
+#export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$(pass show texpresso/r2-access-key-id)"
+#export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$(pass show texpresso/r2-secret-access-key)"
+
+# Wrangler uses its login (npx wrangler@4 login) unless given a token, e.g.
+#export CLOUDFLARE_API_TOKEN="$(pass show texpresso/cloudflare-api-token)"

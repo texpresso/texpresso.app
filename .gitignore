@@ -3,3 +3,22 @@ _opam
 /texpresso/
 /bundle-br/
 /bundle-br.*.lst
+
+# Bundles and TeX Live archives: rebuilt by bundles/build.py
+/bundle-*/
+/bundle-*.lst
+/bundle-*.deps
+/texlive-*-texmf/
+/texlive-*-texmf.tar.xz
+/texlive-*-texmf.tar.xz.part
+/texlive-*-texmf.tar.xz.checked
+/engine/host/bundle.lst
+/engine/host/bundle.deps
+
+# Deployment settings and keys: kept outside the repository (DEPLOY.md)
+*.conf
+!engine/host/deploy.conf.example
+rclone.conf
+.wrangler/
+
+__pycache__/
