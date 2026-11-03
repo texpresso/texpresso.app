@@ -5,10 +5,9 @@
 //                              each other (see ui/collab.js)
 //   <app path>/feedback        POST: a message of the feedback form, saved in
 //                              the D1 database DB (see feedback.js)
-//   /<old path>[/...]          redirected to the same address in the app
-//                              (OLD_PATHS: former paths of the app)
-//   the site's functions       Pages Functions of the site served with the
-//                              app (SITE_DIR in deploy.sh, see site.js)
+//   the site's functions       Pages Functions of site/ (see site.js)
+//
+// The site's redirects (site/public/_redirects) are answered before it.
 //
 // Signalling relays the messages of a peer to the other peers of its room,
 // without reading them: they are encrypted with a key that only the peers
@@ -27,11 +26,6 @@ export default {
     async fetch(request, env, ctx) {
         const url = new URL(request.url);
         const app = env.APP_PATH ? `/${env.APP_PATH}/` : '/';
-        for (const old of (env.OLD_PATHS ?? '').split(' ').filter(Boolean)) {
-            if (url.pathname !== `/${old}` && !url.pathname.startsWith(`/${old}/`)) continue;
-            url.pathname = app + url.pathname.slice(old.length + 2);
-            return Response.redirect(url.href, 301);
-        }
         if (url.pathname === app + 'feedback') return feedback(request, env);
         const room = ROOM.exec(url.pathname)?.[1];
         if (room) {

@@ -2,8 +2,8 @@
 #   deploy/deploy.sh my.conf setup
 #   deploy/deploy.sh my.conf release
 
-# Address of the app: a whole host, or a directory of it
-APP_URL=https://example.com/tex/
+# Address of the app, in a folder of the host of the site (site/)
+APP_URL=https://example.com/beta/
 # Public address of the bucket (its custom domain)
 DATA_URL=https://data.example.com
 BUCKET=texpresso-data
@@ -13,11 +13,7 @@ BUCKET=texpresso-data
 #BUNDLES="tt2022 tt2026"
 #DEFAULT_BUNDLE=tt2026
 
-# The site at the root of the host (e.g. the landing page: public/ and
-# functions/), the former paths of the app, redirected to it, and the D1
-# database of the feedback form (and of the site's functions, as DB)
-#SITE_DIR="$CONF_DIR/../site"
-#OLD_PATHS="test"
+# The D1 database of the site's functions and of the feedback form (as DB)
 #DATABASE_NAME=texpresso
 #DATABASE_ID=<id printed by wrangler d1 create>
 

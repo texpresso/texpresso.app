@@ -17,6 +17,10 @@ Structure of the repository:
   (`bundles.toml`, pinned by hash), the tectonic spec, and the scripts
   making them. The bundles themselves (`bundles/tt2026/`, flat: one
   directory, files looked up by name) are made here, not in git.
+- [site/](site/)
+  The site of the app's host: `public/` (the landing page, `_headers`,
+  `_redirects`), `functions/` (the waitlist), `schema.sql`. The app is
+  served in its folder `beta/`.
 - [deploy/](deploy/)
   Deployment on Cloudflare: `deploy.sh` and its helpers, see
   [deploy/README.md](deploy/README.md).
@@ -73,11 +77,12 @@ opam install js_of_ocaml uutf brr vg sexplib0 ppx_sexp_conv
 ## Running the app locally
 
 ``` sh
-make serve      # or: cd app && python3 server.py . ..
+make serve      # or: cd app && python3 server.py beta=. beta=.. ../site/public
 ```
 
-`server.py` serves `app/` on http://localhost:8000, then the top of the
-repository for the other files (`bundles/`, `build/`), with the headers
+`server.py` serves the app on http://localhost:8000/beta/ (`app/`, then
+the top of the repository for the other files: `bundles/`, `build/`) and
+the site (`site/public/`) on http://localhost:8000/, with the headers
 that make the page cross-origin isolated (needed by SharedArrayBuffer and
 JSPI). `app/config.js` says which bundles the app offers, and where it
 finds each one's files, its file list (`bundles/tt2026.lst`), its
@@ -170,9 +175,8 @@ The scripts, in `deploy/`:
   with the bundles and the bucket's addresses, and deploys the Worker with
   wrangler. `check` fetches the app, the signalling WebSocket, and for
   each bundle its list, format and a file, and checks their headers.
-  With `SITE_DIR`, the Worker serves a site at the root of the host too
-  (a landing page, with its Pages Functions), and `OLD_PATHS` redirects
-  former addresses of the app. The feedback form saves its messages in a
+  The Worker serves the site (`site/`) at the root of the host too, with
+  its Pages Functions and redirects. The feedback form saves its messages in a
   D1 database (`DATABASE_NAME`); see
   [deploy/README.md](deploy/README.md#the-site-and-the-feedback).
 - `bundle-lists.py`: the sha256 of a bundle's files, and its list in the

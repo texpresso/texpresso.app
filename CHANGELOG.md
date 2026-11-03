@@ -11,9 +11,11 @@ wrong or new, and its consequences. Known problems are in
   on small screens), saved in a D1 table with the name and e-mail people
   give, the app's version, the project's bundle and a random id of the
   browser, to filter spam.
-- **One deployment for the site and the app**: the Worker serves the
-  landing page (`SITE_DIR`: its static files and Pages Functions) at the
-  root of the host, the app at `/beta/`, and redirects `/test/`.
+- **One deployment for the site and the app**: the landing page is in
+  `site/` (its static files, Pages Functions and redirects); the Worker
+  serves it at the root of the host, the app at `/beta/`, and
+  `site/public/_redirects` sends `/test/` there. Locally too:
+  http://localhost:8000/beta/.
 
 - **TeX Live 2022 offered again** (`tt2022`), next to 2026: tectonic's
   bundle the app used until now, as tectonic publishes it. Deployed

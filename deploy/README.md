@@ -1,16 +1,16 @@
 # Deploying texpresso on Cloudflare
 
-The app is a set of static files, served by a Cloudflare Worker, with the
-site of its host if any (`SITE_DIR`: a landing page). The TeX bundles
-(about 157,000 files, 3.7 GB each) and their formats are too many and too
-big for a Worker. They go in an R2 bucket, served on its own domain:
+The site (`site/`) and the app (`app/`, in a folder of the site) are
+static files, served by a Cloudflare Worker. The TeX bundles (about
+157,000 files, 3.7 GB each) and their formats are too many and too big for
+a Worker. They go in an R2 bucket, served on its own domain:
 
-    https://example.com/              the site, if any (SITE_DIR)
-      api/subscribe ...                 its functions
-    https://example.com/beta/         the app (a Worker with static assets)
+    https://example.com/              the site (site/public/)
+      api/subscribe                     its functions (site/functions/)
+      test/... -> beta/...              its redirects (site/public/_redirects)
+    https://example.com/beta/         the app (APP_URL)
       signal/ROOM                       signalling for shared projects
       feedback                          the feedback form (D1 database)
-    https://example.com/test/...      former addresses, redirected (OLD_PATHS)
     https://data.example.com/         the bucket
       files/tt2026/v1/article.cls~h ... the files of the bundles, brotli-compressed
       tt2026/v1.lst                     the names of the files of tt2026, revision 1
@@ -222,11 +222,8 @@ Then:
   database (`app/cloudflare/schema.sql`, if `DATABASE_NAME` is set), and
   runs `wrangler deploy`. The Worker's script is `app/cloudflare/worker.js`
   (see Shared projects and The site and the feedback below).
-  - With `SITE_DIR`, or when `APP_URL` is a whole host, the Worker is
-    attached to the host as a custom domain.
-  - Otherwise, the Worker gets two routes in the zone for the app's path
-    and each of `OLD_PATHS`: `host/path` and `host/path/*`. Anything else
-    on the host is untouched.
+  - The Worker is attached to the host as a custom domain: it serves all
+    of it, the site and the app.
   - `BUILD_ONLY=1` stops before changing anything: to look at
     `build/deploy/app`, or to try it with `wrangler dev` there.
 - `check` fetches what a browser would and reports `ok` or `FAIL` for each
@@ -239,8 +236,8 @@ Then:
   - no Content-Security-Policy on the app (the site's would stop it);
   - the feedback endpoint (an empty message, refused once the database is
     read: nothing is saved), and `config.js` showing the form;
-  - each of `OLD_PATHS` redirecting to the app;
-  - with `SITE_DIR`: the site's page, and each of its functions;
+  - the site's page, each of its functions, and the redirects of
+    `site/public/_redirects` (those without `*` or `:placeholder`);
   - for each bundle: offered by `config.js`, its format (the one made
     here), its list, its prefetch lists and one of its files (with its
     sha256): brotli encoding, CORS, and cached on a second request.
@@ -320,29 +317,42 @@ connect without a TURN server: they would wait, each seeing only itself.
 `signaling` in `config.js` is relative to the app (`signal/`). The local
 server (`server.py`) has no signalling: sharing works on a deployment, or
 with the deployed site served by `npx wrangler@4 dev` from
-`build/deploy/app`.
+`build/deploy/app` (made by `BUILD_ONLY=1 deploy.sh CONF app`; its
+database is local, `wrangler d1 execute NAME --local --file ...`).
 
 ## The site and the feedback
 
-**The site.** `SITE_DIR` is a site served at the root of the app's host
-by the same Worker: a directory with `public/` (static files, with a
-`_headers` file if any) and `functions/` (Pages Functions: `functions/A/B.js`
-answers `/A/B` with its `onRequestPost`, `onRequest`... exports; plain
-paths only, no `[param]` nor middleware). The app's files go in their own
-folder (`APP_URL`'s path), with headers of their own: the site's
+**The site** is `site/`, served at the root of the app's host by the
+same Worker:
+- `site/public/`: static files, with `_headers` and `_redirects` (the
+  syntax of Cloudflare Pages);
+- `site/functions/`: Pages Functions, `functions/A/B.js` answering `/A/B`
+  with its `onRequestPost`, `onRequest`... exports (plain paths only, no
+  `[param]` nor middleware);
+- `site/schema.sql`: their tables, made by `app` in the database.
+
+The app's files go in their own folder (`APP_URL`'s path, which
+`site/public/` must not have), with headers of their own: the site's
 Content-Security-Policy and X-Frame-Options are removed there (`! Header`
 in `_headers`), as the app runs wasm and workers, and reads the bucket.
 
-**Former addresses.** `OLD_PATHS="test"` redirects `/test` and
-`/test/...` to the same address under the app (301, query kept; the
-browser keeps the `#...` of shared links). Projects are kept by the
-browser per host: moving the app on the same host keeps them.
+**Redirects** are lines of `site/public/_redirects`: `FROM TO STATUS`,
+`*` and `:splat` for the rest of the address, the query kept. The
+former address of the app:
+
+    /test     /beta/         301
+    /test/*   /beta/:splat   301
+
+The browser keeps the `#...` of shared links. Projects are kept by the
+browser per host (origin): moving the app on the same host keeps them. To
+open the app at the root of the site: `/  /beta/  302`.
 
 **The database.** `DATABASE_NAME` and `DATABASE_ID` name a D1 database
 (`wrangler d1 create NAME` prints the id; the id is not a secret). The
 Worker reads it as `DB`, as the site's functions do. `app` makes the
-app's tables there (`CREATE TABLE IF NOT EXISTS`). Without it, the app
-shows no feedback form.
+tables of `site/schema.sql` and `app/cloudflare/schema.sql` there (each
+`CREATE ... IF NOT EXISTS`). Without it, the app shows no feedback form,
+and the site's functions fail.
 
 **Feedback.** While the app is in beta, a box below the file list (a
 button in the header on small screens) opens a form: a message, and
@@ -360,8 +370,15 @@ Reading them:
     npx wrangler@4 d1 execute DATABASE_NAME --remote \
       --command "DELETE FROM feedback WHERE uid = '...'"
 
+The addresses of the waitlist (`site/functions/api/subscribe.js`) are in
+the table `subscribers`:
+
+    npx wrangler@4 d1 execute DATABASE_NAME --remote \
+      --command "SELECT email, created_at FROM subscribers ORDER BY created_at"
+
 Or in the dashboard: Storage & Databases > D1 > the database > Console.
-Locally, `server.py` appends the messages to `build/feedback.jsonl`.
+Locally, `server.py` appends the feedback to `build/feedback.jsonl` (it
+has no site functions).
 
 **Secrets.** The site's functions read theirs (the landing page's
 `TURNSTILE_SECRET`) as secrets of the Worker:
@@ -374,9 +391,8 @@ When the site was a Pages project of its own on the same host (with
 `wrangler.toml`, `pages_build_output_dir` and a D1 database), the Worker
 takes over the host:
 
-1. In the configuration: `APP_URL=https://example.com/beta/`,
-   `SITE_DIR` (e.g. `$CONF_DIR/../site`), `OLD_PATHS=test` (the former
-   path of the app), and `DATABASE_NAME`, `DATABASE_ID` from the site's
+1. In the configuration: `APP_URL=https://example.com/beta/`, and
+   `DATABASE_NAME`, `DATABASE_ID` from the Pages project's
    `wrangler.toml`: the Worker uses the same database. Then
    `deploy/deploy.sh -n my.conf release` to look at what it would do.
 2. If the Pages project has secrets (`TURNSTILE_SECRET`), set them on the
