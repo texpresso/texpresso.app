@@ -1,5 +1,6 @@
 # Settings of deploy.sh: copy, edit, then run e.g.
-#   engine/host/deploy.sh my.conf setup bundle app check
+#   engine/host/deploy.sh my.conf setup
+#   engine/host/deploy.sh my.conf release
 
 # Address of the app: a whole host, or a directory of it
 APP_URL=https://example.com/tex/
@@ -14,7 +15,7 @@ BUCKET=texpresso-data
 #ZONE_ID=                       # zone of DATA_URL, to connect it to the bucket from setup
 #EXTRA_ORIGINS="http://localhost:8000"
 #RCLONE_REMOTE=r2
-#BUNDLE_DIR=../../bundle
+#BUNDLE_DIR=../../bundle-2026
 #FORMAT=txetex.fmt
 #ENGINE_BUILD=../build/release
 #OUT=../build/deploy

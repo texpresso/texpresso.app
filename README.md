@@ -102,6 +102,16 @@ the whole procedure; in short:
 ``` sh
 cp engine/host/deploy.conf.example my.conf   # APP_URL, DATA_URL, BUCKET...
 engine/host/deploy.sh my.conf setup          # once: the bucket and its CORS
+engine/host/deploy.sh my.conf release        # each deployment
+```
+
+`release` prints the configuration and what it will do, checks the tools,
+the logins and the bundle, asks, then builds the engine, makes the format
+again if the engine or the bundle changed, and runs the steps below. It
+warns about uncommitted changes. `-n` stops after the checks, `-y` does
+not ask. The steps can also be run one by one:
+
+``` sh
 engine/host/deploy.sh my.conf bundle         # per bundle
 engine/host/deploy.sh my.conf format         # per format
 engine/host/deploy.sh my.conf app            # per change of the app
@@ -109,7 +119,8 @@ engine/host/deploy.sh my.conf check          # what a browser would fetch
 ```
 
 The scripts:
-- `deploy.sh`: the commands above. `bundle` compresses the bundle
+- `deploy.sh`: the commands above. `release` runs them all (see
+  [DEPLOY.md](engine/host/DEPLOY.md#everything-at-once)). `bundle` compresses the bundle
   (`BUNDLE_DIR`, default `bundle-2026/`) into
   `engine/build/deploy/<bundle>-br`, uploads it under `BUNDLE_VERSION/`
   (default `v1`) with its file list `BUNDLE_VERSION.lst`. `format` uploads

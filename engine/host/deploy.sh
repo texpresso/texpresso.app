@@ -2,7 +2,13 @@
 # Deploy texpresso on Cloudflare: the app as a Worker serving static
 # assets, the bundle and the format in an R2 bucket with its own domain.
 #
-# Usage: deploy.sh CONF COMMAND...
+# Usage: deploy.sh [-y] [-n] CONF COMMAND...
+#   release everything after setup, checked first: prints the
+#           configuration and what will be done, checks the tools, the
+#           logins and the bundle, builds the engine, makes the format
+#           again when the engine or the bundle changed, then runs
+#           bundle, format, app and check; it asks before starting
+#           (-y: do not ask, -n: stop after printing)
 #   setup   create the bucket and let the app read it (CORS)     once
 #   bundle  compress the bundle, upload it with its file list     per bundle version
 #   format  upload the format                                     per change of the engine
@@ -37,6 +43,11 @@
 
 set -eu
 usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+YES= DRY=
+while getopts yn opt; do
+  case $opt in y) YES=1 ;; n) DRY=1 ;; *) usage ;; esac
+done
+shift $((OPTIND - 1))
 [ $# -ge 2 ] || usage
 
 HOST=$(cd "$(dirname "$0")" && pwd)
@@ -133,10 +144,14 @@ bundle() {
     cd "$br" && find . -type f -printf '%P %s %T@\n' | LC_ALL=C sort) | sha256sum | cut -c1-64)
   if [ "$(cat "$stamp" 2>/dev/null)" = "$fingerprint" ]; then
     say "$REMOTE/$BUNDLE_VERSION: these files were uploaded already ($stamp)"
+    DONE="${DONE}bundle  already in $REMOTE/$BUNDLE_VERSION
+"
   else
     say "uploading to $REMOTE/$BUNDLE_VERSION"
     rm -f "$stamp"
     BUNDLE="$br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN"
+    DONE="${DONE}bundle  uploaded to $REMOTE/$BUNDLE_VERSION
+"
   fi
 
   say "file list $BUNDLE_VERSION.lst"
@@ -152,12 +167,16 @@ format() {
   fmt=$(format_name)
   if [ -n "$(rclone lsf "$REMOTE/$fmt" 2>/dev/null)" ]; then
     say "format $fmt: already uploaded"
+    DONE="${DONE}format  $fmt already uploaded
+"
   else
     say "format $fmt"
     brotli -q 11 -f -o "$OUT/format.br" "$FORMAT"
     rclone copyto "$OUT/format.br" "$REMOTE/$fmt" --s3-no-check-bucket \
       --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: application/octet-stream' \
       --header-upload "$IMMUTABLE"
+    DONE="${DONE}format  $fmt uploaded
+"
   fi
 }
 
@@ -219,6 +238,8 @@ EOF
 
   say "deploying $WORKER_NAME on $APP_URL"
   (cd "$OUT/app" && $WRANGLER deploy)
+  DONE="${DONE}app     deployed on $APP_URL ($(git -C "$REPO" describe --always --dirty 2>/dev/null || echo 'no git'))
+"
 }
 
 check() {
@@ -284,9 +305,152 @@ check() {
   return $fail
 }
 
+# --- release: everything, checked first
+
+# The engine profile built for ENGINE_BUILD (engine/build/PROFILE)
+PROFILE=$(basename "$ENGINE_BUILD")
+FORMAT_ENGINE=$ENGINE/build/release/dxetex-bin.exe
+FORMAT_STAMP=$OUT/format.stamp
+
+# What the format is made from: the engine generating it, and the bundle
+format_key() {
+  printf '%s %s %s\n' "$(sha256sum < "$FORMAT_ENGINE" | cut -c1-64)" \
+    "$(cat "$BUNDLE_DIR/SHA256SUM")" "$FORMAT"
+}
+
+format_fresh() {
+  [ -f "$FORMAT" ] && [ -f "$FORMAT_ENGINE" ] && [ -f "$FORMAT_STAMP" ] &&
+    [ "$(cat "$FORMAT_STAMP")" = "$(format_key)" ]
+}
+
+release() {
+  problems=0 warnings=0
+  bad()  { echo "  FAIL $*"; problems=$((problems + 1)); }
+  warn() { echo "  warn $*"; warnings=$((warnings + 1)); }
+
+  say "configuration ($CONF)"
+  cat <<EOF
+  APP_URL         $APP_URL
+  DATA_URL        $DATA_URL
+  BUCKET          $BUCKET (rclone: $REMOTE)
+  BUNDLE_VERSION  $BUNDLE_VERSION -> $BUNDLE_URL
+  WORKER_NAME     $WORKER_NAME (zone $ZONE)
+  ZONE_ID         ${ZONE_ID:-(not set)}
+  EXTRA_ORIGINS   ${EXTRA_ORIGINS:-(none)}
+  BUNDLE_DIR      $BUNDLE_DIR
+  FORMAT          $FORMAT
+  ENGINE_BUILD    $ENGINE_BUILD (profile $PROFILE)
+  OUT             $OUT
+  WRANGLER        $WRANGLER
+  build           make -C engine profile-$PROFILE NO_NATIVE= NO_WASM= NATIVE_DCE=
+EOF
+
+  say "source"
+  if git -C "$REPO" rev-parse --git-dir > /dev/null 2>&1; then
+    echo "  $(git -C "$REPO" log -1 --format='%h %s')"
+    dirty=$(git -C "$REPO" status --porcelain --untracked-files=no)
+    if [ -n "$dirty" ]; then
+      warn "uncommitted changes, deployed as they are:"
+      printf '%s\n' "$dirty" | sed 's/^/         /'
+    fi
+  else
+    warn "$REPO is not a git repository"
+  fi
+
+  say "tools and logins"
+  for t in make emcc pkg-config rclone brotli curl rsync sha256sum awk; do
+    command -v "$t" > /dev/null 2>&1 || bad "$t not found"
+  done
+  set -- $WRANGLER
+  command -v "$1" > /dev/null 2>&1 || bad "$1 not found (WRANGLER=$WRANGLER)"
+  if who=$($WRANGLER whoami 2>&1) && ! printf '%s\n' "$who" | grep -qi 'not authenticated'; then
+    echo "  ok   wrangler: $(printf '%s\n' "$who" | grep -oiE '[^ ]+@[^ ]+|account[^|]*' | head -1)"
+  else
+    bad "wrangler is not logged in: $WRANGLER login"
+  fi
+  if rclone lsf "$REMOTE" --max-depth 1 > /dev/null 2>&1; then
+    echo "  ok   rclone reads $REMOTE"
+  else
+    bad "rclone cannot read $REMOTE: run setup first, or check the remote $RCLONE_REMOTE"
+  fi
+
+  say "bundle"
+  if [ ! -d "$BUNDLE_DIR" ]; then
+    bad "$BUNDLE_DIR missing (see make-bundle.py)"
+  elif [ ! -f "$BUNDLE_DIR/SHA256SUM" ]; then
+    bad "$BUNDLE_DIR/SHA256SUM missing: not a bundle made by make-bundle.py"
+  else
+    files=$(cd "$BUNDLE_DIR" && find . -maxdepth 1 \( -type f -o -xtype f \) -printf '%P\n' | LC_ALL=C sort)
+    echo "  $(printf '%s\n' "$files" | wc -l) files, SHA256SUM $(cut -c1-16 "$BUNDLE_DIR/SHA256SUM")"
+    if [ "$files" = "$(LC_ALL=C sort "$HOST/bundle.lst")" ]; then
+      echo "  ok   engine/host/bundle.lst lists them"
+    else
+      warn "engine/host/bundle.lst does not list these files (the local app uses it; the deployed app uses the list uploaded with the bundle)"
+    fi
+    br=$OUT/$(basename "$(realpath "$BUNDLE_DIR")")-br
+    stamp=$OUT/uploaded-$(printf '%s' "$BUCKET-$BUNDLE_VERSION" | tr -c 'A-Za-z0-9._-' _)
+    if [ -f "$stamp" ]; then
+      echo "  uploaded to $REMOTE/$BUNDLE_VERSION before: only checked again"
+    elif [ -d "$br" ]; then
+      echo "  to upload to $REMOTE/$BUNDLE_VERSION; compressed copy in $br (resumed)"
+    else
+      echo "  to compress (15-20 minutes) and upload to $REMOTE/$BUNDLE_VERSION"
+    fi
+  fi
+
+  say "format"
+  if format_fresh; then
+    echo "  $FORMAT made from this bundle and engine; made again if the build changes the engine"
+  else
+    echo "  $FORMAT to make again after the build (about a minute)"
+  fi
+
+  say "steps: build, format if needed, bundle, format upload, app, check"
+  if [ $problems -gt 0 ]; then
+    say "$problems problem(s), $warnings warning(s): stopping"
+    exit 1
+  fi
+  [ $warnings -eq 0 ] || echo "  $warnings warning(s) above"
+  [ -z "$DRY" ] || { echo "  -n: stopping here"; exit 0; }
+  if [ -z "$YES" ]; then
+    [ -r /dev/tty ] || { echo "$0: no terminal to confirm: use -y" >&2; exit 1; }
+    printf 'Deploy? [y/N] '
+    read -r answer < /dev/tty
+    case $answer in y|Y|yes) ;; *) echo "stopped"; exit 1 ;; esac
+  fi
+
+  say "building the engine ($PROFILE)"
+  make -C "$ENGINE" -j"$(nproc)" "profile-$PROFILE" NO_NATIVE= NO_WASM= NATIVE_DCE=
+  # The engine making the format (a target of the engine's Makefile)
+  make -C "$ENGINE" -j"$(nproc)" build/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
+
+  if format_fresh; then
+    say "format: up to date"
+  else
+    say "making the format from $BUNDLE_DIR"
+    rm -f "$FORMAT"
+    fmt_path=$(realpath -m "$FORMAT")
+    make -C "$ENGINE" "$fmt_path" FORMAT="$fmt_path" BUNDLE="$(realpath "$BUNDLE_DIR")"
+    format_key > "$FORMAT_STAMP"
+  fi
+
+  bundle
+  format
+  app
+  status=0
+  check || status=$?
+
+  say "summary"
+  printf '%s' "$DONE" | sed 's/^/  /'
+  [ $warnings -eq 0 ] || echo "  $warnings warning(s) before starting, see above"
+  [ $status -eq 0 ] && echo "  checks passed: $APP_URL" || echo "  some checks FAILED, see above"
+  return $status
+}
+
+DONE=
 for command; do
   case $command in
-    setup|bundle|format|app|check) $command ;;
+    setup|bundle|format|app|check|release) $command ;;
     *) usage ;;
   esac
 done
