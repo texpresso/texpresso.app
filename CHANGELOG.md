@@ -1,0 +1,102 @@
+# Changelog
+
+Notable changes, newest first, mostly of the engine and of how it gets its
+files. Add an entry with each change worth knowing about later: what was
+wrong or new, and its consequences. Known problems are in
+[TODO.md](TODO.md).
+
+## 2026-11-03
+
+- **TeX Live 2026.** The bundle, from 2022, caused compatibility issues
+  with current documents. It is now made from TeX Live 2026 by
+  `bundles/make-bundle.py`, following tectonic's bundle spec, and
+  reproducible: the same archive and spec give the same `SHA256SUM`
+  (707d48d, e2b5062).
+- **Bundles have names** (`tl2026`), and projects record theirs, so a new
+  TeX Live does not change how existing documents compile; a project
+  switches in the settings. One format per bundle (7993f25).
+- **Bundle files cut short were read as the files.** Firefox (over HTTP/1.1)
+  can accept a body shorter than announced: TeX then read a truncated
+  file and failed at random places. Deployed files start with their
+  sha256, checked before use; a mismatch is downloaded again (c3571ad).
+- **Network failures stopped compilation** ("NetworkError" in Firefox):
+  bundle downloads are tried again after 250 ms, 1 s and 3 s, then the
+  page says which file could not be downloaded (dc7ebf9).
+- **First load: one round trip per file.** TeX asks for files one at a
+  time. The worker now downloads together what the document will read:
+  a startup set, the packages of the preamble, and with each file the
+  files it leads to (lists made by `bundles/make-prefetch.py`). With 100 ms
+  per request, the first compilation takes 1.9 s instead of 9.0 s
+  (8daf0a0).
+- **Crashes on single packages**: 26 of the 6,975 packages and classes
+  crash the native engine when loaded alone; `tests/packages/run.sh`
+  reproduces them (e5aa925, see TODO.md).
+
+## 2026-11-02
+
+- **TeX memory corrupted after a while, with hyphenated words.**
+  `hyphenate` logged part of the text of the last piece of a native word
+  only, so a rollback left it modified. After many edits, a box contained
+  itself and `flush_node_list` overflowed the stack, and the engine
+  restarted from scratch (31c54bd).
+- **The page being looked at is drawn first**: at the end of each page,
+  the engine flushes its outputs and polls the host, which draws the page
+  shown before TeX goes on (980769b).
+
+## 2026-11-01
+
+Incremental compilation in the browser.
+
+- **JSPI backend.** The engine waits for files with JSPI where available,
+  without cross-origin isolation; synchronous downloads otherwise
+  (cb626ae).
+- **Lost replies blocked the engine forever.** The worker reset the shared
+  flag after posting a request, so a reply arriving before `Atomics.wait`
+  was missed; and a failed fetch got no reply at all (cb626ae).
+- **The wasm build compiled the native code paths.** Emscripten 6 no
+  longer defines `EMSCRIPTEN`; the sources test `__EMSCRIPTEN__` (cb626ae).
+- **Fatal TeX errors crashed the engine** (e.g. a missing `\input` file):
+  `tt_diag_finish` did not allow being called without an open diagnostic.
+  Fatal errors are now reported, and the engine waits for a change that
+  fixes them instead of aborting (5d0eb41, b5db3ea).
+- **Incremental recompilation.** The engine keeps running after the end
+  of the document, and on a change rolls back to the latest snapshot
+  before the first byte it affects. Outputs written after the snapshot
+  are truncated (4f65d97). Auxiliary files converge, at most 4 passes per
+  change (b5db3ea). A snapshot at `\begin{document}` makes LaTeX passes
+  restart after the preamble (a917eb8).
+- **Random-walk test** of rollbacks in the native driver
+  (`RANDOM_WALK=n`): rolling back to random points must give the same
+  document, files, diagnostics and SyncTeX output (a917eb8, 1fcc892,
+  2562a98).
+- **Edits of a file set before TeX looked it up were ignored**: it was
+  fetched into the wrong cache entry (1fcc892).
+- **Use-after-free in `open_reader`**: it read a table cell after the
+  table grew. Format generation crashed on it (a05eaf4).
+- **Edits far from the end restarted from the beginning in long
+  documents.** Snapshots were thinned by dropping every other one, so they
+  ended up in the last pages; the snapshots of the cursor and of
+  `\begin{document}` were dropped too. Snapshots now stay spread over the
+  run: an edit in a 912-page document updates its page in about 40 ms
+  instead of 2.6 s (f56502e).
+- **Edits are applied in place** in the engine's gap buffers
+  (`tex_patch_file`). `tt_input_ungetc` read past the gap, unseen while
+  the gap was always empty (1e77ab5).
+- **Case-insensitive lookups as a fallback**, for projects from Windows.
+  The native `fs_fetch` read the extension before the one found for files
+  of the working directory (95ad03c). `./name` is looked up as `name`
+  (7bb05ae).
+- **SyncTeX** records, rolled back with the other outputs (2562a98).
+
+## 2026-02
+
+- **New file lookup interface** between the engine and its host (VFS),
+  with the JavaScript side to match (75aeece, b03bc91).
+- **Use-after-free in `XeTeXFontInst::getOpSize`**: it freed the
+  structure it was given, which its caller still used (2523d67).
+
+## 2026-01
+
+- **Use-after-free after the file table grew**: a new entry's path was
+  taken from its cell after the table was resized (0108668).
+- tXeTeX imported from Tectonic's XeTeX (3439cde).

@@ -31,8 +31,9 @@ Structure of the repository:
 - [legacy/](legacy/)
   An earlier renderer and frontend, in OCaml (`dvi-render/`, `http/`,
   `frontend/`).
-- [TODO.md](TODO.md)
-  Deferred work.
+- [CHANGELOG.md](CHANGELOG.md), [TODO.md](TODO.md)
+  Notable changes, mostly of the engine; deferred work and known
+  problems.
 
 The top-level `Makefile` runs the usual tasks (`make help`): `make engine`,
 `make format`, `make serve`, `make bundle`, `make deploy CONF=...`.
