@@ -1,26 +1,21 @@
+# Everything made: engine builds, the local format, deployment work
+/build/
+
+# Bundles and TeX Live archives: made by bundles/build.py
+/bundles/*/
+!/bundles/specs/
+/bundles/*.lst
+/bundles/*.deps
+/bundles/texlive-*-texmf.tar.xz*
+
+# The earlier bundle and the desktop TeXpresso, not in this repository
 /bundle/
-_opam
 /texpresso/
-/bundle-br/
-/bundle-br.*.lst
+_opam
 
-# Bundles and TeX Live archives: rebuilt by bundles/build.py
-/bundle-*/
-/bundle-*.lst
-/bundle-*.deps
-/tl[0-9]*/
-/tl[0-9]*.lst
-/tl[0-9]*.deps
-/texlive-*-texmf/
-/texlive-*-texmf.tar.xz
-/texlive-*-texmf.tar.xz.part
-/texlive-*-texmf.tar.xz.checked
-/engine/host/bundle.lst
-/engine/host/bundle.deps
-
-# Deployment settings and keys: kept outside the repository (DEPLOY.md)
+# Deployment settings and keys: kept outside the repository (deploy/README.md)
 *.conf
-!engine/host/deploy.conf.example
+!deploy/deploy.conf.example
 rclone.conf
 .wrangler/
 

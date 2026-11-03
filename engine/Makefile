@@ -19,7 +19,8 @@ CXX_dce	?= $(CXX_native)
 LD_dce	?= $(LD_native)
 AR_dce	?= $(AR_native)
 
-BUILD_DIRECTORY:=build
+# Builds go in build/engine at the top of the repository
+BUILD_DIRECTORY:=../build/engine
 override FLAGS += $(FLAGS_$(CONFIG)) $(FLAGS_$(VARIANT)) $(FLAGS_$(CONFIG)_$(VARIANT))
 override CFLAGS += $(CFLAGS_$(CONFIG)) $(CFLAGS_$(VARIANT)) $(CFLAGS_$(CONFIG)_$(VARIANT)) \
 		  $(FLAGS) -Isrc/include -Isrc/teckit -Isrc/layout -Isrc/dpx -Isrc/instrument \
@@ -170,10 +171,10 @@ distclean:
 # engine from xelatex.ini. It is built when missing; "make format" rebuilds
 # it, e.g. after a change of the engine's memory layout. The generator looks
 # up files in its directory, then in ../bundle (a link to $(BUNDLE)).
-BUNDLE ?= ../tl2026
-FORMAT := host/txetex.fmt
+BUNDLE ?= ../bundles/tl2026
+FORMAT := ../build/txetex.fmt
 FORMAT_ENGINE := $(BUILD_DIRECTORY)/release/dxetex-bin.exe
-FORMAT_DIR := $(BUILD_DIRECTORY)/format
+FORMAT_DIR := ../build/format
 
 .PHONY: format
 format:
@@ -192,7 +193,7 @@ $(FORMAT):
 
 .PHONY: serve
 serve: $(FORMAT)
-	# Dummy server hosting the wasm engine
-	$(MAKE) -C host
+	# The app, on http://localhost:8000
+	$(MAKE) -C ../app
 
 # end

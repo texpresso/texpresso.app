@@ -1,6 +1,6 @@
 # Settings of deploy.sh: copy, edit, then run e.g.
-#   engine/host/deploy.sh my.conf setup
-#   engine/host/deploy.sh my.conf release
+#   deploy/deploy.sh my.conf setup
+#   deploy/deploy.sh my.conf release
 
 # Address of the app: a whole host, or a directory of it
 APP_URL=https://example.com/tex/
@@ -14,14 +14,14 @@ BUCKET=texpresso-data
 #DEFAULT_BUNDLE=tl2026
 
 # Optional, with their defaults
-#BUNDLES_DIR=../..              # where NAME/ and NAME.deps are
+#BUNDLES_DIR=$REPO/bundles      # where NAME/ and NAME.deps are
 #WORKER_NAME=texpresso
 #ZONE=example.com
 #ZONE_ID=                       # zone of DATA_URL, to connect it to the bucket from setup
 #EXTRA_ORIGINS="http://localhost:8000"
 #RCLONE_REMOTE=r2
-#ENGINE_BUILD=../build/release
-#OUT=../build/deploy
+#ENGINE_BUILD=$REPO/build/engine/release
+#OUT=$REPO/build/deploy
 #WRANGLER="npx --yes wrangler@4"
 
 # Keep this file outside the repository, e.g. in a private repository of

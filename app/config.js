@@ -1,6 +1,8 @@
 // Where the app finds its data. Relative addresses are resolved against this
-// file; a deployment replaces it to serve the data from elsewhere (see
-// deploy.sh). Data on another origin needs CORS headers allowing the app.
+// file: locally, server.py serves the app, then the top of the repository
+// (bundles/, build/). A deployment replaces it to serve the data from
+// elsewhere (see deploy/deploy.sh). Data on another origin needs CORS
+// headers allowing the app.
 const config = {
     // The bundles of TeX Live files this app can use, by name (see
     // bundles/bundles.toml). A project uses one; new projects the default.
@@ -13,10 +15,10 @@ const config = {
     bundles: {
         tl2026: {
             title: 'TeX Live 2026',
-            files: 'tl2026/',
-            list: 'tl2026.lst',
-            deps: 'tl2026.deps',
-            format: 'txetex.fmt',
+            files: 'bundles/tl2026/',
+            list: 'bundles/tl2026.lst',
+            deps: 'bundles/tl2026.deps',
+            format: 'build/txetex.fmt',
             hashed: false,
         },
     },

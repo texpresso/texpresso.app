@@ -15,9 +15,9 @@ domain:
       formats/tl2026-HASH.fmt           the format of tl2026
 
 The app finds its data through `config.js`: the bundles it offers, and
-the one of new projects. Locally, it offers `tl2026`: `tl2026/`,
-`tl2026.lst` and `tl2026.deps` at the top of the repository, and the format
-`txetex.fmt` next to the page. `deploy.sh` writes a `config.js` with the
+the one of new projects. Locally (`app/config.js`), it offers `tl2026`:
+`bundles/tl2026/`, `bundles/tl2026.lst`, `bundles/tl2026.deps` and the
+format `build/txetex.fmt`. `deploy.sh` writes a `config.js` with the
 addresses of the bucket.
 
 ## Once: accounts and tools
@@ -77,7 +77,7 @@ In this repository, `.gitignore` ignores `*.conf` (but the example) and
 
 1. Create the bucket and let the app read it:
 
-       engine/host/deploy.sh my.conf setup
+       deploy/deploy.sh my.conf setup
 
    This creates the bucket and sets its CORS policy: GET and HEAD from
    the app's origin. The app is cross-origin isolated (COEP:
@@ -103,17 +103,17 @@ In this repository, `.gitignore` ignores `*.conf` (but the example) and
 
 ## Bundles
 
-    engine/host/deploy.sh my.conf bundle
+    deploy/deploy.sh my.conf bundle
 
 `BUNDLES` (default `tl2026`) names the bundles the app offers, oldest
-first, each made by `bundles/build.py NAME` at the top of the repository
-(or in `BUNDLES_DIR`). For each one not in the bucket yet, `bundle`:
+first, each made by `bundles/build.py NAME` in `bundles/` (or in
+`BUNDLES_DIR`). For each one not in the bucket yet, `bundle`:
 - Hashes its files (`bundle-lists.py`), checked against its `SHA256SUM`.
 - Makes its list: the files of a bundle before it with the same name and
   contents stay where they are, in that bundle's folder; the others go in
   its own, `files/NAME/`. TeX Live 2022 and 2026 share 72% of their files
   (61% of the bytes), so a new release costs about 0.7 GB, not 1.7.
-- Compresses its own files into `engine/build/deploy/NAME-br`. Files that
+- Compresses its own files into `build/deploy/NAME-br`. Files that
   brotli does not make smaller are kept as is. A whole bundle takes about
   15–20 minutes.
 - Uploads them under `files/NAME/` with rclone, with `Content-Encoding: br`
@@ -191,16 +191,16 @@ Build the engine first (`release` does it):
 
 Then:
 
-    engine/host/deploy.sh my.conf format app check
+    deploy/deploy.sh my.conf format app check
 
 - `format` makes the format of each bundle with the native engine
-  (`engine/build/release/dxetex-bin.exe`), in `engine/build/deploy/formats`,
+  (`build/engine/release/dxetex-bin.exe`), in `build/deploy/formats`,
   when the engine or the bundle changed since it last made it, and uploads
   it under a name made from its contents, unless it is in the bucket
   already. The format depends on the engine's memory layout: an unchanged
   layout gives the same file.
 - `app` builds the site in
-  `engine/build/deploy/app`, writes its `config.js`, `_headers`
+  `build/deploy/app`, writes its `config.js`, `_headers`
   (COOP/COEP) and `wrangler.jsonc`, and runs `wrangler deploy`. The
   Worker's script is `cloudflare/worker.js` (see Shared projects below).
   - When `APP_URL` has a path, the Worker gets two routes in the zone:
@@ -227,7 +227,7 @@ placeholder record: type `AAAA`, name `@` (or the subdomain), content
 
 After `setup`, once:
 
-    engine/host/deploy.sh my.conf release
+    deploy/deploy.sh my.conf release
 
 `release` does the whole deployment, checked first:
 
@@ -254,7 +254,7 @@ be run again.
 
 The commands one by one, as `release` runs them:
 
-    engine/host/deploy.sh my.conf setup bundle format app check
+    deploy/deploy.sh my.conf setup bundle format app check
 
 ## Installing and offline
 
@@ -293,14 +293,14 @@ connect without a TURN server: they would wait, each seeing only itself.
 `signaling` in `config.js` is relative to the app (`signal/`). The local
 server (`server.py`) has no signalling: sharing works on a deployment, or
 with the deployed site served by `npx wrangler@4 dev` from
-`engine/build/deploy/app`.
+`build/deploy/app`.
 
 ## Trying it locally
 
 `EXTRA_ORIGINS="http://localhost:8000"` in the configuration (then
 `setup` again) lets a local copy read the bucket. To use it, copy the
-`bundles` of the deployed `config.js` (`engine/build/deploy/app/assets/`)
-into `engine/host/config.js`.
+`bundles` of the deployed `config.js` (`build/deploy/app/assets/`)
+into `app/config.js`.
 
 ## When something fails
 
