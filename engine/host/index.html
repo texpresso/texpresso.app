@@ -2344,6 +2344,12 @@
                 onFailed(data.message);
                 break;
 
+            case 'network':
+                // A bundle file could not be downloaded, even after a few
+                // attempts: TeX went on as if it did not exist
+                notify(`Could not download ${data.name} (${data.detail}): errors may follow. Run again to retry.`, true);
+                break;
+
             case 'unchanged':
                 busy = false;
                 setStatus(...lastStatus);
