@@ -106,11 +106,37 @@
   #feedback-open { display: none; }
   body:not([data-layout=wide]) #feedback-open:not([hidden]) { display: inline-block; }
   body[data-layout=single] header:not(.more) #feedback-open { display: none; }
-  #feedback-dialog textarea { width: 100%; min-height: 8rem; resize: vertical; font: inherit; box-sizing: border-box; }
-  #feedback-dialog label.field { display: block; margin-top: .5rem; }
-  #feedback-dialog label.field input { width: 100%; box-sizing: border-box; }
-  #feedback-dialog .status { color: var(--error); font-size: .85rem; min-height: 1.2em; margin: .4rem 0 0; }
+  /* The feedback chat (ui/feedback.js): a panel in a corner, the editor
+     usable beside it */
+  #feedback-dialog { position: fixed; inset: auto 1rem 1rem auto; margin: 0; padding: 0; z-index: 50;
+    width: min(22rem, calc(100vw - 2rem)); height: min(30rem, calc(100vh - 5rem)); max-width: none; overflow: hidden; }
+  #feedback-dialog[open] { display: flex; flex-direction: column; }
+  #feedback-dialog > header { display: flex; align-items: center; gap: .5rem; padding: .5rem .5rem .5rem .8rem;
+    border-bottom: 1px solid var(--border); background: var(--beta); }
+  #feedback-dialog > header div { flex: 1; line-height: 1.2; }
+  #feedback-dialog > header small { display: block; color: var(--muted); font-size: .75rem; }
+  #feedback-dialog > header button { border: none; background: none; font-size: 1.1rem; color: var(--muted); }
+  #feedback-dialog .log { flex: 1; overflow-y: auto; padding: .7rem; display: flex; flex-direction: column; gap: .45rem; }
+  #feedback-dialog .msg { max-width: 85%; padding: .4rem .65rem; border-radius: 12px; font-size: .9rem;
+    white-space: pre-wrap; overflow-wrap: anywhere; }
+  #feedback-dialog .msg.them { align-self: flex-start; background: var(--hover); border-bottom-left-radius: 3px; }
+  #feedback-dialog .msg.me { align-self: flex-end; background: var(--info); color: white; border-bottom-right-radius: 3px; }
+  #feedback-dialog .msg.me.failed { background: none; color: inherit; border: 1px dashed var(--error); }
+  #feedback-dialog .meta { display: block; font-size: .7rem; opacity: .75; text-align: right; margin-top: .15rem; }
+  #feedback-dialog .meta button { font-size: inherit; padding: 0 .3rem; margin-left: .3rem; }
+  #feedback-dialog .day { align-self: center; color: var(--muted); font-size: .72rem; }
+  #feedback-dialog .contact { display: flex; flex-direction: column; gap: .3rem; margin-top: .4rem; white-space: normal; }
+  #feedback-dialog .contact input { width: 100%; box-sizing: border-box; }
+  #feedback-dialog .contact div { display: flex; justify-content: flex-end; gap: .4rem; }
+  #feedback-dialog .compose { display: flex; align-items: flex-end; gap: .4rem; padding: .5rem; border-top: 1px solid var(--border); }
+  #feedback-dialog .compose textarea { flex: 1; resize: none; font: inherit; max-height: 8.5rem; padding: .35rem .6rem;
+    border: 1px solid var(--border); border-radius: 16px; background: var(--bg); color: inherit; box-sizing: border-box; }
+  #feedback-dialog .compose .send { border-radius: 50%; width: 2.1rem; height: 2.1rem; padding: 0; flex: none;
+    background: var(--info); border-color: var(--info); color: white; }
+  #feedback-dialog .compose .send:disabled { opacity: .4; }
+  #feedback-dialog .foot { margin: 0; padding: 0 .8rem .45rem; color: var(--muted); font-size: .72rem; }
   #feedback-dialog .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  @media (max-width: 600px) { #feedback-dialog { inset: auto .5rem .5rem .5rem; width: auto; } }
 
   /* Editor */
   #editor { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
@@ -396,20 +422,16 @@
     <div class="buttons"><button value="close" class="primary">Close</button></div>
   </form>
 </dialog>
-<dialog id="feedback-dialog">
-  <form method="dialog">
-    <p class="dlg-title">Send feedback</p>
-    <p class="dlg-note">TeXpresso is in beta: what works, what does not, what you miss. Your message goes to
-      its developers; your documents are not sent.</p>
-    <textarea name="message" maxlength="10000" aria-label="Message" placeholder="Your message"></textarea>
-    <label class="field">Name (optional) <input type="text" name="name" maxlength="200" autocomplete="name"></label>
-    <label class="field">E-mail (optional, if you would like an answer)
-      <input type="email" name="email" maxlength="254" autocomplete="email"></label>
+<dialog id="feedback-dialog" aria-label="Feedback">
+  <header><div><strong>TeXpresso</strong><small>beta · we read every message</small></div>
+    <button class="close" title="Close (Esc)" aria-label="Close">×</button></header>
+  <div class="log" role="log" aria-live="polite"></div>
+  <form class="compose">
+    <textarea name="message" rows="1" maxlength="10000" placeholder="Write a message…" aria-label="Message"></textarea>
+    <button class="send" title="Send (Enter; Shift+Enter: new line)" aria-label="Send" disabled>➤</button>
     <label class="trap" aria-hidden="true">Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
-    <p class="dlg-note sent-with"></p>
-    <p class="status" role="status"></p>
-    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="send" class="primary">Send</button></div>
   </form>
+  <p class="foot"></p>
 </dialog>
 <dialog id="share-dialog">
   <form method="dialog">
@@ -560,7 +582,6 @@
             try { localStorage.setItem(QUIET, '1'); } catch {}
         });
         $('feedback-open').addEventListener('click', feedback.open);
-        $('feedback-dialog').addEventListener('sent', () => notify('Thank you for your feedback!'));
     }
 
     // -----------------------------------------------------------

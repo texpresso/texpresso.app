@@ -12,11 +12,12 @@ wrong or new, and its consequences. Known problems are in
   land in the middle of a line of the other: the file it named was not in
   the lists. The 2022 lists all had the bold font in them (lost from the
   plain document they are compared with), 1,277 of the 2026 ones changed.
-- **Feedback form**, while in beta: a box below the file list (the header
-  on small screens), saved in a D1 table with the name and e-mail people
-  give, the app's version, the project's bundle and a random id of the
-  browser, to filter spam. Its note can be acknowledged (×): the button
-  stays, alone.
+- **Feedback**, while in beta: a box below the file list (the header on
+  small screens) opens a chat panel, written in like a messenger; a name
+  and an e-mail are asked after the first message, optional, and
+  remembered by the browser. Saved in a D1 table with the app's version,
+  the project's bundle and a random id of the browser, to filter spam.
+  The box's note can be acknowledged (×): the button stays, alone.
 - **One deployment for the site and the app**: the landing page is in
   `site/` (its static files, Pages Functions and redirects); the Worker
   serves it at the root of the host, the app at `/beta/`, and
