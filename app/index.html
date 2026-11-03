@@ -92,17 +92,12 @@
   #files li .kind { width: 1.8rem; color: var(--muted); font-size: .75rem; flex: none; }
   #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
   /* Feedback, while in beta: below the files, which seldom fill the sidebar */
-  #feedback-box { flex: none; margin: .5rem; padding: .6rem .7rem; border-radius: 6px; font-size: .85rem;
-    background: var(--beta); border: 1px solid var(--beta-edge); }
-  #feedback-box .title { display: flex; align-items: center; justify-content: space-between; margin-bottom: .2rem; }
-  #feedback-box p { margin: 0 0 .5rem; }
-  #feedback-sidebar { width: 100%; padding: .3rem; font-weight: 600; border-color: var(--beta-edge); }
-  #feedback-hide { position: relative; top: -4px; padding: 0 .3rem; margin-right: -.3rem; border: none; background: none;
-    color: var(--muted); font-size: 1rem; line-height: 1.2; }
-  /* Once acknowledged: the button alone */
-  #feedback-box.quiet { padding: 0; background: none; border: none; }
-  #feedback-box.quiet .title, #feedback-box.quiet p { display: none; }
-  #feedback-box.quiet #feedback-sidebar { font-weight: normal; border-color: var(--border); }
+  #feedback-box { flex: none; margin: .5rem; }
+  #feedback-sidebar { width: 100%; padding: .3rem; background: var(--beta); border-color: var(--beta-edge); }
+  #feedback-sidebar:hover { filter: brightness(.96); }
+  /* Once the chat is closed: where it is still */
+  @keyframes feedback-blink { 50% { background: var(--beta-edge); box-shadow: 0 0 0 3px var(--beta-edge); } }
+  #feedback-sidebar.blink, #feedback-open.blink { animation: feedback-blink .45s ease-in-out 3; }
   #feedback-open { display: none; }
   body:not([data-layout=wide]) #feedback-open:not([hidden]) { display: inline-block; }
   body[data-layout=single] header:not(.more) #feedback-open { display: none; }
@@ -341,10 +336,7 @@
     </div>
     <ul id="files"></ul>
     <div id="feedback-box" hidden>
-      <div class="title"><strong>TeXpresso is in beta.</strong>
-        <button id="feedback-hide" title="Got it: keep only the button" aria-label="Hide this note">×</button></div>
-      <p>Tell us what works, what does not, what you miss.</p>
-      <button id="feedback-sidebar">Send feedback</button>
+      <button id="feedback-sidebar" title="TeXpresso is in beta: tell us what works and what does not">Send feedback</button>
     </div>
     <div class="hint">Drop files, folders or a .zip anywhere to add them.
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
@@ -585,17 +577,23 @@
         const feedback = setupFeedback($('feedback-dialog'), {
             url: FEEDBACK_URL, version: VERSION, bundle: () => bundle.name,
             crashes: !!CRASH_URL, settings: () => $('settings').click(),
+            // Closed: the buttons that open it again blink
+            closed: () => {
+                for (const b of [$('feedback-sidebar'), $('feedback-open')]) {
+                    b.classList.remove('blink');
+                    void b.offsetWidth; // restarts the animation
+                    b.classList.add('blink');
+                }
+            },
         });
+        for (const b of [$('feedback-sidebar'), $('feedback-open')]) {
+            b.addEventListener('click', feedback.open);
+            b.addEventListener('animationend', () => b.classList.remove('blink'));
+        }
         $('feedback-box').hidden = $('feedback-open').hidden = false;
-        $('feedback-sidebar').addEventListener('click', feedback.open);
-        // The note can be acknowledged once, for this browser: the button stays
-        const QUIET = 'texpresso.feedback.quiet';
-        try { $('feedback-box').classList.toggle('quiet', localStorage.getItem(QUIET) === '1'); } catch {}
-        $('feedback-hide').addEventListener('click', () => {
-            $('feedback-box').classList.add('quiet');
-            try { localStorage.setItem(QUIET, '1'); } catch {}
-        });
-        $('feedback-open').addEventListener('click', feedback.open);
+        // Open at first, as it was left since; not over the editor of a
+        // small screen
+        feedback.restore({ open: matchMedia('(min-width: 600px)').matches });
     }
 
     // Crash reports (see ui/crashes.js), unless turned off in the settings

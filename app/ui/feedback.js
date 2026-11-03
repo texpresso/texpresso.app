@@ -6,16 +6,21 @@
 // the first message, optional: sent alone, they belong to the messages of
 // the same uid.
 //
-//   setupFeedback(dialog, { url, version, bundle, crashes, settings })
+//   setupFeedback(dialog, { url, version, bundle, crashes, settings, closed })
 //     bundle() → its name; crashes: crash reports are on (said below the
-//     greeting, with settings() opening the settings to turn them off)
+//     greeting, with settings() opening the settings to turn them off);
+//     closed() when people close the panel
 //   → open(): shows the panel, expanded (a click on its header collapses
 //     it to the header, or expands it)
+//   → restore({ open }): shows the panel as it was left in this browser
+//     (open, collapsed, closed), or open if never
 
 const UID_KEY = 'texpresso.feedback.uid';
 const FROM_KEY = 'texpresso.feedback.from';  // { name, email } given
 const LOG_KEY = 'texpresso.feedback.log';    // [{ text, at }] sent from this browser
 const LOG_MAX = 50;
+const PANEL_KEY = 'texpresso.feedback.panel'; // 'open', 'collapsed', 'closed'
+
 
 const GREETING = 'Hi! TeXpresso is in beta. What works, what doesn’t, what do you miss? A few words are enough.';
 const ASK_CONTACT = 'Thanks, we read everything! If you would like an answer, leave an e-mail (optional).';
@@ -47,7 +52,7 @@ const el = (tag, cls, text) => {
 const time = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const day = at => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
 
-export function setupFeedback(dialog, { url, version, bundle, crashes = false, settings = null }) {
+export function setupFeedback(dialog, { url, version, bundle, crashes = false, settings = null, closed = null }) {
     const log = dialog.querySelector('.log');
     const form = dialog.querySelector('.compose');
     const input = form.elements.message;
@@ -200,12 +205,20 @@ export function setupFeedback(dialog, { url, version, bundle, crashes = false, s
         deliver(text);
     });
 
-    // A panel, not a modal dialog: Esc and × close it
-    const close = () => dialog.close();
+    // A panel, not a modal dialog: Esc and × close it, the header
+    // collapses and expands it; kept for the next visits
+    const remember = state => { try { localStorage.setItem(PANEL_KEY, state); } catch {} };
+    const close = () => {
+        dialog.close();
+        remember('closed');
+        closed?.();
+    };
     const header = dialog.querySelector('header');
     header.querySelector('.close').addEventListener('click', e => { e.stopPropagation(); close(); });
     header.addEventListener('click', () => {
-        if (dialog.classList.toggle('collapsed')) return;
+        const collapsed = dialog.classList.toggle('collapsed');
+        remember(collapsed ? 'collapsed' : 'open');
+        if (collapsed) return;
         scroll();
         input.focus();
     });
@@ -215,10 +228,22 @@ export function setupFeedback(dialog, { url, version, bundle, crashes = false, s
 
     function open() {
         dialog.classList.remove('collapsed');
-        if (dialog.open) return scroll(), input.focus();
-        dialog.show();
+        remember('open');
+        if (!dialog.open) dialog.show();
         scroll();
         input.focus();
     }
-    return { open };
+
+    // At start, without taking the focus from the editor
+    function restore({ open = true } = {}) {
+        let state = null;
+        try { state = localStorage.getItem(PANEL_KEY); } catch {}
+        if (state === 'closed' || (!state && !open)) return;
+        dialog.classList.toggle('collapsed', state === 'collapsed');
+        const focused = document.activeElement;
+        dialog.show();
+        scroll();
+        focused?.focus?.();
+    }
+    return { open, restore };
 }

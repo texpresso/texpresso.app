@@ -12,12 +12,13 @@ wrong or new, and its consequences. Known problems are in
   land in the middle of a line of the other: the file it named was not in
   the lists. The 2022 lists all had the bold font in them (lost from the
   plain document they are compared with), 1,277 of the 2026 ones changed.
-- **Feedback**, while in beta: a box below the file list (the header on
-  small screens) opens a chat panel, written in like a messenger; a name
-  and an e-mail are asked after the first message, optional, and
-  remembered by the browser. Saved in a D1 table with the app's version,
-  the project's bundle and a random id of the browser, to filter spam.
-  The box's note can be acknowledged (×): the button stays, alone.
+- **Feedback**, while in beta: a chat panel, written in like a messenger,
+  open at first (then as people leave it: collapsed by a click on its
+  header, or closed), and a button below the file list (the header on
+  small screens) that blinks when the panel is closed. A name and an
+  e-mail are asked after the first message, optional, and remembered by
+  the browser. Saved in a D1 table with the app's version, the project's
+  bundle and a random id of the browser, to filter spam.
 - **Crash reports**: the engine failing (or failing to load) and the
   app's uncaught errors are sent to the same database with their stack,
   the version, bundle, backend and browser, never the document; a crash

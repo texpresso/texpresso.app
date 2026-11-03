@@ -354,8 +354,9 @@ tables of `site/schema.sql` and `app/cloudflare/schema.sql` there (each
 `CREATE ... IF NOT EXISTS`). Without it, the app shows no feedback form,
 and the site's functions fail.
 
-**Feedback.** While the app is in beta, a box below the file list (a
-button in the header on small screens) opens a chat panel: people write
+**Feedback.** While the app is in beta, a chat panel is open at first
+(then as people leave it), and a button below the file list (in the
+header on small screens) opens it again: people write
 as in a messenger, each message sent at once. After the first one, a
 name and an e-mail are asked, optional; given, they are saved alone (an
 empty `message`), then sent with each later message: the messages of one
