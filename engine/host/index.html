@@ -400,7 +400,7 @@
     import { makeZip, readZip, isZip } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
-    import { BUNDLE_URL, SIGNALING_URL, ICE_SERVERS } from './config.js';
+    import { BUNDLE_URL, BUNDLE_HASHED, SIGNALING_URL, ICE_SERVERS } from './config.js';
     import { Prefetcher, fetchRetrying } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
     import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
@@ -1743,7 +1743,7 @@
 
     // Bundle files of the renderer: downloaded ahead when the worker says
     // they will be needed (see ui/prefetch.js)
-    const bundleFiles = new Prefetcher(async name => (await fetchRetrying(BUNDLE_URL + name)).data, 6);
+    const bundleFiles = new Prefetcher(async name => (await fetchRetrying(BUNDLE_URL + name, BUNDLE_HASHED)).data, 6);
 
     async function loadFile(name) {
         name = name.replace(/^(?:\.\/+)+/, '');

@@ -11,8 +11,12 @@
 // download(name, background) → Promise<Uint8Array | null>. Contents are kept
 // for the lifetime of the Prefetcher: later runs use them again.
 //
-//   fetchRetrying(url) → { data, detail }: the contents (null when missing),
-//   tried again after network failures; detail says why it failed.
+//   fetchRetrying(url, hashed) → { data, detail }: the contents (null when
+//   missing), tried again after network failures; detail says why it failed.
+//   hashed: the file starts with the sha256 of the rest, on a line, checked
+//   and removed (see deploy.sh), so that a body cut short is not taken for
+//   the file.
+//   unhash(bytes, sha256) → the contents, or null when they do not match
 //
 //   parseDeps(text) → Map(name → files): the lists, '*' for the startup set
 //   preambleFiles(tex) → files named by \documentclass and \usepackage
@@ -92,14 +96,47 @@ export class Prefetcher {
 export const RETRY_DELAYS = [250, 1000, 3000];
 export const retryable = status => status === 0 || status === 429 || status >= 500;
 
-export async function fetchRetrying(url) {
+const HASH_LINE = 65; // 64 hex digits and \n
+const hex = digest => [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+const latin1 = new TextDecoder('latin1');
+
+export function unhash(bytes, sha256) {
+    if (bytes.length < HASH_LINE || bytes[HASH_LINE - 1] !== 10) return null;
+    const data = bytes.subarray(HASH_LINE);
+    return sha256(data) === latin1.decode(bytes.subarray(0, HASH_LINE - 1)) ? data : null;
+}
+
+async function unhashAsync(bytes) {
+    if (bytes.length < HASH_LINE || bytes[HASH_LINE - 1] !== 10) return null;
+    const data = bytes.subarray(HASH_LINE);
+    const digest = hex(await crypto.subtle.digest('SHA-256', data));
+    return digest === latin1.decode(bytes.subarray(0, HASH_LINE - 1)) ? data : null;
+}
+
+// A copy that failed its check: out of the service worker's cache (see
+// sw.js), and asked for again under another address, which no cache has
+export function forget(url) {
+    globalThis.caches?.open('texpresso').then(cache => cache.delete(url)).catch(() => {});
+}
+export const retryUrl = (url, attempt) => attempt ? `${url}?retry=${attempt}` : url;
+
+export async function fetchRetrying(url, hashed = false) {
     let detail;
     for (let attempt = 0; ; attempt++) {
         try {
-            const resp = await fetch(url);
-            if (resp.ok) return { data: new Uint8Array(await resp.arrayBuffer()) };
-            if (!retryable(resp.status)) return { data: null };
-            detail = `HTTP ${resp.status}`;
+            const resp = await fetch(retryUrl(url, attempt));
+            if (resp.ok) {
+                const bytes = new Uint8Array(await resp.arrayBuffer());
+                if (!hashed) return { data: bytes };
+                const data = await unhashAsync(bytes);
+                if (data) return { data };
+                forget(retryUrl(url, attempt));
+                detail = `contents (${bytes.length} bytes) do not match their sha256`;
+            } else if (!retryable(resp.status)) {
+                return { data: null };
+            } else {
+                detail = `HTTP ${resp.status}`;
+            }
         } catch (err) {
             // Also a body cut short: arrayBuffer() rejects
             detail = `${err.name}: ${err.message}`;

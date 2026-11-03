@@ -21,8 +21,9 @@
 // are also applied while the engine runs: it polls regularly, yielding to the
 // event loop. With the sync backend, each run starts from scratch.
 
-import { BUNDLE_URL, BUNDLE_LIST_URL, BUNDLE_DEPS_URL, FORMAT_URL } from './config.js';
-import { Prefetcher, RETRY_DELAYS, retryable, fetchRetrying, parseDeps, preambleFiles } from './ui/prefetch.js';
+import { BUNDLE_URL, BUNDLE_LIST_URL, BUNDLE_DEPS_URL, BUNDLE_HASHED, FORMAT_URL } from './config.js';
+import { Prefetcher, RETRY_DELAYS, retryable, fetchRetrying, unhash, forget, retryUrl, parseDeps, preambleFiles } from './ui/prefetch.js';
+import { sha256 } from './ui/sha256.js';
 
 function pickBackend() {
     const forced = new URLSearchParams(self.location.search).get('backend');
@@ -88,7 +89,7 @@ function downloadFailed(name, detail) {
 // The page draws, with fonts: those TeX reads too are passed to it as they
 // arrive, it downloads the others (Type 1 fonts, encodings, pdftex.map).
 const prefetcher = new Prefetcher(async (name, background) => {
-    const { data, detail } = await fetchRetrying(BUNDLE_URL + name);
+    const { data, detail } = await fetchRetrying(BUNDLE_URL + name, BUNDLE_HASHED);
     // In the background, a failure is reported when TeX asks
     if (detail && !background) downloadFailed(name, detail);
     if (data) shareFont(name, data);
@@ -156,19 +157,27 @@ function fetchBundleFileSync(name) {
     if (ready) return ready;
     let detail;
     for (let attempt = 0; ; attempt++) {
+        const url = retryUrl(BUNDLE_URL + name, attempt);
         const xhr = new XMLHttpRequest();
-        xhr.open('GET', BUNDLE_URL + name, false);
+        xhr.open('GET', url, false);
         xhr.responseType = 'arraybuffer';
         try {
             xhr.send();
             if (xhr.status === 200) {
-                const data = new Uint8Array(xhr.response);
-                prefetcher.put(name, data);
-                shareFont(name, data);
-                return data;
+                const bytes = new Uint8Array(xhr.response);
+                const data = BUNDLE_HASHED ? unhash(bytes, sha256) : bytes;
+                if (data) {
+                    prefetcher.put(name, data);
+                    shareFont(name, data);
+                    return data;
+                }
+                forget(url);
+                detail = `contents (${bytes.length} bytes) do not match their sha256`;
+            } else if (!retryable(xhr.status)) {
+                return null;
+            } else {
+                detail = `HTTP ${xhr.status}`;
             }
-            if (!retryable(xhr.status)) return null;
-            detail = `HTTP ${xhr.status}`;
         } catch (err) {
             detail = `${err.name}: ${err.message}`;
         }
