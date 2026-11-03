@@ -170,6 +170,11 @@ The scripts, in `deploy/`:
   with the bundles and the bucket's addresses, and deploys the Worker with
   wrangler. `check` fetches the app, the signalling WebSocket, and for
   each bundle its list, format and a file, and checks their headers.
+  With `SITE_DIR`, the Worker serves a site at the root of the host too
+  (a landing page, with its Pages Functions), and `OLD_PATHS` redirects
+  former addresses of the app. The feedback form saves its messages in a
+  D1 database (`DATABASE_NAME`); see
+  [deploy/README.md](deploy/README.md#the-site-and-the-feedback).
 - `bundle-lists.py`: the sha256 of a bundle's files, and its list in the
   bucket, made from the lists of the bundles before it.
 - `compress-bundle.sh SRC DST`: brotli copy of a bundle (or of the files

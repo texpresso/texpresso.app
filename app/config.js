@@ -33,6 +33,11 @@ const config = {
     // cloudflare/worker.js), and how they connect through NATs
     signaling: 'signal/',
     iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }],
+    // Where the feedback form sends its messages (POST, see
+    // cloudflare/feedback.js; locally server.py keeps them in
+    // build/feedback.jsonl), null for no form; and the version sent with them
+    feedback: 'feedback',
+    version: 'dev',
 };
 
 const resolve = url => new URL(url, import.meta.url).href;
@@ -45,3 +50,5 @@ export const BUNDLES = new Map(Object.entries(config.bundles).map(([name, b]) =>
 export const DEFAULT_BUNDLE = config.defaultBundle;
 export const SIGNALING_URL = resolve(config.signaling.replace(/\/*$/, '/')).replace(/^http/, 'ws');
 export const ICE_SERVERS = config.iceServers;
+export const FEEDBACK_URL = config.feedback ? resolve(config.feedback) : null;
+export const VERSION = config.version;

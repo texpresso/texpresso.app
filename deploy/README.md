@@ -1,12 +1,16 @@
 # Deploying texpresso on Cloudflare
 
-The app is a set of static files, served by a Cloudflare Worker. The TeX
-bundles (about 157,000 files, 3.7 GB each) and their formats are too many
-and too big for a Worker. They go in an R2 bucket, served on its own
-domain:
+The app is a set of static files, served by a Cloudflare Worker, with the
+site of its host if any (`SITE_DIR`: a landing page). The TeX bundles
+(about 157,000 files, 3.7 GB each) and their formats are too many and too
+big for a Worker. They go in an R2 bucket, served on its own domain:
 
-    https://example.com/tex/          the app (a Worker with static assets)
+    https://example.com/              the site, if any (SITE_DIR)
+      api/subscribe ...                 its functions
+    https://example.com/beta/         the app (a Worker with static assets)
       signal/ROOM                       signalling for shared projects
+      feedback                          the feedback form (D1 database)
+    https://example.com/test/...      former addresses, redirected (OLD_PATHS)
     https://data.example.com/         the bucket
       files/tt2026/v1/article.cls~h ... the files of the bundles, brotli-compressed
       tt2026/v1.lst                     the names of the files of tt2026, revision 1
@@ -214,12 +218,17 @@ Then:
   layout gives the same file.
 - `app` builds the site in
   `build/deploy/app`, writes its `config.js`, `_headers`
-  (COOP/COEP) and `wrangler.jsonc`, and runs `wrangler deploy`. The
-  Worker's script is `cloudflare/worker.js` (see Shared projects below).
-  - When `APP_URL` has a path, the Worker gets two routes in the zone:
-    `host/path` and `host/path/*`. Anything else on the host is untouched.
-  - When `APP_URL` is a whole host, the Worker is attached to it as a
-    custom domain.
+  (COOP/COEP) and `wrangler.jsonc`, makes the app's tables in the
+  database (`app/cloudflare/schema.sql`, if `DATABASE_NAME` is set), and
+  runs `wrangler deploy`. The Worker's script is `app/cloudflare/worker.js`
+  (see Shared projects and The site and the feedback below).
+  - With `SITE_DIR`, or when `APP_URL` is a whole host, the Worker is
+    attached to the host as a custom domain.
+  - Otherwise, the Worker gets two routes in the zone for the app's path
+    and each of `OLD_PATHS`: `host/path` and `host/path/*`. Anything else
+    on the host is untouched.
+  - `BUILD_ONLY=1` stops before changing anything: to look at
+    `build/deploy/app`, or to try it with `wrangler dev` there.
 - `check` fetches what a browser would and reports `ok` or `FAIL` for each
   item:
   - the page and its COOP/COEP headers;
@@ -227,6 +236,11 @@ Then:
   - the Content-Type of the wasm files;
   - `config.js`, and its default bundle;
   - the signalling endpoint (a WebSocket handshake);
+  - no Content-Security-Policy on the app (the site's would stop it);
+  - the feedback endpoint (an empty message, refused once the database is
+    read: nothing is saved), and `config.js` showing the form;
+  - each of `OLD_PATHS` redirecting to the app;
+  - with `SITE_DIR`: the site's page, and each of its functions;
   - for each bundle: offered by `config.js`, its format (the one made
     here), its list, its prefetch lists and one of its files (with its
     sha256): brotli encoding, CORS, and cached on a second request.
@@ -308,6 +322,77 @@ server (`server.py`) has no signalling: sharing works on a deployment, or
 with the deployed site served by `npx wrangler@4 dev` from
 `build/deploy/app`.
 
+## The site and the feedback
+
+**The site.** `SITE_DIR` is a site served at the root of the app's host
+by the same Worker: a directory with `public/` (static files, with a
+`_headers` file if any) and `functions/` (Pages Functions: `functions/A/B.js`
+answers `/A/B` with its `onRequestPost`, `onRequest`... exports; plain
+paths only, no `[param]` nor middleware). The app's files go in their own
+folder (`APP_URL`'s path), with headers of their own: the site's
+Content-Security-Policy and X-Frame-Options are removed there (`! Header`
+in `_headers`), as the app runs wasm and workers, and reads the bucket.
+
+**Former addresses.** `OLD_PATHS="test"` redirects `/test` and
+`/test/...` to the same address under the app (301, query kept; the
+browser keeps the `#...` of shared links). Projects are kept by the
+browser per host: moving the app on the same host keeps them.
+
+**The database.** `DATABASE_NAME` and `DATABASE_ID` name a D1 database
+(`wrangler d1 create NAME` prints the id; the id is not a secret). The
+Worker reads it as `DB`, as the site's functions do. `app` makes the
+app's tables there (`CREATE TABLE IF NOT EXISTS`). Without it, the app
+shows no feedback form.
+
+**Feedback.** While the app is in beta, a box below the file list (a
+button in the header on small screens) opens a form: a message, and
+optionally a name and an e-mail. It goes to `APP_URL/feedback`
+(`app/cloudflare/feedback.js`) and is saved in the table `feedback`, with
+the version of the app, the bundle of the project, the country (from
+Cloudflare) and a random id of the browser (`uid`), never the document.
+A browser may send 20 messages an hour; a hidden field catches simple
+bots. If spam comes anyway, set the secret `TURNSTILE_SECRET` (see
+below). Reading them:
+
+    npx wrangler@4 d1 execute DATABASE_NAME --remote \
+      --command "SELECT created_at, name, email, message, version, bundle FROM feedback ORDER BY created_at DESC LIMIT 50"
+    # all the messages of one browser, e.g. to delete spam
+    npx wrangler@4 d1 execute DATABASE_NAME --remote \
+      --command "DELETE FROM feedback WHERE uid = '...'"
+
+Or in the dashboard: Storage & Databases > D1 > the database > Console.
+Locally, `server.py` appends the messages to `build/feedback.jsonl`.
+
+**Secrets.** The site's functions and the feedback read
+`TURNSTILE_SECRET` when it is set, as a secret of the Worker:
+
+    npx wrangler@4 secret put TURNSTILE_SECRET --name WORKER_NAME
+
+### From a Pages project
+
+When the site was a Pages project of its own on the same host (with
+`wrangler.toml`, `pages_build_output_dir` and a D1 database), the Worker
+takes over the host:
+
+1. In the configuration: `APP_URL=https://example.com/beta/`,
+   `SITE_DIR` (e.g. `$CONF_DIR/../site`), `OLD_PATHS=test` (the former
+   path of the app), and `DATABASE_NAME`, `DATABASE_ID` from the site's
+   `wrangler.toml`: the Worker uses the same database. Then
+   `deploy/deploy.sh -n my.conf release` to look at what it would do.
+2. If the Pages project has secrets (`TURNSTILE_SECRET`), set them on the
+   Worker (above): they are not copied.
+3. In the dashboard, Workers & Pages > the Pages project > Custom
+   domains: remove the host. The site is not served until the next step.
+4. At once: `deploy/deploy.sh my.conf app check` (or `release`).
+   `wrangler deploy` refuses a host still attached to the Pages project.
+5. Workers & Pages > the Worker > Settings > Domains & Routes: remove the
+   routes left from before (`host/test*`) if they are still there. Once
+   everything works, the Pages project can be deleted; its
+   `*.pages.dev` address goes with it.
+
+A `www.` host of the Pages project is not part of the Worker: redirect
+it (Rules > Redirect Rules), or keep it on the Pages project.
+
 ## Costs
 
 R2 charges for storage and for requests, not for the bytes downloaded.
@@ -333,9 +418,11 @@ more: there is no minimum size per object.
   free reads cover some 30,000 first loads a month. Without the cache rule,
   every request reaches R2: still cheap, but slower, which is why `check`
   fails when files are not cached.
-- **The Worker.** Requests for the app's files (static assets) are free;
-  only `signal/` runs the Worker, within the daily limits of the free plan
-  (see Shared projects).
+- **The Worker.** Requests for the app's and the site's files (static
+  assets) are free; only `signal/`, `feedback`, the site's functions and
+  the redirects run the Worker, within the daily limits of the free plan
+  (100,000 requests; see Shared projects). D1's free plan (5 million rows
+  read and 100,000 written a day) is far above what feedback needs.
 
 To see where you are: R2 Object Storage > Overview in the dashboard shows
 the storage and the Class A and Class B operations of the current month,

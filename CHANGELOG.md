@@ -7,6 +7,14 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-03
 
+- **Feedback form**, while in beta: a box below the file list (the header
+  on small screens), saved in a D1 table with the name and e-mail people
+  give, the app's version, the project's bundle and a random id of the
+  browser, to filter spam.
+- **One deployment for the site and the app**: the Worker serves the
+  landing page (`SITE_DIR`: its static files and Pages Functions) at the
+  root of the host, the app at `/beta/`, and redirects `/test/`.
+
 - **TeX Live 2022 offered again** (`tt2022`), next to 2026: tectonic's
   bundle the app used until now, as tectonic publishes it. Deployed
   first, so that 2026 stores only the 44,000 files it does not share

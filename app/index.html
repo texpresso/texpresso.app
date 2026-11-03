@@ -22,6 +22,7 @@
     --error: #c62828; --warning: #b26a00; --info: #4a6fa5;
     --bg: white; --fg: #222; --strong: #000; --ok: #2e7d32; --star: #d4a000; --output: #fafafa;
     --pages: #c8c8c8; --slides: #5a5a5a; --veil: rgba(240, 240, 240, .82); --drop: #234;
+    --beta: #fff3d1; --beta-edge: #e0b440;
     color-scheme: light;
   }
   /* Dark theme (see settings): the pages of the document stay white */
@@ -30,6 +31,7 @@
     --error: #ef6461; --warning: #f0b450; --info: #6d97d8;
     --bg: #1c1d20; --fg: #d8d8d8; --strong: #fff; --ok: #6cc070; --star: #e8c040; --output: #17181a;
     --pages: #3a3c40; --slides: #2a2b2e; --veil: rgba(20, 21, 24, .8); --drop: #dde6f5;
+    --beta: #3a321c; --beta-edge: #a8862c;
     color-scheme: dark;
   }
   /* The page is an app: fingers scroll the panes, and do not zoom, move or
@@ -89,6 +91,19 @@
   #files li .main-mark { color: var(--star); margin: 0 .2rem; }
   #files li .kind { width: 1.8rem; color: var(--muted); font-size: .75rem; flex: none; }
   #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
+  /* Feedback, while in beta: below the files, which seldom fill the sidebar */
+  #feedback-box { flex: none; margin: .5rem; padding: .6rem .7rem; border-radius: 6px; font-size: .85rem;
+    background: var(--beta); border: 1px solid var(--beta-edge); }
+  #feedback-box p { margin: 0 0 .5rem; }
+  #feedback-box button { width: 100%; padding: .3rem; font-weight: 600; border-color: var(--beta-edge); }
+  #feedback-open { display: none; }
+  body:not([data-layout=wide]) #feedback-open:not([hidden]) { display: inline-block; }
+  body[data-layout=single] header:not(.more) #feedback-open { display: none; }
+  #feedback-dialog textarea { width: 100%; min-height: 8rem; resize: vertical; font: inherit; box-sizing: border-box; }
+  #feedback-dialog label.field { display: block; margin-top: .5rem; }
+  #feedback-dialog label.field input { width: 100%; box-sizing: border-box; }
+  #feedback-dialog .status { color: var(--error); font-size: .85rem; min-height: 1.2em; margin: .4rem 0 0; }
+  #feedback-dialog .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 
   /* Editor */
   #editor { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
@@ -267,6 +282,7 @@
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <span id="downloads" hidden></span>
   <span id="notice" aria-live="polite"></span>
+  <button class="secondary" id="feedback-open" title="TeXpresso is in beta: tell us what works and what does not" hidden>Feedback</button>
   <button class="icon secondary" id="settings" title="Settings" aria-label="Settings">⚙</button>
   <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
   <button class="icon" id="more" title="More" aria-label="More" aria-expanded="false">⋯</button>
@@ -285,6 +301,10 @@
       <button class="icon" id="download" title="Download the project (.zip)">⇩</button>
     </div>
     <ul id="files"></ul>
+    <div id="feedback-box" hidden>
+      <p><strong>TeXpresso is in beta.</strong> Tell us what works, what does not, what you miss.</p>
+      <button id="feedback-sidebar">Send feedback</button>
+    </div>
     <div class="hint">Drop files, folders or a .zip anywhere to add them.
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
   </aside>
@@ -367,6 +387,21 @@
     <div class="buttons"><button value="close" class="primary">Close</button></div>
   </form>
 </dialog>
+<dialog id="feedback-dialog">
+  <form method="dialog">
+    <p class="dlg-title">Send feedback</p>
+    <p class="dlg-note">TeXpresso is in beta: what works, what does not, what you miss. Your message goes to
+      its developers; your documents are not sent.</p>
+    <textarea name="message" maxlength="10000" aria-label="Message" placeholder="Your message"></textarea>
+    <label class="field">Name (optional) <input type="text" name="name" maxlength="200" autocomplete="name"></label>
+    <label class="field">E-mail (optional, if you would like an answer)
+      <input type="email" name="email" maxlength="254" autocomplete="email"></label>
+    <label class="trap" aria-hidden="true">Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+    <p class="dlg-note sent-with"></p>
+    <p class="status" role="status"></p>
+    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="send" class="primary">Send</button></div>
+  </form>
+</dialog>
 <dialog id="share-dialog">
   <form method="dialog">
     <p class="dlg-title">Share this project</p>
@@ -408,7 +443,8 @@
     import { makeZip, readZip, isZip } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
-    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS } from './config.js';
+    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, VERSION } from './config.js';
+    import { setupFeedback } from './ui/feedback.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
     import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
@@ -500,6 +536,16 @@
     // The bundle of TeX Live files of the project (see config.js), or the
     // default one when this version of the app does not have it
     const bundle = BUNDLES.get(project.bundle) ?? BUNDLES.get(DEFAULT_BUNDLE);
+
+    // Feedback, while in beta (see ui/feedback.js): in the sidebar, and in
+    // the header where the sidebar is hidden
+    if (FEEDBACK_URL) {
+        const feedback = setupFeedback($('feedback-dialog'), { url: FEEDBACK_URL, version: VERSION, bundle: () => bundle.name });
+        $('feedback-box').hidden = $('feedback-open').hidden = false;
+        $('feedback-sidebar').addEventListener('click', feedback.open);
+        $('feedback-open').addEventListener('click', feedback.open);
+        $('feedback-dialog').addEventListener('sent', () => notify('Thank you for your feedback!'));
+    }
 
     // -----------------------------------------------------------
     // Editor: one state per text file, keeping undo history and selection
