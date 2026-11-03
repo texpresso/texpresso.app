@@ -398,7 +398,8 @@
 <div id="lock" hidden>
   <div class="box" role="alertdialog" aria-labelledby="lock-message">
     <p id="lock-message"></p>
-    <div class="buttons"><button class="primary" id="lock-claim">Edit here</button></div>
+    <div class="buttons"><button class="primary" id="lock-claim">Edit here</button>
+      <button class="primary" id="lock-reload" hidden>Reload</button></div>
   </div>
 </div>
 <dialog id="settings-dialog">
@@ -468,7 +469,7 @@
 
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
-    import { Project, isText, decodeText, normalizePath, extension } from './ui/project.js';
+    import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
@@ -553,10 +554,20 @@
     // room, or a new one that gets its files from the other peers.
     const hashParams = () => new URLSearchParams(location.hash.slice(1));
     const join = parseJoin(hashParams().get('join'));
+    // A newer version of the app waits for the tabs of the former one to
+    // close the database (see onBlocked in ui/project.js)
+    onBlocked(() => {
+        $('lock-message').textContent = 'TeXpresso was updated: close its other tabs, which still run the '
+            + 'former version, to open it here.';
+        $('lock-claim').hidden = true;
+        $('lock').hidden = false;
+    });
     const project = await Project.open(join
         ? (await Project.list()).find(p => p.share?.room === join.room)?.id
             ?? await Project.create('Shared project', [], { share: join })
         : hashParams().get('project'));
+    $('lock').hidden = true;
+    $('lock-claim').hidden = false;
     {
         const params = hashParams();
         if (params.get('project') !== project.id || params.has('join')) {
@@ -687,11 +698,12 @@
 
     const editorState = path => path === openPath ? editor.state : states.get(path);
 
-    // Save the texts sent as patches in the project
+    // Save the texts sent as patches in the project, and those not sent yet
+    // (they stay to be sent: edited is kept), as the page leaves
     function saveEdits() {
         clearTimeout(saveTimer);
         saveTimer = null;
-        for (const path of unsaved) {
+        for (const path of new Set([...unsaved, ...edited])) {
             const state = editorState(path);
             if (state && project.files.has(path)) project.put(path, state.doc.toString(), { silent: true });
         }
@@ -1245,8 +1257,13 @@
         release();
     }
 
-    function lockedOut(message) {
-        $('lock-message').textContent = `${message} To avoid conflicting changes, a project is edited in one tab at a time.`;
+    // reload: the page must be reloaded (a newer version of the app has the
+    // database), rather than taking the project back
+    function lockedOut(message, reload = false) {
+        $('lock-message').textContent = reload ? message
+            : `${message} To avoid conflicting changes, a project is edited in one tab at a time.`;
+        $('lock-claim').hidden = reload;
+        $('lock-reload').hidden = !reload;
         $('lock').style.top = `${document.querySelector('header').offsetHeight}px`;
         $('lock').hidden = false;
         $('share').disabled = true;
@@ -1272,8 +1289,26 @@
         location.reload();
     });
 
+    // Another tab runs a newer version of the app, which changed the
+    // database: this one saves its edits, gives the project up, and asks to
+    // be reloaded (see onReplaced in ui/project.js)
+    onReplaced(() => {
+        if (leaving) return;
+        leaving = true;
+        saveEdits();
+        project.flush(false); // its transaction starts now, before the database closes
+        project.discard();
+        shared?.destroy();
+        shared = null;
+        releaseLock?.();
+        releaseLock = null;
+        lockedOut('TeXpresso was updated in another tab: reload this one to keep editing. '
+            + 'Your edits were saved.', true);
+    });
+    $('lock-reload').addEventListener('click', () => location.reload());
+
     // Without the lock, nothing is saved: the other tab has the latest files
-    if (navigator.locks && !await holdLock({ ifAvailable: true })) {
+    if (!leaving && navigator.locks && !await holdLock({ ifAvailable: true })) {
         project.discard();
         lockedOut('This project is open in another tab.');
     }
