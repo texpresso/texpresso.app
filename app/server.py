@@ -3,13 +3,14 @@
 Simple HTTP server with COOP/COEP security headers and address reuse.
 
 Features:
-- Serves files from multiple root directories (searched in the order provided).
+- Serves files from multiple root directories (searched in the order provided);
+  PREFIX=DIR serves DIR under /PREFIX/ (e.g. the app under /beta/, as deployed).
 - Adds Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy headers to every response.
 - Sets socket option SO_REUSEADDR so the server can restart quickly after a crash or stop.
 - Works on both IPv4 and IPv6 (where supported).
 
 Usage:
-    python3 coop_coep_server.py /path/to/first/root /path/to/second/root ...
+    python3 server.py [PREFIX=]DIR ...      (Makefile: the site at /, the app at /beta/)
 
 Optional arguments:
     -b, --bind   Interface to bind to (default: 127.0.0.1)
@@ -52,30 +53,24 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
     }
 
     def translate_path(self, path):
-        """Map request URL to a filesystem path, searching through all roots."""
-        # Strip query/fragment and URL‑decode
+        """Map request URL to a filesystem path, searching through all roots
+        (prefix, directory) whose prefix the path is under."""
         path = unquote(urlsplit(path).path)
-        print(f"unquoted path: {path}")
-
-        # Normalise and prevent directory traversal
-        path = os.path.normpath(path).lstrip("/\\")
-        print(f"normalized path: {path}")
-        if path.startswith(".."):
-            return ""
-
-        for root in self.roots:
-            candidate = os.path.join(root, path)
-            print(f"candidate: {candidate}")
-            # Ensure the candidate stays inside the root
-            if os.path.commonpath([os.path.abspath(candidate), root]) != root:
-                print(f"skipping, escaping root")
+        for prefix, root in self.roots:
+            if prefix and path != prefix and not path.startswith(prefix + '/'):
                 continue
-
+            # Normalise and prevent directory traversal
+            rel = os.path.normpath(path[len(prefix):]).lstrip("/\\")
+            if rel.startswith(".."):
+                continue
+            candidate = os.path.join(root, '' if rel == '.' else rel)
+            if os.path.commonpath([os.path.abspath(candidate), root]) != root:
+                continue
             if os.path.isdir(candidate):
                 index = os.path.join(candidate, "index.html")
-                print(f"candidate is directory, checking {index}")
                 if os.path.isfile(index):
-                    return index
+                    # A folder: its address ends with /, as the deployment does
+                    return index if path.endswith('/') else candidate
             if os.path.isfile(candidate):
                 return candidate
         return ""
@@ -108,7 +103,7 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
             format % args))
 
     def do_POST(self):
-        if urlsplit(self.path).path != '/feedback':
+        if not urlsplit(self.path).path.endswith('/feedback'):
             self.send_error(404, "Not found")
             return
         try:
@@ -143,7 +138,7 @@ def parse_args():
     parser.add_argument(
         "roots",
         nargs="+",
-        help="Root directories to serve files from (searched in order)."
+        help="Root directories to serve files from (searched in order), as DIR or PREFIX=DIR (under /PREFIX/)."
     )
     parser.add_argument("-b", "--bind", default="127.0.0.1",
                         help="Interface to bind to (default: 127.0.0.1).")
@@ -158,10 +153,11 @@ def main():
     # Resolve and validate roots
     absolute_roots = []
     for r in args.roots:
-        abs_r = os.path.abspath(r)
+        prefix, _, d = r.rpartition('=')
+        abs_r = os.path.abspath(d)
         if not os.path.isdir(abs_r):
-            sys.exit(f"Error: root directory does not exist or is not a directory: {r}")
-        absolute_roots.append(abs_r)
+            sys.exit(f"Error: root directory does not exist or is not a directory: {d}")
+        absolute_roots.append(('/' + prefix.strip('/') if prefix.strip('/') else '', abs_r))
 
     MultiRootHTTPRequestHandler.roots = absolute_roots
 
@@ -170,8 +166,8 @@ def main():
 
     print(f"Serving HTTP on {args.bind} port {args.port} (http://{args.bind}:{args.port}/) ...")
     print("Root directories (searched in order):")
-    for i, r in enumerate(absolute_roots, 1):
-        print(f"  {i}. {r}")
+    for i, (prefix, r) in enumerate(absolute_roots, 1):
+        print(f"  {i}. {prefix or ''}/ -> {r}")
     print("\nAdded security headers to every response:")
     for h, v in MultiRootHTTPRequestHandler.security_headers.items():
         print(f"  {h}: {v}")

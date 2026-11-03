@@ -193,7 +193,7 @@ $(FORMAT):
 
 .PHONY: serve
 serve: $(FORMAT)
-	# The app, on http://localhost:8000
+	# The app, on http://localhost:8000/beta/
 	$(MAKE) -C ../app
 
 # end

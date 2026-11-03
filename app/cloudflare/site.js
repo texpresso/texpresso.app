@@ -1,3 +1,3 @@
-// The Pages Functions of the site served with the app: path → module.
-// deploy.sh replaces this file when SITE_DIR is set; without a site, none.
+// The Pages Functions of site/: path → module. deploy.sh replaces this
+// file with those of site/functions; here, none.
 export const SITE_ROUTES = {};
