@@ -1,20 +1,24 @@
 # Deploying texpresso on Cloudflare
 
 The app is a set of static files, served by a Cloudflare Worker. The TeX
-bundle (about 157,000 files, 3.7 GB) and the format are too many and too
-big for a Worker. They go in an R2 bucket, served on its own domain:
+bundles (about 157,000 files, 3.7 GB each) and their formats are too many
+and too big for a Worker. They go in an R2 bucket, served on its own
+domain:
 
     https://example.com/tex/          the app (a Worker with static assets)
       signal/ROOM                       signalling for shared projects
     https://data.example.com/         the bucket
-      v1/article.cls ...                the bundle, brotli-compressed
-      v1.lst                            the names of its files
-      format/txetex-HASH.fmt            the format
+      files/tl2026/article.cls ...      the files of the bundles, brotli-compressed
+      tl2026.lst                        the names of the files of tl2026
+      tl2026.sums                       their sha256
+      tl2026-HASH.deps                  what to download together
+      formats/tl2026-HASH.fmt           the format of tl2026
 
-The app finds its data through `config.js`. Locally, the defaults are
-`bundle-2026/` (at the top of the repository), `bundle.lst` and
-`txetex.fmt` next to the page. `deploy.sh`
-writes a `config.js` with the addresses of the bucket.
+The app finds its data through `config.js`: the bundles it offers, and
+the one of new projects. Locally, it offers `tl2026`: `tl2026/`,
+`tl2026.lst` and `tl2026.deps` at the top of the repository, and the format
+`txetex.fmt` next to the page. `deploy.sh` writes a `config.js` with the
+addresses of the bucket.
 
 ## Once: accounts and tools
 
@@ -97,70 +101,104 @@ In this repository, `.gitignore` ignores `*.conf` (but the example) and
    `Cache-Control: public, max-age=31536000, immutable`, so files are kept
    for a year at the edge and in browsers.
 
-## Each bundle version
+## Bundles
 
     engine/host/deploy.sh my.conf bundle
 
-This does three things:
-- Compresses `bundle-2026/` (or `BUNDLE_DIR`) into
-  `engine/build/deploy/bundle-2026-br`. Files that
-  brotli does not make smaller are kept as is. The first time takes about
+`BUNDLES` (default `tl2026`) names the bundles the app offers, oldest
+first, each made by `bundles/build.py NAME` at the top of the repository
+(or in `BUNDLES_DIR`). For each one not in the bucket yet, `bundle`:
+- Hashes its files (`bundle-lists.py`), checked against its `SHA256SUM`.
+- Makes its list: the files of a bundle before it with the same name and
+  contents stay where they are, in that bundle's folder; the others go in
+  its own, `files/NAME/`. TeX Live 2022 and 2026 share 72% of their files
+  (61% of the bytes), so a new release costs about 0.7 GB, not 1.7.
+- Compresses its own files into `engine/build/deploy/NAME-br`. Files that
+  brotli does not make smaller are kept as is. A whole bundle takes about
   15–20 minutes.
-- Uploads the files under `BUNDLE_VERSION/` with rclone, with
-  `Content-Encoding: br` on the compressed ones: one listing of the bucket
-  says which files are missing or of another size, only those are
-  uploaded, and a second listing checks them. It then fetches a few files
-  from `DATA_URL` as a browser would; a failure there is reported, and the
-  upload is still recorded as done. An interrupted upload resumes when run
-  again.
-- Uploads the list of files as `BUNDLE_VERSION.lst`.
+- Uploads them under `files/NAME/` with rclone, with `Content-Encoding: br`
+  on the compressed ones: one listing of the bucket says which files are
+  missing or of another size, only those are uploaded, and a second
+  listing checks them. It then fetches a few files from `DATA_URL` as a
+  browser would; a failure there is reported, and the upload goes on. An
+  interrupted upload resumes when run again.
+- Uploads `NAME.sums`, then `NAME.lst`: once the list is there, the
+  bundle is complete, and later runs skip it (`RECHECK=1` compares every
+  file again with the compressed copy and the bucket).
 
-Each file is stored with its sha256 on a first line (`BUNDLE_HASHED=1`,
-the default), which the app checks and removes: a body cut short on the way
-(by a proxy speaking HTTP/1.1, for instance, which browsers may accept) is
-downloaded again instead of being read, and cached, as the file. A version
-holds one kind of files: `bundle` refuses to add hashed files to a version
-uploaded without (before this), and says to set a new `BUNDLE_VERSION`, or
-`BUNDLE_HASHED=0` to keep it. The compressed copy is then
-`engine/build/deploy/bundle-2026-hashed-br`.
+It also uploads the prefetch lists (`NAME.deps`), named by their contents
+(`NAME-HASH.deps`): they can be made again without a new bundle. `app`
+points `config.js` to them.
 
-Later runs skip what is done: the compressed copy when it was completed
-from this bundle (its `SHA256SUM`), the upload when the same files were
-uploaded to this bucket and version (stamps in `engine/build/deploy`).
-`RECHECK=1` checks every file again, in the copy and in the bucket.
+Each file is stored with its sha256 on a first line, which the app checks
+and removes: a body cut short on the way (by a proxy speaking HTTP/1.1, for
+instance, which browsers may accept) is downloaded again instead of being
+read, and cached, as the file.
 
-Objects are cached as immutable. To change the bundle, set a new
-`BUNDLE_VERSION` (v2, ...), then run `bundle` and `app` again. The old
-version keeps working for pages that are still open, and can be deleted
-later. A new bucket on its own domain needs no new version: its addresses
-are new already.
+Everything is uploaded as immutable, and a deployed bundle does not change:
+projects record the name of their bundle, and would compile differently.
+`bundle` refuses a bundle whose `SHA256SUM` is not that of the list in
+the bucket under its name. A new TeX Live release, or a changed spec, is a
+new bundle in `bundles/bundles.toml` (`tl2027`, `tl2026.1`...).
+
+### Adding a bundle
+
+1. Add it to `bundles/bundles.toml`, with a title, and make it:
+   `bundles/build.py tl2027`.
+2. Add it at the end of `BUNDLES` (`BUNDLES="tl2026 tl2027"`): new projects
+   use the last one, unless `DEFAULT_BUNDLE` says otherwise. Keep the
+   order: each bundle's list was made from those before it.
+3. `deploy.sh my.conf release`.
+
+Projects keep their bundle. Their owners switch in the settings (⚙ > This
+project), which asks first, and can switch back; for a shared project,
+the change applies to everyone editing it.
+
+### Removing a bundle
+
+Removed from `BUNDLES`, a bundle is no longer offered; its projects are
+compiled with the default bundle, with a notice. Its files may still be
+used by later bundles: before deleting `files/NAME/`, check that no
+remaining list names `@NAME`:
+
+    rclone cat r2:BUCKET/tl2027.lst | brotli -dc | grep -x @tl2026
+
+### From the first layout
+
+Before bundles had names, the bucket held `v1/`, `v1.lst`,
+`v1-HASH.deps` and `format/`, set by `BUNDLE_VERSION`, `BUNDLE_DIR`,
+`FORMAT`, `DEPS` and `BUNDLE_HASHED`, which `deploy.sh` now refuses: remove
+them from the configuration. `release` uploads the new layout next to the
+old one (a full upload: its files have their sha256 now). Once the app is
+deployed, the old files are no longer read (pages still open from before
+read them until reloaded):
+
+    rclone purge r2:BUCKET/v1
+    rclone purge r2:BUCKET/format
+    rclone delete r2:BUCKET --include 'v1*' --max-depth 1
 
 The bundle is made from a TeX Live texmf tree by `make-bundle.py`,
 following a tectonic bundle spec (which files, in which order, and the
-patches):
-
-    bundles/build.py bundle-2026
-
-which runs `make-bundle.py`, the format and `make-prefetch.py`, from the
-TeX Live archive pinned in `bundles/bundles.toml` (see bundles/README.md).
-
-`bundle` also uploads the prefetch lists (`DEPS`, default
-`bundle-2026.deps`), named by their contents (`v1-HASH.deps`): they can be
-made again without a new bundle version. `app` points `config.js` to them.
+patches): `bundles/build.py NAME` runs it, the format and
+`make-prefetch.py`, from the TeX Live archive pinned in
+`bundles/bundles.toml` (see bundles/README.md).
 
 ## Each change of the app
 
-Build the engine and the format first:
+Build the engine first (`release` does it):
 
     make -C engine PROFILE=release
-    make -C engine format      # after changes to the engine's memory layout
 
 Then:
 
     engine/host/deploy.sh my.conf format app check
 
-- `format` uploads the format under a name made from its contents, unless
-  that format is already in the bucket.
+- `format` makes the format of each bundle with the native engine
+  (`engine/build/release/dxetex-bin.exe`), in `engine/build/deploy/formats`,
+  when the engine or the bundle changed since it last made it, and uploads
+  it under a name made from its contents, unless it is in the bucket
+  already. The format depends on the engine's memory layout: an unchanged
+  layout gives the same file.
 - `app` builds the site in
   `engine/build/deploy/app`, writes its `config.js`, `_headers`
   (COOP/COEP) and `wrangler.jsonc`, and runs `wrangler deploy`. The
@@ -174,10 +212,11 @@ Then:
   - the page and its COOP/COEP headers;
   - the redirect from `/path` to `/path/`;
   - the Content-Type of the wasm files;
-  - `config.js`;
+  - `config.js`, and its default bundle;
   - the signalling endpoint (a WebSocket handshake);
-  - the format, the list and one bundle file: brotli encoding, CORS, and
-    cached on a second request.
+  - for each bundle: offered by `config.js`, its format (the one made
+    here), its list, its prefetch lists and one of its files (with its
+    sha256): brotli encoding, CORS, and cached on a second request.
 
 A route only works if the host has a proxied DNS record (orange cloud in
 DNS > Records). If nothing is served on the app's host yet, add a
@@ -193,24 +232,21 @@ After `setup`, once:
 `release` does the whole deployment, checked first:
 
 1. It prints the configuration (every setting, defaults included), the
-   commit deployed, and what is left to do: whether the bundle has to be
-   compressed (15–20 minutes) or uploaded, whether the format has to be
-   made again.
+   commit deployed, and what is left to do for each bundle: whether it has
+   to be uploaded (compressing a whole bundle takes 15–20 minutes), whether
+   its format has to be made again.
 2. It checks, before changing anything: the tools (`emcc`, `rclone`,
-   `brotli`, wrangler...), that wrangler is logged in, that rclone reads
-   the bucket, that the bundle is one made by `make-bundle.py`. A failure
-   stops here. Uncommitted changes in the repository and an
-   `engine/host/bundle.lst` that does not list the bundle are warnings.
+   `brotli`, `python3`, wrangler...), that wrangler is logged in, that
+   rclone reads the bucket, that each bundle is in `bundles.toml` and made
+   by `make-bundle.py`, and is not another bundle of the same name than
+   the one in the bucket. A failure stops here. Uncommitted changes, and a
+   `SHA256SUM` other than that of `bundles.toml`, are warnings.
 3. It asks before going on (`-y` does not ask, `-n` stops after the
    checks: `deploy.sh -n my.conf release`).
 4. It builds the engine of `ENGINE_BUILD` (`make profile-release` with the
    native and wasm targets, without changing the profile `make`
-   remembers), and the native engine that makes the format.
-5. It makes the format again when the engine or the bundle changed since
-   it was last made by `release` (a stamp in `engine/build/deploy`). The
-   format depends on the engine's memory layout: an unchanged layout gives
-   the same file, which is then not uploaded again.
-6. It runs `bundle`, `format`, `app` and `check`, and ends with what was
+   remembers), and the native engine that makes the formats.
+5. It runs `bundle`, `format`, `app` and `check`, and ends with what was
    uploaded, what was there already, and whether the checks passed.
 
 Each step skips what is done, so a `release` interrupted (or failed) can
@@ -228,8 +264,8 @@ Share > Add to Dock / Home Screen. Its service worker (`sw.js`) keeps a copy
 of what the app fetched:
 - the app's files are fetched from the network first, so a deployment is
   used at the next load, and from the copy when offline;
-- the bundle and the format, uploaded as immutable, come from the copy
-  once fetched. Offline, a document compiles with the packages it used
+- the bundles and the formats, uploaded as immutable, come from the copy
+  once fetched; a file shared by two bundles is fetched once. Offline, a document compiles with the packages it used
   before.
 
 ## Shared projects
@@ -262,8 +298,9 @@ with the deployed site served by `npx wrangler@4 dev` from
 ## Trying it locally
 
 `EXTRA_ORIGINS="http://localhost:8000"` in the configuration (then
-`setup` again) lets a local copy read the bucket. To use it, edit
-`engine/host/config.js` to point to `DATA_URL`.
+`setup` again) lets a local copy read the bucket. To use it, copy the
+`bundles` of the deployed `config.js` (`engine/build/deploy/app/assets/`)
+into `engine/host/config.js`.
 
 ## When something fails
 
@@ -287,6 +324,6 @@ with the deployed site served by `npx wrangler@4 dev` from
 
 ## The app alone, before the bucket
 
-`app` does not need the bucket: it deploys a page that points to where
-the data will be. The page loads, but compiling fails until `setup`,
-`bundle` and `format` are done.
+`app` does not need the bucket, only the formats made by `format`: it
+deploys a page that points to where the data will be. The page loads, but
+compiling fails until `setup`, `bundle` and `format` are done.

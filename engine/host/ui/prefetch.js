@@ -21,6 +21,8 @@
 //   the file.
 //   unhash(bytes, sha256) → the contents, or null when they do not match
 //
+//   await loadList(bundle) → Map(name → address of its folder): the files of
+//   a bundle of config.js, from its list (see parseList)
 //   parseDeps(text) → Map(name → files): the lists, '*' for the startup set
 //   preambleFiles(tex) → files named by \documentclass and \usepackage
 
@@ -173,6 +175,27 @@ export async function fetchRetrying(url, hashed = false) {
         console.warn(`${url}: ${detail}, trying again`);
         await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS[attempt]));
     }
+}
+
+// The list of a bundle: names, one per line. Deployed, a bundle stores
+// once the files it shares with the bundles before it (see deploy.sh): an
+// '@folder' line says that the names after it are in that folder of the
+// files' address. '#' lines are comments.
+export function parseList(text, files) {
+    const list = new Map();
+    let base = files;
+    for (const line of text.split('\n')) {
+        if (!line || line[0] === '#') continue;
+        if (line[0] === '@') base = files + line.slice(1) + '/';
+        else list.set(line, base);
+    }
+    return list;
+}
+
+export async function loadList(bundle) {
+    const { data, detail } = await fetchRetrying(bundle.list);
+    if (!data) throw new Error(`${bundle.list}: ${detail ?? 'not found'}`);
+    return parseList(new TextDecoder().decode(data), bundle.files);
 }
 
 export function parseDeps(text) {

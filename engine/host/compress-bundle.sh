@@ -12,13 +12,16 @@
 # Files up to date in DST are skipped, so an interrupted run can resume.
 #
 # HASHED=1: each file of DST starts with the sha256 of the original, on a
-# line (64 hex digits, \n); the app checks and removes it (BUNDLE_HASHED
-# in config.js). Use another DST than for files without.
+# line (64 hex digits, \n); the app checks and removes it (hashed in
+# config.js). Use another DST than for files without.
 #
-# Upload with, e.g.:
-#   rclone copy bundle-br r2:BUCKET/v1 --files-from bundle-br.br.lst \
+# FILES: a file naming, one per line, the files of SRC to compress, instead
+# of all (deploy.sh: those a bundle does not share with earlier ones).
+#
+# Upload with upload-bundle.sh, or e.g.:
+#   rclone copy bundle-br r2:BUCKET/files/NAME --files-from bundle-br.br.lst \
 #     --header-upload "Content-Encoding: br" --header-upload "Cache-Control: ..."
-#   rclone copy bundle-br r2:BUCKET/v1 --files-from bundle-br.raw.lst \
+#   rclone copy bundle-br r2:BUCKET/files/NAME --files-from bundle-br.raw.lst \
 #     --header-upload "Cache-Control: ..."
 
 set -eu
@@ -64,7 +67,11 @@ done
 
 # Regular files and links to files; links to directories are not followed
 # (the bundle may contain a link to itself)
-(cd "$SRC" && find . \( -type f -o -xtype f \) -printf '%P\0') |
+names() {
+  if [ -n "${FILES:-}" ]; then tr '\n' '\0' < "$FILES"
+  else (cd "$SRC" && find . \( -type f -o -xtype f \) -printf '%P\0'); fi
+}
+names |
   xargs -0 -n 256 -P "$JOBS" sh -c "$work" sh "$SRC" "$DST" > "$DST.lst.tmp"
 
 sed -n 's/^br [0-9]* [0-9]* //p' "$DST.lst.tmp" | LC_ALL=C sort > "$DST.br.lst"

@@ -11,7 +11,7 @@
 //   shared.connect() / shared.destroy()
 //
 // The files are a Yjs document: files (path → Y.Text for text, Uint8Array
-// otherwise) and meta (main, name). It is kept in IndexedDB, next to the
+// otherwise) and meta (main, name, bundle). It is kept in IndexedDB, next to the
 // project, which mirrors it: changes from other peers are put in the
 // project, and changes of the project made outside of the editor are put in
 // the document. The editor edits the Y.Text of the open file directly (see
@@ -19,7 +19,7 @@
 
 import { Y, syncProtocol, awarenessProtocol, encoding, decoding, IndexeddbPersistence }
     from '../vendor/codemirror/codemirror.js';
-import { isText, decodeText } from './project.js';
+import { isText, decodeText, FIRST_BUNDLE } from './project.js';
 
 const PING_INTERVAL = 30000;
 const CONNECT_TIMEOUT = 20000;     // a peer that does not connect by then is dropped
@@ -408,12 +408,16 @@ function setText(ytext, text) {
 export class Shared {
     // isOpen(path): the file is in the editor, bound to its Y.Text (whose
     // changes the editor receives itself)
-    constructor(project, share, { isOpen, signaling, iceServers, onPeers = () => {}, onName = () => {} }) {
+    // onName(name), onBundle(bundle): another peer renamed the project, or
+    // changed its bundle
+    constructor(project, share, { isOpen, signaling, iceServers, onPeers = () => {}, onName = () => {},
+                                  onBundle = () => {} }) {
         this.project = project;
         this.share = share;
         this.isOpen = isOpen;
         this.options = { signaling, iceServers, onPeers };
         this.onName = onName;
+        this.onBundle = onBundle;
         this.doc = new Y.Doc();
         this.files = this.doc.getMap('files');
         this.meta = this.doc.getMap('meta');
@@ -445,6 +449,7 @@ export class Shared {
                 for (const path of this.project.files.keys()) this.putFile(path);
                 this.meta.set('main', this.project.main);
                 this.meta.set('name', this.project.name);
+                this.meta.set('bundle', this.project.bundle);
             });
             this.doc.clientID = own;
         } else this.pull();
@@ -514,6 +519,10 @@ export class Shared {
         this.meta.set('name', name);
     }
 
+    setBundle(bundle) {
+        this.meta.set('bundle', bundle);
+    }
+
     // The project like the document. Files only in the project (added while
     // the document could not be saved) go in the document.
     pull() {
@@ -573,6 +582,10 @@ export class Shared {
                 this.project.setMain(main);
             const name = this.meta.get('name');
             if (name && name !== this.project.name) this.onName(name);
+            // Once the document has come (with a name): shared before
+            // bundles had names, it has none
+            const bundle = this.meta.get('bundle') ?? FIRST_BUNDLE;
+            if (name && bundle !== this.project.bundle) this.onBundle(bundle);
         } finally {
             this.applying = false;
         }

@@ -14,9 +14,9 @@ Structure of the repository:
 - [bundles/](bundles/)
   What the TeX data files are made from: TeX Live archives pinned by hash,
   the tectonic spec, and `build.py` to make them.
-- `bundle-2026/` (not in the repository)
+- `tl2026/` (not in the repository)
   The TeX data files, flat: one directory, files looked up by name. Made
-  by `bundles/build.py bundle-2026`, see below.
+  by `bundles/build.py tl2026`, see below.
 - [TODO.md](TODO.md)
   Deferred work.
 - [tests/](tests/)
@@ -30,7 +30,7 @@ Structure of the repository:
 ## Initial setup
 
 1. Clone the repository.
-2. Make the bundle (below), or put an existing flat bundle at `bundle-2026/`.
+2. Make the bundle (below), or put an existing flat bundle at `tl2026/`.
 3. [Emscripten](https://emscripten.org/docs/getting_started/downloads.html):
    the wasm targets need `emcc`/`em++` in the `PATH`. The native engine
    needs `freetype2`, `harfbuzz`, `graphite2`, `fontconfig`, `icu-uc` and
@@ -48,8 +48,9 @@ Structure of the repository:
    ``` sh
    make -C engine format
    ```
-   It is made by the native release engine from the bundle. Make it again
-   after a change of the bundle or of the engine's memory layout.
+   It is made by the native release engine from the bundle (`BUNDLE`,
+   default `tl2026`). Make it again after a change of the bundle or of the
+   engine's memory layout.
 
 For the OCaml parts:
 ```sh
@@ -64,16 +65,19 @@ make -C engine serve      # or: cd engine/host && python3 server.py . ../../
 ```
 
 `server.py` serves `engine/host` on http://localhost:8000, then the top of
-the repository for the other files (`bundle-2026/`), with the headers that
+the repository for the other files (`tl2026/`), with the headers that
 make the page cross-origin isolated (needed by SharedArrayBuffer and JSPI).
-`engine/host/config.js` says where the app finds the bundle, its file
-list (`bundle.lst`), its prefetch lists (`bundle.deps`) and the format.
+`engine/host/config.js` says which bundles the app offers, and where it
+finds each one's files, its file list (`tl2026.lst`), its prefetch lists
+(`tl2026.deps`) and its format. Each project records the name of its
+bundle; new ones get the default (`defaultBundle`), and the settings (⚙)
+switch a project to another.
 
 ## The bundle
 
 ``` sh
-bundles/build.py bundle-2026             # says where to download the archive
-bundles/build.py --download bundle-2026  # or downloads it (5 GB)
+bundles/build.py tl2026             # says where to download the archive
+bundles/build.py --download tl2026  # or downloads it (5 GB)
 ```
 
 `bundles/bundles.toml` pins the TeX Live texmf archive (by its sha256) and
@@ -94,10 +98,12 @@ already done; nothing it makes is in git.
 - `SHA256SUM` holds a digest of the bundle, and `OUT.lst` the names of its
   files.
 
-It takes about a minute. A new bundle needs a new format, and, once
-deployed, a new place in the bucket (below).
+It takes about a minute. A bundle is known by its name, which projects
+record: once deployed, it does not change. A new archive or a changed spec
+is a new bundle in `bundles.toml` (`tl2027`, `tl2026.1`...), which needs
+its own format.
 
-`engine/host/make-prefetch.py` then makes `bundle-2026.deps`, what the app
+`engine/host/make-prefetch.py` then makes `tl2026.deps`, what the app
 downloads together (TeX asks for files one at a time, each a round trip):
 
 - for each package and class, the files a document loading only it reads,
@@ -116,7 +122,7 @@ It takes a few minutes, and needs the format made from the bundle.
 
 The app is deployed on Cloudflare: a Worker serving the static files and
 the signalling of shared projects, and an R2 bucket on its own domain for
-the bundle and the format. [engine/host/DEPLOY.md](engine/host/DEPLOY.md) has
+the bundles and their formats. [engine/host/DEPLOY.md](engine/host/DEPLOY.md) has
 the whole procedure; in short:
 
 ``` sh
@@ -126,31 +132,35 @@ engine/host/deploy.sh my.conf release        # each deployment
 ```
 
 `release` prints the configuration and what it will do, checks the tools,
-the logins and the bundle, asks, then builds the engine, makes the format
-again if the engine or the bundle changed, and runs the steps below. It
+the logins and the bundles, asks, then builds the engine and runs the
+steps below. It
 warns about uncommitted changes. `-n` stops after the checks, `-y` does
 not ask. The steps can also be run one by one:
 
 ``` sh
-engine/host/deploy.sh my.conf bundle         # per bundle
-engine/host/deploy.sh my.conf format         # per format
+engine/host/deploy.sh my.conf bundle         # per new bundle
+engine/host/deploy.sh my.conf format         # per change of the engine
 engine/host/deploy.sh my.conf app            # per change of the app
 engine/host/deploy.sh my.conf check          # what a browser would fetch
 ```
 
 The scripts:
 - `deploy.sh`: the commands above. `release` runs them all (see
-  [DEPLOY.md](engine/host/DEPLOY.md#everything-at-once)). `bundle` compresses the bundle
-  (`BUNDLE_DIR`, default `bundle-2026/`) into
-  `engine/build/deploy/<bundle>-br`, uploads it under `BUNDLE_VERSION/`
-  (default `v1`) with its file list `BUNDLE_VERSION.lst`. `format` uploads
-  the format under a name made from its hash. `app` copies the app and the
-  wasm engine of `ENGINE_BUILD` (default `engine/build/release`), writes a
-  `config.js` with the bucket's addresses, and deploys the Worker with
-  wrangler. `check` fetches the app, the list, the format, a bundle file
-  and the signalling WebSocket, and checks their headers.
-- `compress-bundle.sh SRC DST`: brotli copy of a bundle, with the lists of
-  the files to serve compressed or as is. It skips the files up to date,
+  [DEPLOY.md](engine/host/DEPLOY.md#everything-at-once)). `bundle` uploads
+  each bundle of `BUNDLES` (default `tl2026`) not in the bucket yet: the
+  files no bundle before it has, compressed, under `files/NAME/`, then its
+  list `NAME.lst`, which says the folder of each file. `format` makes the
+  format of each bundle when the engine changed, and uploads it under a
+  name made from its hash. `app` copies the app and the wasm engine of
+  `ENGINE_BUILD` (default `engine/build/release`), writes a `config.js`
+  with the bundles and the bucket's addresses, and deploys the Worker with
+  wrangler. `check` fetches the app, the signalling WebSocket, and for
+  each bundle its list, format and a file, and checks their headers.
+- `bundle-lists.py`: the sha256 of a bundle's files, and its list in the
+  bucket, made from the lists of the bundles before it.
+- `compress-bundle.sh SRC DST`: brotli copy of a bundle (or of the files
+  `FILES` names), with the lists of the files to serve compressed or as
+  is. It skips the files up to date,
   so an interrupted run resumes.
 - `upload-bundle.sh DEST [URL [ORIGIN]]`: uploads such a copy with rclone,
   with `Content-Encoding: br` where needed and an immutable cache
@@ -159,8 +169,9 @@ The scripts:
   `signal/ROOM`, relays the encrypted messages peers exchange to connect
   to each other (a Durable Object per room).
 
-The bundle and the format are cached as immutable: a changed bundle goes
-under a new `BUNDLE_VERSION`, or in a new bucket on its own domain.
+The bundles and the formats are cached as immutable: a changed bundle is
+a new bundle, with a new name (see
+[DEPLOY.md](engine/host/DEPLOY.md#adding-a-bundle)).
 
 ## Maintenance
 

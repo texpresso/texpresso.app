@@ -1,12 +1,26 @@
 // Where the app finds its data. Relative addresses are resolved against this
-// file; a deployment can replace it to serve the data from elsewhere (see
+// file; a deployment replaces it to serve the data from elsewhere (see
 // deploy.sh). Data on another origin needs CORS headers allowing the app.
 const config = {
-    bundle: 'bundle-2026/',     // directory of the bundle files
-    bundleList: 'bundle.lst',   // names of the bundle files, one per line
-    bundleDeps: 'bundle.deps',  // what to download together (make-prefetch.py)
-    bundleHashed: false,        // files start with their sha256 (deploy.sh)
-    format: 'txetex.fmt',       // the format, made for this build of the engine
+    // The bundles of TeX Live files this app can use, by name (see
+    // bundles/bundles.toml). A project uses one; new projects the default.
+    //   files   address of the files
+    //   list    their names, one per line; deployed, '@folder' lines say
+    //           in which folder of files/ the names after them are
+    //   deps    what to download together (make-prefetch.py)
+    //   format  the format, made from the bundle for this build of the engine
+    //   hashed  files start with their sha256 (deploy.sh)
+    bundles: {
+        tl2026: {
+            title: 'TeX Live 2026',
+            files: 'tl2026/',
+            list: 'tl2026.lst',
+            deps: 'tl2026.deps',
+            format: 'txetex.fmt',
+            hashed: false,
+        },
+    },
+    defaultBundle: 'tl2026',
     // Shared projects: where peers find each other (a WebSocket service, see
     // cloudflare/worker.js), and how they connect through NATs
     signaling: 'signal/',
@@ -14,10 +28,12 @@ const config = {
 };
 
 const resolve = url => new URL(url, import.meta.url).href;
-export const BUNDLE_URL = resolve(config.bundle.replace(/\/*$/, '/'));
-export const BUNDLE_LIST_URL = resolve(config.bundleList);
-export const BUNDLE_DEPS_URL = resolve(config.bundleDeps);
-export const BUNDLE_HASHED = config.bundleHashed;
-export const FORMAT_URL = resolve(config.format);
+// name → { name, title, files, list, deps, format, hashed }, addresses resolved
+export const BUNDLES = new Map(Object.entries(config.bundles).map(([name, b]) => [name, {
+    name, title: b.title || name, hashed: !!b.hashed,
+    files: resolve(b.files.replace(/\/*$/, '/')), list: resolve(b.list),
+    deps: b.deps ? resolve(b.deps) : null, format: resolve(b.format),
+}]));
+export const DEFAULT_BUNDLE = config.defaultBundle;
 export const SIGNALING_URL = resolve(config.signaling.replace(/\/*$/, '/')).replace(/^http/, 'ws');
 export const ICE_SERVERS = config.iceServers;

@@ -8,6 +8,9 @@ _opam
 /bundle-*/
 /bundle-*.lst
 /bundle-*.deps
+/tl[0-9]*/
+/tl[0-9]*.lst
+/tl[0-9]*.deps
 /texlive-*-texmf/
 /texlive-*-texmf.tar.xz
 /texlive-*-texmf.tar.xz.part

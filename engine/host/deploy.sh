@@ -1,17 +1,17 @@
 #!/bin/sh
 # Deploy texpresso on Cloudflare: the app as a Worker serving static
-# assets, the bundle and the format in an R2 bucket with its own domain.
+# assets, the bundles and their formats in an R2 bucket with its own domain.
 #
 # Usage: deploy.sh [-y] [-n] CONF COMMAND...
 #   release everything after setup, checked first: prints the
 #           configuration and what will be done, checks the tools, the
-#           logins and the bundle, builds the engine, makes the format
-#           again when the engine or the bundle changed, then runs
-#           bundle, format, app and check; it asks before starting
-#           (-y: do not ask, -n: stop after printing)
+#           logins and the bundles, builds the engine, then runs bundle,
+#           format, app and check; it asks before starting (-y: do not
+#           ask, -n: stop after printing)
 #   setup   create the bucket and let the app read it (CORS)     once
-#   bundle  compress the bundle, upload it with its file list     per bundle version
-#   format  upload the format                                     per change of the engine
+#   bundle  compress and upload the bundles, with their lists    per new bundle
+#   format  make the formats when the engine or a bundle changed, upload
+#           them                                                 per change of the engine
 #   app     build the app and deploy it                           per change of the app
 #   check   fetch what a browser would and check the headers
 #
@@ -20,8 +20,13 @@
 #   APP_URL         address of the app, e.g. https://example.com/tex/
 #   DATA_URL        public address of the bucket, e.g. https://data.example.com
 #   BUCKET          name of the R2 bucket
-#   BUNDLE_VERSION  prefix of the bundle in the bucket (default v1); upload a
-#                   changed bundle under a new one, files are cached forever
+#   BUNDLES         the bundles the app offers (bundles/bundles.toml), oldest
+#                   first (default: tl2026). A bundle stores in the bucket
+#                   only the files the bundles before it do not have: keep
+#                   them in this order, and add new ones at the end
+#   DEFAULT_BUNDLE  the bundle of new projects (default: the last of BUNDLES)
+#   BUNDLES_DIR     where the bundles are, as NAME/ and NAME.deps (default:
+#                   the top of the repository, see bundles/build.py)
 #   WORKER_NAME     name of the Worker (default texpresso)
 #   ZONE            Cloudflare zone of the app (default: the last two labels
 #                   of its host name)
@@ -30,26 +35,24 @@
 #   EXTRA_ORIGINS   other origins allowed to read the bucket, e.g.
 #                   "http://localhost:8000" to try a local app on it
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
-#   BUNDLE_DIR      the bundle (default: bundle-2026/ at the top of the repository)
-#   FORMAT          the format (default: txetex.fmt next to this script)
-#   BUNDLE_HASHED   1 (default): each bundle file starts with its sha256,
-#                   checked by the app, so that a body cut short is not
-#                   taken for the file; 0: plain files, as uploaded before.
-#                   A version of the bundle holds one kind only
-#   DEPS            the prefetch lists (default: BUNDLE_DIR.deps, see
-#                   make-prefetch.py)
 #   ENGINE_BUILD    the engine build to deploy (default: ../build/release)
 #   OUT             working directory (default: ../build/deploy)
 #   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
-#   RECHECK         set: bundle compresses and uploads again every file that
-#                   changed, instead of trusting what earlier runs recorded
-#                   (minutes for the compressed copy, more for the bucket)
+#   RECHECK         set: bundle compares again every file of the bundles
+#                   with their compressed copy and with the bucket, instead
+#                   of trusting the lists there (minutes per bundle)
 #
-# Bucket layout:
-#   BUNDLE_VERSION/NAME          the bundle files
-#   BUNDLE_VERSION.lst           their names
-#   BUNDLE_VERSION-HASH.deps     what to download together, named by contents
-#   format/txetex-HASH.fmt       the formats, named by their contents
+# Bucket layout, all immutable:
+#   files/NAME/FILE        the files of the bundle NAME that no bundle before
+#                          it has (same name, same contents); files are
+#                          served with their sha256 on a first line
+#   NAME.lst               the names of the files of NAME, under @FOLDER
+#                          lines: the folder of files/ holding them. Uploaded
+#                          once its files are, and never changed
+#   NAME.sums              the sha256 of the files of NAME: for the bundles
+#                          after it (see bundle-lists.py)
+#   NAME-HASH.deps         what to download together, named by contents
+#   formats/NAME-HASH.fmt  the formats, named by their contents
 
 set -eu
 usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
@@ -71,14 +74,18 @@ CONF_DIR=$(cd "$(dirname "$CONF")" && pwd)
 . "$CONF_DIR/$(basename "$CONF")"
 
 : "${APP_URL:?APP_URL is not set}" "${DATA_URL:?DATA_URL is not set}" "${BUCKET:?BUCKET is not set}"
-BUNDLE_VERSION=${BUNDLE_VERSION:-v1}
+# Settings of the layout before bundles had names
+for old in BUNDLE_VERSION BUNDLE_DIR BUNDLE_HASHED FORMAT DEPS; do
+  if eval "[ -n \"\${$old+set}\" ]"; then
+    echo "$0: $CONF sets $old, which BUNDLES replaces: remove it (see deploy.conf.example)" >&2
+    exit 1
+  fi
+done
+BUNDLES=${BUNDLES:-tl2026}
+DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
+BUNDLES_DIR=${BUNDLES_DIR:-$REPO}
 WORKER_NAME=${WORKER_NAME:-texpresso}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
-BUNDLE_DIR=${BUNDLE_DIR:-$REPO/bundle-2026}
-FORMAT=${FORMAT:-$HOST/txetex.fmt}
-DEPS=${DEPS:-${BUNDLE_DIR%/}.deps}
-BUNDLE_HASHED=${BUNDLE_HASHED:-1}
-[ "$BUNDLE_HASHED" != 0 ] || BUNDLE_HASHED=
 ENGINE_BUILD=${ENGINE_BUILD:-$ENGINE/build/release}
 OUT=${OUT:-$ENGINE/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
@@ -93,45 +100,92 @@ APP_HOST=${ORIGIN#*://}
 APP_PATH=${APP_URL#"$ORIGIN"/}; APP_PATH=${APP_PATH%/}
 ZONE=${ZONE:-$(printf '%s\n' "${APP_HOST%:*}" | awk -F. '{ print (NF > 1 ? $(NF-1) "." : "") $NF }')}
 
-BUNDLE_URL=$DATA_URL/$BUNDLE_VERSION/
-LIST_URL=$DATA_URL/$BUNDLE_VERSION.lst
 REMOTE=$RCLONE_REMOTE:$BUCKET
 IMMUTABLE='Cache-Control: public, max-age=31536000, immutable'
 # Uploads use --s3-no-check-bucket: setup creates the bucket, and a token
 # for objects only may not create buckets, which rclone otherwise tries
 
-mkdir -p "$OUT"
+# What this bucket holds: its lists and sums, which do not change
+CACHE=$OUT/bucket-$(printf '%s' "$BUCKET" | tr -c 'A-Za-z0-9._-' _)
+mkdir -p "$CACHE" "$OUT/formats"
 say() { printf '\n== %s\n' "$*"; }
 
-# The compressed copy of the bundle: one per bundle and kind of files
-br_dir() {
-  echo "$OUT/$(basename "$(realpath "$BUNDLE_DIR")")${BUNDLE_HASHED:+-hashed}-br"
+# The engine profile built for ENGINE_BUILD (engine/build/PROFILE), and the
+# native engine making the formats
+PROFILE=$(basename "$ENGINE_BUILD")
+FORMAT_ENGINE=$ENGINE/build/release/dxetex-bin.exe
+
+# The files of the bundle $1:
+#   B     its name          BDIR  the bundle      BDEPS  its prefetch lists
+#   BFMT  its format        BR    its compressed copy (the files it stores)
+#   BLIST its list as in the bucket (in CACHE, see bundle)
+use() {
+  B=$1 BDIR=$BUNDLES_DIR/$1 BDEPS=$BUNDLES_DIR/$1.deps
+  BFMT=$OUT/formats/$1.fmt BR=$OUT/$1-br BLIST=$CACHE/$1.lst
+}
+bundle_sum() { cat "$BDIR/SHA256SUM"; }
+# What bundles.toml says of $B: title, bundle_sha256...
+toml() {
+  python3 -c 'import sys, tomllib
+b = tomllib.load(open(sys.argv[1], "rb")).get(sys.argv[2], {})
+print(b.get(sys.argv[3], ""))' "$REPO/bundles/bundles.toml" "$B" "$1"
 }
 
-# The kind of files under BUNDLE_VERSION in the bucket: hashed, plain or
-# none (from article.cls)
-remote_kind() {
-  rclone cat --s3-no-check-bucket "$REMOTE/$BUNDLE_VERSION/article.cls" > "$OUT/sample" 2>/dev/null || : > "$OUT/sample"
-  # Stored compressed, or as is
-  head=$({ brotli -dc < "$OUT/sample" 2>/dev/null || cat "$OUT/sample"; } | head -c 65 | tr -d '\n')
-  case $head in
-    '') echo none ;;
-    *[!0-9a-f]*) echo plain ;;
-    *) [ ${#head} = 64 ] && echo hashed || echo plain ;;
-  esac
+# An object of the bucket, stored compressed or not, into a file; fails
+# when it is not there
+fetch() {
+  rclone cat --s3-no-check-bucket "$REMOTE/$1" > "$2.tmp" 2>/dev/null && [ -s "$2.tmp" ] || { rm -f "$2.tmp"; return 1; }
+  brotli -dc < "$2.tmp" > "$2" 2>/dev/null || mv -f "$2.tmp" "$2"
+  rm -f "$2.tmp"
 }
-wanted_kind() { [ -n "$BUNDLE_HASHED" ] && echo hashed || echo plain; }
+# A compressed file into the bucket
+put() {
+  brotli -q 11 -f -o "$OUT/put.br" "$1"
+  rclone copyto "$OUT/put.br" "$REMOTE/$2" --s3-no-check-bucket \
+    --header-upload 'Content-Encoding: br' --header-upload "Content-Type: $3" \
+    --header-upload "$IMMUTABLE"
+}
+
+# The files at the top of the bucket, listed once: whether a list is there
+# must not be guessed from a failure
+TOP= LISTED=
+list_top() {
+  LISTED=1
+  TOP=$(rclone lsf --s3-no-check-bucket --files-only --max-depth 1 "$REMOTE") ||
+    { echo "$0: cannot list $REMOTE" >&2; exit 1; }
+}
+in_bucket() { printf '%s\n' "$TOP" | grep -qxF "$1"; }
+
+# The state of $B in the bucket: none, same (its list is there, from this
+# bundle), or other (from another bundle of this name). Fetches the list.
+bucket_state() {
+  if ! in_bucket "$B.lst"; then echo none
+  elif [ -f "$BLIST" ] || fetch "$B.lst" "$BLIST"; then
+    [ "$(sed -n 1p "$BLIST")" = "# $B $(bundle_sum)" ] && echo same || echo other
+  else
+    echo "$0: cannot read $REMOTE/$B.lst" >&2; exit 1
+  fi
+}
 
 # The name of the prefetch lists in the bucket, from their contents (none
 # without the file)
 deps_name() {
-  [ -f "$DEPS" ] && echo "$BUNDLE_VERSION-$(sha256sum "$DEPS" | cut -c1-16).deps" || true
+  [ -f "$BDEPS" ] && echo "$B-$(sha256sum "$BDEPS" | cut -c1-16).deps" || true
 }
 
 # The name of the format in the bucket, from its contents
 format_name() {
-  [ -f "$FORMAT" ] || { echo "$0: $FORMAT missing: make format in engine/" >&2; exit 1; }
-  echo "format/txetex-$(sha256sum "$FORMAT" | cut -c1-16).fmt"
+  [ -f "$BFMT" ] || { echo "$0: $BFMT missing: run format" >&2; exit 1; }
+  echo "formats/$B-$(sha256sum "$BFMT" | cut -c1-16).fmt"
+}
+
+# What a format is made from: the engine generating it, and the bundle
+format_key() {
+  printf '%s %s\n' "$(sha256sum < "$FORMAT_ENGINE" | cut -c1-64)" "$(bundle_sum)"
+}
+format_fresh() {
+  [ -f "$BFMT" ] && [ -f "$FORMAT_ENGINE" ] && [ -f "$BFMT.stamp" ] &&
+    [ "$(cat "$BFMT.stamp")" = "$(format_key)" ]
 }
 
 setup() {
@@ -168,99 +222,131 @@ Left to do in the dashboard, once (see DEPLOY.md):
 EOF
 }
 
+# The bundles in order: each one's list says where its files are, among
+# the folders of the bundles before it and its own
 bundle() {
-  # One compressed copy per bundle: their files all date from 1970, so an
-  # older bundle's copy would look up to date
-  br=$(br_dir)
-  # A version holds one kind of files: the app reads them all the same way
-  kind=$(remote_kind)
-  if [ "$kind" != none ] && [ "$kind" != "$(wanted_kind)" ]; then
-    echo "$0: $REMOTE/$BUNDLE_VERSION holds $kind files, and BUNDLE_HASHED asks for $(wanted_kind) ones:" >&2
-    echo "  set a new BUNDLE_VERSION (e.g. v2), or BUNDLE_HASHED=$([ -n "$BUNDLE_HASHED" ] && echo 0 || echo 1) to keep this one" >&2
-    exit 1
-  fi
-  # Checking that every file of the copy is up to date takes minutes: skip
-  # it when the copy was completed from this bundle (its SHA256SUM, see
-  # make-bundle.py), unless RECHECK is set
-  sum=$(cat "$BUNDLE_DIR/SHA256SUM" 2>/dev/null || true)
-  if [ -z "${RECHECK:-}" ] && [ -n "$sum" ] && [ "$(cat "$br.done" 2>/dev/null)" = "$sum" ] &&
-     [ -f "$br.br.lst" ] && [ -f "$br.raw.lst" ]; then
-    say "$br: compressed from this bundle already (RECHECK=1 to check every file)"
+  list_top
+  earlier=
+  for name in $BUNDLES; do
+    bundle_one "$name"
+    earlier="$earlier $BLIST $CACHE/$B.sums"
+  done
+}
+
+bundle_one() {
+  use "$1"
+  [ -f "$BDIR/SHA256SUM" ] || { echo "$0: $BDIR: no bundle there (bundles/build.py $B)" >&2; exit 1; }
+  # The bundles after it read its sums
+  sums=$OUT/$B.sums
+  python3 "$HOST/bundle-lists.py" sums "$BDIR" "$sums"
+  state=$(bucket_state)
+  case $state in
+    other)
+      echo "$0: $REMOTE/$B.lst is that of another bundle named $B ($(sed -n 1p "$BLIST")):" >&2
+      echo "  a deployed bundle does not change; give this one a new name in bundles.toml" >&2
+      exit 1 ;;
+    same)
+      if ! in_bucket "$B.sums"; then
+        echo "$0: $REMOTE/$B.sums missing" >&2; exit 1
+      fi
+      cp "$sums" "$CACHE/$B.sums"
+      if [ -z "${RECHECK:-}" ]; then
+        say "bundle $B: in the bucket already (RECHECK=1 to check every file)"
+        DONE="${DONE}bundle  $B already in $REMOTE
+"
+        deps
+        return 0
+      fi ;;
+    none)
+      say "bundle $B: where its files are"
+      # shellcheck disable=SC2086 # the earlier lists and sums, in pairs
+      python3 "$HOST/bundle-lists.py" list "$B" "$sums" $earlier > "$OUT/$B.lst" ;;
+  esac
+  list=$BLIST; [ "$state" = same ] || list=$OUT/$B.lst
+
+  # The files it stores: those under its own folder
+  awk -v own="@$B" '/^@/ { mine = $0 == own; next } !/^#/ && mine' "$list" > "$OUT/$B.own"
+  # Compressing every file takes minutes: skipped when the copy was
+  # completed for these files, unless RECHECK is set
+  key=$( (bundle_sum; cat "$OUT/$B.own") | sha256sum | cut -c1-64)
+  if [ -z "${RECHECK:-}" ] && [ "$(cat "$BR.done" 2>/dev/null)" = "$key" ] &&
+     [ -f "$BR.br.lst" ] && [ -f "$BR.raw.lst" ]; then
+    say "bundle $B: compressed already ($(wc -l < "$OUT/$B.own") files)"
   else
-    say "compressing $BUNDLE_DIR"
-    rm -f "$br.done"
-    HASHED=$BUNDLE_HASHED "$HOST/compress-bundle.sh" "$BUNDLE_DIR" "$br"
-    [ -z "$sum" ] || echo "$sum" > "$br.done"
+    say "bundle $B: compressing $(wc -l < "$OUT/$B.own") files of $BDIR"
+    rm -f "$BR.done"
+    FILES=$OUT/$B.own HASHED=1 "$HOST/compress-bundle.sh" "$BDIR" "$BR"
+    echo "$key" > "$BR.done"
   fi
 
-  # Uploading compares every file with the bucket, twice: skip it when the
-  # same files were uploaded there already (remove the stamp to force it)
-  stamp=$OUT/uploaded-$(printf '%s' "$BUCKET-$BUNDLE_VERSION" | tr -c 'A-Za-z0-9._-' _)
-  fingerprint=$( (echo "$REMOTE/$BUNDLE_VERSION"
-    cd "$br" && find . -type f -printf '%P %s %T@\n' | LC_ALL=C sort) | sha256sum | cut -c1-64)
-  if [ -z "${RECHECK:-}" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$fingerprint" ]; then
-    say "$REMOTE/$BUNDLE_VERSION: these files were uploaded already (RECHECK=1 to check every file)"
-    DONE="${DONE}bundle  already in $REMOTE/$BUNDLE_VERSION
-"
-  else
-    say "uploading to $REMOTE/$BUNDLE_VERSION"
-    rm -f "$stamp"
-    status=0
-    BUNDLE="$br" "$HOST/upload-bundle.sh" "$REMOTE/$BUNDLE_VERSION" "${BUNDLE_URL%/}" "$ORIGIN" || status=$?
-    case $status in
-      0) DONE="${DONE}bundle  uploaded to $REMOTE/$BUNDLE_VERSION
+  say "bundle $B: uploading to $REMOTE/files/$B"
+  status=0
+  BUNDLE="$BR" "$HOST/upload-bundle.sh" "$REMOTE/files/$B" "$DATA_URL/files/$B" "$ORIGIN" || status=$?
+  case $status in
+    0) DONE="${DONE}bundle  $B uploaded to $REMOTE/files/$B
 " ;;
-      # The files are there: remembered, the checks of check say more
-      3) DONE="${DONE}bundle  uploaded to $REMOTE/$BUNDLE_VERSION, but $BUNDLE_URL does not serve them as expected (see above)
+    # The files are there: the checks of check say more
+    3) DONE="${DONE}bundle  $B uploaded to $REMOTE/files/$B, but $DATA_URL/files/$B does not serve them as expected (see above)
 "
-         echo "$0: uploaded, but $BUNDLE_URL does not serve the files as expected (see above)" >&2 ;;
-      *) exit "$status" ;;
-    esac
-    echo "$fingerprint" > "$stamp"
+       echo "$0: uploaded, but $DATA_URL/files/$B does not serve the files as expected (see above)" >&2 ;;
+    *) exit "$status" ;;
+  esac
+
+  # The list last, once its files are all there
+  if [ "$state" = none ]; then
+    say "bundle $B: lists $B.sums, $B.lst"
+    put "$sums" "$B.sums" 'text/plain; charset=utf-8'
+    put "$OUT/$B.lst" "$B.lst" 'text/plain; charset=utf-8'
+    cp "$sums" "$CACHE/$B.sums"
+    mv -f "$OUT/$B.lst" "$BLIST"
+    TOP="$TOP
+$B.lst
+$B.sums"
   fi
+  deps
+}
 
-  say "file list $BUNDLE_VERSION.lst"
-  LC_ALL=C sort "$br.br.lst" "$br.raw.lst" > "$OUT/$BUNDLE_VERSION.lst"
-  brotli -q 11 -f -o "$OUT/$BUNDLE_VERSION.lst.br" "$OUT/$BUNDLE_VERSION.lst"
-  rclone copyto "$OUT/$BUNDLE_VERSION.lst.br" "$REMOTE/$BUNDLE_VERSION.lst" --s3-no-check-bucket \
-    --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \
-    --header-upload "$IMMUTABLE"
-
-  deps=$(deps_name)
-  if [ -z "$deps" ]; then
-    say "no prefetch lists ($DEPS): the app downloads files one at a time"
-  elif [ -n "$(rclone lsf "$REMOTE/$deps" 2>/dev/null)" ]; then
-    say "prefetch lists $deps: already uploaded"
+deps() {
+  name=$(deps_name)
+  if [ -z "$name" ]; then
+    say "bundle $B: no prefetch lists ($BDEPS): the app downloads files one at a time"
+  elif in_bucket "$name"; then
+    say "bundle $B: prefetch lists $name already uploaded"
   else
-    say "prefetch lists $deps"
-    brotli -q 11 -f -o "$OUT/deps.br" "$DEPS"
-    rclone copyto "$OUT/deps.br" "$REMOTE/$deps" --s3-no-check-bucket \
-      --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: text/plain; charset=utf-8' \
-      --header-upload "$IMMUTABLE"
+    say "bundle $B: prefetch lists $name"
+    put "$BDEPS" "$name" 'text/plain; charset=utf-8'
+    TOP="$TOP
+$name"
   fi
 }
 
+# Making the formats needs the native engine (release builds it)
 format() {
-  fmt=$(format_name)
-  if [ -n "$(rclone lsf "$REMOTE/$fmt" 2>/dev/null)" ]; then
-    say "format $fmt: already uploaded"
-    DONE="${DONE}format  $fmt already uploaded
+  for name in $BUNDLES; do
+    use "$name"
+    if ! format_fresh; then
+      [ -f "$FORMAT_ENGINE" ] || { echo "$0: $FORMAT_ENGINE missing: build it (release does)" >&2; exit 1; }
+      [ -f "$BDIR/SHA256SUM" ] || { echo "$0: $BDIR: no bundle there (bundles/build.py $B)" >&2; exit 1; }
+      say "format $B: making it from $BDIR"
+      rm -f "$BFMT"
+      make -C "$ENGINE" "$BFMT" FORMAT="$BFMT" BUNDLE="$(realpath "$BDIR")"
+      format_key > "$BFMT.stamp"
+    fi
+    fmt=$(format_name)
+    if [ -n "$(rclone lsf --s3-no-check-bucket "$REMOTE/$fmt" 2>/dev/null)" ]; then
+      say "format $B: $fmt already uploaded"
+      DONE="${DONE}format  $fmt already uploaded
 "
-  else
-    say "format $fmt"
-    brotli -q 11 -f -o "$OUT/format.br" "$FORMAT"
-    rclone copyto "$OUT/format.br" "$REMOTE/$fmt" --s3-no-check-bucket \
-      --header-upload 'Content-Encoding: br' --header-upload 'Content-Type: application/octet-stream' \
-      --header-upload "$IMMUTABLE"
-    DONE="${DONE}format  $fmt uploaded
+    else
+      say "format $B: $fmt"
+      put "$BFMT" "$fmt" application/octet-stream
+      DONE="${DONE}format  $fmt uploaded
 "
-  fi
+    fi
+  done
 }
 
 app() {
-  # The format the app will load; upload it with the format command
-  fmt=$(format_name)
-
   say "building $OUT/app"
   site=$OUT/app/assets
   dir=$site${APP_PATH:+/$APP_PATH}
@@ -274,15 +360,30 @@ app() {
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
   done
 
-  # config.js with the addresses of this deployment
-  deps=$(deps_name)
-  awk -v bundle="$BUNDLE_URL" -v list="$LIST_URL" -v format="$DATA_URL/$fmt" \
-      -v deps="${deps:+$DATA_URL/$deps}" -v hashed="${BUNDLE_HASHED:+true}" '
-    /^    bundle: /     { printf "    bundle: \x27%s\x27,\n", bundle; next }
-    /^    bundleList: / { printf "    bundleList: \x27%s\x27,\n", list; next }
-    /^    bundleDeps: / { printf "    bundleDeps: \x27%s\x27,\n", deps; next }
-    /^    bundleHashed: / { printf "    bundleHashed: %s,\n", hashed ? hashed : "false"; next }
-    /^    format: /     { printf "    format: \x27%s\x27,\n", format; next }
+  # config.js with the bundles of this deployment; their formats are
+  # those uploaded by format
+  {
+    echo "    bundles: {"
+    for name in $BUNDLES; do
+      use "$name"
+      deps=$(deps_name) fmt=$(format_name) title=$(toml title | tr -d "'\\\\")
+      cat <<EOF
+        '$B': {
+            title: '$title',
+            files: '$DATA_URL/files/',
+            list: '$DATA_URL/$B.lst',
+            deps: '${deps:+$DATA_URL/$deps}',
+            format: '$DATA_URL/$fmt',
+            hashed: true,
+        },
+EOF
+    done
+    echo "    },"
+  } > "$OUT/bundles.js"
+  awk -v bundles="$OUT/bundles.js" -v fallback="$DEFAULT_BUNDLE" '
+    /^    bundles: \{/ { skip = 1; while ((getline line < bundles) > 0) print line; next }
+    skip { if (/^    \},/) skip = 0; next }
+    /^    defaultBundle: / { printf "    defaultBundle: \x27%s\x27,\n", fallback; next }
     { print }' "$HOST/config.js" > "$dir/config.js"
 
   # SharedArrayBuffer and JSPI need a cross-origin isolated page
@@ -320,7 +421,7 @@ EOF
   say "deploying $WORKER_NAME on $APP_URL"
   (cd "$OUT/app" && $WRANGLER deploy)
   version=$(git -C "$REPO" describe --always --dirty 2>/dev/null || echo "no git")
-  DONE="${DONE}app     deployed on $APP_URL ($version)
+  DONE="${DONE}app     deployed on $APP_URL ($version), bundles $BUNDLES, default $DEFAULT_BUNDLE
 "
 }
 
@@ -347,15 +448,14 @@ check() {
     [ "$t" = application/wasm ] && ok "$f: $t" || ko "$f: Content-Type '$t', expected application/wasm"
   done
   config=$(curl -s "${APP_URL}config.js")
-  fmt=$(printf '%s\n' "$config" | sed -n "s/^ *format: '\(.*\)',/\1/p")
-  printf '%s\n' "$config" | grep -qF "$BUNDLE_URL" && ok "config.js: bundle at $BUNDLE_URL" || ko "config.js does not point to $BUNDLE_URL"
+  printf '%s\n' "$config" | grep -q "^    defaultBundle: '$DEFAULT_BUNDLE'," && ok "config.js: new projects use $DEFAULT_BUNDLE" ||
+    ko "config.js: the default bundle is not $DEFAULT_BUNDLE: deploy app again"
   # Signalling for shared projects: a WebSocket handshake (HTTP/1.1, as
   # browsers do)
   code=$(curl -s --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
     -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "${APP_URL}signal/deploy-check")
   [ "$code" = 101 ] && ok "signal/: WebSocket accepted" || ko "signal/: HTTP $code, expected 101 (WebSocket)"
 
-  say "data $DATA_URL"
   # data URL [SHA256]: brotli-encoded, readable by the app, cached
   data() {
     h=$(get -H 'Accept-Encoding: br' -H "Origin: $ORIGIN" "$1")
@@ -368,50 +468,46 @@ check() {
     [ "$e" = br ] || ko "$name: Content-Encoding '$e', expected br"
     [ "$a" = "$ORIGIN" ] || [ "$a" = '*' ] || ko "$name: Access-Control-Allow-Origin '$a', expected $ORIGIN"
     if [ -n "${2:-}" ] && [ "$(curl -s --compressed "$1" | sha256sum | cut -c1-64)" != "$2" ]; then
-      ko "$name: contents differ from $FORMAT"
+      ko "$name: contents differ from the local copy"
     fi
     [ $fail = 1 ] || ok "$name (cache: ${c:-none})"
     [ $before = 0 ] || fail=1
   }
-  [ -n "$fmt" ] && data "$fmt" "$(sha256sum "$FORMAT" | cut -c1-64)" || ko "no format in config.js"
-  data "$LIST_URL"
-  deps=$(deps_name)
-  if [ -n "$deps" ]; then data "$DATA_URL/$deps"; else ko "no prefetch lists ($DEPS)"; fi
-  data "${BUNDLE_URL}article.cls"
-  # The files are of the kind config.js says
-  head=$(curl -s --compressed "${BUNDLE_URL}article.cls" | head -c 65 | tr -d '\n')
-  case $head in *[!0-9a-f]*) served=plain ;; *) [ ${#head} = 64 ] && served=hashed || served=plain ;; esac
-  expected=plain; printf '%s\n' "$config" | grep -q '^ *bundleHashed: true' && expected=hashed
-  [ "$served" = "$expected" ] && ok "bundle files: $served, as config.js says" ||
-    ko "bundle files are $served, config.js expects $expected: deploy app again"
-  # Right after it is filled, the cache may not answer yet: try a few times
-  for i in 1 2 3 4 5; do
-    c=$(get -H 'Accept-Encoding: br' "${BUNDLE_URL}article.cls" | header cf-cache-status)
-    [ "$c" != HIT ] || break
-    sleep 1
+  for name in $BUNDLES; do
+    use "$name"
+    say "bundle $B, $DATA_URL"
+    # What the deployed config.js says of it
+    entry=$(printf '%s\n' "$config" | awk -v b="        '$B': {" '$0 == b { on = 1 } on { print } on && /^        \},/ { exit }')
+    [ -n "$entry" ] && ok "config.js offers $B" || ko "config.js does not offer $B: deploy app again"
+    fmt=$(printf '%s\n' "$entry" | sed -n "s|^ *format: '$DATA_URL/\(.*\)',|\1|p")
+    if [ -z "$fmt" ]; then ko "no format of $B in config.js"
+    elif [ -f "$BFMT" ] && [ "$fmt" = "$(format_name)" ]; then data "$DATA_URL/$fmt" "$(sha256sum < "$BFMT" | cut -c1-64)"
+    else ko "config.js: format $fmt, not that of $BFMT: deploy app again"
+    fi
+    data "$DATA_URL/$B.lst"
+    deps=$(printf '%s\n' "$entry" | sed -n "s|^ *deps: '$DATA_URL/\(.*\)',|\1|p")
+    if [ -n "$deps" ]; then data "$DATA_URL/$deps"; else ko "no prefetch lists of $B in config.js"; fi
+    # A file, from the folder its list says, with its sha256 on a first line
+    folder=$(curl -s --compressed "$DATA_URL/$B.lst" | awk '/^@/ { f = substr($0, 2) } $0 == "article.cls" { print f; exit }')
+    if [ -z "$folder" ]; then ko "$B.lst does not list article.cls"; continue; fi
+    file=$DATA_URL/files/$folder/article.cls
+    data "$file"
+    head=$(curl -s --compressed "$file" | head -c 65 | tr -d '\n')
+    case $head in *[!0-9a-f]*) served=plain ;; *) [ ${#head} = 64 ] && served=hashed || served=plain ;; esac
+    [ "$served" = hashed ] && ok "files/$folder: with their sha256" || ko "files/$folder/article.cls: no sha256 on its first line"
+    # Right after it is filled, the cache may not answer yet: try a few times
+    for i in 1 2 3 4 5; do
+      c=$(get -H 'Accept-Encoding: br' "$file" | header cf-cache-status)
+      [ "$c" != HIT ] || break
+      sleep 1
+    done
+    [ "$c" = HIT ] && ok "bundle files are cached" || ko "$file: cf-cache-status '${c:-none}' on 5 more requests: add the cache rule"
   done
-  [ "$c" = HIT ] && ok "bundle files are cached" || ko "${BUNDLE_URL}article.cls: cf-cache-status '${c:-none}' on 5 more requests: add the cache rule"
   [ $fail = 0 ] && say "all good: $APP_URL" || say "some checks failed"
   return $fail
 }
 
 # --- release: everything, checked first
-
-# The engine profile built for ENGINE_BUILD (engine/build/PROFILE)
-PROFILE=$(basename "$ENGINE_BUILD")
-FORMAT_ENGINE=$ENGINE/build/release/dxetex-bin.exe
-FORMAT_STAMP=$OUT/format.stamp
-
-# What the format is made from: the engine generating it, and the bundle
-format_key() {
-  printf '%s %s %s\n' "$(sha256sum < "$FORMAT_ENGINE" | cut -c1-64)" \
-    "$(cat "$BUNDLE_DIR/SHA256SUM")" "$FORMAT"
-}
-
-format_fresh() {
-  [ -f "$FORMAT" ] && [ -f "$FORMAT_ENGINE" ] && [ -f "$FORMAT_STAMP" ] &&
-    [ "$(cat "$FORMAT_STAMP")" = "$(format_key)" ]
-}
 
 release() {
   problems=0 warnings=0
@@ -423,14 +519,12 @@ release() {
   APP_URL         $APP_URL
   DATA_URL        $DATA_URL
   BUCKET          $BUCKET (rclone: $REMOTE)
-  BUNDLE_VERSION  $BUNDLE_VERSION -> $BUNDLE_URL
-  BUNDLE_HASHED   ${BUNDLE_HASHED:-0}
+  BUNDLES         $BUNDLES
+  DEFAULT_BUNDLE  $DEFAULT_BUNDLE
+  BUNDLES_DIR     $BUNDLES_DIR
   WORKER_NAME     $WORKER_NAME (zone $ZONE)
   ZONE_ID         ${ZONE_ID:-(not set)}
   EXTRA_ORIGINS   ${EXTRA_ORIGINS:-(none)}
-  BUNDLE_DIR      $BUNDLE_DIR
-  FORMAT          $FORMAT
-  DEPS            $DEPS
   ENGINE_BUILD    $ENGINE_BUILD (profile $PROFILE)
   OUT             $OUT
   WRANGLER        $WRANGLER
@@ -457,7 +551,7 @@ EOF
   done
 
   say "tools and logins"
-  for t in make emcc pkg-config rclone brotli curl rsync sha256sum awk; do
+  for t in make emcc pkg-config rclone brotli curl rsync sha256sum awk python3; do
     command -v "$t" > /dev/null 2>&1 || bad "$t not found"
   done
   set -- $WRANGLER
@@ -469,58 +563,53 @@ EOF
   fi
   if rclone lsf "$REMOTE" --max-depth 1 > /dev/null 2>&1; then
     echo "  ok   rclone reads $REMOTE"
+    list_top
   else
     bad "rclone cannot read $REMOTE: run setup first, or check the remote $RCLONE_REMOTE"
   fi
-
-  say "bundle"
-  if [ ! -d "$BUNDLE_DIR" ]; then
-    bad "$BUNDLE_DIR missing (see make-bundle.py)"
-  elif [ ! -f "$BUNDLE_DIR/SHA256SUM" ]; then
-    bad "$BUNDLE_DIR/SHA256SUM missing: not a bundle made by make-bundle.py"
-  else
-    files=$(cd "$BUNDLE_DIR" && find . -maxdepth 1 \( -type f -o -xtype f \) -printf '%P\n' | LC_ALL=C sort)
-    echo "  $(printf '%s\n' "$files" | wc -l) files, SHA256SUM $(cut -c1-16 "$BUNDLE_DIR/SHA256SUM")"
-    if [ "$files" = "$(LC_ALL=C sort "$HOST/bundle.lst")" ]; then
-      echo "  ok   engine/host/bundle.lst lists them"
-    else
-      warn "engine/host/bundle.lst does not list these files (the local app uses it; the deployed app uses the list uploaded with the bundle)"
-    fi
-    br=$(br_dir)
-    kind=$(remote_kind)
-    if [ "$kind" != none ] && [ "$kind" != "$(wanted_kind)" ]; then
-      bad "$REMOTE/$BUNDLE_VERSION holds $kind files, BUNDLE_HASHED asks for $(wanted_kind): set a new BUNDLE_VERSION"
-    else
-      echo "  files with their sha256: ${BUNDLE_HASHED:+yes}${BUNDLE_HASHED:-no} (BUNDLE_HASHED)"
-    fi
-    stamp=$OUT/uploaded-$(printf '%s' "$BUCKET-$BUNDLE_VERSION" | tr -c 'A-Za-z0-9._-' _)
-    if [ -n "${RECHECK:-}" ]; then
-      echo "  RECHECK: every file compared again with $br and $REMOTE/$BUNDLE_VERSION"
-    elif [ -f "$stamp" ] && [ "$(cat "$br.done" 2>/dev/null)" = "$(cat "$BUNDLE_DIR/SHA256SUM")" ]; then
-      echo "  uploaded to $REMOTE/$BUNDLE_VERSION before: skipped (RECHECK=1 to check every file)"
-    elif [ -f "$stamp" ]; then
-      echo "  uploaded to $REMOTE/$BUNDLE_VERSION before: the compressed copy is checked again"
-    elif [ -d "$br" ]; then
-      echo "  to upload to $REMOTE/$BUNDLE_VERSION; compressed copy in $br (resumed)"
-    else
-      echo "  to compress (15-20 minutes) and upload to $REMOTE/$BUNDLE_VERSION"
-    fi
+  # The layout before bundles had names
+  if in_bucket v1.lst; then
+    echo "  note $REMOTE holds bundle files of the former layout (v1/, v1.lst, format/), which this app"
+    echo "       does not read: once it is deployed, they can be deleted (DEPLOY.md)"
   fi
 
-  if [ -f "$DEPS" ]; then
-    echo "  prefetch lists $DEPS ($(grep -vc '^#' "$DEPS") lists)"
-  else
-    warn "no prefetch lists $DEPS: make-prefetch.py (the app then downloads files one at a time)"
-  fi
+  case " $BUNDLES " in *" $DEFAULT_BUNDLE "*) ;; *) bad "DEFAULT_BUNDLE $DEFAULT_BUNDLE is not one of BUNDLES" ;; esac
+  for name in $BUNDLES; do
+    use "$name"
+    say "bundle $B"
+    case $B in *[!A-Za-z0-9._-]*) bad "$B: a bundle name has letters, digits, '.', '_' and '-' only"; continue ;; esac
+    title=$(toml title)
+    [ -n "$title" ] && echo "  $title (bundles.toml)" || bad "$B is not in bundles/bundles.toml (or has no title)"
+    if [ ! -f "$BDIR/SHA256SUM" ]; then
+      bad "$BDIR: no bundle there (bundles/build.py $B)"
+      continue
+    fi
+    sum=$(bundle_sum)
+    echo "  $BDIR, SHA256SUM $(printf '%s' "$sum" | cut -c1-16)"
+    expected=$(toml bundle_sha256)
+    [ -z "$expected" ] || [ "$expected" = "$sum" ] ||
+      warn "SHA256SUM differs from bundles.toml ($(printf '%s' "$expected" | cut -c1-16)): not the bundle it describes"
+    if [ -n "$LISTED" ]; then
+      state=$(bucket_state)
+      case $state in
+        same) echo "  in the bucket already${RECHECK:+: RECHECK, every file compared again}" ;;
+        other) bad "$REMOTE/$B.lst is that of another bundle named $B: a deployed bundle does not change, give this one a new name" ;;
+        none) echo "  to upload: compressed (15-20 minutes for a whole bundle), without the files of the bundles before it" ;;
+      esac
+    fi
+    if [ -f "$BDEPS" ]; then
+      echo "  prefetch lists $BDEPS ($(grep -vc '^#' "$BDEPS") lists)"
+    else
+      warn "no prefetch lists $BDEPS: make-prefetch.py (the app then downloads files one at a time)"
+    fi
+    if format_fresh; then
+      echo "  format made from it and this engine; made again if the build changes the engine"
+    else
+      echo "  format to make after the build (about a minute)"
+    fi
+  done
 
-  say "format"
-  if format_fresh; then
-    echo "  $FORMAT made from this bundle and engine; made again if the build changes the engine"
-  else
-    echo "  $FORMAT to make again after the build (about a minute)"
-  fi
-
-  say "steps: build, format if needed, bundle, format upload, app, check"
+  say "steps: build, bundle, format, app, check"
   if [ $problems -gt 0 ]; then
     say "$problems problem(s), $warnings warning(s): stopping"
     exit 1
@@ -536,18 +625,8 @@ EOF
 
   say "building the engine ($PROFILE)"
   make -C "$ENGINE" -j"$(nproc)" "profile-$PROFILE" NO_NATIVE= NO_WASM= NATIVE_DCE=
-  # The engine making the format (a target of the engine's Makefile)
+  # The engine making the formats (a target of the engine's Makefile)
   make -C "$ENGINE" -j"$(nproc)" build/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
-
-  if format_fresh; then
-    say "format: up to date"
-  else
-    say "making the format from $BUNDLE_DIR"
-    rm -f "$FORMAT"
-    fmt_path=$(realpath -m "$FORMAT")
-    make -C "$ENGINE" "$fmt_path" FORMAT="$fmt_path" BUNDLE="$(realpath "$BUNDLE_DIR")"
-    format_key > "$FORMAT_STAMP"
-  fi
 
   bundle
   format

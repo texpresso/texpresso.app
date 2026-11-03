@@ -4,7 +4,7 @@ its prefetch lists, as bundles.toml describes it.
 
 Usage: bundles/build.py [--download] [--force] NAME
 
-  NAME        a bundle of bundles.toml, e.g. bundle-2026
+  NAME        a bundle of bundles.toml, e.g. tl2026
   --download  download the archive when it is missing (several GB)
   --force     build the bundle again even if it exists
 
@@ -14,9 +14,13 @@ Each step is skipped when its result is there:
   2. extracted (TEXLIVE/)
   3. the bundle (NAME/, NAME.lst), by engine/host/make-bundle.py, checked
      against the expected SHA256SUM
-  4. the format engine/host/txetex.fmt, by make -C engine format
+  4. the format engine/host/txetex.fmt, by make -C engine format: that of
+     the local app, for its default bundle (engine/host/config.js);
+     deploy.sh makes its own formats, one per bundle
   5. the prefetch lists (NAME.deps), by engine/host/make-prefetch.py
-  6. the lists the local app reads: engine/host/bundle.lst, bundle.deps
+
+The local app reads NAME/, NAME.lst and NAME.deps where they are (see
+engine/host/config.js).
 
 Files are made at the top of the repository, or in TEXLIVE_DIR for the
 archive and its extracted tree.
@@ -131,11 +135,6 @@ def main(args):
         run(sys.executable, os.path.join(HOST, 'make-prefetch.py'), bundle)
     else:
         print('there')
-
-    say('lists of the local app')
-    shutil.copyfile(bundle + '.lst', os.path.join(HOST, 'bundle.lst'))
-    shutil.copyfile(bundle + '.deps', os.path.join(HOST, 'bundle.deps'))
-    print(f'engine/host/bundle.lst and bundle.deps from {name}')
 
 
 if __name__ == '__main__':

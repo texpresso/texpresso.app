@@ -360,6 +360,10 @@
       <label><input type="radio" name="theme" value="light"> Light</label>
       <label><input type="radio" name="theme" value="dark"> Dark</label>
     </fieldset>
+    <fieldset><legend>This project</legend>
+      <label>Compiled with <select name="bundle"></select></label>
+    </fieldset>
+    <p class="hint" id="bundle-hint"></p>
     <div class="buttons"><button value="close" class="primary">Close</button></div>
   </form>
 </dialog>
@@ -404,8 +408,8 @@
     import { makeZip, readZip, isZip } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
-    import { BUNDLE_URL, BUNDLE_HASHED, SIGNALING_URL, ICE_SERVERS } from './config.js';
-    import { Prefetcher, fetchRetrying } from './ui/prefetch.js';
+    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS } from './config.js';
+    import { Prefetcher, fetchRetrying, loadList } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
     import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
         indentWithTab, StreamLanguage, stex, oneDark } from './vendor/codemirror/codemirror.js';
@@ -492,6 +496,10 @@
         }
     }
     let shared = null; // the Shared of the project while it is shared and this tab edits it
+
+    // The bundle of TeX Live files of the project (see config.js), or the
+    // default one when this version of the app does not have it
+    const bundle = BUNDLES.get(project.bundle) ?? BUNDLES.get(DEFAULT_BUNDLE);
 
     // -----------------------------------------------------------
     // Editor: one state per text file, keeping undo history and selection
@@ -1062,6 +1070,18 @@
         await project.flush();
         location.reload();
     });
+    // Another bundle for the project: the page opens again with it, and
+    // says why
+    async function useBundle(name, why) {
+        if (leaving) return;
+        leaving = true;
+        saveEdits();
+        await project.setBundle(name);
+        await project.flush();
+        try { sessionStorage.setItem('texpresso.notice', why); } catch {}
+        location.reload();
+    }
+    const bundleTitle = name => BUNDLES.get(name)?.title ?? name;
     $('project').addEventListener('change', e => openProject(e.target.value));
     $('new-project').addEventListener('click', async () => {
         const name = prompt('Name of the new project:', 'Untitled')?.trim();
@@ -1172,10 +1192,31 @@
         settingsForm.cursor.checked = settings.cursor;
         settingsForm.swap.checked = settings.swap;
         settingsForm.theme.value = settings.theme;
+        renderBundles();
         $('settings-dialog').showModal();
     });
+    // The bundle of the project: compiling with another one may change the
+    // document, so it is asked first, and can be undone the same way
+    function renderBundles() {
+        const select = settingsForm.bundle;
+        select.replaceChildren(...[...BUNDLES.values()].map(b => new Option(b.title, b.name)));
+        select.value = bundle.name;
+        select.disabled = BUNDLES.size < 2;
+        $('bundle-hint').textContent = bundle.name !== project.bundle
+            ? `This project used ${project.bundle}, which this version of the app does not have.`
+            : BUNDLES.size < 2 ? 'The only version of TeX Live of this version of the app.'
+            : 'Another version of TeX Live may typeset the document differently.'
+              + (shared ? ' Changed for everyone editing the project.' : '');
+    }
+    async function changeBundle(name) {
+        if (!confirm(`Compile "${project.name}" with ${bundleTitle(name)}? The document may change; `
+                     + `you can come back to ${bundle.title} here.`)) return renderBundles();
+        shared?.setBundle(name);
+        await useBundle(name, `"${project.name}" is now compiled with ${bundleTitle(name)}.`);
+    }
     // Changes apply at once
-    settingsForm.addEventListener('change', () => {
+    settingsForm.addEventListener('change', e => {
+        if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
         settings.cursor = settingsForm.cursor.checked;
         settings.swap = settingsForm.swap.checked;
         settings.theme = settingsForm.theme.value;
@@ -1211,6 +1252,8 @@
                 await project.setName(name);
                 renderProjects();
             },
+            onBundle: name => useBundle(name, `"${project.name}" is now compiled with ${bundleTitle(name)}, `
+                                               + 'chosen by another person editing it.'),
         });
         shared.awareness.on('change', renderShare);
         await shared.start(seed);
@@ -1747,7 +1790,14 @@
 
     // Bundle files of the renderer: downloaded ahead when the worker says
     // they will be needed (see ui/prefetch.js)
-    const bundleFiles = new Prefetcher(async name => (await fetchRetrying(BUNDLE_URL + name, BUNDLE_HASHED)).data, 6);
+    const bundleList = loadList(bundle).catch(err => {
+        console.error(err);
+        return new Map();
+    });
+    const bundleFiles = new Prefetcher(async name => {
+        const folder = (await bundleList).get(name);
+        return folder === undefined ? null : (await fetchRetrying(folder + name, bundle.hashed)).data;
+    }, 6);
 
     // Bundle files downloading, next to the status mark: those of the worker
     // and of the renderer. The file waited for, or how many.
@@ -2421,10 +2471,12 @@
         }
     }
 
-    // Forward ?backend=jspi|sync to the worker.
+    // Forward ?backend=jspi|sync to the worker, with the bundle
     function startWorker() {
         ready = false;
-        worker = new Worker('worker.js' + location.search, { type: 'module', name: 'TeXworker' });
+        const params = new URLSearchParams(location.search);
+        params.set('bundle', bundle.name);
+        worker = new Worker('worker.js?' + params, { type: 'module', name: 'TeXworker' });
         worker.onmessage = onWorkerMessage;
         viewSent = -1;
         sendView();
@@ -2464,6 +2516,14 @@
     updateSlides();
     openFile(project.meta.open ?? project.main ?? project.paths()[0] ?? null);
     startWorker();
+    try {
+        const why = sessionStorage.getItem('texpresso.notice');
+        sessionStorage.removeItem('texpresso.notice');
+        if (why) notify(why);
+    } catch {}
+    if (bundle.name !== project.bundle)
+        notify(`This project used ${project.bundle}, which this version of the app does not have: `
+               + `it is compiled with ${bundle.title}.`, true);
 
     // An installable app (manifest.webmanifest) that works offline (sw.js)
     navigator.serviceWorker?.register('sw.js').catch(err => console.warn('service worker:', err));

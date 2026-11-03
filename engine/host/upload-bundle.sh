@@ -2,22 +2,23 @@
 # Upload the brotli copy of the bundle made by compress-bundle.sh.
 #
 # Usage: upload-bundle.sh DEST [URL [ORIGIN]]
-#   DEST    rclone destination, e.g. r2:texpresso-bundle/v1
-#   URL     public address of DEST, e.g. https://bundle.example.com/v1:
+#   DEST    rclone destination, e.g. r2:texpresso-data/files/tl2026
+#   URL     public address of DEST, e.g. https://data.example.com/files/tl2026:
 #           checks that a few files come back as the engine expects them
 #   ORIGIN  origin of the app, e.g. https://texpresso.example.com:
 #           also checks the CORS header the bundle needs when it is on
 #           another host
 #
 # BUNDLE (default bundle-br) is the directory written by compress-bundle.sh,
-# with its lists BUNDLE.br.lst and BUNDLE.raw.lst. Other rclone options go
-# in its environment variables, e.g. RCLONE_DRY_RUN=true.
+# with its lists BUNDLE.br.lst and BUNDLE.raw.lst: the files uploaded.
+# Other rclone options go in its environment variables, e.g.
+# RCLONE_DRY_RUN=true.
 #
 # Exit status: 0 uploaded and checked; 1 the upload failed or is
 # incomplete; 3 uploaded, but what URL serves is not as expected.
 #
-# Files are immutable: upload a changed bundle under a new prefix (v2...)
-# rather than over the old one, so that caches never mix versions.
+# Files are immutable: upload a changed bundle under a new name rather than
+# over the old one, so that caches never mix versions.
 
 set -eu
 [ $# -ge 1 ] || { sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
@@ -34,13 +35,17 @@ command -v rclone > /dev/null || { echo "$0: rclone not found" >&2; exit 1; }
 # would otherwise compare every file, with a request per file on R2.
 # FILE SIZE lines, sorted
 remote() {
-  # A failure must stop here: an empty listing would upload everything again
-  rclone lsf -R --files-only --format ps --separator ' ' --s3-no-check-bucket "$DEST" > "$tmp/listing" ||
-    { echo "$0: cannot list $DEST" >&2; exit 1; }
+  # A failure must stop here: an empty listing would upload everything again.
+  # A folder without files yet is "not found"
+  if ! rclone lsf -R --files-only --format ps --separator ' ' --s3-no-check-bucket "$DEST" > "$tmp/listing" 2> "$tmp/error"; then
+    grep -q 'directory not found' "$tmp/error" || { cat "$tmp/error" >&2; echo "$0: cannot list $DEST" >&2; exit 1; }
+    : > "$tmp/listing"
+  fi
   LC_ALL=C sort "$tmp/listing"
 }
 local_sizes() {
-  (cd "$BUNDLE" && find . \( -type f -o -xtype f \) -printf '%P %s\n') | LC_ALL=C sort
+  cat "$BUNDLE.br.lst" "$BUNDLE.raw.lst" | tr '\n' '\0' |
+    (cd "$BUNDLE" && xargs -0 -r stat -L -c '%n %s') | LC_ALL=C sort
 }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
