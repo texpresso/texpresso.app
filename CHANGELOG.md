@@ -7,6 +7,11 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-03
 
+- **Prefetch lists lost files at random.** `make-prefetch.py` read the
+  engine's stdout and stderr through one pipe, and a line of one could
+  land in the middle of a line of the other: the file it named was not in
+  the lists. The 2022 lists all had the bold font in them (lost from the
+  plain document they are compared with), 1,277 of the 2026 ones changed.
 - **Feedback form**, while in beta: a box below the file list (the header
   on small screens), saved in a D1 table with the name and e-mail people
   give, the app's version, the project's bundle and a random id of the
