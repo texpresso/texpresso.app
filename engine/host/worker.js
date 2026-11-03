@@ -71,27 +71,62 @@ let bundleSet = fetch(BUNDLE_LIST_URL)
     })
     .then(text => new Set(text.split('\n')));
 
+// Bundle files are listed in the bundle: a failure to download one is a
+// network problem, not a missing file. Failures (an exception, HTTP 0, 429
+// or 5xx) are tried again after these delays; then the page is told, and
+// the engine sees the file as missing.
+const RETRY_DELAYS = [250, 1000, 3000]; // ms
+const retryable = status => status === 0 || status === 429 || status >= 500;
+
+function downloadFailed(name, attempts, detail) {
+    console.error(`Bundle: ${BUNDLE_URL + name}: ${detail}, after ${attempts} attempts`);
+    postMessage({ cmd: 'network', name, detail });
+}
+
+// Waiting in the synchronous backend: the worker has nothing else to do
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+const sleepSync = ms => Atomics.wait(sleeper, 0, 0, ms);
+
 function fetchBundleFileSync(name) {
-    const xhr = new XMLHttpRequest();
-    xhr.open('GET', BUNDLE_URL + name, false);
-    xhr.responseType = 'arraybuffer';
-    try {
-        xhr.send();
-    } catch (err) {
-        console.warn(`Bundle fetch failed for "${name}":`, err.message);
-        return null;
+    let detail;
+    for (let attempt = 0; ; attempt++) {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', BUNDLE_URL + name, false);
+        xhr.responseType = 'arraybuffer';
+        try {
+            xhr.send();
+            if (xhr.status === 200) return new Uint8Array(xhr.response);
+            if (!retryable(xhr.status)) return null;
+            detail = `HTTP ${xhr.status}`;
+        } catch (err) {
+            detail = `${err.name}: ${err.message}`;
+        }
+        if (attempt === RETRY_DELAYS.length) break;
+        console.warn(`Bundle: ${name}: ${detail}, trying again`);
+        sleepSync(RETRY_DELAYS[attempt]);
     }
-    return xhr.status === 200 ? new Uint8Array(xhr.response) : null;
+    downloadFailed(name, RETRY_DELAYS.length + 1, detail);
+    return null;
 }
 
 async function fetchBundleFileAsync(name) {
-    try {
-        const resp = await fetch(BUNDLE_URL + name);
-        return resp.ok ? new Uint8Array(await resp.arrayBuffer()) : null;
-    } catch (err) {
-        console.warn(`Bundle fetch failed for "${name}":`, err.message);
-        return null;
+    let detail;
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const resp = await fetch(BUNDLE_URL + name);
+            if (resp.ok) return new Uint8Array(await resp.arrayBuffer());
+            if (!retryable(resp.status)) return null;
+            detail = `HTTP ${resp.status}`;
+        } catch (err) {
+            // Also a body cut short: arrayBuffer() rejects
+            detail = `${err.name}: ${err.message}`;
+        }
+        if (attempt === RETRY_DELAYS.length) break;
+        console.warn(`Bundle: ${name}: ${detail}, trying again`);
+        await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS[attempt]));
     }
+    downloadFailed(name, RETRY_DELAYS.length + 1, detail);
+    return null;
 }
 
 // -----------------------------------------------------------------
