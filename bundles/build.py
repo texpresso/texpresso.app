@@ -14,7 +14,10 @@ Each step is skipped when its result is there:
      sha256; without it, this prints where to download it
   2. extracted (TEXLIVE/; a tectonic bundle is extracted in 3)
   3. the bundle (NAME/, NAME.lst), by make-bundle.py, or the files of the
-     tectonic bundle, checked against the expected SHA256SUM
+     tectonic bundle, checked against the expected SHA256SUM; and NAME.dirs,
+     the directory of each file in TeX Live (a tectonic bundle has none:
+     those of other bundles' .dirs, for the same names), which deploy.sh
+     packs small files by
   4. the format of the local app, by make -C engine: build/txetex.fmt for
      its default bundle (app/config.js), build/txetex-NAME.fmt for the
      others; deploy/deploy.sh makes its own formats, one per bundle
@@ -99,6 +102,22 @@ def flat_bundle(tarball, out):
     print(f'{len(names)} files')
 
 
+def borrowed_dirs(bundle):
+    """NAME.dirs of a bundle without directories: those that other bundles
+    give the same names"""
+    known = {}
+    for other in sorted(os.listdir(HERE)):
+        if other.endswith('.dirs') and other != os.path.basename(bundle) + '.dirs':
+            for line in open(os.path.join(HERE, other)):
+                name, _, d = line.rstrip('\n').partition('\t')
+                known.setdefault(name, d)
+    names = sorted((n for n in os.listdir(bundle) if n != 'SHA256SUM'), key=str.encode)
+    with open(bundle + '.dirs', 'w') as f:
+        for n in names:
+            f.write(f'{n}\t{known.get(n, "")}\n')
+    print(f'directories of {sum(n in known for n in names)} of {len(names)} files, from other bundles')
+
+
 def default_bundle():
     """The bundle of new projects of the local app"""
     m = re.search(r"defaultBundle: '([^']*)'", open(os.path.join(REPO, 'app', 'config.js')).read())
@@ -164,6 +183,13 @@ def main(args):
             run(sys.executable, os.path.join(HERE, 'make-bundle.py'),
                 os.path.join(HERE, b['spec']), tree, bundle)
         made = True
+    if made or not os.path.exists(bundle + '.dirs'):
+        say(f'directories {name}.dirs')
+        if tectonic:
+            borrowed_dirs(bundle)
+        else:
+            run(sys.executable, os.path.join(HERE, 'make-bundle.py'), '--dirs-only',
+                os.path.join(HERE, b['spec']), tree, bundle)
     digest = open(os.path.join(bundle, 'SHA256SUM')).read().strip()
     if digest != b.get('bundle_sha256', digest):
         print(f'warning: SHA256SUM {digest} differs from bundles.toml {b["bundle_sha256"]}:\n'

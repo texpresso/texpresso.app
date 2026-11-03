@@ -6,6 +6,7 @@
 !/bundles/specs/
 /bundles/*.lst
 /bundles/*.deps
+/bundles/*.dirs
 /bundles/texlive-*-texmf.tar.xz*
 /bundles/tlextras-*.tar*
 

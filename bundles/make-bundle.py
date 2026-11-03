@@ -2,7 +2,7 @@
 """Make a flat bundle from a TeX Live texmf tree, following a tectonic
 bundle spec (bundle.toml, include/, patches/).
 
-Usage: make-bundle.py SPEC TEXMF OUT
+Usage: make-bundle.py [--dirs-only] SPEC TEXMF OUT
 
   SPEC   directory of the tectonic spec, e.g. texlive2024-0312
   TEXMF  the extracted texlive-YYYYMMDD-texmf directory, which replaces the
@@ -23,6 +23,10 @@ path would find first.
   applied with patch(1) to the files kept.
 - SHA256SUM holds a digest of the names and contents, as in the previous
   bundle; OUT.lst lists the names.
+- OUT.dirs says where each file comes from: NAME, a tab, its directory in
+  its input (e.g. texlive/fonts/tfm/public/lm). deploy.sh packs small
+  files of a directory together. --dirs-only writes it alone, for a bundle
+  made before.
 """
 
 import hashlib, os, re, shutil, subprocess, sys, tomllib
@@ -78,7 +82,14 @@ def sha256(path):
     return h.hexdigest()
 
 
-def main(spec, texmf, out):
+def write_dirs(chosen, out):
+    with open(out.rstrip('/') + '.dirs', 'w') as f:
+        for base in sorted(chosen, key=str.encode):
+            _, rel, _, name = chosen[base]
+            f.write(f'{base}\t{name}/{os.path.dirname(rel)}\n')
+
+
+def main(spec, texmf, out, dirs_only=False):
     with open(os.path.join(spec, 'bundle.toml'), 'rb') as f:
         conf = tomllib.load(f)
     bundle, inputs = conf['bundle'], conf['inputs']
@@ -136,6 +147,9 @@ def main(spec, texmf, out):
             for base in hits:
                 patches[base] = (p, diff)
 
+    write_dirs(chosen, out)
+    if dirs_only:
+        return
     os.makedirs(out)
     def copy(base):
         _, rel, full, _ = chosen[base]
@@ -175,6 +189,7 @@ def main(spec, texmf, out):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
+    args = [a for a in sys.argv[1:] if a != '--dirs-only']
+    if len(args) != 3:
         sys.exit(__doc__)
-    main(*sys.argv[1:])
+    main(*args, dirs_only='--dirs-only' in sys.argv)
