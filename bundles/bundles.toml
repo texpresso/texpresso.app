@@ -2,6 +2,11 @@
 # engine/host/make-bundle.py following a tectonic spec (specs/). Build one
 # with bundles/build.py NAME.
 #
+# A bundle's name is that of its files in the app and in the bucket, and
+# projects record it: once deployed, a bundle does not change. A new
+# archive, or a changed spec, is a new bundle (tl2027, tl2026.1...).
+#
+#   title          what the app shows
 #   texlive        the archive, without .tar.xz
 #   sha256         of the archive (checked against TeX Live's .sha512 when
 #                  added here)
@@ -13,7 +18,8 @@
 #   bundle_sha256  the SHA256SUM of the result: building again from the same
 #                  archive and spec gives the same bundle
 
-[bundle-2026]
+[tl2026]
+title = "TeX Live 2026"
 texlive = "texlive-20260301-texmf"
 sha256 = "349eb7c5c2c15333d77490a52934b053c6dcb88834f2224978f7a4edf67940e7"
 size_gb = 5.0

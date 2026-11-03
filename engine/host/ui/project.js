@@ -3,20 +3,24 @@
 //   const project = await Project.open(id);   // or the last one used
 //   project.id, project.name
 //   project.share          // { room, key } if shared (see collab.js), else null
+//   project.bundle         // the name of its bundle (see config.js)
 //   project.files          // path → Uint8Array
 //   project.main           // the file to compile
 //   project.put(path, data) / remove(path) / rename(from, to) / setMain(path)
 //   await project.flush()  // write pending changes
 //
 //   await Project.list()                 // [{ id, name, modified }]
-//   await Project.create(name, entries, { share })  // the id of a new project
+//   await Project.create(name, entries, { share, bundle })  // the id of a new
+//                          // project, with the default bundle unless given
 //   await Project.setName(id, name) / Project.delete(id)
 //
 // Listeners registered with onChange(f) are called as f({ put, remove }) with
 // the paths that changed; meta changes (main file...) call f({}).
 //
-// Stores: projects (id → { id, name, created, modified, share }), files ([id, path]
+// Stores: projects (id → { id, name, created, modified, share, bundle }), files ([id, path]
 // → bytes), meta (id → { main, open, ... }), state ('current' → id).
+
+import { DEFAULT_BUNDLE } from '../config.js';
 
 // Kept from the former name of the app, so stored projects are not lost
 const DB_NAME = 'texstation', DB_VERSION = 2;
@@ -123,6 +127,9 @@ function openDb() {
     })();
 }
 
+// The bundle of the projects made before bundles had names
+export const FIRST_BUNDLE = 'tl2026';
+
 const done = tx => new Promise((resolve, reject) => {
     tx.oncomplete = resolve;
     tx.onerror = tx.onabort = () => reject(tx.error);
@@ -134,6 +141,7 @@ export class Project {
         this.id = record.id;
         this.name = record.name;
         this.share = record.share ?? null;
+        this.bundle = record.bundle ?? FIRST_BUNDLE;
         this.record = record;
         this.files = new Map();
         this.meta = { main: null, open: null };
@@ -149,12 +157,12 @@ export class Project {
     }
 
     // A new project, with files given as [path, bytes]: its id
-    static async create(name, entries = [], { share = null } = {}) {
+    static async create(name, entries = [], { share = null, bundle = DEFAULT_BUNDLE } = {}) {
         const db = await openDb();
         const id = newId(), now = Date.now();
         if (!db) return id;
         const tx = db.transaction(['projects', 'files'], 'readwrite');
-        tx.objectStore('projects').put({ id, name, created: now, modified: now, ...share && { share } }, id);
+        tx.objectStore('projects').put({ id, name, created: now, modified: now, bundle, ...share && { share } }, id);
         for (const [path, data] of entries) tx.objectStore('files').put(data, [id, path]);
         await done(tx);
         return id;
@@ -187,7 +195,7 @@ export class Project {
     // The project with this id, else the one used last, else a new one
     static async open(id = null) {
         const db = await openDb();
-        if (!db) return Project.loaded(new Project(null, { id: 'local', name: 'Project' }));
+        if (!db) return Project.loaded(new Project(null, { id: 'local', name: 'Project', bundle: DEFAULT_BUNDLE }));
         const get = (store, key) => request(db.transaction(store).objectStore(store).get(key));
         let record = id && await get('projects', id);
         if (!record) {
@@ -239,6 +247,12 @@ export class Project {
         this.share = share;
         this.record = { ...this.record, share: share ?? undefined };
         await Project.update(this.id, { share: share ?? undefined });
+    }
+
+    async setBundle(bundle) {
+        this.bundle = bundle;
+        this.record = { ...this.record, bundle };
+        await Project.update(this.id, { bundle });
     }
 
     get main() { return this.meta.main; }

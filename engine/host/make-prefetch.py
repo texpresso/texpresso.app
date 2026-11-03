@@ -3,7 +3,7 @@
 
 Usage: make-prefetch.py BUNDLE [CORPUS]
 
-  BUNDLE  the bundle directory (e.g. bundle-2026); writes BUNDLE.deps
+  BUNDLE  the bundle directory (e.g. tl2026); writes BUNDLE.deps
   CORPUS  documents to learn the startup set from: a directory with a
           tex.lst of main files, one per line (default: tests/engine)
 

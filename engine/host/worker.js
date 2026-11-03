@@ -4,8 +4,8 @@
 //
 // File lookups are resolved here, without involving the main thread:
 // 1. user files, pushed by the driver with 'files' messages;
-// 2. the bundle (files listed in bundle.lst, fetched from bundle/, or
-//    where config.js says).
+// 2. the bundle of the project (`worker.js?bundle=NAME`, the default
+//    otherwise): the files of its list, fetched where config.js says.
 //
 // The engine runs synchronously, so bundle fetches need one of:
 // - "jspi": the engine is linked with JSPI (dxetex-bin-jspi.js). Lookups
@@ -21,8 +21,8 @@
 // are also applied while the engine runs: it polls regularly, yielding to the
 // event loop. With the sync backend, each run starts from scratch.
 
-import { BUNDLE_URL, BUNDLE_LIST_URL, BUNDLE_DEPS_URL, BUNDLE_HASHED, FORMAT_URL } from './config.js';
-import { Prefetcher, RETRY_DELAYS, retryable, fetchRetrying, unhash, forget, retryUrl, parseDeps, preambleFiles } from './ui/prefetch.js';
+import { BUNDLES, DEFAULT_BUNDLE } from './config.js';
+import { Prefetcher, RETRY_DELAYS, retryable, fetchRetrying, unhash, forget, retryUrl, loadList, parseDeps, preambleFiles } from './ui/prefetch.js';
 import { sha256 } from './ui/sha256.js';
 
 function pickBackend() {
@@ -66,19 +66,21 @@ function patchFile(path, edits) {
     userFiles.set(path, data);
 }
 
-let bundleSet = fetch(BUNDLE_LIST_URL)
-    .then(resp => {
-        if (!resp.ok) throw new Error(`${BUNDLE_LIST_URL}: HTTP error ${resp.status}`);
-        return resp.text();
-    })
-    .then(text => new Set(text.split('\n')));
+const BUNDLE = BUNDLES.get(new URLSearchParams(self.location.search).get('bundle')) ?? BUNDLES.get(DEFAULT_BUNDLE);
+console.log(`🟢 Worker: bundle ${BUNDLE.name}`);
+
+// name → address of its folder. Files are downloaded once it is known: TeX
+// starts after it, prefetching waits for it.
+let bundleList = new Map();
+let bundleSet = loadList(BUNDLE).then(list => bundleList = list);
+const fileUrl = name => bundleList.get(name) + name;
 
 // Bundle files are listed in the bundle: a failure to download one is a
 // network problem, not a missing file. Failures are tried again (see
 // fetchRetrying); then the page is told, and the engine sees the file as
 // missing.
 function downloadFailed(name, detail) {
-    console.error(`Bundle: ${BUNDLE_URL + name}: ${detail}, after ${RETRY_DELAYS.length + 1} attempts`);
+    console.error(`Bundle: ${fileUrl(name)}: ${detail}, after ${RETRY_DELAYS.length + 1} attempts`);
     postMessage({ cmd: 'network', name, detail });
 }
 
@@ -89,7 +91,7 @@ function downloadFailed(name, detail) {
 // The page draws, with fonts: those TeX reads too are passed to it as they
 // arrive, it downloads the others (Type 1 fonts, encodings, pdftex.map).
 const prefetcher = new Prefetcher(async (name, background) => {
-    const { data, detail } = await fetchRetrying(BUNDLE_URL + name, BUNDLE_HASHED);
+    const { data, detail } = await fetchRetrying(fileUrl(name), BUNDLE.hashed);
     // In the background, a failure is reported when TeX asks
     if (detail && !background) downloadFailed(name, detail);
     if (data) shareFont(name, data);
@@ -123,12 +125,12 @@ function shareFont(name, data) {
 }
 
 let deps = new Map();
-let bundleDeps = fetch(BUNDLE_DEPS_URL)
+let bundleDeps = (BUNDLE.deps ? fetch(BUNDLE.deps) : Promise.reject())
     .then(resp => resp.ok ? resp.text() : '')
     .catch(() => '')
     .then(text => {
         deps = parseDeps(text);
-        if (!text) console.warn(`${BUNDLE_DEPS_URL}: no prefetch lists`);
+        if (!text) console.warn(`${BUNDLE.deps}: no prefetch lists`);
         prefetchList(deps.get('*'));
     });
 
@@ -187,7 +189,7 @@ function fetchBundleFileSync(name) {
 function fetchSync(name) {
     let detail;
     for (let attempt = 0; ; attempt++) {
-        const url = retryUrl(BUNDLE_URL + name, attempt);
+        const url = retryUrl(fileUrl(name), attempt);
         const xhr = new XMLHttpRequest();
         xhr.open('GET', url, false);
         xhr.responseType = 'arraybuffer';
@@ -195,7 +197,7 @@ function fetchSync(name) {
             xhr.send();
             if (xhr.status === 200) {
                 const bytes = new Uint8Array(xhr.response);
-                const data = BUNDLE_HASHED ? unhash(bytes, sha256) : bytes;
+                const data = BUNDLE.hashed ? unhash(bytes, sha256) : bytes;
                 if (data) {
                     prefetcher.put(name, data);
                     shareFont(name, data);
@@ -286,7 +288,7 @@ function makeHost(M, set, fetchBundleFile, session) {
                 if (user.has(c)) return user.get(c);
             if (!bundleNocase) {
                 bundleNocase = new Map();
-                for (const name of set) {
+                for (const name of set.keys()) {
                     const lower = name.toLowerCase();
                     if (!bundleNocase.has(lower)) bundleNocase.set(lower, name);
                 }
@@ -315,8 +317,8 @@ function makeHost(M, set, fetchBundleFile, session) {
 const backend = pickBackend();
 console.log(`🟢 Worker: using ${backend} backend`);
 
-let format = fetch(FORMAT_URL).then(response => {
-    if (!response.ok) throw new Error(`${FORMAT_URL}: HTTP error ${response.status}`);
+let format = fetch(BUNDLE.format).then(response => {
+    if (!response.ok) throw new Error(`${BUNDLE.format}: HTTP error ${response.status}`);
     return response.arrayBuffer().then(buffer => new Uint8Array(buffer));
 });
 

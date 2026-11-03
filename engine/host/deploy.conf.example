@@ -8,15 +8,18 @@ APP_URL=https://example.com/tex/
 DATA_URL=https://data.example.com
 BUCKET=texpresso-data
 
+# The bundles the app offers (bundles/bundles.toml), oldest first: add new
+# ones at the end. New projects use the last, or DEFAULT_BUNDLE
+#BUNDLES="tl2026"
+#DEFAULT_BUNDLE=tl2026
+
 # Optional, with their defaults
-#BUNDLE_VERSION=v1
+#BUNDLES_DIR=../..              # where NAME/ and NAME.deps are
 #WORKER_NAME=texpresso
 #ZONE=example.com
 #ZONE_ID=                       # zone of DATA_URL, to connect it to the bucket from setup
 #EXTRA_ORIGINS="http://localhost:8000"
 #RCLONE_REMOTE=r2
-#BUNDLE_DIR=../../bundle-2026
-#FORMAT=txetex.fmt
 #ENGINE_BUILD=../build/release
 #OUT=../build/deploy
 #WRANGLER="npx --yes wrangler@4"
