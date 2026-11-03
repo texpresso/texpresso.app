@@ -15,7 +15,8 @@ wrong or new, and its consequences. Known problems are in
 - **Feedback form**, while in beta: a box below the file list (the header
   on small screens), saved in a D1 table with the name and e-mail people
   give, the app's version, the project's bundle and a random id of the
-  browser, to filter spam.
+  browser, to filter spam. Its note can be acknowledged (×): the button
+  stays, alone.
 - **One deployment for the site and the app**: the landing page is in
   `site/` (its static files, Pages Functions and redirects); the Worker
   serves it at the root of the host, the app at `/beta/`, and
