@@ -21,9 +21,11 @@
 #   DATA_URL        public address of the bucket, e.g. https://data.example.com
 #   BUCKET          name of the R2 bucket
 #   BUNDLES         the bundles the app offers (bundles/bundles.toml), oldest
-#                   first (default: tl2026). A bundle stores in the bucket
-#                   only the files the bundles before it do not have: keep
-#                   them in this order, and add new ones at the end
+#                   first (default: tt2026), each at the revision that
+#                   bundles.toml says. A bundle stores in the bucket only
+#                   the files the bundles before it, and its earlier
+#                   revisions, do not have: keep them in this order, and add
+#                   new ones at the end
 #   DEFAULT_BUNDLE  the bundle of new projects (default: the last of BUNDLES)
 #   BUNDLES_DIR     where the bundles are, as NAME/ and NAME.deps (default:
 #                   bundles/, see bundles/build.py)
@@ -42,17 +44,18 @@
 #                   with their compressed copy and with the bucket, instead
 #                   of trusting the lists there (minutes per bundle)
 #
-# Bucket layout, all immutable:
-#   files/NAME/FILE        the files of the bundle NAME that no bundle before
-#                          it has (same name, same contents); files are
-#                          served with their sha256 on a first line
-#   NAME.lst               the names of the files of NAME, under @FOLDER
-#                          lines: the folder of files/ holding them. Uploaded
-#                          once its files are, and never changed
-#   NAME.sums              the sha256 of the files of NAME: for the bundles
-#                          after it (see bundle-lists.py)
-#   NAME-HASH.deps         what to download together, named by contents
-#   formats/NAME-HASH.fmt  the formats, named by their contents
+# Bucket layout, all immutable, for the revision REV of the bundle NAME
+# (ID: NAME/vREV, e.g. tt2026/v1):
+#   files/ID/FILE~h   the files of ID that no bundle before it has (same
+#                     name, same contents), each with its sha256 on a first
+#                     line (~h)
+#   ID.lst            the names of the files of ID, under @FOLDER lines: the
+#                     folder of files/ holding them. Uploaded once its files
+#                     are, and never changed
+#   ID.sums           the sha256 of the files of ID: for the bundles after
+#                     it (see bundle-lists.py)
+#   ID-HASH.deps      what to download together, named by contents
+#   ID-HASH.fmt       the formats, named by their contents
 
 set -eu
 usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
@@ -82,7 +85,7 @@ for old in BUNDLE_VERSION BUNDLE_DIR BUNDLE_HASHED FORMAT DEPS; do
     exit 1
   fi
 done
-BUNDLES=${BUNDLES:-tl2026}
+BUNDLES=${BUNDLES:-tt2026}
 DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
 BUNDLES_DIR=${BUNDLES_DIR:-$REPO/bundles}
 WORKER_NAME=${WORKER_NAME:-texpresso}
@@ -117,12 +120,18 @@ PROFILE=$(basename "$ENGINE_BUILD")
 FORMAT_ENGINE=$REPO/build/engine/release/dxetex-bin.exe
 
 # The files of the bundle $1:
-#   B     its name          BDIR  the bundle      BDEPS  its prefetch lists
+#   B     its name          R     its revision (bundles.toml)
+#   ID    B/vR, its name in the bucket
+#   BDIR  the bundle        BDEPS its prefetch lists
 #   BFMT  its format        BR    its compressed copy (the files it stores)
 #   BLIST its list as in the bucket (in CACHE, see bundle)
 use() {
   B=$1 BDIR=$BUNDLES_DIR/$1 BDEPS=$BUNDLES_DIR/$1.deps
-  BFMT=$OUT/formats/$1.fmt BR=$OUT/$1-br BLIST=$CACHE/$1.lst
+  R=$(toml revision); R=${R:-1}
+  case $R in ''|*[!0-9]*|0*) echo "$0: bundles.toml: revision '$R' of $B: a number from 1" >&2; exit 1 ;; esac
+  ID=$B/v$R
+  BFMT=$OUT/formats/$B-v$R.fmt BR=$OUT/$B-v$R-br BLIST=$CACHE/$ID.lst
+  mkdir -p "$CACHE/$B"
 }
 bundle_sum() { cat "$BDIR/SHA256SUM"; }
 # What bundles.toml says of $B: title, bundle_sha256...
@@ -147,37 +156,65 @@ put() {
     --header-upload "$IMMUTABLE"
 }
 
-# The files at the top of the bucket, listed once: whether a list is there
-# must not be guessed from a failure
+# The files of the bundles' folders (NAME/vREV.lst...), listed once: whether
+# a list is there must not be guessed from a failure. A folder without
+# files yet is "not found".
 TOP= LISTED=
 list_top() {
-  LISTED=1
-  TOP=$(rclone lsf --s3-no-check-bucket --files-only --max-depth 1 "$REMOTE") ||
-    { echo "$0: cannot list $REMOTE" >&2; exit 1; }
+  LISTED=1 TOP=
+  for name in $BUNDLES; do
+    if ! files=$(rclone lsf --s3-no-check-bucket --files-only "$REMOTE/$name" 2> "$OUT/lsf.err"); then
+      grep -q 'directory not found' "$OUT/lsf.err" || { cat "$OUT/lsf.err" >&2; echo "$0: cannot list $REMOTE/$name" >&2; exit 1; }
+      files=
+    fi
+    TOP="$TOP$(printf '%s\n' "$files" | sed "/./s|^|$name/|")
+"
+  done
 }
 in_bucket() { printf '%s\n' "$TOP" | grep -qxF "$1"; }
 
-# The state of $B in the bucket: none, same (its list is there, from this
-# bundle), or other (from another bundle of this name). Fetches the list.
+# The revisions of bundles in the bucket before $ID, as LIST SUMS pairs of
+# files in CACHE: those of the bundles before it in BUNDLES, and its own
+# earlier ones
+earlier() {
+  for name in $BUNDLES; do
+    for rev in $(printf '%s\n' "$TOP" | sed -n "s|^$name/v\([0-9]*\)\.lst\$|\1|p" | sort -n); do
+      [ "$name" != "$B" ] || [ "$rev" -lt "$R" ] || continue
+      id=$name/v$rev
+      for f in "$id.lst" "$id.sums"; do
+        [ -f "$CACHE/$f" ] || fetch "$f" "$CACHE/$f" || { echo "$0: cannot read $REMOTE/$f" >&2; return 1; }
+      done
+      echo "$CACHE/$id.lst $CACHE/$id.sums"
+    done
+    [ "$name" != "$B" ] || break
+  done
+}
+
+# The state of $ID in the bucket: none, same (its list is there, from this
+# bundle), or other (from another bundle of this revision). Fetches the list.
 bucket_state() {
-  if ! in_bucket "$B.lst"; then echo none
-  elif [ -f "$BLIST" ] || fetch "$B.lst" "$BLIST"; then
-    [ "$(sed -n 1p "$BLIST")" = "# $B $(bundle_sum)" ] && echo same || echo other
+  if ! in_bucket "$ID.lst"; then echo none
+  elif [ -f "$BLIST" ] || fetch "$ID.lst" "$BLIST"; then
+    [ "$(sed -n 1p "$BLIST")" = "# $ID $(bundle_sum) ~h" ] && echo same || echo other
   else
-    echo "$0: cannot read $REMOTE/$B.lst" >&2; exit 1
+    echo "$0: cannot read $REMOTE/$ID.lst" >&2; exit 1
   fi
+}
+# Revisions of $B in the bucket after R (bundles.toml from before them?)
+later_revisions() {
+  printf '%s\n' "$TOP" | sed -n "s|^$B/v\([0-9]*\)\.lst\$|\1|p" | awk -v r="$R" '$1 > r { printf "%sv%s", sep, $1; sep = " " }'
 }
 
 # The name of the prefetch lists in the bucket, from their contents (none
 # without the file)
 deps_name() {
-  [ -f "$BDEPS" ] && echo "$B-$(sha256sum "$BDEPS" | cut -c1-16).deps" || true
+  [ -f "$BDEPS" ] && echo "$ID-$(sha256sum "$BDEPS" | cut -c1-16).deps" || true
 }
 
 # The name of the format in the bucket, from its contents
 format_name() {
   [ -f "$BFMT" ] || { echo "$0: $BFMT missing: run format" >&2; exit 1; }
-  echo "formats/$B-$(sha256sum "$BFMT" | cut -c1-16).fmt"
+  echo "$ID-$(sha256sum "$BFMT" | cut -c1-16).fmt"
 }
 
 # What a format is made from: the engine generating it, and the bundle
@@ -227,10 +264,8 @@ EOF
 # the folders of the bundles before it and its own
 bundle() {
   list_top
-  earlier=
   for name in $BUNDLES; do
     bundle_one "$name"
-    earlier="$earlier $BLIST $CACHE/$B.sums"
   done
 }
 
@@ -243,66 +278,67 @@ bundle_one() {
   state=$(bucket_state)
   case $state in
     other)
-      echo "$0: $REMOTE/$B.lst is that of another bundle named $B ($(sed -n 1p "$BLIST")):" >&2
-      echo "  a deployed bundle does not change; give this one a new name in bundles.toml" >&2
+      echo "$0: $REMOTE/$ID.lst is that of another bundle ($(sed -n 1p "$BLIST")):" >&2
+      echo "  a deployed revision does not change; give this one the next revision in bundles.toml" >&2
       exit 1 ;;
     same)
-      if ! in_bucket "$B.sums"; then
-        echo "$0: $REMOTE/$B.sums missing" >&2; exit 1
+      if ! in_bucket "$ID.sums"; then
+        echo "$0: $REMOTE/$ID.sums missing" >&2; exit 1
       fi
-      cp "$sums" "$CACHE/$B.sums"
+      cp "$sums" "$CACHE/$ID.sums"
       if [ -z "${RECHECK:-}" ]; then
-        say "bundle $B: in the bucket already (RECHECK=1 to check every file)"
-        DONE="${DONE}bundle  $B already in $REMOTE
+        say "bundle $ID: in the bucket already (RECHECK=1 to check every file)"
+        DONE="${DONE}bundle  $ID already in $REMOTE
 "
         deps
         return 0
       fi ;;
     none)
-      say "bundle $B: where its files are"
+      say "bundle $ID: where its files are"
+      pairs=$(earlier) || exit 1
       # shellcheck disable=SC2086 # the earlier lists and sums, in pairs
-      python3 "$DEPLOY/bundle-lists.py" list "$B" "$sums" $earlier > "$OUT/$B.lst" ;;
+      python3 "$DEPLOY/bundle-lists.py" list "$ID" "$sums" $pairs > "$OUT/$B-v$R.lst" ;;
   esac
-  list=$BLIST; [ "$state" = same ] || list=$OUT/$B.lst
+  list=$BLIST; [ "$state" = same ] || list=$OUT/$B-v$R.lst
 
   # The files it stores: those under its own folder
-  awk -v own="@$B" '/^@/ { mine = $0 == own; next } !/^#/ && mine' "$list" > "$OUT/$B.own"
+  awk -v own="@$ID" '/^@/ { mine = $0 == own; next } !/^#/ && mine' "$list" > "$OUT/$B.own"
   # Compressing every file takes minutes: skipped when the copy was
   # completed for these files, unless RECHECK is set
   key=$( (bundle_sum; cat "$OUT/$B.own") | sha256sum | cut -c1-64)
   if [ -z "${RECHECK:-}" ] && [ "$(cat "$BR.done" 2>/dev/null)" = "$key" ] &&
      [ -f "$BR.br.lst" ] && [ -f "$BR.raw.lst" ]; then
-    say "bundle $B: compressed already ($(wc -l < "$OUT/$B.own") files)"
+    say "bundle $ID: compressed already ($(wc -l < "$OUT/$B.own") files)"
   else
-    say "bundle $B: compressing $(wc -l < "$OUT/$B.own") files of $BDIR"
+    say "bundle $ID: compressing $(wc -l < "$OUT/$B.own") files of $BDIR"
     rm -f "$BR.done"
     FILES=$OUT/$B.own HASHED=1 "$DEPLOY/compress-bundle.sh" "$BDIR" "$BR"
     echo "$key" > "$BR.done"
   fi
 
-  say "bundle $B: uploading to $REMOTE/files/$B"
+  say "bundle $ID: uploading to $REMOTE/files/$ID"
   status=0
-  BUNDLE="$BR" "$DEPLOY/upload-bundle.sh" "$REMOTE/files/$B" "$DATA_URL/files/$B" "$ORIGIN" || status=$?
+  BUNDLE="$BR" "$DEPLOY/upload-bundle.sh" "$REMOTE/files/$ID" "$DATA_URL/files/$ID" "$ORIGIN" || status=$?
   case $status in
-    0) DONE="${DONE}bundle  $B uploaded to $REMOTE/files/$B
+    0) DONE="${DONE}bundle  $ID uploaded to $REMOTE/files/$ID
 " ;;
     # The files are there: the checks of check say more
-    3) DONE="${DONE}bundle  $B uploaded to $REMOTE/files/$B, but $DATA_URL/files/$B does not serve them as expected (see above)
+    3) DONE="${DONE}bundle  $ID uploaded to $REMOTE/files/$ID, but $DATA_URL/files/$ID does not serve them as expected (see above)
 "
-       echo "$0: uploaded, but $DATA_URL/files/$B does not serve the files as expected (see above)" >&2 ;;
+       echo "$0: uploaded, but $DATA_URL/files/$ID does not serve the files as expected (see above)" >&2 ;;
     *) exit "$status" ;;
   esac
 
   # The list last, once its files are all there
   if [ "$state" = none ]; then
-    say "bundle $B: lists $B.sums, $B.lst"
-    put "$sums" "$B.sums" 'text/plain; charset=utf-8'
-    put "$OUT/$B.lst" "$B.lst" 'text/plain; charset=utf-8'
-    cp "$sums" "$CACHE/$B.sums"
-    mv -f "$OUT/$B.lst" "$BLIST"
+    say "bundle $ID: lists $ID.sums, $ID.lst"
+    put "$sums" "$ID.sums" 'text/plain; charset=utf-8'
+    put "$OUT/$B-v$R.lst" "$ID.lst" 'text/plain; charset=utf-8'
+    cp "$sums" "$CACHE/$ID.sums"
+    mv -f "$OUT/$B-v$R.lst" "$BLIST"
     TOP="$TOP
-$B.lst
-$B.sums"
+$ID.lst
+$ID.sums"
   fi
   deps
 }
@@ -310,11 +346,11 @@ $B.sums"
 deps() {
   name=$(deps_name)
   if [ -z "$name" ]; then
-    say "bundle $B: no prefetch lists ($BDEPS): the app downloads files one at a time"
+    say "bundle $ID: no prefetch lists ($BDEPS): the app downloads files one at a time"
   elif in_bucket "$name"; then
-    say "bundle $B: prefetch lists $name already uploaded"
+    say "bundle $ID: prefetch lists $name already uploaded"
   else
-    say "bundle $B: prefetch lists $name"
+    say "bundle $ID: prefetch lists $name"
     put "$BDEPS" "$name" 'text/plain; charset=utf-8'
     TOP="$TOP
 $name"
@@ -361,8 +397,8 @@ app() {
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
   done
 
-  # config.js with the bundles of this deployment; their formats are
-  # those uploaded by format
+  # config.js with the bundles of this deployment, at their revision; their
+  # formats are those uploaded by format
   {
     echo "    bundles: {"
     for name in $BUNDLES; do
@@ -372,10 +408,9 @@ app() {
         '$B': {
             title: '$title',
             files: '$DATA_URL/files/',
-            list: '$DATA_URL/$B.lst',
+            list: '$DATA_URL/$ID.lst',
             deps: '${deps:+$DATA_URL/$deps}',
             format: '$DATA_URL/$fmt',
-            hashed: true,
         },
 EOF
     done
@@ -476,7 +511,7 @@ check() {
   }
   for name in $BUNDLES; do
     use "$name"
-    say "bundle $B, $DATA_URL"
+    say "bundle $ID, $DATA_URL"
     # What the deployed config.js says of it
     entry=$(printf '%s\n' "$config" | awk -v b="        '$B': {" '$0 == b { on = 1 } on { print } on && /^        \},/ { exit }')
     [ -n "$entry" ] && ok "config.js offers $B" || ko "config.js does not offer $B: deploy app again"
@@ -485,17 +520,22 @@ check() {
     elif [ -f "$BFMT" ] && [ "$fmt" = "$(format_name)" ]; then data "$DATA_URL/$fmt" "$(sha256sum < "$BFMT" | cut -c1-64)"
     else ko "config.js: format $fmt, not that of $BFMT: deploy app again"
     fi
-    data "$DATA_URL/$B.lst"
+    list=$(curl -s --compressed "$DATA_URL/$ID.lst")
+    if printf '%s\n' "$entry" | grep -qF "list: '$DATA_URL/$ID.lst',"; then data "$DATA_URL/$ID.lst"
+    else ko "config.js: not the list of $ID: deploy app again"
+    fi
+    [ "$(printf '%s\n' "$list" | sed -n 1p)" = "# $ID $(bundle_sum) ~h" ] && ok "$ID.lst: this bundle, files as FILE~h" ||
+      ko "$ID.lst: first line '$(printf '%s\n' "$list" | sed -n 1p)', expected '# $ID $(bundle_sum) ~h'"
     deps=$(printf '%s\n' "$entry" | sed -n "s|^ *deps: '$DATA_URL/\(.*\)',|\1|p")
     if [ -n "$deps" ]; then data "$DATA_URL/$deps"; else ko "no prefetch lists of $B in config.js"; fi
     # A file, from the folder its list says, with its sha256 on a first line
-    folder=$(curl -s --compressed "$DATA_URL/$B.lst" | awk '/^@/ { f = substr($0, 2) } $0 == "article.cls" { print f; exit }')
-    if [ -z "$folder" ]; then ko "$B.lst does not list article.cls"; continue; fi
-    file=$DATA_URL/files/$folder/article.cls
+    folder=$(printf '%s\n' "$list" | awk '/^@/ { f = substr($0, 2) } $0 == "article.cls" { print f; exit }')
+    if [ -z "$folder" ]; then ko "$ID.lst does not list article.cls"; continue; fi
+    file=$DATA_URL/files/$folder/article.cls~h
     data "$file"
     head=$(curl -s --compressed "$file" | head -c 65 | tr -d '\n')
     case $head in *[!0-9a-f]*) served=plain ;; *) [ ${#head} = 64 ] && served=hashed || served=plain ;; esac
-    [ "$served" = hashed ] && ok "files/$folder: with their sha256" || ko "files/$folder/article.cls: no sha256 on its first line"
+    [ "$served" = hashed ] && ok "files/$folder: with their sha256" || ko "files/$folder/article.cls~h: no sha256 on its first line"
     # Right after it is filled, the cache may not answer yet: try a few times
     for i in 1 2 3 4 5; do
       c=$(get -H 'Accept-Encoding: br' "$file" | header cf-cache-status)
@@ -562,22 +602,23 @@ EOF
   else
     bad "wrangler is not logged in: $WRANGLER login"
   fi
-  if rclone lsf "$REMOTE" --max-depth 1 > /dev/null 2>&1; then
+  if root=$(rclone lsf "$REMOTE" --max-depth 1 2> /dev/null); then
     echo "  ok   rclone reads $REMOTE"
     list_top
+    # The layouts before bundles had names, and revisions
+    old=$(printf '%s\n' "$root" | grep -xE 'v[0-9]+/|v[0-9]+\.lst|formats/|[^/]*\.(lst|sums|deps|fmt)' | tr '\n' ' ')
+    if [ -n "$old" ]; then
+      echo "  note $REMOTE holds files of a former layout ($old), which this app does not read:"
+      echo "       once it is deployed, they can be deleted (deploy/README.md)"
+    fi
   else
     bad "rclone cannot read $REMOTE: run setup first, or check the remote $RCLONE_REMOTE"
-  fi
-  # The layout before bundles had names
-  if in_bucket v1.lst; then
-    echo "  note $REMOTE holds bundle files of the former layout (v1/, v1.lst, format/), which this app"
-    echo "       does not read: once it is deployed, they can be deleted (deploy/README.md)"
   fi
 
   case " $BUNDLES " in *" $DEFAULT_BUNDLE "*) ;; *) bad "DEFAULT_BUNDLE $DEFAULT_BUNDLE is not one of BUNDLES" ;; esac
   for name in $BUNDLES; do
     use "$name"
-    say "bundle $B"
+    say "bundle $ID"
     case $B in *[!A-Za-z0-9._-]*) bad "$B: a bundle name has letters, digits, '.', '_' and '-' only"; continue ;; esac
     title=$(toml title)
     [ -n "$title" ] && echo "  $title (bundles.toml)" || bad "$B is not in bundles/bundles.toml (or has no title)"
@@ -594,9 +635,11 @@ EOF
       state=$(bucket_state)
       case $state in
         same) echo "  in the bucket already${RECHECK:+: RECHECK, every file compared again}" ;;
-        other) bad "$REMOTE/$B.lst is that of another bundle named $B: a deployed bundle does not change, give this one a new name" ;;
-        none) echo "  to upload: compressed (15-20 minutes for a whole bundle), without the files of the bundles before it" ;;
+        other) bad "$REMOTE/$ID.lst is that of another bundle: a deployed revision does not change, give this one the next revision in bundles.toml" ;;
+        none) echo "  to upload: compressed (15-20 minutes for a whole bundle), without the files of the bundles and revisions before it" ;;
       esac
+      later=$(later_revisions)
+      [ -z "$later" ] || warn "the bucket has later revisions of $B ($later): projects would go back to v$R"
     fi
     if [ -f "$BDEPS" ]; then
       echo "  prefetch lists $BDEPS ($(grep -vc '^#' "$BDEPS") lists)"

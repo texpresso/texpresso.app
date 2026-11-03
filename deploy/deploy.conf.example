@@ -10,8 +10,8 @@ BUCKET=texpresso-data
 
 # The bundles the app offers (bundles/bundles.toml), oldest first: add new
 # ones at the end. New projects use the last, or DEFAULT_BUNDLE
-#BUNDLES="tl2026"
-#DEFAULT_BUNDLE=tl2026
+#BUNDLES="tt2026"
+#DEFAULT_BUNDLE=tt2026
 
 # Optional, with their defaults
 #BUNDLES_DIR=$REPO/bundles      # where NAME/ and NAME.deps are

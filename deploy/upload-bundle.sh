@@ -2,8 +2,8 @@
 # Upload the brotli copy of the bundle made by compress-bundle.sh.
 #
 # Usage: upload-bundle.sh DEST [URL [ORIGIN]]
-#   DEST    rclone destination, e.g. r2:texpresso-data/files/tl2026
-#   URL     public address of DEST, e.g. https://data.example.com/files/tl2026:
+#   DEST    rclone destination, e.g. r2:texpresso-data/files/tt2026/v1
+#   URL     public address of DEST, e.g. https://data.example.com/files/tt2026/v1:
 #           checks that a few files come back as the engine expects them
 #   ORIGIN  origin of the app, e.g. https://texpresso.example.com:
 #           also checks the CORS header the bundle needs when it is on
@@ -89,7 +89,8 @@ echo "== checking $URL"
 fail=0
 probe() {
   file=$1 encoding=$2 ok=1
-  headers=$(curl -sf -o /dev/null -D - -H 'Accept-Encoding: br' ${ORIGIN:+-H "Origin: $ORIGIN"} "$URL/$file") ||
+  url=$URL/$file
+  headers=$(curl -sf -o /dev/null -D - -H 'Accept-Encoding: br' ${ORIGIN:+-H "Origin: $ORIGIN"} "$url") ||
     { echo "FAIL $file: not found"; fail=1; return 0; }
   got=$(printf '%s\n' "$headers" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ee]ncoding: *//p')
   [ "$got" = "$encoding" ] || { echo "FAIL $file: Content-Encoding '${got}', expected '$encoding'"; ok=0; }
@@ -98,13 +99,16 @@ probe() {
   fi
   original=$(mktemp)
   if [ "$encoding" = br ]; then brotli -dc "$BUNDLE/$file" > "$original"; else cp "$BUNDLE/$file" "$original"; fi
-  curl -sf --compressed "$URL/$file" | cmp -s - "$original" ||
+  curl -sf --compressed "$url" | cmp -s - "$original" ||
     { echo "FAIL $file: contents differ from the original"; ok=0; }
   rm -f "$original"
   if [ $ok = 1 ]; then echo "ok   $file"; else fail=1; fi
 }
+# Stored as FILE or FILE~h (compress-bundle.sh)
 for file in article.cls amsmath.sty cmr10.tfm "$(sed -n 1p "$BUNDLE.br.lst")"; do
-  grep -qxF "$file" "$BUNDLE.br.lst" && probe "$file" br
+  for stored in "$file" "$file~h"; do
+    grep -qxF "$stored" "$BUNDLE.br.lst" && probe "$stored" br
+  done
 done
 raw=$(sed -n 1p "$BUNDLE.raw.lst")
 [ -z "$raw" ] || probe "$raw" ''

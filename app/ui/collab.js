@@ -19,7 +19,7 @@
 
 import { Y, syncProtocol, awarenessProtocol, encoding, decoding, IndexeddbPersistence }
     from '../vendor/codemirror/codemirror.js';
-import { isText, decodeText, FIRST_BUNDLE } from './project.js';
+import { isText, decodeText, bundleName } from './project.js';
 
 const PING_INTERVAL = 30000;
 const CONNECT_TIMEOUT = 20000;     // a peer that does not connect by then is dropped
@@ -584,7 +584,7 @@ export class Shared {
             if (name && name !== this.project.name) this.onName(name);
             // Once the document has come (with a name): shared before
             // bundles had names, it has none
-            const bundle = this.meta.get('bundle') ?? FIRST_BUNDLE;
+            const bundle = bundleName(this.meta.get('bundle'));
             if (name && bundle !== this.project.bundle) this.onBundle(bundle);
         } finally {
             this.applying = false;

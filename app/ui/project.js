@@ -128,7 +128,10 @@ function openDb() {
 }
 
 // The bundle of the projects made before bundles had names
-export const FIRST_BUNDLE = 'tl2026';
+export const FIRST_BUNDLE = 'tt2026';
+// The name of a bundle recorded under a former name
+const RENAMED = { tl2026: 'tt2026' };
+export const bundleName = name => RENAMED[name] ?? name ?? FIRST_BUNDLE;
 
 const done = tx => new Promise((resolve, reject) => {
     tx.oncomplete = resolve;
@@ -141,7 +144,7 @@ export class Project {
         this.id = record.id;
         this.name = record.name;
         this.share = record.share ?? null;
-        this.bundle = record.bundle ?? FIRST_BUNDLE;
+        this.bundle = bundleName(record.bundle);
         this.record = record;
         this.files = new Map();
         this.meta = { main: null, open: null };

@@ -4,7 +4,7 @@ its prefetch lists, as bundles.toml describes it.
 
 Usage: bundles/build.py [--download] [--force] NAME
 
-  NAME        a bundle of bundles.toml, e.g. tl2026
+  NAME        a bundle of bundles.toml, e.g. tt2026
   --download  download the archive when it is missing (several GB)
   --force     build the bundle again even if it exists
 

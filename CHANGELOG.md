@@ -7,6 +7,16 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-03
 
+- **Bucket layout: bundles at revisions, files named `FILE~h`.** The
+  bundle is renamed `tt2026` (TeX Live as tectonic's spec makes it);
+  projects that recorded `tl2026` use it. A fix of a deployed bundle is a
+  new `revision` in `bundles.toml`, stored under `files/tt2026/v2/` with
+  only the files it changes; projects record the bundle, and use its
+  latest revision. Files starting with their sha256 are named `FILE~h`,
+  and the list's first line says so, instead of a `hashed` setting that
+  could disagree with the bucket: the first upload had plain files
+  under the same names. `~` needs no encoding in addresses, unlike `+`.
+  Deployments upload the bundle again.
 - **TeX Live 2026.** The bundle, from 2022, caused compatibility issues
   with current documents. It is now made from TeX Live 2026 by
   `bundles/make-bundle.py`, following tectonic's bundle spec, and

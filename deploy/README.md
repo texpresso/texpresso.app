@@ -8,16 +8,20 @@ domain:
     https://example.com/tex/          the app (a Worker with static assets)
       signal/ROOM                       signalling for shared projects
     https://data.example.com/         the bucket
-      files/tl2026/article.cls ...      the files of the bundles, brotli-compressed
-      tl2026.lst                        the names of the files of tl2026
-      tl2026.sums                       their sha256
-      tl2026-HASH.deps                  what to download together
-      formats/tl2026-HASH.fmt           the format of tl2026
+      files/tt2026/v1/article.cls~h ... the files of the bundles, brotli-compressed
+      tt2026/v1.lst                     the names of the files of tt2026, revision 1
+      tt2026/v1.sums                    their sha256
+      tt2026/v1-HASH.deps               what to download together
+      tt2026/v1-HASH.fmt                its format
 
-The app finds its data through `config.js`: the bundles it offers, and
-the one of new projects. Locally (`app/config.js`), it offers `tl2026`:
-`bundles/tl2026/`, `bundles/tl2026.lst`, `bundles/tl2026.deps` and the
-format `build/txetex.fmt`. `deploy.sh` writes a `config.js` with the
+A bundle (`tt2026`: TeX Live 2026, as tectonic's spec makes it) is
+deployed at a revision (`v1`), the one `bundles/bundles.toml` gives; files
+are stored as `FILE~h`, with their sha256 on a first line. The app finds
+its data through `config.js`: the bundles it offers, each at its
+revision, and the one of new projects. Locally (`app/config.js`), it
+offers `tt2026`: `bundles/tt2026/`, `bundles/tt2026.lst`,
+`bundles/tt2026.deps` (files as they are) and the format
+`build/txetex.fmt`. `deploy.sh` writes a `config.js` with the
 addresses of the bucket.
 
 ## Once: accounts and tools
@@ -105,47 +109,54 @@ In this repository, `.gitignore` ignores `*.conf` (but the example) and
 
     deploy/deploy.sh my.conf bundle
 
-`BUNDLES` (default `tl2026`) names the bundles the app offers, oldest
+`BUNDLES` (default `tt2026`) names the bundles the app offers, oldest
 first, each made by `bundles/build.py NAME` in `bundles/` (or in
-`BUNDLES_DIR`). For each one not in the bucket yet, `bundle`:
+`BUNDLES_DIR`). Below, ID is a bundle at its revision, `NAME/vREV`
+(`tt2026/v1`). For each one not in the bucket yet, `bundle`:
 - Hashes its files (`bundle-lists.py`), checked against its `SHA256SUM`.
-- Makes its list: the files of a bundle before it with the same name and
-  contents stay where they are, in that bundle's folder; the others go in
-  its own, `files/NAME/`. TeX Live 2022 and 2026 share 72% of their files
-  (61% of the bytes), so a new release costs about 0.7 GB, not 1.7.
-- Compresses its own files into `build/deploy/NAME-br`. Files that
+- Makes its list: the files of a bundle before it, or of an earlier
+  revision, with the same name and contents stay where they are, in that
+  folder; the others go in its own, `files/ID/`. TeX Live 2022 and 2026
+  share 72% of their files (61% of the bytes), so a new release costs
+  about 0.7 GB, not 1.7; a revision costs only the files it changes.
+- Compresses its own files into `build/deploy/NAME-vREV-br`. Files that
   brotli does not make smaller are kept as is. A whole bundle takes about
   15–20 minutes.
-- Uploads them under `files/NAME/` with rclone, with `Content-Encoding: br`
+- Uploads them under `files/ID/` with rclone, with `Content-Encoding: br`
   on the compressed ones: one listing of the bucket says which files are
   missing or of another size, only those are uploaded, and a second
   listing checks them. It then fetches a few files from `DATA_URL` as a
   browser would; a failure there is reported, and the upload goes on. An
   interrupted upload resumes when run again.
-- Uploads `NAME.sums`, then `NAME.lst`: once the list is there, the
-  bundle is complete, and later runs skip it (`RECHECK=1` compares every
+- Uploads `ID.sums`, then `ID.lst`: once the list is there, the
+  revision is complete, and later runs skip it (`RECHECK=1` compares every
   file again with the compressed copy and the bucket).
 
 It also uploads the prefetch lists (`NAME.deps`), named by their contents
-(`NAME-HASH.deps`): they can be made again without a new bundle. `app`
+(`ID-HASH.deps`): they can be made again without a new revision. `app`
 points `config.js` to them.
 
-Each file is stored with its sha256 on a first line, which the app checks
-and removes: a body cut short on the way (by a proxy speaking HTTP/1.1, for
-instance, which browsers may accept) is downloaded again instead of being
-read, and cached, as the file.
+Each file is stored as `FILE~h`, with its sha256 on a first line, which
+the app checks and removes: a body cut short on the way (by a proxy
+speaking HTTP/1.1, for instance, which browsers may accept) is downloaded
+again instead of being read, and cached, as the file. The name says it:
+such a file cannot be taken for the file itself. The first line of the
+list, `# ID SHA256SUM ~h`, tells the app.
 
-Everything is uploaded as immutable, and a deployed bundle does not change:
-projects record the name of their bundle, and would compile differently.
-`bundle` refuses a bundle whose `SHA256SUM` is not that of the list in
-the bucket under its name. A new TeX Live release, or a changed spec, is a
-new bundle in `bundles/bundles.toml` (`tl2027`, `tl2026.1`...).
+Everything is uploaded as immutable, and a deployed revision does not
+change. `bundle` refuses a bundle whose `SHA256SUM` is not that of the
+list in the bucket for its revision. Projects record the name of their
+bundle, not the revision:
+- A fix (a changed spec, a missing file) is the next `revision` in
+  `bundles/bundles.toml`; deployed, every project of the bundle uses it.
+- A new TeX Live release is a new bundle (`tt2027`), which projects switch
+  to in their settings.
 
 ### Adding a bundle
 
 1. Add it to `bundles/bundles.toml`, with a title, and make it:
-   `bundles/build.py tl2027`.
-2. Add it at the end of `BUNDLES` (`BUNDLES="tl2026 tl2027"`): new projects
+   `bundles/build.py tt2027`.
+2. Add it at the end of `BUNDLES` (`BUNDLES="tt2026 tt2027"`): new projects
    use the last one, unless `DEFAULT_BUNDLE` says otherwise. Keep the
    order: each bundle's list was made from those before it.
 3. `deploy.sh my.conf release`.
@@ -157,11 +168,11 @@ the change applies to everyone editing it.
 ### Removing a bundle
 
 Removed from `BUNDLES`, a bundle is no longer offered; its projects are
-compiled with the default bundle, with a notice. Its files may still be
-used by later bundles: before deleting `files/NAME/`, check that no
-remaining list names `@NAME`:
+compiled with the default bundle, with a notice. Its files, and those of
+earlier revisions, may still be used by later ones: before deleting
+`files/ID/`, check that no remaining list names `@ID`:
 
-    rclone cat r2:BUCKET/tl2027.lst | brotli -dc | grep -x @tl2026
+    rclone cat r2:BUCKET/tt2027/v1.lst | brotli -dc | grep -x @tt2026/v1
 
 ### From the first layout
 
@@ -169,10 +180,12 @@ Before bundles had names, the bucket held `v1/`, `v1.lst`,
 `v1-HASH.deps` and `format/`, set by `BUNDLE_VERSION`, `BUNDLE_DIR`,
 `FORMAT`, `DEPS` and `BUNDLE_HASHED`, which `deploy.sh` now refuses: remove
 them from the configuration. `release` uploads the new layout next to the
-old one (a full upload: its files have their sha256 now). Once the app is
-deployed, the old files are no longer read (pages still open from before
-read them until reloaded):
+old one (a full upload: the files are stored as `FILE~h` now), and notes
+what is left of the old one. Once the app is deployed, the old files are
+no longer read (pages still open from before read them until reloaded).
+See what is at the top of the bucket, then delete them:
 
+    rclone lsf r2:BUCKET --max-depth 1
     rclone purge r2:BUCKET/v1
     rclone purge r2:BUCKET/format
     rclone delete r2:BUCKET --include 'v1*' --max-depth 1
