@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Get the TeX Live archive of a bundle and build the bundle, its format and
-its prefetch lists, as bundles.toml describes it.
+its prefetch lists, as bundles.toml describes it: made from a TeX Live
+archive and a spec (texlive), or a bundle tectonic published (tectonic).
 
 Usage: bundles/build.py [--download] [--force] NAME
 
@@ -9,14 +10,14 @@ Usage: bundles/build.py [--download] [--force] NAME
   --force     build the bundle again even if it exists
 
 Each step is skipped when its result is there:
-  1. the archive (TEXLIVE.tar.xz), checked against its sha256; without it,
-     this prints where to download it
-  2. extracted (TEXLIVE/)
-  3. the bundle (NAME/, NAME.lst), by make-bundle.py, checked
-     against the expected SHA256SUM
-  4. the format build/txetex.fmt, by make -C engine format: that of the
-     local app, for its default bundle (app/config.js); deploy/deploy.sh
-     makes its own formats, one per bundle
+  1. the archive (TEXLIVE.tar.xz, or TECTONIC.tar), checked against its
+     sha256; without it, this prints where to download it
+  2. extracted (TEXLIVE/; a tectonic bundle is extracted in 3)
+  3. the bundle (NAME/, NAME.lst), by make-bundle.py, or the files of the
+     tectonic bundle, checked against the expected SHA256SUM
+  4. the format of the local app, by make -C engine: build/txetex.fmt for
+     its default bundle (app/config.js), build/txetex-NAME.fmt for the
+     others; deploy/deploy.sh makes its own formats, one per bundle
   5. the prefetch lists (NAME.deps), by make-prefetch.py
 
 The local app reads NAME/, NAME.lst and NAME.deps where they are (see
@@ -26,7 +27,7 @@ Files are made in bundles/, or in TEXLIVE_DIR for the
 archive and its extracted tree.
 """
 
-import hashlib, os, shutil, subprocess, sys, tomllib
+import hashlib, os, re, shutil, subprocess, sys, tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -65,6 +66,45 @@ def checked(path, expected):
     return True
 
 
+def flat_bundle(tarball, out):
+    """The files of a tectonic bundle, as make-bundle.py writes a bundle: a
+    flat directory, read-only files dated 1970, SHA256SUM (its own digest,
+    replacing tectonic's) and OUT.lst"""
+    part = out + '.part'
+    if os.path.exists(part):
+        shutil.rmtree(part)
+    os.makedirs(part)
+    run('tar', 'xf', tarball, '-C', part)
+    digests = {}
+    for entry in os.scandir(part):
+        if not entry.is_file(follow_symlinks=False):
+            sys.exit(f'{tarball}: {entry.name} is not a file: not a flat bundle')
+        if entry.name == 'SHA256SUM':
+            os.remove(entry.path)
+            continue
+        # Some files of tectonic's archives are not readable
+        os.chmod(entry.path, 0o444)
+        digests[entry.name] = sha256(entry.path)
+        os.utime(entry.path, (0, 0))
+    names = sorted(digests, key=str.encode)
+    h = hashlib.sha256()
+    for base in names:
+        h.update(f'{base}\0{digests[base]}\n'.encode())
+    with open(os.path.join(part, 'SHA256SUM'), 'w') as f:
+        f.write(h.hexdigest())
+    os.chmod(os.path.join(part, 'SHA256SUM'), 0o444)
+    with open(out + '.lst', 'w') as f:
+        f.write(''.join(n + '\n' for n in sorted(names + ['SHA256SUM'], key=str.encode)))
+    os.rename(part, out)
+    print(f'{len(names)} files')
+
+
+def default_bundle():
+    """The bundle of new projects of the local app"""
+    m = re.search(r"defaultBundle: '([^']*)'", open(os.path.join(REPO, 'app', 'config.js')).read())
+    return m and m.group(1)
+
+
 def main(args):
     download = '--download' in args
     force = '--force' in args
@@ -78,8 +118,12 @@ def main(args):
         sys.exit(f'{name}: not in bundles.toml ({", ".join(bundles)})')
     b = bundles[name]
     texlive_dir = os.environ.get('TEXLIVE_DIR', HERE)
-    archive = os.path.join(texlive_dir, b['texlive'] + '.tar.xz')
-    tree = os.path.join(texlive_dir, b['texlive'])
+    tectonic = b.get('tectonic')
+    if tectonic:
+        archive, tree = os.path.join(texlive_dir, tectonic + '.tar'), None
+    else:
+        archive = os.path.join(texlive_dir, b['texlive'] + '.tar.xz')
+        tree = os.path.join(texlive_dir, b['texlive'])
     bundle = os.path.join(HERE, name)
 
     say(f'archive {archive}')
@@ -101,10 +145,11 @@ def main(args):
         sys.exit(f'{archive}: sha256 differs from bundles.toml: a different or damaged archive')
     print('ok')
 
-    say(f'extracted {tree}')
-    if not os.path.isdir(os.path.join(tree, 'texmf-dist')):
-        run('tar', 'xf', archive, '-C', texlive_dir)
-    print('ok')
+    if tree:
+        say(f'extracted {tree}')
+        if not os.path.isdir(os.path.join(tree, 'texmf-dist')):
+            run('tar', 'xf', archive, '-C', texlive_dir)
+        print('ok')
 
     made = False
     say(f'bundle {bundle}')
@@ -113,8 +158,11 @@ def main(args):
     if not os.path.exists(os.path.join(bundle, 'SHA256SUM')):
         if os.path.exists(bundle):
             shutil.rmtree(bundle)  # unfinished
-        run(sys.executable, os.path.join(HERE, 'make-bundle.py'),
-            os.path.join(HERE, b['spec']), tree, bundle)
+        if tectonic:
+            flat_bundle(archive, bundle)
+        else:
+            run(sys.executable, os.path.join(HERE, 'make-bundle.py'),
+                os.path.join(HERE, b['spec']), tree, bundle)
         made = True
     digest = open(os.path.join(bundle, 'SHA256SUM')).read().strip()
     if digest != b.get('bundle_sha256', digest):
@@ -123,15 +171,20 @@ def main(args):
     else:
         print(f'ok, SHA256SUM {digest[:16]}')
 
-    say('format build/txetex.fmt')
-    if made or not os.path.exists(os.path.join(REPO, 'build', 'txetex.fmt')):
-        run('make', '-C', os.path.join(REPO, 'engine'), 'format', f'BUNDLE=../bundles/{name}')
+    fmt = 'build/txetex.fmt' if name == default_bundle() else f'build/txetex-{name}.fmt'
+    say(f'format {fmt}')
+    if made or not os.path.exists(os.path.join(REPO, fmt)):
+        if os.path.exists(os.path.join(REPO, fmt)):
+            os.remove(os.path.join(REPO, fmt))
+        run('make', '-C', os.path.join(REPO, 'engine'), f'../{fmt}', f'FORMAT=../{fmt}',
+            f'BUNDLE=../bundles/{name}')
     else:
-        print('there (make -C engine format to make it again)')
+        print('there (remove it to make it again)')
 
     say(f'prefetch lists {name}.deps')
     if made or not os.path.exists(bundle + '.deps'):
-        run(sys.executable, os.path.join(HERE, 'make-prefetch.py'), bundle)
+        run(sys.executable, os.path.join(HERE, 'make-prefetch.py'), bundle,
+            env={**os.environ, 'FORMAT': os.path.join(REPO, fmt)})
     else:
         print('there')
 

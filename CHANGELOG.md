@@ -7,6 +7,11 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-03
 
+- **TeX Live 2022 offered again** (`tt2022`), next to 2026: tectonic's
+  bundle the app used until now, as tectonic publishes it. Deployed
+  first, so that 2026 stores only the 44,000 files it does not share
+  with it. `make-prefetch.py` made no package lists since the repository
+  moved (a link to the bundle left in the old place).
 - **Bucket layout: bundles at revisions, files named `FILE~h`.** The
   bundle is renamed `tt2026` (TeX Live as tectonic's spec makes it);
   projects that recorded `tl2026` use it. A fix of a deployed bundle is a
