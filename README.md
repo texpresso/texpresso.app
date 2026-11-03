@@ -22,7 +22,8 @@ Structure of the repository:
   [deploy/README.md](deploy/README.md).
 - [tests/](tests/)
   `tests/engine`, a test suite made of arXiv papers; `tests/packages`,
-  a document per package.
+  a document per package; `tests/regressions`, documents that crashed
+  the engine (`tests/regressions/run.sh`).
 - `build/` (not in git)
   Everything made: the engine builds (`build/engine/PROFILE`), the format
   of the local app (`build/txetex.fmt`), the working directories of the
