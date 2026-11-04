@@ -60,12 +60,23 @@ read, write and delete; the server, which never sees `KEY`, can check
 the token but not decrypt.
 
 An **entry**, as stored: a random 12-byte IV, then the AES-GCM
-ciphertext of:
+ciphertext of a version byte and a body:
 
-    byte 1 (version), u32 big-endian n, n bytes of JSON header, Yjs update (v1)
+    body:  u32 big-endian n, n bytes of JSON header, Yjs update (v1)
+    1      the body as is
+    2      the body compressed (deflate-raw, RFC 1951)
 
-The header is `{ "client": ID, "user": { "name", "color" } }`, who made
-the update; readers ignore fields they do not know.
+Writers compress when it makes the body smaller (TeX sources of a paper
+3 to 4 times, a short file 2 times; small changes and pictures or PDFs,
+compressed already, are stored as is), before encrypting:
+encrypted bytes do not compress. The server sees the size of the
+compressed entries, as it saw that of the others: it learns nothing more
+that matters, since only those with the link can write.
+
+The header is `{ "clients": [ID…], "user": { "name", "color" } }`: who
+made the update, and the Yjs clients of the updates that are theirs only
+(none for snapshots, and for the changes a browser stores on behalf of
+others); readers ignore fields they do not know.
 
 ## API
 

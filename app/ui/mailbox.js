@@ -42,6 +42,12 @@ async function roomKeys(key) {
     return { token, aes };
 }
 
+// Bytes through a (de)compression stream
+async function squeeze(bytes, stream) {
+    const out = new Response(new Blob([bytes]).stream().pipeThrough(stream));
+    return new Uint8Array(await out.arrayBuffer());
+}
+
 // State vectors: { client: clock }, and their Yjs encoding (v1: count, then
 // client and clock, as var uints)
 function encodeSv(sv) {
@@ -157,16 +163,23 @@ export class Mailbox {
     }
 
     // -----------------------------------------------------------
-    // Entries: IV, then the encryption of 1, u32 n, n bytes of JSON header,
-    // the Yjs update
+    // Entries: IV, then the encryption of a version byte and the body: u32
+    // n, n bytes of JSON header, the Yjs update. Version 2: the body
+    // compressed (deflate-raw), when it gains; 1: as is (pictures, PDFs…).
+    // Compressed before encrypted: encrypted bytes do not compress.
     // -----------------------------------------------------------
     async seal(update, clients) {
         const header = text.encode(JSON.stringify({ clients, user: this.user() }));
-        const plain = new Uint8Array(5 + header.length + update.length);
-        plain[0] = 1;
-        new DataView(plain.buffer).setUint32(1, header.length);
-        plain.set(header, 5);
-        plain.set(update, 5 + header.length);
+        let body = new Uint8Array(4 + header.length + update.length);
+        new DataView(body.buffer).setUint32(0, header.length);
+        body.set(header, 4);
+        body.set(update, 4 + header.length);
+        const packed = await squeeze(body, new CompressionStream('deflate-raw'));
+        const version = packed.length < body.length ? 2 : 1;
+        if (version === 2) body = packed;
+        const plain = new Uint8Array(1 + body.length);
+        plain[0] = version;
+        plain.set(body, 1);
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, (await this.keys).aes, plain));
         const entry = new Uint8Array(12 + cipher.length);
@@ -178,9 +191,11 @@ export class Mailbox {
     async open(entry) {
         const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: entry.subarray(0, 12) },
                                                                  (await this.keys).aes, entry.subarray(12)));
-        if (plain[0] !== 1) throw new Error(`entry version ${plain[0]}`);
-        const n = new DataView(plain.buffer).getUint32(1);
-        return { header: JSON.parse(new TextDecoder().decode(plain.subarray(5, 5 + n))), update: plain.subarray(5 + n) };
+        if (plain[0] !== 1 && plain[0] !== 2) throw new Error(`entry version ${plain[0]}`);
+        let body = plain.subarray(1);
+        if (plain[0] === 2) body = await squeeze(body, new DecompressionStream('deflate-raw'));
+        const n = new DataView(body.buffer, body.byteOffset).getUint32(0);
+        return { header: JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + n))), update: body.subarray(4 + n) };
     }
 
     // -----------------------------------------------------------
