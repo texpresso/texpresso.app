@@ -28,7 +28,7 @@ async function sha256(text) {
 }
 
 function state(r, extra = {}, status = 200) {
-    return json({ ok: true, ...extra, last: r.last, snapshot: r.snapshot, entries: r.entries, size: r.size,
+    return json({ ok: true, ...extra, created: new Date(r.created_at).toISOString(), last: r.last, snapshot: r.snapshot, entries: r.entries, size: r.size,
                   expires: iso(r.expires_at), limits: { size: SIZE, ttl: TTL } }, status);
 }
 
@@ -77,13 +77,13 @@ export async function mailbox(request, env, path) {
 
         if (sub === '' && method === 'PUT') {
             if (live) return state(r);
-            const made = { last: 0, snapshot: 0, entries: 0, size: 0, expires_at: t + TTL };
+            const made = { created_at: Date.now(), last: 0, snapshot: 0, entries: 0, size: 0, expires_at: t + TTL };
             await db.batch([
                 ...collect(db, t),
                 db.prepare('DELETE FROM mailbox_log WHERE room = ?').bind(room),
                 db.prepare('DELETE FROM mailbox_rooms WHERE room = ?').bind(room),
                 db.prepare(`INSERT INTO mailbox_rooms (room, token, created_at, expires_at, day, writes)
-                            VALUES (?, ?, ?, ?, ?, 1)`).bind(room, hash, t, t + TTL, today),
+                            VALUES (?, ?, ?, ?, ?, 1)`).bind(room, hash, made.created_at, t + TTL, today),
             ]);
             return state(made, {}, 201);
         }

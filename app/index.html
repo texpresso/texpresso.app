@@ -48,6 +48,8 @@
   button.icon { border: none; background: none; padding: .1rem .35rem; color: var(--muted); }
   #upload-folder { filter: grayscale(1); opacity: .7; }
   button.icon:hover { color: var(--strong); }
+  a.icon { padding: .1rem .35rem; color: var(--muted); text-decoration: none; font-weight: 600; }
+  a.icon:hover { color: var(--strong); }
 
   header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
   header .brand { font-weight: 600; }
@@ -332,6 +334,7 @@
   <span id="notice" aria-live="polite"></span>
   <button class="secondary" id="feedback-open" title="TeXpresso is in beta: tell us what works and what does not" hidden>Feedback</button>
   <button class="icon secondary" id="settings" title="Settings" aria-label="Settings">⚙</button>
+  <a class="icon secondary" id="help" href="manual.html" target="_blank" title="Manual" aria-label="Manual">?</a>
   <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
   <button class="icon" id="more" title="More" aria-label="More" aria-expanded="false">⋯</button>
 </header>

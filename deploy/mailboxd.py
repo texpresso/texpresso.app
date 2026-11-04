@@ -67,6 +67,10 @@ def iso(t):
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
 
 
+def iso_ms(ms):
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(ms // 1000)) + '.%03dZ' % (ms % 1000)
+
+
 class Error(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -112,7 +116,7 @@ class Mailbox:
                         **(headers or {})}, json.dumps(value).encode()
 
     def state(self, r, status=200, **extra):
-        return self.json({'ok': True, **extra, 'last': r['last'], 'snapshot': r['snapshot'],
+        return self.json({'ok': True, **extra, 'created': iso_ms(r['created_at']), 'last': r['last'], 'snapshot': r['snapshot'],
                           'entries': r['entries'], 'size': r['size'], 'expires': iso(r['expires_at']),
                           'limits': {'size': SIZE, 'ttl': TTL}}, status)
 
@@ -160,7 +164,7 @@ class Mailbox:
             self.collect(t)
             self.forget(room)
             self.db.execute('INSERT INTO mailbox_rooms (room, token, created_at, expires_at, day, writes) '
-                            'VALUES (?, ?, ?, ?, ?, 1)', (room, digest, t, t + TTL, today))
+                            'VALUES (?, ?, ?, ?, ?, 1)', (room, digest, int(time.time() * 1000), t + TTL, today))
             return self.state(self.room(room), 201)
         if not live:
             raise Error(404, 'No such room.')

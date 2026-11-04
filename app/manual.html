@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeXpresso Manual</title>
+<meta name="description" content="How to use TeXpresso, the LaTeX editor that typesets as you type.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script>
+  // The theme of the app (its settings), else the system's
+  try {
+    const theme = JSON.parse(localStorage.getItem('texpresso.settings'))?.theme ?? 'auto';
+    if (theme !== 'auto') document.documentElement.dataset.theme = theme;
+  } catch {}
+</script>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #222; --strong: #000; --muted: #666; --border: #d0d0d0; --bar: #f3f3f3;
+    --info: #4a6fa5; --link: #2f5b9a; --note: #eef3fa; --warn: #fff3d1; --warn-edge: #e0b440; --code: #f3f3f3;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #1c1d20; --fg: #d8d8d8; --strong: #fff; --muted: #9aa0a8; --border: #3b3f45; --bar: #25272b;
+      --info: #6d97d8; --link: #8db3ea; --note: #222b38; --warn: #3a321c; --warn-edge: #a8862c; --code: #2a2c30;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #1c1d20; --fg: #d8d8d8; --strong: #fff; --muted: #9aa0a8; --border: #3b3f45; --bar: #25272b;
+    --info: #6d97d8; --link: #8db3ea; --note: #222b38; --warn: #3a321c; --warn-edge: #a8862c; --code: #2a2c30;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--link); }
+  header.top { border-bottom: 1px solid var(--border); background: var(--bar); }
+  header.top .in { max-width: 70rem; margin: 0 auto; padding: .7rem 1rem; display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+  header.top .brand { font-weight: 700; color: var(--strong); text-decoration: none; }
+  header.top .open { margin-left: auto; }
+  .layout { max-width: 70rem; margin: 0 auto; padding: 0 1rem 4rem; display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 2.5rem; }
+  nav.toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto; padding: 1.5rem 0; font-size: .9rem; }
+  nav.toc ol { list-style: none; margin: 0; padding: 0; }
+  nav.toc li { margin: .15rem 0; }
+  nav.toc a { color: var(--muted); text-decoration: none; }
+  nav.toc a:hover { color: var(--strong); }
+  main { max-width: 44rem; padding-top: .5rem; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 1.5rem 0 .3rem; color: var(--strong); }
+  .lead { color: var(--muted); font-size: 1.1rem; margin: 0 0 1.5rem; }
+  h2 { font-size: 1.35rem; margin: 2.6rem 0 .6rem; padding-top: .4rem; border-top: 1px solid var(--border); color: var(--strong); }
+  h3 { font-size: 1.05rem; margin: 1.6rem 0 .3rem; color: var(--strong); }
+  p, ul, ol { margin: .6rem 0; }
+  li { margin: .25rem 0; }
+  code, kbd { font: .88em ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; background: var(--code); border-radius: 4px; padding: .05em .3em; }
+  kbd { border: 1px solid var(--border); border-bottom-width: 2px; }
+  .ui { white-space: nowrap; font-weight: 600; }
+  .note, .warn { border-left: 3px solid var(--info); background: var(--note); padding: .6rem .9rem; border-radius: 0 6px 6px 0; margin: 1rem 0; }
+  .warn { border-color: var(--warn-edge); background: var(--warn); }
+  .note p, .warn p { margin: .3rem 0; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .95rem; }
+  th, td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: .85rem; }
+  .table-wrap { overflow-x: auto; }
+  footer { color: var(--muted); font-size: .85rem; margin-top: 3rem; }
+  @media (max-width: 800px) {
+    .layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    nav.toc { position: static; max-height: none; padding: 1rem 0 0; border-bottom: 1px solid var(--border); }
+    nav.toc ol { columns: 2; column-gap: 1.5rem; }
+  }
+  @media print {
+    nav.toc, header.top .open { display: none; }
+    .layout { display: block; }
+  }
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="./">TeXpresso</a><span>Manual</span>
+  <a class="open" href="./">Open the app →</a>
+</div></header>
+
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <ol>
+    <li><a href="#start">Getting started</a></li>
+    <li><a href="#editor">Writing</a></li>
+    <li><a href="#preview">The preview</a></li>
+    <li><a href="#problems">Errors and output</a></li>
+    <li><a href="#files">Files</a></li>
+    <li><a href="#projects">Projects</a></li>
+    <li><a href="#slides">Slides (beamer)</a></li>
+    <li><a href="#sharing">Editing together</a></li>
+    <li><a href="#keeping">Changes kept for the absent</a></li>
+    <li><a href="#settings">Settings</a></li>
+    <li><a href="#small">Phones and tablets</a></li>
+    <li><a href="#offline">Offline, and as an app</a></li>
+    <li><a href="#privacy">What leaves your browser</a></li>
+    <li><a href="#limits">Limits</a></li>
+    <li><a href="#keys">Keyboard shortcuts</a></li>
+    <li><a href="#help">Help and feedback</a></li>
+  </ol>
+</nav>
+
+<main>
+<h1>TeXpresso manual</h1>
+<p class="lead">TeXpresso is a LaTeX editor in the browser that typesets as you type: there is
+no compile button to press, and the pages follow your edits within moments.</p>
+
+<p>It runs XeLaTeX entirely in your browser, with the packages of TeX Live. Your documents stay
+on your device: there is no account, and nothing to install.</p>
+
+<h2 id="start">Getting started</h2>
+<p>The first time, the app opens an example document: change a sentence, and watch the page on
+the right follow. The window has three parts:</p>
+<ul>
+  <li><strong>Files</strong>, on the left: the files of the project.</li>
+  <li><strong>The editor</strong>, in the middle, with the problems of the document below it.</li>
+  <li><strong>The preview</strong>, on the right: the pages, as they will print.</li>
+</ul>
+<p>To write your own document, create a project with <span class="ui">+</span> next to the project
+menu at the top, or bring one you have: drop its folder or its <code>.zip</code> on the window.
+<span class="ui">Reset…</span>, at the bottom of the file list, brings the example back.</p>
+
+<div class="note"><p>The first document takes a little longer: the app downloads the engine and
+the packages it needs. They are kept, and later documents start quickly, even offline.</p></div>
+
+<h2 id="editor">Writing</h2>
+<p>Every change is typeset as you type. Only the part of the document after your edit is
+computed again: long documents stay responsive. When the edit changes references, the table of
+contents or citations, the app compiles again on its own until they settle.</p>
+<ul>
+  <li><strong>Syntax highlighting</strong> for LaTeX, matching brackets, and brackets closed as you
+    open them.</li>
+  <li><strong>Search and replace</strong>: <kbd>Ctrl</kbd>+<kbd>F</kbd> (<kbd>⌘</kbd>+<kbd>F</kbd> on a Mac).</li>
+  <li><strong>Undo</strong> keeps the history of each file while the page is open.</li>
+  <li><strong>Vim keys</strong>, if you prefer: turn them on in the <a href="#settings">settings</a>.</li>
+</ul>
+<p>Your edits are saved in the browser as you go. There is nothing to save by hand; to keep a
+copy elsewhere, <a href="#files">download the project</a>.</p>
+
+<h3>From the source to the page, and back</h3>
+<ul>
+  <li><kbd>Alt</kbd>+<kbd>Enter</kbd> in the editor (or <span class="ui">⇥</span> in its bar) shows the
+    current line in the preview.</li>
+  <li><strong>Double-click</strong> the preview (on a touch screen, a long press) to jump to the
+    source of what you clicked.</li>
+  <li>With <span class="ui">Show the place of the cursor in the preview</span> in the settings, the
+    preview marks the line you are editing and keeps it on screen.</li>
+</ul>
+
+<h2 id="preview">The preview</h2>
+<p>The bar of the preview moves between pages (<span class="ui">◀ ▶</span>, or type a page number)
+and sets the zoom: <span class="ui">Fit width</span>, <span class="ui">Fit page</span>, or a size.
+Links in the document work: a reference or an entry of the table of contents takes you to its
+target, and web links open in a new tab.</p>
+<ul>
+  <li><span class="ui">◨</span> in the bar of the editor hides the preview, to give the editor the
+    whole width; click it again, or press <kbd>Alt</kbd>+<kbd>Enter</kbd>, to bring it back.</li>
+  <li>Drag the border between two panes to resize them; double-click it for the default size.
+    Sizes are remembered.</li>
+  <li>To have the preview on the left, see the <a href="#settings">settings</a>.</li>
+</ul>
+
+<h2 id="problems">Errors and output</h2>
+<p>Below the editor, <span class="ui">Problems</span> lists the errors and warnings of the document.
+Click one to go to its line. <span class="ui">Output</span> shows the log of TeX, as a terminal
+would. The ✓ at the top turns into a mark when something goes wrong; click it for details.</p>
+<p><span class="ui">Rebuild</span> compiles the document again from scratch, with empty auxiliary
+files (<code>.aux</code>, <code>.toc</code>…). Use it if references or the table of contents ever
+look wrong.</p>
+
+<h2 id="files">Files</h2>
+<p>A project is a folder of files: <code>.tex</code> sources, packages and classes of your own
+(<code>.sty</code>, <code>.cls</code>), bibliographies, pictures (PNG, JPEG, PDF).</p>
+<ul>
+  <li><span class="ui">+</span> creates a file; <span class="ui">⇪</span> uploads files, or a project as
+    <code>.zip</code>; <span class="ui">📁</span> uploads a folder. You can also drop files, folders or a
+    <code>.zip</code> anywhere on the window.</li>
+  <li><span class="ui">⇩</span> downloads the whole project as a <code>.zip</code>.</li>
+  <li>The <strong>main file</strong>, marked ★, is the one TeX compiles: <span class="ui">★</span>
+    next to another <code>.tex</code> file makes it the main one, as does the
+    <span class="ui">Main file</span> menu at the top.</li>
+  <li>Next to each file, <span class="ui">✎</span> renames it and <span class="ui">✕</span> deletes it.</li>
+</ul>
+
+<h2 id="projects">Projects</h2>
+<p>The menu at the top switches between your projects. Next to it, <span class="ui">+</span> creates
+one, <span class="ui">✎</span> renames the current one, and <span class="ui">🗑</span> deletes it.</p>
+<div class="warn">
+  <p><strong>Projects live in this browser only.</strong> Clearing the site's data, a private
+    window, or another browser or device does not have them. Download a <code>.zip</code> of the
+    projects you care about from time to time, or <a href="#sharing">share</a> them to have a copy
+    in another browser.</p>
+</div>
+<p>A project is edited in one tab at a time, to avoid conflicting changes. Opening it in another
+tab moves the editing there; the first tab says so, and <span class="ui">Edit here</span> brings
+it back.</p>
+<p>Each project is compiled with a version of TeX Live, chosen in the
+<a href="#settings">settings</a>: the newest for new projects. A project keeps its version until
+you change it, so that its pages do not change under you.</p>
+
+<h2 id="slides">Slides (beamer)</h2>
+<p>For <code>beamer</code> presentations:</p>
+<ul>
+  <li><span class="ui">▭</span> in the bar of the preview shows one slide at a time, following the
+    frame you are editing. The arrow keys, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Space</kbd>,
+    <kbd>Home</kbd> and <kbd>End</kbd> move between slides.</li>
+  <li><span class="ui">⛶</span> presents: the slides in full screen. <kbd>Esc</kbd> leaves.</li>
+  <li>In the bar of the editor, a menu lists the frames of the file, and
+    <span class="ui">+ Frame</span> adds one after the current frame.</li>
+</ul>
+
+<h2 id="sharing">Editing together</h2>
+<p><span class="ui">Share</span>, at the top, makes a link: anyone who opens it edits the project
+with you, at the same time, and sees your cursor. Send it as you would a document: whoever has
+the link can edit.</p>
+<ul>
+  <li>In the share dialog, set <strong>your name</strong>, as the others see it, and see who is there.
+    The button at the top says how many are editing: <span class="ui">Shared · 3</span>.</li>
+  <li><span class="ui">A̲</span>, in the bar of the editor, underlines the text of the others with
+    their color; hover over it (or tap it) to see who wrote it.</li>
+  <li>Undo undoes your own changes only.</li>
+  <li><span class="ui">Stop sharing</span> keeps the project in this browser as it is; the others
+    keep their copy.</li>
+</ul>
+<p>The files go directly from browser to browser, encrypted, while the project is open in both. The
+server that puts them in touch sees neither the files nor the key of the link. Some company or
+mobile networks forbid direct connections: two people both on such networks may not see each
+other.</p>
+
+<h2 id="keeping">Changes kept for the absent</h2>
+<p>Changes go from browser to browser only while both are open. If you work at different times (in
+different time zones, say), your coauthor would only get your changes the next time you are both
+online.</p>
+<p>So, when the last other person leaves, TeXpresso offers to <strong>keep the changes on the
+server</strong> (you can also turn it on in the share dialog). Then:</p>
+<ul>
+  <li>When you are left alone, your browser stores the changes there after a pause, and when you
+    close or hide the tab.</li>
+  <li>Whoever comes back gets them, even if nobody else is online, and is told whose changes
+    arrived; they are underlined with their author's color. Someone opening the link for the first
+    time gets the whole project the same way.</li>
+  <li>Changes are kept for <strong>7 days after the last one</strong>. The share dialog shows until
+    when, and <span class="ui">Stop keeping</span> deletes them from the server, for everyone.</li>
+</ul>
+<div class="note">
+  <p>The changes are encrypted in your browser with the key of the link: the server cannot read
+    them. It keeps them <strong>without guarantee</strong> (it may be full, or down): the copy in
+    each browser stays the reference. A project of more than about 20 MB cannot be kept.</p>
+</div>
+
+<h2 id="settings">Settings</h2>
+<p><span class="ui">⚙</span> at the top. Settings are kept in this browser, and apply at once.</p>
+<div class="table-wrap"><table>
+  <tr><th>Setting</th><th>What it does</th></tr>
+  <tr><td>Show the place of the cursor in the preview</td><td>Marks the line you are editing in the
+    pages, and scrolls to keep it on screen.</td></tr>
+  <tr><td>Preview on the left</td><td>Swaps the editor and the preview.</td></tr>
+  <tr><td>Vim keys</td><td>Vim's modes and commands in the editor: <kbd>Esc</kbd> for normal mode,
+    the mode shown below the text; <code>:w</code> saves at once.</td></tr>
+  <tr><td>Send crash reports</td><td>When the engine or the app fails, sends the error, the app's
+    version and your browser's name, never your documents. On by default.</td></tr>
+  <tr><td>Theme</td><td>Light, dark, or as your system.</td></tr>
+  <tr><td>Compiled with</td><td>The version of TeX Live of this project. Another version may
+    typeset it a little differently; for a shared project, it changes for everyone.</td></tr>
+</table></div>
+
+<h2 id="small">Phones and tablets</h2>
+<p>On a small screen, the file list moves into a drawer (<span class="ui">☰</span>), and buttons at
+the bottom choose what to show: <span class="ui">Files</span>, <span class="ui">Edit</span>,
+<span class="ui">Both</span> or <span class="ui">PDF</span>. Buttons of the top bar that do not fit are
+under <span class="ui">⋯</span>.</p>
+<p>While the on-screen keyboard is open, a row above it has the characters TeX needs and keyboards
+hide: <code>\ { } [ ] $ ^ _ &amp; % ~ #</code>. A long press on the preview jumps to the source.</p>
+
+<h2 id="offline">Offline, and as an app</h2>
+<p>Once opened, TeXpresso works without a connection: projects open, and documents compile with
+the packages they used before. A package used for the first time needs the connection once.</p>
+<p>Where the browser offers it, <span class="ui">Install</span> at the top adds TeXpresso to your
+device as an app, with its own window and icon.</p>
+
+<h2 id="privacy">What leaves your browser</h2>
+<p>Your documents are not sent anywhere, except as you choose:</p>
+<ul>
+  <li><strong>Sharing</strong> sends your files to the people you share them with, directly and
+    encrypted; if the changes are <a href="#keeping">kept</a>, encrypted on the server too.</li>
+  <li><strong>Feedback</strong> sends what you write, with the version of the app and of TeX Live,
+    and the name and e-mail you choose to give.</li>
+  <li><strong>Crash reports</strong> send the error, the app's version and your browser's name, never
+    your documents. Turn them off in the settings.</li>
+</ul>
+<p>The app downloads TeX Live packages as your documents need them: the server sees which packages
+are fetched, not your documents.</p>
+
+<h2 id="limits">Limits</h2>
+<ul>
+  <li><strong>XeLaTeX only.</strong> Documents written for pdfLaTeX usually work; those relying on
+    pdfLaTeX-only packages or primitives may not. LuaLaTeX documents do not.</li>
+  <li><strong>No BibTeX or Biber.</strong> Bibliographies written with <code>thebibliography</code>
+    work. With BibTeX or <code>biblatex</code>, run it elsewhere and add the <code>.bbl</code> file to
+    the project.</li>
+  <li><strong>No external programs</strong>: no <code>makeindex</code>, no shell escape
+    (<code>minted</code>, <code>\write18</code>).</li>
+  <li><strong>Fonts</strong> are those of TeX Live: the fonts installed on your computer are not
+    available.</li>
+  <li>Some rare PDF drawing features (complex shadings) may not show in the preview.</li>
+  <li>Compiling only what follows an edit needs a browser with WebAssembly JSPI (recent Chrome and
+    Edge have it). Other browsers compile the whole document at each change, which is slower on
+    long documents.</li>
+</ul>
+
+<h2 id="keys">Keyboard shortcuts</h2>
+<p>On a Mac, <kbd>⌘</kbd> replaces <kbd>Ctrl</kbd>.</p>
+<div class="table-wrap"><table>
+  <tr><th>Keys</th><th>Where</th><th>Does</th></tr>
+  <tr><td><kbd>Alt</kbd>+<kbd>Enter</kbd></td><td>Editor</td><td>Show the current line in the preview</td></tr>
+  <tr><td>Double-click</td><td>Preview</td><td>Jump to the source</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Editor</td><td>Search and replace</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Editor</td><td>Undo, redo</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>/</kbd></td><td>Editor</td><td>Comment or uncomment the lines</td></tr>
+  <tr><td><kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>Editor</td><td>Indent, unindent</td></tr>
+  <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd>, <kbd>Alt</kbd>+<kbd>↓</kbd></td><td>Editor</td><td>Move the line up, down</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td>Editor</td><td>Select the next occurrence</td></tr>
+  <tr><td><kbd>Esc</kbd>, <code>:w</code></td><td>Editor, with Vim keys</td><td>Normal mode; save</td></tr>
+  <tr><td>Arrows, <kbd>Space</kbd>, <kbd>Page Up</kbd>/<kbd>Down</kbd>, <kbd>Home</kbd>, <kbd>End</kbd></td><td>Slides</td><td>Move between slides</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Presenting</td><td>Leave full screen</td></tr>
+  <tr><td><kbd>Enter</kbd>, <kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>Feedback</td><td>Send; new line</td></tr>
+</table></div>
+
+<h2 id="help">Help and feedback</h2>
+<p>TeXpresso is in beta. The <span class="ui">Feedback</span> panel, in the corner of the app, is a
+conversation with us: tell us what works, what does not, what you miss. A few words are enough,
+and we read every message. If you would like an answer, leave an e-mail.</p>
+
+<footer>TeXpresso is free software.</footer>
+</main>
+</div>
+</body>
+</html>
