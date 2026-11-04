@@ -67,7 +67,7 @@ LDFLAGS_jspi = -sJSPI -sJSPI_IMPORTS=fs_lookup,fs_fetch,host_poll -sJSPI_EXPORTS
 ifneq ($(PROFILE),)
 default: save-default profile-$(PROFILE)
 	@rm -f $(BUILD_DIRECTORY)/default
-	@ln -sf $(shell realpath $(BUILD_DIRECTORY)/$(PROFILE)) $(BUILD_DIRECTORY)/default
+	@ln -sfn $(PROFILE) $(BUILD_DIRECTORY)/default   # relative: the repository can move
 else
 default:
 	@echo
