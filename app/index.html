@@ -1432,6 +1432,10 @@
         if (!settings.cursor || !openPath || $('source').hidden) return preview.mark(null);
         const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
         const found = previewAt(openPath, line);
+        // While the engine works, the line may not be in the pages yet: the
+        // mark stays where it is, rather than go (and scroll) to the
+        // nearest line, on the page before
+        if ((busy || dirty || debounce) && found?.line !== line) return;
         if (!found) return preview.mark(null);
         preview.mark(found.page, found.rects, { scroll: scroll || cursorMoved });
         cursorMoved = false;
@@ -2381,15 +2385,18 @@
     // Pages past the end of the output are removed only when the output is
     // that of a run that finished without errors: finished is the version of
     // the DVI when the run ended. Once a newer change rolls back, the output is truncated
-    // until the engine reaches the end again.
-    let renderRequest = null, finished = -1;
+    // until the engine reaches the end again. And only once the edits pause
+    // (TRIM_QUIET ms), the engine idle: while typing, the page count and the
+    // scroll do not move, even if a run ends short of the pages shown.
+    let renderRequest = null, finished = -1, drawnVersion = -1;  // the version drawn
     function scheduleRender(delay = 16) {
         renderRequest ??= new Promise(resolve => setTimeout(() => {
             renderRequest = null;
-            const complete = dvi.version === finished, bytes = dvi.data.slice();
+            const version = dvi.version, bytes = dvi.data.slice();
             resolve(preview.update(bytes, dvi.takeChanged()).then(() => {
                 // ... and not when a later update overtook this one
-                if (complete && preview.bytes === bytes) preview.trim();
+                if (preview.bytes === bytes) drawnVersion = version;
+                if (version === finished) trimWhenQuiet();
                 if (followPending) follow();
                 if (settings.cursor) markCursor();
                 return preview.count;
@@ -2398,6 +2405,20 @@
         return renderRequest;
     }
     const rendered = () => Promise.resolve(renderRequest).then(() => preview.rendering);
+
+    const TRIM_QUIET = 1000;
+    let lastEdit = -Infinity, trimTimer = null;
+    function trimWhenQuiet() {
+        clearTimeout(trimTimer);
+        const wait = lastEdit + TRIM_QUIET - performance.now();
+        if (wait > 0) {
+            trimTimer = setTimeout(trimWhenQuiet, wait);
+            return;
+        }
+        // A newer run trims when it finishes
+        if (busy || dirty || debounce || stopping || dvi.version !== finished || drawnVersion !== finished) return;
+        preview.trim();
+    }
 
     async function renderPages() {
         await scheduleRender();
@@ -2590,6 +2611,7 @@
     }
 
     function onEdit(changes) {
+        lastEdit = performance.now();
         followPending = true;
         onSlidesEdit();
         if (openPath) {

@@ -390,6 +390,16 @@ const YIELD_MS = 4;
 // A single cycle expanding for longer than this is likely an infinite loop.
 const LOOP_MS = 500;
 
+// Typing in a burst, each edit rolls the engine back before it finishes the
+// page shown: the page would only come back once the typing pauses. With
+// HOLD_IN_BURSTS, once edits have kept the page shown from being finished
+// for BURST_MS, the next ones are held until it is (it shows the text of a
+// moment ago, whole), or the document is, or for HOLD_MAX_MS at most; then
+// they are given to the engine at once. false: every edit at once.
+const HOLD_IN_BURSTS = true;
+const BURST_MS = 300;
+const HOLD_MAX_MS = 2000;
+
 // Yields without the 4 ms clamping of nested timers.
 const channel = new MessageChannel();
 const yielded = [];
@@ -419,6 +429,10 @@ class Session {
         this.lastYield = performance.now();
         this.loop = { cycle: -1, since: 0 };
         this.fatal = null;        // message of the last fatal error
+        this.held = [];           // patches not given to the engine yet (bursts)
+        this.heldSince = 0;
+        this.heldCursor = null;   // the cursor in the text with them
+        this.changedSince = null; // first change given since the page shown was finished
     }
 
     // Returns 1 if the change invalidates part of the run.
@@ -434,8 +448,8 @@ class Session {
 
     // Returns 1 if the edits invalidate part of the run. They are applied
     // from the last one, so that offsets stay valid; if the engine cannot
-    // patch the file, it gets the whole new contents.
-    patchFile(path, edits) {
+    // patch the file, it gets the whole new contents (then whole()).
+    patchFile(path, edits, whole = () => {}) {
         const M = this.M;
         return withString(M, path, pathPtr => {
             let invalidated = 0;
@@ -446,27 +460,75 @@ class Session {
                 let r;
                 try { r = M._tex_patch_file(pathPtr, from, to, ptr, text.length); }
                 finally { M._free_buffer(ptr); }
-                if (r < 0) return this.setFile(path, userFiles.get(path));
+                if (r < 0) {
+                    whole();
+                    return this.setFile(path, userFiles.get(path));
+                }
                 invalidated |= r;
             }
             return invalidated;
         });
     }
 
+    // While edits are held, the cursor too: it is in the text with them, and
+    // in the engine's text it would be further, past the line it is on (the
+    // engine keeps a snapshot before that line, for the next edits)
     setCursor(path, offset) {
+        if (this.held.length || this.holding()) {
+            this.heldCursor = { path, offset };
+            return;
+        }
         withString(this.M, path, ptr => this.M._tex_set_cursor(ptr, offset));
     }
 
     // Changes from the page. The engine rolls back when it next polls; a
-    // waiting engine is woken up only if the change affects the run.
+    // waiting engine is woken up only if the change affects the run. In a
+    // burst, edits are held (see HOLD_IN_BURSTS).
     update({ put = {} }, patch = null) {
-        let invalidated = false;
-        for (const path of Object.keys(put))
+        const files = Object.keys(put);
+        if (patch && !files.length && this.holding()) {
+            this.held.push(patch);
+            this.heldSince ||= performance.now();
+            return;
+        }
+        // (held edits first: they come before)
+        let invalidated = this.release();
+        for (const path of files)
             if (this.setFile(path, userFiles.get(path))) invalidated = true;
         if (patch && this.patchFile(patch.path, patch.edits)) invalidated = true;
+        if (invalidated) this.changedSince ??= performance.now();
         if (!this.wake) return;
         if (invalidated) this.resume(0);
         else postMessage({ cmd: 'unchanged', id: this.id });
+    }
+
+    // Whether a new edit waits: the engine is running, and edits have kept
+    // the page shown from being finished for a while
+    holding() {
+        if (!HOLD_IN_BURSTS || this.wake || view < 0) return false;
+        return this.held.length > 0 || (this.changedSince !== null && performance.now() - this.changedSince > BURST_MS);
+    }
+
+    // The held edits, to the engine: true if they invalidate part of the run.
+    // A file patched whole has the later edits already.
+    release() {
+        const held = this.held, whole = new Set();
+        this.held = [];
+        this.heldSince = 0;
+        let invalidated = false;
+        for (const { path, edits } of held)
+            if (!whole.has(path) && this.patchFile(path, edits, () => whole.add(path))) invalidated = true;
+        const cursor = this.heldCursor;
+        this.heldCursor = null;
+        if (cursor) this.setCursor(cursor.path, cursor.offset);
+        if (invalidated) this.changedSince = performance.now();
+        return invalidated;
+    }
+
+    // The page shown, or the document, is finished: the edits held go on
+    finishedShown() {
+        this.changedSince = null;
+        return this.release();
     }
 
     stop() {
@@ -497,14 +559,16 @@ class Session {
         }
         if (this.stopRequested) return 1;
         const now = performance.now();
+        if (this.held.length && now - this.heldSince > HOLD_MAX_MS) this.release();
+        // Held edits instead of waiting: the engine goes on with them
         if (reason === POLL_DONE)
-            return this.wait('done', { cmd: 'done' });
+            return this.finishedShown() ? 0 : this.wait('done', { cmd: 'done' });
         if (reason === POLL_FAILED)
-            return this.wait('failed', { cmd: 'failed', message: this.fatal });
+            return this.finishedShown() ? 0 : this.wait('failed', { cmd: 'failed', message: this.fatal });
         if (reason === POLL_EXPANSION) {
             if (this.loop.cycle !== cycle) this.loop = { cycle, since: now };
             else if (now - this.loop.since > LOOP_MS)
-                return this.wait('paused', { cmd: 'paused', cycle });
+                return this.finishedShown() ? 0 : this.wait('paused', { cmd: 'paused', cycle });
         }
         // At the end of the page being looked at, wait for the page to show
         // it before computing the next ones (at most PAGE_WAIT_MS)
@@ -532,6 +596,8 @@ Session.prototype.waitDrawn = function (page) {
             clearTimeout(timer);
             this.drawn = () => {};
             this.lastYield = performance.now();
+            // Shown: the edits held go on (the engine rolls back for them)
+            this.finishedShown();
             resolve(this.stopRequested ? 1 : 0);
         };
     });
