@@ -5,6 +5,17 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## 2026-11-05
+
+- **A test deployment next to production.** `deploy/test.conf.example`
+  reads the production configuration and gives another host, Worker and
+  D1 database, on the same bucket (deploy/README.md, "A test
+  deployment"). For it, `setup` no longer replaces the bucket's CORS
+  origins: it adds the app's and `EXTRA_ORIGINS` to those there (read
+  with `wrangler r2 bucket cors list`; it stops if they cannot be read),
+  so the setup of one deployment does not lock the other out.
+  `CORS_REPLACE=1` replaces them as before.
+
 ## 2026-11-04
 
 - **`deploy/db.sh` works the first time.** Logged in with `wrangler

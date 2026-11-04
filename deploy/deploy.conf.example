@@ -1,6 +1,7 @@
 # Settings of deploy.sh: copy, edit, then run e.g.
 #   deploy/deploy.sh my.conf setup
 #   deploy/deploy.sh my.conf release
+# A test deployment next to it: test.conf.example
 
 # Address of the app, in a folder of the host of the site (site/)
 APP_URL=https://example.com/beta/
@@ -29,6 +30,7 @@ BUCKET=texpresso-data
 #ZONE=example.com
 #ZONE_ID=                       # zone of DATA_URL, to connect it to the bucket from setup
 #EXTRA_ORIGINS="http://localhost:8000"
+#CORS_REPLACE=                  # set: setup removes the origins it is not given
 #RCLONE_REMOTE=r2
 #ENGINE_BUILD=$REPO/build/engine/release
 #OUT=$REPO/build/deploy
