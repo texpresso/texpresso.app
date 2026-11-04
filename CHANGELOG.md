@@ -7,6 +7,12 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-04
 
+- **`deploy/db.sh` works the first time.** Logged in with `wrangler
+  login`, its first query after the access token expired failed with an
+  invalid login, and the same command again worked. It now runs `wrangler
+  whoami` first (not with `-l`), which renews the token, as `deploy.sh`
+  always did in its check of the logins.
+
 - **Pictures named `.pdf` that are PNGs (or JPEG, BMP) are included.**
   arXiv papers made with pdfLaTeX have them (pdfTeX looks at the
   contents), e.g. arXiv:2104.11857, whose seven figures all failed:

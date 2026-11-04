@@ -48,6 +48,11 @@ else
   cd "$REPO"
 fi
 
+# Logged in with `wrangler login`, the first command after the access token
+# expired fails ("invalid login"), and the next one works: whoami renews
+# the token first, as in deploy.sh (its check of the logins)
+[ "$WHERE" = --local ] || $WRANGLER whoami > /dev/null 2>&1 || true
+
 run() { $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --command "$1"; }
 number() { case ${1:-x} in *[!0-9]*) echo "$0: $QUERY: not a number: $1" >&2; exit 2 ;; esac; }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
