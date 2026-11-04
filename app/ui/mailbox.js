@@ -1,28 +1,38 @@
 // The mailbox of a shared project (deploy/MAILBOX.md): when its room is
-// kept, the changes made here are also stored on the server, encrypted, and
-// those made by others while this browser was away are read from there.
+// kept, the changes are also stored on the server, encrypted, and those
+// made by others while this browser was away are read from there.
 //
-//   const mailbox = new Mailbox(url, share, doc, { user, isPeer, onState, onAway });
+// While others are online, they have the changes: nothing is stored. The
+// browser left alone stores what the room lacks, its own changes and those
+// of the others it got, as one entry: after a pause (IDLE), and when the
+// tab is hidden or closes, then whoever is online (everyone may be leaving
+// at once; storing twice is harmless).
+//
+//   const mailbox = new Mailbox(url, share, doc, { user, authorOf, peers, onState, onAway });
 //   mailbox.start()            reads the room, then keeps up with it
 //   mailbox.keep()             makes the room: the changes are kept from now
 //   mailbox.stop()             deletes it, for everyone
 //   mailbox.state              the room ({ expires, size, limits, … }), or null
-//   mailbox.flush()            stores the pending changes now
+//   mailbox.alone()            the others left: store after a pause
+//   mailbox.flush()            stores what the room lacks now
 //   mailbox.destroy()
 //
-// user() → { name, color }, sent with the changes; isPeer(origin): the
-// update came from another browser (its author stores it); onState(state)
-// when the room is made, read, full (state.full) or gone (null); onAway(users,
-// clients) when changes of others were read: their users, and the user of
-// each Yjs client (Map) for authorship.
+// user() → { name, color }, who stores; authorOf(client) → the user of a
+// Yjs client, if known (sent for authorship); peers() → how many others
+// are online; onState(state) when the room is made, read, full
+// (state.full) or gone (null); onAway(users, authors) when changes of
+// others were read: their users, and the user of Yjs clients (Map).
 //
 // Kept in this browser (localStorage, by room): seen, the number of the
 // last entry read; sv, the state vector of what the room has as far as this
-// browser knows (client → clock); dirty, changes made here not stored yet.
+// browser knows (client → clock); ds, a hash of the deletions of the
+// project when the room last had them all (deletions do not show in state
+// vectors). The room lacks something from here when the project is ahead
+// of sv, or its deletions changed.
 
 import { Y } from '../vendor/codemirror/codemirror.js';
 
-const FLUSH = 30000;        // changes grouped this long
+const IDLE = 60000;         // a pause in the changes this long, then store
 const PULL = 5 * 60000;     // read the room this often
 const RETRY = 60000;        // after a refusal (429, 503) or no network
 const COMPACT = 40;         // entries since the snapshot that ask for a new one
@@ -59,35 +69,33 @@ function encodeSv(sv) {
     return new Uint8Array(out);
 }
 const svOf = encoded => Object.fromEntries(Y.decodeStateVector(encoded));
+// (parseUpdateMeta: encodeStateVectorFromUpdate leaves out the clients
+// whose changes in the update do not start at clock 0)
 function mergeSv(into, update) {
-    for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVectorFromUpdate(update)))
+    for (const [client, clock] of Y.parseUpdateMeta(update).to)
         if (!(into[client] >= clock)) into[client] = clock;
 }
 
 export class Mailbox {
-    constructor(url, { room, key }, doc, { user, isPeer = () => false, onState = () => {}, onAway = () => {} }) {
+    constructor(url, { room, key }, doc, { user, authorOf = () => null, peers = () => 0, onState = () => {},
+                                         onAway = () => {} }) {
         this.url = `${url}${room}`;
         this.storageKey = `texpresso.mailbox.${room}`;
         this.doc = doc;
         this.user = user;
-        this.isPeer = isPeer;
+        this.authorOf = authorOf;
+        this.peers = peers;
         this.onState = onState;
         this.onAway = onAway;
         this.keys = roomKeys(key);
         this.state = null;
-        this.pending = [];          // updates made here, not stored yet
         this.timer = null;          // flush
         this.ops = Promise.resolve();
         this.destroyed = false;
-        this.local = { seen: 0, sv: {}, dirty: false };
+        this.local = { seen: 0, sv: {}, ds: '' };
         try { Object.assign(this.local, JSON.parse(localStorage.getItem(this.storageKey)) ?? {}); } catch {}
 
-        this.onUpdate = (update, origin) => {
-            if (origin === this || this.isPeer(origin)) return;
-            this.pending.push(update);
-            if (!this.local.dirty) { this.local.dirty = true; this.save(); }
-            if (this.state && !this.state.full && !this.timer) this.timer = setTimeout(() => this.flush(), FLUSH);
-        };
+        this.onUpdate = (update, origin) => origin === this || this.later(IDLE);
         this.onVisible = () => document.visibilityState === 'hidden' ? this.flush({ closing: true }) : this.refresh();
         this.onOnline = () => this.refresh();
         this.onHide = () => this.flush({ closing: true });
@@ -112,9 +120,16 @@ export class Mailbox {
         window.removeEventListener('pagehide', this.onHide);
     }
 
+    // Store after a delay (again from now), if alone then
+    later(delay) {
+        clearTimeout(this.timer);
+        this.timer = this.state && !this.state.full ? setTimeout(() => this.flush({ alone: true }), delay) : null;
+    }
+    alone() { this.later(IDLE); }
+
     // Forget what this browser knows of the room
     forget() {
-        this.local = { seen: 0, sv: {}, dirty: this.local.dirty };
+        this.local = { seen: 0, sv: {}, ds: '' };
         try { localStorage.removeItem(this.storageKey); } catch {}
     }
 
@@ -168,8 +183,15 @@ export class Mailbox {
     // compressed (deflate-raw), when it gains; 1: as is (pictures, PDFs…).
     // Compressed before encrypted: encrypted bytes do not compress.
     // -----------------------------------------------------------
-    async seal(update, clients) {
-        const header = text.encode(JSON.stringify({ clients, user: this.user() }));
+    // The header: who stores, and the users of the Yjs clients of the update
+    // known here (for authorship)
+    async seal(update) {
+        const authors = {};
+        for (const client of Y.parseUpdateMeta(update).to.keys()) {
+            const user = client === this.doc.clientID ? this.user() : this.authorOf(client);
+            if (user?.name) authors[client] = { name: user.name, color: user.color };
+        }
+        const header = text.encode(JSON.stringify({ user: this.user(), authors }));
         let body = new Uint8Array(4 + header.length + update.length);
         new DataView(body.buffer).setUint32(0, header.length);
         body.set(header, 4);
@@ -209,7 +231,7 @@ export class Mailbox {
             if (reply.status === 200) {
                 this.setState(reply.data);
                 await this.pull();
-                await this.catchUp();
+                if (this.peers() === 0) await this.catchUp();  // else they have it
                 await this.compact();
             } else if (reply.status === 404 || reply.status === 403)
                 this.setState(null);
@@ -240,6 +262,8 @@ export class Mailbox {
     async pull() {
         const reply = await this.request('GET', '/log', { query: `?after=${this.local.seen}` });
         if (reply.status !== 200) return this.gone(reply);
+        // The room had everything from here: it has the result too
+        const clean = !(await this.lacks());
         const data = reply.data, view = new DataView(data.buffer, data.byteOffset, data.byteLength);
         const users = new Map(), authors = new Map();
         const me = this.user();
@@ -251,58 +275,62 @@ export class Mailbox {
                 const { header, update } = await this.open(entry);
                 Y.applyUpdate(this.doc, update, this);
                 mergeSv(this.local.sv, update);
-                const user = header.user;
-                if (user?.name && (user.name !== me.name || user.color !== me.color)) {
-                    users.set(`${user.name}\n${user.color}`, user);
-                    for (const client of header.clients ?? []) authors.set(client, user);
-                }
+                const others = user => user?.name && (user.name !== me.name || user.color !== me.color);
+                for (const [client, user] of Object.entries(header.authors ?? {}))
+                    if (others(user)) {
+                        authors.set(Number(client), user);
+                        users.set(`${user.name}\n${user.color}`, user);
+                    }
+                if (!header.authors && others(header.user)) users.set(`${header.user.name}\n${header.user.color}`, header.user);
             } catch (err) {
                 console.warn(`mailbox: entry ${seq} dropped:`, err);
             }
             this.local.seen = seq;
         }
+        if (clean) this.local.ds = await this.deletions();
         this.save();
         if (users.size) this.onAway([...users.values()], authors);
     }
 
-    // What the room lacks from here: changes made offline, or not stored
-    // before the tab closed
-    async catchUp() {
-        if (!this.state || this.state.full) return;
+    // A hash of the deletions of the project ('' for none)
+    async deletions() {
+        const ds = Y.encodeStateAsUpdate(this.doc, Y.encodeStateVector(this.doc));
+        if (ds.length === 2 && !ds[0] && !ds[1]) return '';   // no structs, no deletions
+        return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', ds)).subarray(0, 12));
+    }
+
+    // Whether the room lacks something from here
+    async lacks() {
         const mine = svOf(Y.encodeStateVector(this.doc));
-        const ahead = Object.entries(mine).some(([client, clock]) => !(this.local.sv[client] >= clock));
-        if (!ahead && !this.local.dirty) return;
-        this.pending = [];
-        await this.post(Y.encodeStateAsUpdate(this.doc, encodeSv(this.local.sv)), []);
+        return Object.entries(mine).some(([client, clock]) => !(this.local.sv[client] >= clock))
+            || await this.deletions() !== this.local.ds;
     }
 
-    flush({ closing = false } = {}) {
-        clearTimeout(this.timer);
-        this.timer = null;
-        if (!this.state || this.state.full || !this.pending.length) return this.ops;
-        return this.run(async () => {
-            if (!this.pending.length || !this.state) return;
-            const update = Y.mergeUpdates(this.pending);
-            this.pending = [];
-            await this.post(update, [this.doc.clientID], closing);
-        });
-    }
-
-    async post(update, clients, keepalive = false) {
-        const reply = await this.request('POST', '/log', { body: await this.seal(update, clients), keepalive });
+    // What the room lacks from here: changes made offline, or not stored
+    // before the tab closed, or received from others while together
+    async catchUp({ keepalive = false } = {}) {
+        if (!this.state || this.state.full || !await this.lacks()) return;
+        const ds = await this.deletions();
+        const update = Y.encodeStateAsUpdate(this.doc, encodeSv(this.local.sv));
+        const reply = await this.request('POST', '/log', { body: await this.seal(update), keepalive });
         if (reply.status === 200) {
             mergeSv(this.local.sv, update);
+            this.local.ds = ds;
             if (reply.data.seq === this.local.seen + 1) this.local.seen = reply.data.seq;
-            if (!this.pending.length) this.local.dirty = false;
             this.save();
             const { seq, ...state } = reply.data;
             this.setState(state);
-        } else if (!this.gone(reply)) {
-            // Later (429, 503, no network)
-            this.pending.unshift(update);
-            clearTimeout(this.timer);
-            this.timer = setTimeout(() => this.flush(), RETRY);
-        }
+        } else if (!this.gone(reply))
+            this.later(RETRY);  // 429, 503, no network
+    }
+
+    // Store now: alone, only if nobody else is online (they have the
+    // changes); closing, whoever is
+    flush({ alone = false, closing = false } = {}) {
+        clearTimeout(this.timer);
+        this.timer = null;
+        if (!this.state || this.state.full || (alone && this.peers() > 0)) return this.ops;
+        return this.run(() => this.catchUp({ keepalive: closing }));
     }
 
     // Many entries since the last snapshot: one snapshot of the whole
@@ -310,15 +338,14 @@ export class Mailbox {
     async compact() {
         const state = this.state;
         if (!state || state.full || state.entries <= COMPACT || this.local.seen !== state.last) return;
-        // The snapshot has the changes pending now
+        // The snapshot has the changes of this browser too
+        const ds = await this.deletions();
         const update = Y.encodeStateAsUpdate(this.doc), sv = svOf(Y.encodeStateVector(this.doc));
-        const included = this.pending.length;
-        const reply = await this.request('PUT', '/snapshot', { body: await this.seal(update, []),
+        const reply = await this.request('PUT', '/snapshot', { body: await this.seal(update),
                                                                query: `?upto=${this.local.seen}` });
         if (reply.status === 200) {
-            this.pending.splice(0, included);
             this.local.sv = sv;
-            this.local.dirty = this.pending.length > 0;
+            this.local.ds = ds;
             this.save();
             this.setState(reply.data);
         } else this.gone(reply);
