@@ -13,5 +13,18 @@
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
     { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "categories": ["education", "productivity", "utilities"],
+  "screenshots": [
+    { "src": "manual/example.webp", "sizes": "1280x800", "type": "image/webp", "form_factor": "wide",
+      "label": "The file list, the editor and the pages, compiled as you type" },
+    { "src": "manual/sync.webp", "sizes": "1280x800", "type": "image/webp", "form_factor": "wide",
+      "label": "The cursor in the source, and the same place marked in the pages" },
+    { "src": "manual/problems.webp", "sizes": "1280x800", "type": "image/webp", "form_factor": "wide",
+      "label": "Errors and warnings, with their lines" },
+    { "src": "manual/phone-edit.webp", "sizes": "585x1266", "type": "image/webp", "form_factor": "narrow",
+      "label": "On a phone: the editor" },
+    { "src": "manual/phone-pdf.webp", "sizes": "585x1266", "type": "image/webp", "form_factor": "narrow",
+      "label": "On a phone: the pages" }
   ]
 }
