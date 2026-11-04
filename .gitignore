@@ -13,7 +13,6 @@
 # The earlier bundle and the desktop TeXpresso, not in this repository
 /bundle/
 /texpresso/
-_opam
 
 # Deployment settings and keys: kept outside the repository (deploy/README.md)
 *.conf

@@ -33,9 +33,6 @@ Structure of the repository:
   of the local app (`build/txetex.fmt`), the working directories of the
   scripts (`build/deploy`, `build/prefetch`...). Removing it loses no
   source, only time.
-- [legacy/](legacy/)
-  An earlier renderer and frontend, in OCaml (`dvi-render/`, `http/`,
-  `frontend/`).
 - [CHANGELOG.md](CHANGELOG.md), [TODO.md](TODO.md)
   Notable changes, mostly of the engine; deferred work and known
   problems.
@@ -67,12 +64,6 @@ The top-level `Makefile` runs the usual tasks (`make help`): `make engine`,
    It is made by the native release engine from the bundle (`BUNDLE`,
    default `bundles/tt2026`). Make it again after a change of the bundle or
    of the engine's memory layout.
-
-For the OCaml parts, in `legacy/`:
-```sh
-opam switch create . 4.14.2 # optional step
-opam install js_of_ocaml uutf brr vg sexplib0 ppx_sexp_conv
-```
 
 ## Running the app locally
 
