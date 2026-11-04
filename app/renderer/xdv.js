@@ -26,7 +26,15 @@ const XDV_FLAG_COLORED = 0x0200, XDV_FLAG_VARIATIONS = 0x0800,
       XDV_FLAG_EXTEND = 0x1000, XDV_FLAG_SLANT = 0x2000,
       XDV_FLAG_EMBOLDEN = 0x4000;
 
-const DVI_XDV5 = 5;
+const DVI_XDV5 = 5, DVI_XDV7 = 7;
+
+// In XDV, the operation 250 (BEGIN_REFLECT in DVI, which XeTeX does not
+// write) carries the tags of an engine with an input clock (TeXpresso's
+// kernel): the context of the next native word (4 bytes), its runs of
+// consecutive tags, each one its first tag (4) and length (2); a single
+// run of length 0 opens a run of tags for the characters of TFM fonts
+// set after it, each one the tag after the previous.
+const isXdv = version => version >= DVI_XDV5 && version <= DVI_XDV7;
 
 class Reader {
     constructor(bytes, pos = 0) {
@@ -108,8 +116,12 @@ function readNativeFontDef(r, version) {
 function skipOperands(r, op, version, onFontDef) {
     if (op < SET1 || op === NOP || op === PUSH || op === POP ||
         op === W0 || op === X0 || op === Y0 || op === Z0 ||
-        (op >= FNT_NUM_0 && op < FNT1) || op === BEGIN_REFLECT || op === END_REFLECT)
+        (op >= FNT_NUM_0 && op < FNT1) || op === END_REFLECT)
         return true;
+    if (op === BEGIN_REFLECT) {
+        if (isXdv(version)) { r.skip(4); r.skip(6 * r.u16()); }
+        return true;
+    }
     if (op < SET_RULE) { r.skip(op - SET1 + 1); return true; }
     if (op === SET_RULE || op === PUT_RULE) { r.skip(8); return true; }
     if (op < PUT_RULE) { r.skip(op - PUT1 + 1); return true; }
@@ -510,6 +522,72 @@ class Interpreter {
         this.links = [];
         this.link = null;
         this.dests = new Map();
+        // Tags (see isXdv): the glyphs of the page with the tags of their
+        // characters, { tag, context, word, glyph, character, x0, y0, x1,
+        // y1, baseline } in bp, y down; the tags of the next native word,
+        // and the run of the TFM characters
+        this.tagged = [];
+        this.tags = { context: 0, runs: null, words: 0, tfmNext: -1, tfmIndex: 0 };
+        this.replaying = 0;
+    }
+
+    // The box of text from h0 to h1 (DVI units, from the current point) at
+    // a baseline dy below it, of a font size (bp), on the page
+    textBox(st, h0, h1, dy, size) {
+        const s = this.s, [x, y] = this.currentPoint(st), base = y - dy * s;
+        const corners = [[x + h0 * s, base - 0.25 * size], [x + h1 * s, base - 0.25 * size],
+                         [x + h0 * s, base + 0.8 * size], [x + h1 * s, base + 0.8 * size]]
+            .map(([px, py]) => this.toPage(st, px, py));
+        const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
+        return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys),
+                 baseline: this.toPage(st, x + h0 * s, base)[1] };
+    }
+
+    get recordingTags() { return !this.forms.length && !this.replaying; }
+
+    // The operation 250 at r
+    readTags(r) {
+        const context = r.u32(), n = r.u16(), runs = [];
+        for (let i = 0; i < n; i++) runs.push([r.u32(), r.u16()]);
+        if (!this.recordingTags) return;
+        if (n === 1 && runs[0][1] === 0) {
+            this.tags.tfmNext = runs[0][0];
+            this.tags.tfmIndex = 0;
+            this.tags.words++;
+        } else {
+            this.tags.context = context;
+            this.tags.runs = runs;
+        }
+    }
+
+    // A character of a TFM font, of a width (DVI units)
+    tagChar(st, width) {
+        const t = this.tags;
+        if (t.tfmNext < 0 || !this.recordingTags) return;
+        const size = (st.font?.scale ?? 0) * this.s;
+        this.tagged.push({ tag: t.tfmNext++, context: 0, word: t.words - 1, glyph: 0,
+                           character: t.tfmIndex++, ...this.textBox(st, 0, width, 0, size) });
+    }
+
+    // The glyphs of a native word: XDV does not map glyphs to characters,
+    // so they are matched one to one when they are as many, proportionally
+    // otherwise (ligatures, decompositions), as in texpresso's dvi_prim.c
+    tagGlyphs(st, width, dx, dy) {
+        const t = this.tags, runs = t.runs;
+        t.runs = null;
+        if (!runs || !this.recordingTags) return;
+        const chars = runs.reduce((n, run) => n + run[1], 0), n = dx.length;
+        if (!chars || !n) return;
+        const size = (st.font?.size ?? 0) * this.s, word = t.words++;
+        for (let i = 0; i < n; i++) {
+            const k = n === chars ? i : Math.floor(i * chars / n);
+            let tag = 0;
+            for (let r = 0, base = 0; r < runs.length; base += runs[r][1], r++)
+                if (k < base + runs[r][1]) { tag = runs[r][0] + (k - base); break; }
+            const h1 = i + 1 < n ? dx[i + 1] : width;
+            this.tagged.push({ tag, context: t.context, word, glyph: i, character: k,
+                               ...this.textBox(st, dx[i], h1, dy[i], size) });
+        }
     }
 
     // A point of the current user space on the page
@@ -572,7 +650,8 @@ class Interpreter {
     replay(sub, { start, end, font }) {
         if (end > this.bytes.length) return;
         Interpreter.dviState(sub, this.doc.fonts.get(font) ?? null);
-        this.run(sub, start, end);
+        this.replaying++;
+        try { this.run(sub, start, end); } finally { this.replaying--; }
     }
 
     charWidth(font, code) {
@@ -608,7 +687,9 @@ class Interpreter {
         const fonts = this.doc.fonts;
         const setChar = (code, move) => {
             this.glyph(st, code);
-            if (move) st.h += this.charWidth(st.font, code);
+            const width = this.charWidth(st.font, code);
+            this.tagChar(st, width);
+            if (move) st.h += width;
         };
         while (r.pos < end) {
             const pos = r.pos, op = r.u8();
@@ -663,11 +744,15 @@ class Interpreter {
                     const dx = [], dy = [];
                     for (let i = 0; i < n; i++) { dx.push(r.s32()); dy.push(r.s32()); }
                     for (let i = 0; i < n; i++) this.glyph(st, r.u16(), dx[i], dy[i]);
+                    this.tagGlyphs(st, width, dx, dy);
                     if (this.link && n) this.extendLinkText(st, 0, 0, width);
                     st.h += width;
                     break;
                 }
-                case BEGIN_REFLECT: case END_REFLECT: break; // TODO: TeX--XeT
+                case BEGIN_REFLECT:
+                    if (isXdv(this.doc.version)) this.readTags(r);
+                    break;
+                case END_REFLECT: break;
                 default: throw new Error(`unexpected opcode ${op} at ${pos}`);
             }
         }
@@ -885,5 +970,6 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
         while (r.length > 1 && r[1].y0 - r[0].y1 > 1.5 * Math.max(r[0].y1 - r[0].y0, r[1].y1 - r[1].y0))
             r.shift();
     }
-    return { width, height, items: interp.dc.out, links: interp.links, dests: interp.dests };
+    return { width, height, items: interp.dc.out, links: interp.links, dests: interp.dests,
+             tagged: interp.tagged };
 }

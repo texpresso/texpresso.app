@@ -1,0 +1,197 @@
+// Tags: the places in the sources of the glyphs of the preview, exactly,
+// from the input clock of the engine (the kernel profile, see
+// engine/src/kmain.c), instead of the lines of SyncTeX.
+//
+// Each character the engine reads gets a position of its clock, a tag; the
+// XDV carries the tags of the glyphs (renderer/xdv.js: page.tagged). The
+// engine posts the log of the clock on three channels (CHAN_CLOCK,
+// CHAN_FILES, CHAN_CALLS in kmain.c), which grow and roll back like the
+// XDV:
+// - the log: an entry (clock, file, offset, parent) wherever the positions
+//   stop following the bytes of a file: a line of a file takes as many
+//   positions as its bytes, and a character of a line is the position of
+//   the line plus its index in the line (in code points);
+// - the names of the files, by serial;
+// - the contexts of the macro calls, (parent, tag): a glyph made by a
+//   macro of the distribution is placed at the call made in the sources.
+//
+//   const tags = new Tags();
+//   tags.update(clock, files, calls)      // the bytes of the channels
+//   tags.sourceAt(glyphs, x, y, textOf)   // → { file, line, column } or null
+//   tags.caret(pages, file, line, column, textOf)  // → { page, rects } or null
+//   tags.rangeRects(glyphs, file, from, to, textOf)  // → rects
+//
+// Positions are lines from 1 and columns in code points from 0. textOf(name)
+// gives the bytes (UTF-8) of a file of the project as the engine read it,
+// for a name of the clock, or null; glyphs are those of a page, pages
+// [{ index, glyphs }].
+
+const u32 = (b, i) => (b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24) >>> 0;
+const i32 = (b, i) => b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24;
+const decoder = new TextDecoder();
+const NL = 10;
+
+// The byte at which line (from 1) of data starts
+function lineStart(data, line) {
+    let start = 0;
+    for (let l = 1; l < line && start < data.length; start++)
+        if (data[start] === NL) l++;
+    return start;
+}
+
+function boxDistance(g, x, y) {
+    const dx = x < g.x0 ? g.x0 - x : x > g.x1 ? x - g.x1 : 0;
+    const dy = y < g.y0 ? g.y0 - y : y > g.y1 ? y - g.y1 : 0;
+    // prefer the glyphs of the line
+    return dx + 4 * dy;
+}
+
+export class Tags {
+    constructor() {
+        this.update(new Uint8Array(0), new Uint8Array(0), new Uint8Array(0));
+    }
+
+    update(clock, files, calls) {
+        this.log = [];
+        for (let i = 0; i + 16 <= clock.length; i += 16)
+            this.log.push({ clock: u32(clock, i), file: i32(clock, i + 4),
+                            offset: u32(clock, i + 8), parent: u32(clock, i + 12) });
+        this.files = files.length ? decoder.decode(files).split('\0').slice(0, -1) : [];
+        this.calls = [];
+        for (let i = 0; i + 8 <= calls.length; i += 8)
+            this.calls.push({ parent: u32(calls, i), tag: u32(calls, i + 4) });
+        // the end of the clock: past the last entry, unknown (open)
+        this.end = Infinity;
+    }
+
+    get empty() { return this.log.length === 0; }
+
+    entryEnd(i) {
+        return i + 1 < this.log.length ? this.log[i + 1].clock : this.end;
+    }
+
+    // The entry of the log for tag
+    entryOf(tag) {
+        let lo = 0, hi = this.log.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (this.log[mid].clock <= tag) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo - 1;
+    }
+
+    // The place of tag in a file of the project: { file, line, column } or null
+    place(tag, textOf) {
+        if (!tag) return null;
+        const i = this.entryOf(tag);
+        if (i < 0) return null;
+        const e = this.log[i], file = this.files[e.file];
+        const data = file !== undefined && textOf(file);
+        if (!data) return null;
+        let b = e.offset + (tag - e.clock);
+        if (b > data.length) b = data.length;
+        let start = b;
+        while (start > 0 && data[start - 1] !== NL && data[start - 1] !== 13) start--;
+        let line = 1;
+        for (let k = 0; k < start; k++) if (data[k] === NL) line++;
+        return { file, line, column: tag - (e.clock + (start - e.offset)) };
+    }
+
+    // The place of a glyph: of its tag, or of the innermost macro call made
+    // in the project (the text made by macros of the distribution)
+    placeOfGlyph(g, textOf) {
+        let found = this.place(g.tag, textOf);
+        for (let c = g.context; !found && c > 0 && c < this.calls.length; c = this.calls[c].parent)
+            found = this.place(this.calls[c].tag, textOf);
+        return found;
+    }
+
+    // The source of the glyph nearest to a point of a page (in bp)
+    sourceAt(glyphs, x, y, textOf) {
+        const order = glyphs.map((g, i) => [boxDistance(g, x, y), i]).sort((a, b) => a[0] - b[0]);
+        for (const [, i] of order.slice(0, 64)) {
+            const found = this.placeOfGlyph(glyphs[i], textOf);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    // The stretches of the clock that read the bytes from line0, column0 to
+    // line1, column1 of file (all of them: a file read twice is there
+    // twice): [{ lo, hi, from, to }], [lo, hi) being the stretch and [from,
+    // to) the tags of the range in it
+    stretches(file, line0, column0, line1, column1, textOf) {
+        const data = textOf(file);
+        if (!data) return [];
+        const s0 = lineStart(data, line0), s1 = lineStart(data, line1), out = [];
+        for (let i = 0; i < this.log.length; i++) {
+            const e = this.log[i];
+            if (this.files[e.file] !== file) continue;
+            const end = this.entryEnd(i);
+            const from = Math.max(e.clock, e.clock + (s0 - e.offset) + column0);
+            const to = Math.min(end, e.clock + (s1 - e.offset) + column1);
+            if (from < to || (from === to && from >= e.clock && from < end))
+                out.push({ lo: e.clock, hi: end, from, to });
+        }
+        return out;
+    }
+
+    // The tag standing for a glyph in the stretch [lo, hi): its own, or
+    // that of the innermost macro call in it; null if none
+    effective(g, lo, hi) {
+        if (g.tag >= lo && g.tag < hi) return g.tag;
+        for (let c = g.context; c > 0 && c < this.calls.length; c = this.calls[c].parent) {
+            const t = this.calls[c].tag;
+            if (t >= lo && t < hi) return t;
+        }
+        return null;
+    }
+
+    // The caret at line, column of file: before the glyph of the character
+    // there, or after the glyph before it (the end of a word, of a line).
+    // pages: [{ index, glyphs }], the page wanted first. { page, rects } or null
+    caret(pages, file, line, column, textOf) {
+        const stretches = this.stretches(file, line, column, line, column, textOf);
+        let best = null;
+        for (const { lo, hi, from: target } of stretches)
+            for (const { index, glyphs } of pages)
+                for (const g of glyphs) {
+                    const t = this.effective(g, lo, hi);
+                    if (t === null) continue;
+                    // a glyph after the target is worth less than the one
+                    // before it at the same distance: the caret follows text
+                    const d = Math.abs(t - target) * 2 + (t > target ? 1 : 0);
+                    if (!best || d < best.d) best = { d, page: index, g, after: t < target };
+                }
+        if (!best) return null;
+        const { g, after } = best, x = after ? g.x1 : g.x0;
+        return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact: best.d <= 1 };
+    }
+
+    // The rectangles of the glyphs from line0, column0 to line1, column1 of
+    // file on a page, consecutive ones on a line merged
+    rangeRects(glyphs, file, line0, column0, line1, column1, textOf) {
+        const iv = this.stretches(file, line0, column0, line1, column1, textOf);
+        const rects = [];
+        if (!iv.length) return rects;
+        const inRange = t => iv.some(s => t >= s.from && t < s.to);
+        let open = false, baseline = 0;
+        for (const g of glyphs) {
+            let selected = inRange(g.tag);
+            for (let c = g.context; !selected && c > 0 && c < this.calls.length; c = this.calls[c].parent)
+                selected = inRange(this.calls[c].tag);
+            if (!selected) { open = false; continue; }
+            const last = rects.at(-1), h = g.y1 - g.y0;
+            if (open && Math.abs(g.baseline - baseline) < 0.1 * h && g.x0 >= last.x0 - 1 && g.x0 <= last.x1 + h) {
+                last.x0 = Math.min(last.x0, g.x0); last.x1 = Math.max(last.x1, g.x1);
+                last.y0 = Math.min(last.y0, g.y0); last.y1 = Math.max(last.y1, g.y1);
+                continue;
+            }
+            rects.push({ x0: g.x0, x1: g.x1, y0: g.y0, y1: g.y1 });
+            open = true;
+            baseline = g.baseline;
+        }
+        return rects;
+    }
+}
