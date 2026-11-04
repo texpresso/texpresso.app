@@ -8,7 +8,7 @@
 // tab is hidden or closes, then whoever is online (everyone may be leaving
 // at once; storing twice is harmless).
 //
-//   const mailbox = new Mailbox(url, share, doc, { user, authorOf, peers, onState, onAway });
+//   const mailbox = new Mailbox(urls, share, doc, { user, authorOf, peers, onState, onAway });
 //   mailbox.start()            reads the room, then keeps up with it
 //   mailbox.keep()             makes the room: the changes are kept from now
 //   mailbox.stop()             deletes it, for everyone
@@ -16,6 +16,11 @@
 //   mailbox.alone()            the others left: store after a pause
 //   mailbox.flush()            stores what the room lacks now
 //   mailbox.destroy()
+//
+// urls: the mailboxes, the one of new rooms first, then those draining
+// (moved from: their rooms are still used until they expire). The room is
+// looked for in each, in order; only when none has it is it made in the
+// first.
 //
 // user() → { name, color }, who stores; authorOf(client) → the user of a
 // Yjs client, if known (sent for authorship); peers() → how many others
@@ -70,17 +75,22 @@ function encodeSv(sv) {
     return new Uint8Array(out);
 }
 const svOf = encoded => Object.fromEntries(Y.decodeStateVector(encoded));
+// What the room has, with an update it got: only the changes that follow
+// those it has (an entry made against another room of that name, made
+// again, may start further: the room has not the changes in between).
 // (parseUpdateMeta: encodeStateVectorFromUpdate leaves out the clients
 // whose changes in the update do not start at clock 0)
 function mergeSv(into, update) {
-    for (const [client, clock] of Y.parseUpdateMeta(update).to)
-        if (!(into[client] >= clock)) into[client] = clock;
+    const { from, to } = Y.parseUpdateMeta(update);
+    for (const [client, clock] of to)
+        if ((into[client] ?? 0) >= from.get(client) && !(into[client] >= clock)) into[client] = clock;
 }
 
 export class Mailbox {
-    constructor(url, { room, key }, doc, { user, authorOf = () => null, peers = () => 0, onState = () => {},
+    constructor(urls, { room, key }, doc, { user, authorOf = () => null, peers = () => 0, onState = () => {},
                                          onAway = () => {} }) {
-        this.url = `${url}${room}`;
+        this.urls = [urls].flat().map(url => `${url}${room}`);
+        this.url = this.urls[0];    // where the room is
         this.storageKey = `texpresso.mailbox.${room}`;
         this.doc = doc;
         this.user = user;
@@ -108,6 +118,10 @@ export class Mailbox {
     }
 
     start() {
+        // The project lacks some of what was read (the page closed before
+        // IndexedDB stored it): read it all again
+        const mine = svOf(Y.encodeStateVector(this.doc));
+        if (Object.entries(this.local.sv).some(([client, clock]) => (mine[client] ?? 0) < clock)) this.forget();
         this.doc.on('update', this.onUpdate);
         document.addEventListener('visibilitychange', this.onVisible);
         window.addEventListener('online', this.onOnline);
@@ -153,10 +167,10 @@ export class Mailbox {
         return next;
     }
 
-    async request(method, path = '', { body, query = '', keepalive = false } = {}) {
+    async request(method, path = '', { body, query = '', keepalive = false, url = this.url } = {}) {
         const { token } = await this.keys;
         try {
-            const resp = await fetch(`${this.url}${path}${query}`, {
+            const resp = await fetch(`${url}${path}${query}`, {
                 method, body, keepalive: keepalive && (body?.length ?? 0) < KEEPALIVE, cache: 'no-store',
                 headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) },
             });
@@ -239,10 +253,27 @@ export class Mailbox {
     // Requests
     // -----------------------------------------------------------
 
+    // The room, in the first mailbox that has it: its state (200), or none
+    // has it (404), or one could not tell (another status)
+    async find() {
+        let unsure = null;
+        for (const url of this.urls) {
+            const reply = await this.request('GET', '', { url });
+            if (reply.status === 200) {
+                this.url = url;
+                return reply;
+            }
+            if (reply.status !== 404 && reply.status !== 403) unsure ??= reply;
+        }
+        if (unsure) return unsure;     // where it was, as far as known
+        this.url = this.urls[0];
+        return { status: 404, data: {} };
+    }
+
     // The room, then the entries not read, then what it lacks from here
     refresh() {
         return this.run(async () => {
-            const reply = await this.request('GET');
+            const reply = await this.find();
             if (reply.status === 200) {
                 this.setState(reply.data);
                 await this.pull();
@@ -255,6 +286,10 @@ export class Mailbox {
 
     keep() {
         return this.run(async () => {
+            // Where it is, else in the first mailbox
+            const found = await this.find();
+            if (found.status !== 200 && found.status !== 404)
+                throw new Error(found.data.error ?? (found.status ? `HTTP ${found.status}` : 'no network'));
             const reply = await this.request('PUT');
             if (reply.status !== 200 && reply.status !== 201)
                 throw new Error(reply.data.error ?? (reply.status ? `HTTP ${reply.status}` : 'no network'));
@@ -333,7 +368,9 @@ export class Mailbox {
         if (!this.state || this.state.full || !await this.lacks()) return;
         const ds = await this.deletions();
         const update = Y.encodeStateAsUpdate(this.doc, encodeSv(this.local.sv));
-        const reply = await this.request('POST', '/log', { body: await this.seal(update), keepalive });
+        const body = await this.seal(update);
+        if (this.destroyed) return;   // (what it knew may be outdated already)
+        const reply = await this.request('POST', '/log', { body, keepalive });
         if (reply.status === 200) {
             mergeSv(this.local.sv, update);
             this.local.ds = ds;
@@ -359,16 +396,16 @@ export class Mailbox {
     async compact() {
         const state = this.state;
         if (!state || state.full || state.entries <= COMPACT || this.local.seen !== state.last) return;
-        // The snapshot has the changes of this browser too
-        const ds = await this.deletions();
-        const update = Y.encodeStateAsUpdate(this.doc), sv = svOf(Y.encodeStateVector(this.doc));
-        const reply = await this.request('PUT', '/snapshot', { body: await this.seal(update),
-                                                               query: `?upto=${this.local.seen}` });
-        if (reply.status === 200) {
-            this.local.sv = sv;
-            this.local.ds = ds;
-            this.save();
-            this.setState(reply.data);
-        } else this.gone(reply);
+        // The project has all the entries; and nothing more, else those who
+        // read them already would never read the rest, in the snapshot
+        const changes = this.changes;
+        if (await this.lacks()) return;
+        const update = Y.encodeStateAsUpdate(this.doc);
+        if (this.changes !== changes) return;
+        const body = await this.seal(update);
+        if (this.destroyed) return;
+        const reply = await this.request('PUT', '/snapshot', { body, query: `?upto=${this.local.seen}` });
+        if (reply.status === 200) this.setState(reply.data);
+        else this.gone(reply);
     }
 }

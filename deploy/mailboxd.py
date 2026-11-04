@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """The mailbox of shared projects on a server of its own (MAILBOX.md):
-the API of app/cloudflare/mailbox.js, in an SQLite database with the same
-tables. Python's standard library only.
+the API of app/cloudflare/mailbox.js, in an SQLite database. Python's
+standard library only.
 
 Usage:
-    python3 mailboxd.py --db mailbox.db [--port 8787] [--origin https://example.com]
-    python3 mailboxd.py --db mailbox.db --import mailbox.sql
-                                (rooms exported by mailbox-migrate.sh)
+    python3 mailboxd.py --db mailbox.db [--port 8787] [--origin https://example.com] [--drain]
 
 It serves BASE = http://HOST:PORT/mailbox/ (--prefix), in plain HTTP: put
 it behind a proxy for HTTPS (Caddy: `reverse_proxy localhost:8787`), and
 give config.js of the app (MAILBOX_URL of deploy.sh) its public address.
---origin: the origin of the app (CORS), repeatable.
+--origin: the origin of the app (CORS), repeatable. --drain: new rooms go
+to another mailbox (MAILBOX.md, moving): none is made here, and writes no
+longer put back the expiry of the rooms.
 
 app/server.py uses Mailbox locally (build/mailbox.db).
 """
@@ -32,13 +32,15 @@ from urllib.parse import urlsplit, parse_qs
 SIZE = 20 * 1024 * 1024   # bytes of a room
 TTL = 7 * 24 * 3600       # seconds kept after the last write
 WRITES = 2000             # writes of a room a day
-PART = 1024 * 1024        # bytes of a row of mailbox_log (as in D1)
+PART = 1024 * 1024        # bytes of a row of mailbox_log (as the Worker)
 GC = 5                    # expired rooms deleted at each write
 
 ROOM = re.compile(r'^([A-Za-z0-9_-]{8,64})(/log|/snapshot)?$')
 TOKEN = re.compile(r'^Bearer ([A-Za-z0-9_-]{16,128})$')
 
-# As app/cloudflare/schema.sql
+# Times in seconds since 1970, created_at in milliseconds (it tells a room
+# from one made again); token: SHA-256 (hex) of the room's token; day,
+# writes: the writes on that day (days since 1970)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mailbox_rooms (
   room       TEXT    PRIMARY KEY,
@@ -81,20 +83,12 @@ class Mailbox:
     """handle(method, path under BASE, query, headers, body)
     → (status, headers, body)"""
 
-    def __init__(self, path, readonly=False):
+    def __init__(self, path, drain=False):
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self.lock = threading.Lock()
-        self.readonly = readonly
-
-    def import_sql(self, path):
-        with open(path, encoding='utf-8') as f:
-            sql = f.read()
-        with self.lock:
-            self.db.executescript('BEGIN;\n' + sql + '\nCOMMIT;')
-        n = self.db.execute('SELECT COUNT(*) FROM mailbox_rooms').fetchone()[0]
-        return n
+        self.drain = drain
 
     def handle(self, method, path, query, headers, body):
         try:
@@ -144,8 +138,6 @@ class Mailbox:
             raise Error(404, 'No such address.')
         room, sub = m.group(1), m.group(2) or ''
         write = method != 'GET'
-        if write and self.readonly:
-            raise Error(503, 'The mailbox is moving: try again later.')
         token = TOKEN.match(headers.get('Authorization') or '')
         if not token:
             raise Error(400, 'No token.')
@@ -157,14 +149,18 @@ class Mailbox:
         live = r is not None and r['expires_at'] >= t
         if live and r['token'] != digest:
             raise Error(403, 'This room has another key.')
+        # Draining, a write leaves the expiry as it is
+        expires = r['expires_at'] if self.drain and live else t + TTL
 
         if sub == '' and method == 'PUT':
             if live:
                 return self.state(r)
+            if self.drain:
+                raise Error(503, 'No new rooms on this mailbox: reload the page.')
             self.collect(t)
             self.forget(room)
             self.db.execute('INSERT INTO mailbox_rooms (room, token, created_at, expires_at, day, writes) '
-                            'VALUES (?, ?, ?, ?, ?, 1)', (room, digest, int(time.time() * 1000), t + TTL, today))
+                            'VALUES (?, ?, ?, ?, ?, 1)', (room, digest, int(time.time() * 1000), expires, today))
             return self.state(self.room(room), 201)
         if not live:
             raise Error(404, 'No such room.')
@@ -210,7 +206,7 @@ class Mailbox:
             seq = r['last'] + 1
             self.db.execute('UPDATE mailbox_rooms SET last = ?, entries = entries + 1, size = size + ?, '
                             'expires_at = ?, day = ?, writes = ? WHERE room = ?',
-                            (seq, len(body), t + TTL, today, writes, room))
+                            (seq, len(body), expires, today, writes, room))
             self.put_entry(room, seq, body)
             return self.state(self.room(room), seq=seq)
 
@@ -229,7 +225,7 @@ class Mailbox:
         self.db.execute('UPDATE mailbox_rooms SET snapshot = MAX(snapshot, ?1), expires_at = ?2, day = ?3, '
                         'writes = ?4, entries = (SELECT COUNT(DISTINCT seq) FROM mailbox_log WHERE room = ?5), '
                         'size = (SELECT COALESCE(SUM(LENGTH(data)), 0) FROM mailbox_log WHERE room = ?5) '
-                        'WHERE room = ?5', (upto, t + TTL, today, writes, room))
+                        'WHERE room = ?5', (upto, expires, today, writes, room))
         return self.state(self.room(room))
 
 
@@ -279,17 +275,14 @@ def serve(mailbox, prefix, origins, bind, port):
 def main():
     parser = argparse.ArgumentParser(description='The mailbox of shared projects (MAILBOX.md).')
     parser.add_argument('--db', required=True, help='the SQLite database (made if needed)')
-    parser.add_argument('--import', dest='sql', help='add the rooms of this export (mailbox-migrate.sh), then stop')
     parser.add_argument('-b', '--bind', default='127.0.0.1')
     parser.add_argument('-p', '--port', type=int, default=8787)
     parser.add_argument('--prefix', default='/mailbox/', help='the path of BASE (default /mailbox/)')
     parser.add_argument('--origin', action='append', default=[], help="the app's origin, for CORS (repeatable)")
-    parser.add_argument('--readonly', action='store_true', help='refuse writes (503), while moving')
+    parser.add_argument('--drain', action='store_true',
+                        help='make no new room, and leave the expiry of the others as it is (moving)')
     args = parser.parse_args()
-    mailbox = Mailbox(args.db, args.readonly)
-    if args.sql:
-        print(f'{mailbox.import_sql(args.sql)} rooms in {args.db}', file=sys.stderr)
-        return
+    mailbox = Mailbox(args.db, args.drain)
     serve(mailbox, '/' + args.prefix.strip('/') + '/', args.origin, args.bind, args.port)
 
 

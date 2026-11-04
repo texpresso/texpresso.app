@@ -12,13 +12,14 @@ The server stores blobs it cannot read: the key is in the link of the
 share, which never reaches it. Anyone can run one: this file is the
 API, implemented by
 
-- `app/cloudflare/mailbox.js`: the Worker of a deployment, in its D1
-  database (`app/cloudflare/schema.sql`), at `APP_URL/mailbox/`;
+- `app/cloudflare/mailbox.js`: the Worker of a deployment, at
+  `APP_URL/mailbox/`, a Durable Object per room, in its own SQLite
+  storage;
 - `deploy/mailboxd.py`: a server of its own (Python, SQLite), for a VPS;
   `app/server.py` uses it locally.
 
-Both use the same tables: `deploy/mailbox-migrate.sh` moves the rooms of
-a deployment to a server of its own.
+Rooms are not moved from one to the other: new rooms go to the new
+mailbox, and those of the former are used until they expire (below).
 
 ## In the app
 
@@ -41,8 +42,14 @@ a deployment to a server of its own.
   others, read there, are announced, and underlined with the name of
   their author.
 - **Compacting.** When a room has more than 40 entries since its last
-  snapshot, a browser that has read them all replaces them with one
-  snapshot of the whole project.
+  snapshot, a browser that has read them all, and whose project has
+  nothing the room lacks, replaces them with one snapshot of the whole
+  project. (With more, those who had read the entries already would never
+  read the rest, in the snapshot.)
+- **Several mailboxes.** The app knows the mailbox of new rooms, and
+  those draining (after a move, below). It looks for the room in each, in
+  order, and uses the first that has it; only when none has it is a room
+  made, in the first.
 - **Stopping.** Anyone of the project can stop keeping it: the room is
   deleted at once, for everyone. A browser that stops sharing leaves the
   room as it is, for the others.
@@ -97,7 +104,7 @@ entries are `application/octet-stream`; other answers are JSON. Errors are
 | 409 | snapshot older than the last | reads again |
 | 413 | over the room's size | stops storing, says so |
 | 429 | too many writes today | tries again later |
-| 503 | not now (moving, read-only) | tries again later |
+| 503 | not now; or no new rooms here (draining) | tries again later |
 
 **State** of a room, in the answers below:
 
@@ -128,8 +135,8 @@ it may hold.
 `Mailbox-Last` and `Mailbox-Expires` give `last` and `expires`.
 
 A snapshot replaces what the entries it covers did, so that it must hold
-all of them: the browser makes it from a project in which it has read the
-entries up to N. `upto` must be at most `last`; at most `snapshot`, 409.
+all of them, and nothing more: the browser makes it from a project in
+which it has read the entries up to N, and that has nothing else. `upto` must be at most `last`; at most `snapshot`, 409.
 Applying an entry twice, or a snapshot after the entries it covers,
 changes nothing (Yjs): retries and concurrent snapshots are harmless.
 
@@ -150,22 +157,37 @@ preflights (`OPTIONS`) of the app's origin, allowing the methods `GET`,
 | kept | 7 days after the last write |
 | writes of a room | 2,000 a day |
 
-Expired rooms are deleted as other rooms are written.
+Expired rooms are deleted: in the Worker, by an alarm of their object;
+in mailboxd.py, as other rooms are written.
 
-## Moving to a server of its own
+On Cloudflare's free plan, Durable Objects with SQLite storage have, for
+the whole account (at the time of writing): 100,000 requests a day, 5
+million rows read and 100,000 written a day, 5 GB stored. A room costs a
+request per read or write; an append writes a few rows, a read reads a
+row per entry (40 at most, then a snapshot). An object stores nothing
+until its room is made, and nothing once it is deleted or expired.
 
-From the D1 database of a deployment (CONF of `deploy.sh`) to
-`deploy/mailboxd.py` on a VPS:
+## Moving to another mailbox
 
-1. In CONF, `MAILBOX_READONLY=1`, then `deploy.sh CONF app`: the Worker
-   refuses writes with 503 and the browsers keep them for later.
-2. `deploy/mailbox-migrate.sh CONF mailbox.sql`: exports the rooms and
-   their entries.
-3. On the VPS: `python3 mailboxd.py --db mailbox.db --import mailbox.sql`,
-   then run it (`--help`) behind an HTTPS proxy, with `--origin` the
-   app's origin.
-4. In CONF, `MAILBOX_URL=https://vps.example.com/mailbox/`, without
-   `MAILBOX_READONLY`, then `deploy.sh CONF app`.
+From the Worker of a deployment (CONF of `deploy.sh`) to
+`deploy/mailboxd.py` on a VPS: nothing is copied. New rooms are made on
+the VPS; those of the Worker stay there until they expire.
 
-Tabs opened before step 4 store into the former mailbox, refused: they
-store into the new one once reloaded, from what their project has.
+1. On the VPS: `python3 mailboxd.py --db mailbox.db --origin APP_ORIGIN`
+   (`--help`), behind an HTTPS proxy.
+2. In CONF, `MAILBOX_URL=https://vps.example.com/mailbox/`, then
+   `deploy.sh CONF app`. The app makes new rooms on the VPS, and still
+   looks for rooms in the Worker's mailbox (`mailboxDraining` of
+   config.js). The Worker's mailbox drains (`MAILBOX_DRAIN`): it makes no
+   new room, and its writes no longer put back the expiry, so that its
+   rooms are all gone 7 days later. A room stopped there, then kept
+   again, is made on the VPS.
+3. 7 days later, in CONF, `MAILBOX_DRAINED=1`, then `deploy.sh CONF app`:
+   the app no longer looks in the Worker's mailbox.
+
+Tabs opened before step 2 keep using the Worker's mailbox for the rooms
+it has; they cannot make new ones there ("reload the page").
+
+The same between two servers of its own: run the former with `--drain`,
+and give the app both (config.js: `mailbox` the new one,
+`mailboxDraining` the former).

@@ -37,10 +37,12 @@
 #                   app/cloudflare/schema.sql). Without, no feedback form
 #   MAILBOX_URL     the mailbox of shared projects (MAILBOX.md) on a server of
 #                   its own, e.g. https://vps.example.com/mailbox/ (default:
-#                   the Worker's, APP_URL/mailbox/, in the database; none
-#                   without a database)
-#   MAILBOX_READONLY  set: the Worker's mailbox refuses writes, while its
-#                   rooms move to MAILBOX_URL (mailbox-migrate.sh)
+#                   the Worker's, APP_URL/mailbox/, a Durable Object per
+#                   room). Set, new rooms are made there, and the Worker's
+#                   drains: it makes none, and its rooms are still used
+#                   until they expire, 7 days later
+#   MAILBOX_DRAINED set, once these 7 days are over: the app no longer
+#                   looks for rooms in the Worker's mailbox
 #   WORKER_NAME     name of the Worker (default texpresso)
 #   ZONE            Cloudflare zone of the app (default: the last two labels
 #                   of its host name)
@@ -112,7 +114,7 @@ SITE=$REPO/site
 DATABASE_NAME=${DATABASE_NAME:-}
 DATABASE_ID=${DATABASE_ID:-}
 MAILBOX_URL=${MAILBOX_URL:-}
-MAILBOX_READONLY=${MAILBOX_READONLY:-}
+MAILBOX_DRAINED=${MAILBOX_DRAINED:-}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/release}
 OUT=${OUT:-$REPO/build/deploy}
@@ -486,10 +488,12 @@ EOF
     /^    feedback: / { printf "    feedback: %s,\n", feedback; next }
     /^    crashes: / { printf "    crashes: %s,\n", crashes; next }
     /^    mailbox: / { printf "    mailbox: %s,\n", mailbox; next }
+    /^    mailboxDraining: / { printf "    mailboxDraining: %s,\n", draining; next }
     /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
     { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" \
       crashes="$([ -n "$DATABASE_ID" ] && echo "'crash'" || echo null)" version="$VERSION" \
-      mailbox="$(if [ -n "$MAILBOX_URL" ]; then echo "'$MAILBOX_URL'"; elif [ -n "$DATABASE_ID" ]; then echo "'mailbox/'"; else echo null; fi)" \
+      mailbox="'${MAILBOX_URL:-mailbox/}'" \
+      draining="$(if [ -n "$MAILBOX_URL" ] && [ -z "$MAILBOX_DRAINED" ]; then echo "[ 'mailbox/' ]"; else echo '[]'; fi)" \
     "$APP/config.js" > "$dir/config.js"
 
   # The site's headers, with the app's: SharedArrayBuffer and JSPI need a
@@ -519,7 +523,7 @@ EOF
     site_functions > "$OUT/app/site.js" || exit 1
   fi
   vars=
-  [ -z "$MAILBOX_READONLY" ] || vars=', "MAILBOX_READONLY": "1"'
+  [ -z "$MAILBOX_URL" ] || vars=', "MAILBOX_DRAIN": "1"'
   database=
   [ -z "$DATABASE_ID" ] || database="
   \"d1_databases\": [ { \"binding\": \"DB\", \"database_name\": \"$DATABASE_NAME\", \"database_id\": \"$DATABASE_ID\" } ],"
@@ -531,8 +535,10 @@ EOF
   "workers_dev": false,
   "assets": { "directory": "assets", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
   "vars": { "APP_PATH": "$APP_PATH"$vars },$database
-  "durable_objects": { "bindings": [ { "name": "ROOMS", "class_name": "Room" } ] },
-  "migrations": [ { "tag": "v1", "new_sqlite_classes": [ "Room" ] } ],
+  "durable_objects": { "bindings": [ { "name": "ROOMS", "class_name": "Room" },
+                                    { "name": "MAILBOX", "class_name": "MailboxRoom" } ] },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": [ "Room" ] },
+                  { "tag": "v2", "new_sqlite_classes": [ "MailboxRoom" ] } ],
   "routes": [
     { "pattern": "$APP_HOST", "custom_domain": true }
   ]
@@ -606,17 +612,23 @@ check() {
     printf '%s\n' "$config" | grep -q "^    crashes: 'crash'," && ok "config.js: crash reports on" ||
       ko "config.js: no crash reports: deploy app again"
   fi
-  # The mailbox: a room nobody made is not there (nothing saved)
-  mailbox=${MAILBOX_URL:-${DATABASE_ID:+${APP_URL}mailbox/}}
-  if [ -n "$mailbox" ]; then
+  # The mailbox: a room nobody made is not there (nothing saved); and the
+  # Worker's, draining
+  mailboxes=${MAILBOX_URL:-${APP_URL}mailbox/}
+  [ -z "$MAILBOX_URL" ] || [ -n "$MAILBOX_DRAINED" ] || mailboxes="$mailboxes ${APP_URL}mailbox/"
+  for mailbox in $mailboxes; do
     r=$(curl -s -H "Origin: $ORIGIN" -H 'Authorization: Bearer deploy-check-not-a-token' "${mailbox}deploy-check")
     case $r in
       *'No such room'*) ok "mailbox: $mailbox answers" ;;
       *) ko "mailbox: '$r' from $mailbox, expected 'No such room'" ;;
     esac
-    printf '%s\n' "$config" | grep -q "^    mailbox: '${MAILBOX_URL:-mailbox/}'," && ok "config.js: mailbox $mailbox" ||
-      ko "config.js: not the mailbox $mailbox: deploy app again"
-    [ -z "$MAILBOX_READONLY" ] || ko "MAILBOX_READONLY: the mailbox refuses writes (while moving)"
+  done
+  printf '%s\n' "$config" | grep -q "^    mailbox: '${MAILBOX_URL:-mailbox/}'," && ok "config.js: mailbox ${MAILBOX_URL:-${APP_URL}mailbox/}" ||
+    ko "config.js: not the mailbox ${MAILBOX_URL:-${APP_URL}mailbox/}: deploy app again"
+  if [ -n "$MAILBOX_URL" ] && [ -z "$MAILBOX_DRAINED" ]; then
+    printf '%s\n' "$config" | grep -q "^    mailboxDraining: \[ 'mailbox/' \]," &&
+      ok "config.js: the Worker's mailbox drains (set MAILBOX_DRAINED 7 days after the move)" ||
+      ko "config.js: the Worker's mailbox is not draining: deploy app again"
   fi
   say "site $ORIGIN/"
   s=$(get "$ORIGIN/" | head -1 | tr -d '\r' | cut -d' ' -f2)

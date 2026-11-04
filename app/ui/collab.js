@@ -417,10 +417,11 @@ export class Shared {
     // changes the editor receives itself)
     // onName(name), onBundle(bundle): another peer renamed the project, or
     // changed its bundle
-    // mailbox: its address, or null; onKept(state) when the room is kept or
+    // mailbox: the addresses of the mailboxes, that of new rooms first (see
+    // ui/mailbox.js), or none; onKept(state) when the room is kept or
     // not, onAway(users) when changes of others were read there
     constructor(project, share, { isOpen, signaling, iceServers, onPeers = () => {}, onName = () => {},
-                                  onBundle = () => {}, mailbox = null, onKept = () => {}, onAway = () => {} }) {
+                                  onBundle = () => {}, mailbox = [], onKept = () => {}, onAway = () => {} }) {
         this.project = project;
         this.share = share;
         this.isOpen = isOpen;
@@ -447,7 +448,7 @@ export class Shared {
         this.persistence = new IndexeddbPersistence(`texpresso-share-${share.room}`, this.doc);
         const user = getUser();
         this.awareness.setLocalStateField('user', { name: user.name, color: user.color, colorLight: user.color + '33' });
-        this.mailbox = mailbox && new Mailbox(mailbox, share, this.doc, {
+        this.mailbox = mailbox.length === 0 ? null : new Mailbox(mailbox, share, this.doc, {
             user: () => { const { name, color } = getUser(); return { name, color }; },
             authorOf: client => this.authors.get(client),
             peers: () => this.provider?.count ?? 0,

@@ -8,7 +8,8 @@
 //   <app path>/crash           POST: a crash report, saved there too (see
 //                              crashes.js)
 //   <app path>/mailbox/...     the changes of shared projects kept for those
-//                              who come back, there too (see mailbox.js)
+//                              who come back, a Durable Object per room
+//                              (see mailbox.js)
 //   the site's functions       Pages Functions of site/ (see site.js)
 //
 // The site's redirects (site/public/_redirects) are answered before it.
@@ -21,8 +22,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import { feedback } from './feedback.js';
 import { crashes } from './crashes.js';
-import { mailbox } from './mailbox.js';
+import { mailbox, MailboxRoom } from './mailbox.js';
 import { SITE_ROUTES } from './site.js';
+
+export { MailboxRoom };
 
 const ROOM = /\/signal\/([A-Za-z0-9_-]{8,64})$/;
 const MAX_PEERS = 32;          // per room

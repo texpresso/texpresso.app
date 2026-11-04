@@ -7,6 +7,40 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-04
 
+- **Mailbox: a Durable Object per room, instead of D1.** On Cloudflare,
+  each room is now an object with its own SQLite storage
+  (`MailboxRoom`): one request at a time, so no retried appends, and an
+  alarm deletes the room when it expires. An object stores nothing until
+  its room is made. The mailbox no longer needs the database; the tables
+  `mailbox_rooms` and `mailbox_log` are no longer made (if they were
+  deployed already, they are unused and can be dropped). Moving to a
+  server of its own no longer copies the rooms (`mailbox-migrate.sh` and
+  `mailboxd.py --import` are gone): with `MAILBOX_URL`, new rooms are made
+  there, and the Worker's mailbox drains (it makes no room, and its
+  writes no longer put back the expiry) while the app still looks for
+  rooms in it (`mailboxDraining` of config.js), until `MAILBOX_DRAINED`,
+  7 days later. `mailboxd.py --drain` does the same, and `--readonly` is
+  gone. `tests/mailbox` tests the move too (drain).
+- **Mailbox: a snapshot could hold changes that some never read.** A
+  browser compacting put its whole project in the snapshot, with its
+  changes not stored yet (others online, or storing had failed); those
+  who had read the entries already never read the snapshot, and the
+  browser, believing them stored, never stored them again: they missed
+  these changes for good, while newcomers had them. A browser now
+  compacts only when the room has all it has. Found by the drain test.
+- **Mailbox: an entry with a gap made everyone believe the room complete.**
+  An entry written against a room deleted and made again under the same
+  name (just before the browser saw it, or by a page closing) starts
+  where the former room was: the room lacks the changes before. Readers
+  took its end for what the room has, so nobody stored the gap, and
+  everyone kept the changes after it pending (not shown). What the room
+  has now only advances with changes that follow those it has; a closed
+  page sends nothing more.
+- **Mailbox: a project that lost what it had read reads it all again.**
+  Closed between saving what it read (localStorage) and IndexedDB storing
+  the changes, a page would have believed it had them. At start, a
+  project behind what it read forgets it.
+
 - **A manual**, `app/manual.html`, opened from **?** in the header of the
   app: getting started, the editor and the preview, files and projects,
   slides, editing together and the changes kept for the absent, the
