@@ -57,7 +57,11 @@ export class ImageManager {
                     return null;
                 }
                 try {
-                    if (/\.pdf$/i.test(file) || bytes[0] === 0x25 /* % */) {
+                    // The contents decide: a PNG can be named .pdf (as in the engine)
+                    const raster = (bytes[0] === 0x89 && bytes[1] === 0x50)    // PNG
+                        || (bytes[0] === 0xff && bytes[1] === 0xd8)            // JPEG
+                        || (bytes[0] === 0x42 && bytes[1] === 0x4d);           // BMP
+                    if (!raster && (/\.pdf$/i.test(file) || bytes[0] === 0x25 /* % */)) {
                         const pdf = await pdfjs.getDocument({
                             data: bytes.slice(), // transferred to the pdf.js worker
                             cMapUrl: PDFJS + 'cmaps/', cMapPacked: true,

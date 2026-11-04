@@ -7,6 +7,14 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-04
 
+- **Pictures named `.pdf` that are PNGs (or JPEG, BMP) are included.**
+  arXiv papers made with pdfLaTeX have them (pdfTeX looks at the
+  contents), e.g. arXiv:2104.11857, whose seven figures all failed:
+  graphicx gives a `.pdf` to `\XeTeXpdffile`, and the engine read it as
+  a PDF only ("Unable to load picture or PDF file"). Now the engine
+  (`find_pic_file` in `xetex-pic.c`) and the renderer (`images.js`) take
+  the format from the first bytes; a real PDF goes on as before.
+
 - **The tab locked out of a project can open another.** Below *Edit
   here*, the overlay of a project edited in another tab lists the other
   projects (latest first) with *Open*, and *New project*: no need to take
