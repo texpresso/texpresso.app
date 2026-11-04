@@ -37,7 +37,11 @@ export class Preview {
         this.onPage = onPage;
         this.onZoom = onZoom;
         this.onLink = onLink;
-        this.onDraw = onDraw;   // after a page is drawn: onDraw(index)
+        // after a page is drawn: onDraw(index, page), page the layout drawn
+        // (renderer/render.js) if it is still that of the output, in
+        // the task that drew it: what onDraw shows comes with it, on the
+        // same frame
+        this.onDraw = onDraw;
         this.mode = 'fit-width';
         this.scale = 1;          // resolved zoom
         this.pages = [];         // { el, canvas, size, pixels, drawn: { bytes, pixels } }
@@ -379,14 +383,19 @@ export class Preview {
                 page.canvas = document.createElement('canvas');
                 page.el.append(page.canvas);
             }
+            let layout = null;
             try {
-                page.links = (await this.viewer.renderPage(i, page.canvas, this.scale, pixels)).links ?? [];
+                layout = await this.viewer.renderPage(i, page.canvas, this.scale, pixels);
+                page.links = layout.links ?? [];
             } catch (err) {
                 page.links = [];
                 console.error(`renderer: page ${i + 1}:`, err);
             }
             page.drawn = { bytes: pageBytes.slice(), pixels };
-            this.onDraw(i);
+            // the layout is that of the output now if the page did not change
+            const now = this.viewer.doc.pages[i];
+            const current = now && sameBytes(pageBytes, this.viewer.bytes.subarray(now.start, now.end));
+            this.onDraw(i, current ? layout : null);
             if (this.again && this.bytes !== bytes) return; // newer output
         }
         // Release the canvases of pages far from the viewport
