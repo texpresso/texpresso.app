@@ -35,6 +35,12 @@
 #   DATABASE_ID     (wrangler d1 create NAME): the site's functions and the
 #                   feedback form find it as DB (tables: site/schema.sql,
 #                   app/cloudflare/schema.sql). Without, no feedback form
+#   MAILBOX_URL     the mailbox of shared projects (MAILBOX.md) on a server of
+#                   its own, e.g. https://vps.example.com/mailbox/ (default:
+#                   the Worker's, APP_URL/mailbox/, in the database; none
+#                   without a database)
+#   MAILBOX_READONLY  set: the Worker's mailbox refuses writes, while its
+#                   rooms move to MAILBOX_URL (mailbox-migrate.sh)
 #   WORKER_NAME     name of the Worker (default texpresso)
 #   ZONE            Cloudflare zone of the app (default: the last two labels
 #                   of its host name)
@@ -105,6 +111,8 @@ WORKER_NAME=${WORKER_NAME:-texpresso}
 SITE=$REPO/site
 DATABASE_NAME=${DATABASE_NAME:-}
 DATABASE_ID=${DATABASE_ID:-}
+MAILBOX_URL=${MAILBOX_URL:-}
+MAILBOX_READONLY=${MAILBOX_READONLY:-}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/release}
 OUT=${OUT:-$REPO/build/deploy}
@@ -477,9 +485,11 @@ EOF
     /^    defaultBundle: / { printf "    defaultBundle: \x27%s\x27,\n", fallback; next }
     /^    feedback: / { printf "    feedback: %s,\n", feedback; next }
     /^    crashes: / { printf "    crashes: %s,\n", crashes; next }
+    /^    mailbox: / { printf "    mailbox: %s,\n", mailbox; next }
     /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
     { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" \
       crashes="$([ -n "$DATABASE_ID" ] && echo "'crash'" || echo null)" version="$VERSION" \
+      mailbox="$(if [ -n "$MAILBOX_URL" ]; then echo "'$MAILBOX_URL'"; elif [ -n "$DATABASE_ID" ]; then echo "'mailbox/'"; else echo null; fi)" \
     "$APP/config.js" > "$dir/config.js"
 
   # The site's headers, with the app's: SharedArrayBuffer and JSPI need a
@@ -503,10 +513,13 @@ EOF
 
   # Runs for addresses that are not assets (nor redirects): signalling,
   # feedback and the site's functions
-  cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/crashes.js" "$APP/cloudflare/site.js" "$OUT/app/"
+  cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/crashes.js" \
+    "$APP/cloudflare/mailbox.js" "$APP/cloudflare/site.js" "$OUT/app/"
   if [ -d "$SITE/functions" ]; then
     site_functions > "$OUT/app/site.js" || exit 1
   fi
+  vars=
+  [ -z "$MAILBOX_READONLY" ] || vars=', "MAILBOX_READONLY": "1"'
   database=
   [ -z "$DATABASE_ID" ] || database="
   \"d1_databases\": [ { \"binding\": \"DB\", \"database_name\": \"$DATABASE_NAME\", \"database_id\": \"$DATABASE_ID\" } ],"
@@ -517,7 +530,7 @@ EOF
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "assets": { "directory": "assets", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
-  "vars": { "APP_PATH": "$APP_PATH" },$database
+  "vars": { "APP_PATH": "$APP_PATH"$vars },$database
   "durable_objects": { "bindings": [ { "name": "ROOMS", "class_name": "Room" } ] },
   "migrations": [ { "tag": "v1", "new_sqlite_classes": [ "Room" ] } ],
   "routes": [
@@ -592,6 +605,18 @@ check() {
     esac
     printf '%s\n' "$config" | grep -q "^    crashes: 'crash'," && ok "config.js: crash reports on" ||
       ko "config.js: no crash reports: deploy app again"
+  fi
+  # The mailbox: a room nobody made is not there (nothing saved)
+  mailbox=${MAILBOX_URL:-${DATABASE_ID:+${APP_URL}mailbox/}}
+  if [ -n "$mailbox" ]; then
+    r=$(curl -s -H "Origin: $ORIGIN" -H 'Authorization: Bearer deploy-check-not-a-token' "${mailbox}deploy-check")
+    case $r in
+      *'No such room'*) ok "mailbox: $mailbox answers" ;;
+      *) ko "mailbox: '$r' from $mailbox, expected 'No such room'" ;;
+    esac
+    printf '%s\n' "$config" | grep -q "^    mailbox: '${MAILBOX_URL:-mailbox/}'," && ok "config.js: mailbox $mailbox" ||
+      ko "config.js: not the mailbox $mailbox: deploy app again"
+    [ -z "$MAILBOX_READONLY" ] || ko "MAILBOX_READONLY: the mailbox refuses writes (while moving)"
   fi
   say "site $ORIGIN/"
   s=$(get "$ORIGIN/" | head -1 | tr -d '\r' | cut -d' ' -f2)

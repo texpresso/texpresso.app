@@ -9,6 +9,7 @@
 //   await shared.start(seed)                  // seed: put the project's files in
 //   shared.text(path)                         // Y.Text of a text file, or null
 //   shared.connect() / shared.destroy()
+//   shared.kept, shared.keep(), shared.stopKeeping()   the mailbox (below)
 //
 // The files are a Yjs document: files (path → Y.Text for text, Uint8Array
 // otherwise) and meta (main, name, bundle). It is kept in IndexedDB, next to the
@@ -16,10 +17,16 @@
 // project, and changes of the project made outside of the editor are put in
 // the document. The editor edits the Y.Text of the open file directly (see
 // yCollab in index.html).
+//
+// With a mailbox (ui/mailbox.js), the changes can be kept on a server,
+// encrypted, for those who come back after the others have left: kept is
+// the state of the room there, or null. Peers tell the others when their
+// room is kept (awareness: kept), who then read it.
 
 import { Y, syncProtocol, awarenessProtocol, encoding, decoding, IndexeddbPersistence }
     from '../vendor/codemirror/codemirror.js';
 import { isText, decodeText, bundleName } from './project.js';
+import { Mailbox } from './mailbox.js';
 
 const PING_INTERVAL = 30000;
 const CONNECT_TIMEOUT = 20000;     // a peer that does not connect by then is dropped
@@ -410,8 +417,10 @@ export class Shared {
     // changes the editor receives itself)
     // onName(name), onBundle(bundle): another peer renamed the project, or
     // changed its bundle
+    // mailbox: its address, or null; onKept(state) when the room is kept or
+    // not, onAway(users) when changes of others were read there
     constructor(project, share, { isOpen, signaling, iceServers, onPeers = () => {}, onName = () => {},
-                                  onBundle = () => {} }) {
+                                  onBundle = () => {}, mailbox = null, onKept = () => {}, onAway = () => {} }) {
         this.project = project;
         this.share = share;
         this.isOpen = isOpen;
@@ -434,7 +443,31 @@ export class Shared {
         this.persistence = new IndexeddbPersistence(`texpresso-share-${share.room}`, this.doc);
         const user = getUser();
         this.awareness.setLocalStateField('user', { name: user.name, color: user.color, colorLight: user.color + '33' });
+        this.mailbox = mailbox && new Mailbox(mailbox, share, this.doc, {
+            user: () => { const { name, color } = getUser(); return { name, color }; },
+            isPeer: origin => origin instanceof Peer || origin === this.persistence,
+            onState: state => {
+                this.awareness.setLocalStateField('kept', !!state);
+                onKept(state);
+            },
+            onAway: (users, authors) => {
+                for (const [client, user] of authors) this.authors.set(client, user);
+                onAway(users);
+            },
+        });
+        // Another peer keeps the room, or stopped: read it
+        let othersKept = false;
+        this.awareness.on('change', () => {
+            const kept = [...this.awareness.getStates()].some(([client, state]) => state.kept && client !== this.doc.clientID);
+            if (this.mailbox && kept !== othersKept && kept !== !!this.mailbox.state) this.mailbox.refresh();
+            othersKept = kept;
+        });
     }
+
+    get canKeep() { return !!this.mailbox; }
+    get kept() { return this.mailbox?.state ?? null; }
+    keep() { return this.mailbox.keep(); }
+    stopKeeping() { return this.mailbox.stop(); }
 
     // Load the document, then put in it the project's files if seed (the
     // first time it is shared), else make the project like it
@@ -459,6 +492,7 @@ export class Shared {
     }
 
     connect() {
+        if (!this.provider) this.mailbox?.start();
         this.provider ??= new Provider(this.doc, this.awareness, { ...this.share, ...this.options });
     }
 
@@ -593,6 +627,8 @@ export class Shared {
 
     async destroy() {
         this.destroyed = true;
+        await this.mailbox?.flush();
+        this.mailbox?.destroy();
         await this.provider?.destroy();
         this.provider = null;
         for (const manager of this.undoManagers.values()) manager.destroy();
@@ -603,6 +639,9 @@ export class Shared {
     // Stop sharing: forget the document (the project keeps its files)
     async clear() {
         this.destroyed = true;
+        await this.mailbox?.flush();
+        this.mailbox?.destroy();
+        this.mailbox?.forget();
         await this.provider?.destroy();
         this.provider = null;
         await this.persistence.clearData();

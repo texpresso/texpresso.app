@@ -37,3 +37,30 @@ CREATE TABLE IF NOT EXISTS crashes (
 );
 CREATE INDEX IF NOT EXISTS idx_crashes_uid ON crashes (uid, signature, last_at);
 CREATE INDEX IF NOT EXISTS idx_crashes_signature ON crashes (signature, last_at);
+
+-- The mailbox (mailbox.js, deploy/MAILBOX.md): rooms of shared projects
+-- whose changes are kept, and their entries, encrypted by the browsers.
+-- token: SHA-256 (hex) of the room's token. Times in seconds since 1970.
+-- day, writes: the writes of the room on that day (days since 1970).
+-- deploy/mailboxd.py makes the same tables.
+CREATE TABLE IF NOT EXISTS mailbox_rooms (
+  room       TEXT    PRIMARY KEY,
+  token      TEXT    NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  last       INTEGER NOT NULL DEFAULT 0,
+  snapshot   INTEGER NOT NULL DEFAULT 0,
+  entries    INTEGER NOT NULL DEFAULT 0,
+  size       INTEGER NOT NULL DEFAULT 0,
+  day        INTEGER NOT NULL DEFAULT 0,
+  writes     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_mailbox_expires ON mailbox_rooms (expires_at);
+-- An entry in parts of at most 1 MiB (D1 limits rows to 2 MB)
+CREATE TABLE IF NOT EXISTS mailbox_log (
+  room TEXT    NOT NULL,
+  seq  INTEGER NOT NULL,
+  part INTEGER NOT NULL,
+  data BLOB    NOT NULL,
+  PRIMARY KEY (room, seq, part)
+);

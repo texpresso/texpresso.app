@@ -7,6 +7,8 @@
 //                              the D1 database DB (see feedback.js)
 //   <app path>/crash           POST: a crash report, saved there too (see
 //                              crashes.js)
+//   <app path>/mailbox/...     the changes of shared projects kept for those
+//                              who come back, there too (see mailbox.js)
 //   the site's functions       Pages Functions of site/ (see site.js)
 //
 // The site's redirects (site/public/_redirects) are answered before it.
@@ -19,6 +21,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { feedback } from './feedback.js';
 import { crashes } from './crashes.js';
+import { mailbox } from './mailbox.js';
 import { SITE_ROUTES } from './site.js';
 
 const ROOM = /\/signal\/([A-Za-z0-9_-]{8,64})$/;
@@ -31,6 +34,8 @@ export default {
         const app = env.APP_PATH ? `/${env.APP_PATH}/` : '/';
         if (url.pathname === app + 'feedback') return feedback(request, env);
         if (url.pathname === app + 'crash') return crashes(request, env);
+        if (url.pathname.startsWith(app + 'mailbox/'))
+            return mailbox(request, env, url.pathname.slice(app.length + 'mailbox/'.length));
         const room = ROOM.exec(url.pathname)?.[1];
         if (room) {
             if (request.headers.get('Upgrade') !== 'websocket')

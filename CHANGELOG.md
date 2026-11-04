@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-04
 
+- **Shared projects can keep their changes for those who come back.**
+  Changes went from browser to browser only while both were open: two
+  people who were never online at the same time (Europe and Japan) never
+  got each other's work. When the last other person leaves, the app now
+  offers to keep the changes on the server (also in the Share dialog):
+  every browser of the project then stores its changes there, encrypted
+  with the key of the link (the server cannot read them), and those who
+  come back read them, even with nobody online, as does someone opening
+  the link for the first time. Opt-in, 7 days after the last change,
+  20 MiB, no guarantee. The API is in `deploy/MAILBOX.md`: the Worker
+  implements it in D1, `deploy/mailboxd.py` on a server of its own, and
+  `deploy/mailbox-migrate.sh` moves the rooms from one to the other.
 - **Vim keys** in the editor, a setting (⚙): CodeMirror's Vim mode
   (@replit/codemirror-vim), with its mode shown below the text and `:w`
   saving the edits. `vendor/codemirror/vim.js` is loaded only once turned

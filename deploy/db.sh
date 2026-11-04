@@ -4,7 +4,7 @@
 # reports of the app.
 #
 # Usage: db.sh [-l] CONF QUERY [ARG]
-#   count           how many subscribers, messages and crashes
+#   count           how many subscribers, messages, crashes and kept rooms
 #   subscribers     the addresses of the waitlist, oldest first
 #   feedback [N]    the last N messages (default 50), newest first
 #   conversations   the messages by browser (uid), with the e-mail it gave
@@ -58,7 +58,9 @@ case $QUERY in
                 (SELECT COUNT(*) FROM feedback WHERE message <> '') AS messages,
                 (SELECT COUNT(DISTINCT uid) FROM feedback) AS writers,
                 (SELECT COUNT(DISTINCT signature) FROM crashes) AS crashes,
-                (SELECT COALESCE(SUM(count), 0) FROM crashes) AS crash_reports" ;;
+                (SELECT COALESCE(SUM(count), 0) FROM crashes) AS crash_reports,
+                (SELECT COUNT(*) FROM mailbox_rooms) AS kept_rooms,
+                (SELECT COALESCE(SUM(size), 0) FROM mailbox_rooms) AS kept_bytes" ;;
   subscribers)
     run "SELECT email, created_at FROM subscribers ORDER BY created_at" ;;
   feedback)
