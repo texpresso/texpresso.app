@@ -309,6 +309,10 @@ changes the rest. Next to `my.conf`, once:
     npx wrangler@4 d1 create texpresso-test     # its id in test.conf
     deploy/deploy.sh test.conf setup            # the bucket: its origin added
 
+Run `setup` before anything fetches the bucket from the test host (its
+first `release` or `check`): an answer without its origin would stay in
+the cache (see "When something fails", Access-Control-Allow-Origin).
+
 Then, for each release:
 
     deploy/deploy.sh test.conf release          # try it on the test host
@@ -557,6 +561,13 @@ into `app/config.js`.
   include the app's origin. Run `setup` again after fixing `APP_URL` or
   `EXTRA_ORIGINS`. `setup` keeps the origins already allowed, so a wrong
   one stays until `CORS_REPLACE=1 deploy/deploy.sh my.conf setup`.
+  If `check` adds that the bucket allows the origin but the cache kept an
+  answer from before setup: the data host's files are cached by `Origin`,
+  for a year, and a request from the new origin before `setup` (e.g. a
+  `check`) left one without the header. Purge that host's cache: the
+  domain > Caching > Configuration > Custom Purge > Hostname, e.g.
+  `data.example.com`. Production's cached files are fetched again from
+  the bucket once (no egress fees).
 - **"cf-cache-status ... on a second request"**: the cache rule is
   missing, or does not match `DATA_URL`'s host.
 - **COOP/COEP missing**: the page is not served by the Worker's assets.

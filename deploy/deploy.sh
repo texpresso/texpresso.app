@@ -675,7 +675,16 @@ check() {
     c=$(printf '%s\n' "$h" | header cf-cache-status)
     before=$fail fail=0
     [ "$e" = br ] || ko "$name: Content-Encoding '$e', expected br"
-    [ "$a" = "$ORIGIN" ] || [ "$a" = '*' ] || ko "$name: Access-Control-Allow-Origin '$a', expected $ORIGIN"
+    if [ "$a" != "$ORIGIN" ] && [ "$a" != '*' ]; then
+      ko "$name: Access-Control-Allow-Origin '$a', expected $ORIGIN"
+      # The bucket allows it, but the edge cached its answer to this origin
+      # from before (files are cached by Origin, for a year)
+      if [ "$c" = HIT ] && [ "$(get -H 'Accept-Encoding: br' -H "Origin: $ORIGIN" "$1?cors-check=$$" |
+                             header access-control-allow-origin)" = "$ORIGIN" ]; then
+        echo "     the bucket allows $ORIGIN, but the cache kept an answer from before setup:"
+        echo "     purge the cache of $(printf '%s\n' "$DATA_URL" | sed -E 's|^https?://([^/]+).*|\1|') (deploy/README.md, \"When something fails\")"
+      fi
+    fi
     if [ -n "${2:-}" ] && [ "$(curl -s --compressed "$1" | sha256sum | cut -c1-64)" != "$2" ]; then
       ko "$name: contents differ from the local copy"
     fi

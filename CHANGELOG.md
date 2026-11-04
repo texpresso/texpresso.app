@@ -15,6 +15,12 @@ wrong or new, and its consequences. Known problems are in
   with `wrangler r2 bucket cors list`; it stops if they cannot be read),
   so the setup of one deployment does not lock the other out.
   `CORS_REPLACE=1` replaces them as before.
+  Seen on the first test deployment: files fetched from the test origin
+  before `setup` added it stayed in the edge cache without
+  `Access-Control-Allow-Origin` (cached by `Origin`, for a year). `check`
+  now tells this apart (the bucket, asked past the cache, allows it) and
+  says to purge the data host's cache; the README says to run `setup`
+  first.
 
 ## 2026-11-04
 
