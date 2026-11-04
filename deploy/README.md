@@ -88,7 +88,9 @@ In this repository, `.gitignore` ignores `*.conf` (but the example) and
        deploy/deploy.sh my.conf setup
 
    This creates the bucket and sets its CORS policy: GET and HEAD from
-   the app's origin. The app is cross-origin isolated (COEP:
+   the app's origin and `EXTRA_ORIGINS`, added to the origins already
+   allowed (those of another deployment on the bucket, see "A test
+   deployment"; `CORS_REPLACE=1` allows only these). The app is cross-origin isolated (COEP:
    require-corp), so it can only read the bucket with CORS. With `ZONE_ID`
    set, it also connects `DATA_URL`'s host to the bucket. Without
    `ZONE_ID`, do that in the dashboard: R2 > bucket > Settings > Custom
@@ -279,6 +281,43 @@ be run again.
 The commands one by one, as `release` runs them:
 
     deploy/deploy.sh my.conf setup bundle format app check
+
+## A test deployment
+
+A second configuration makes a second deployment: try a release there,
+then make the same one in production. Everything `deploy.sh` and `db.sh`
+change comes from the configuration, so it only needs its own:
+
+- host (`APP_URL`, e.g. `https://test.example.com/beta/`): its Worker's
+  custom domain, made by the first `release`;
+- Worker (`WORKER_NAME`), and with it its own Durable Objects: shared
+  projects of the test site are not those of production;
+- D1 database (`DATABASE_NAME`, `DATABASE_ID`): its feedback and crash
+  reports, apart (`db.sh test.conf feedback`).
+
+It shares the bucket: its files never change (named by revision and by
+contents), so a test release only adds to it, and production goes on
+with the files of its own `config.js`. Bundles are not uploaded twice,
+and a format made for the test is there for production. `OUT` can be
+shared too (`app` builds `OUT/app` again from the configuration given;
+`db.sh -l` uses the last built).
+
+`test.conf.example` is such a configuration: it reads production's and
+changes the rest. Next to `my.conf`, once:
+
+    cp deploy/test.conf.example DIR/test.conf   # DIR: where my.conf is; then edit
+    npx wrangler@4 d1 create texpresso-test     # its id in test.conf
+    deploy/deploy.sh test.conf setup            # the bucket: its origin added
+
+Then, for each release:
+
+    deploy/deploy.sh test.conf release          # try it on the test host
+    deploy/deploy.sh my.conf release
+
+`setup` adds the test origin to the bucket's CORS policy, keeping
+production's (and production's `setup` keeps the test's). To remove an
+origin: `CORS_REPLACE=1 deploy/deploy.sh my.conf setup`, which allows
+only that configuration's own (`APP_URL`, `EXTRA_ORIGINS`).
 
 ## Installing and offline
 
@@ -516,7 +555,8 @@ into `app/config.js`.
   a Transform Rule) changes the headers.
 - **"FAIL ... Access-Control-Allow-Origin"**: the CORS policy does not
   include the app's origin. Run `setup` again after fixing `APP_URL` or
-  `EXTRA_ORIGINS`.
+  `EXTRA_ORIGINS`. `setup` keeps the origins already allowed, so a wrong
+  one stays until `CORS_REPLACE=1 deploy/deploy.sh my.conf setup`.
 - **"cf-cache-status ... on a second request"**: the cache rule is
   missing, or does not match `DATA_URL`'s host.
 - **COOP/COEP missing**: the page is not served by the Worker's assets.

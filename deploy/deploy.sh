@@ -49,7 +49,10 @@
 #   ZONE_ID         id of the zone of DATA_URL: setup then connects the
 #                   bucket to that domain (otherwise, do it in the dashboard)
 #   EXTRA_ORIGINS   other origins allowed to read the bucket, e.g.
-#                   "http://localhost:8000" to try a local app on it
+#                   "http://localhost:8000" to try a local app on it.
+#                   setup adds them, and the app's, to the origins already
+#                   allowed (those of another deployment on the bucket)
+#   CORS_REPLACE    set: setup allows only these, removing the others
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
 #   ENGINE_BUILD    the engine build to deploy (default: build/engine/release)
 #   OUT             working directory (default: build/deploy)
@@ -120,6 +123,7 @@ ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/release}
 OUT=${OUT:-$REPO/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
 EXTRA_ORIGINS=${EXTRA_ORIGINS:-}
+CORS_REPLACE=${CORS_REPLACE:-}
 ZONE_ID=${ZONE_ID:-}
 
 # https://example.com/tex/ → origin https://example.com, host example.com, path tex
@@ -273,8 +277,22 @@ setup() {
   say "bucket $BUCKET"
   $WRANGLER r2 bucket info "$BUCKET" > /dev/null 2>&1 || $WRANGLER r2 bucket create "$BUCKET"
 
-  say "CORS: $ORIGIN $EXTRA_ORIGINS may read the bucket"
-  origins=$(for o in $ORIGIN $EXTRA_ORIGINS; do printf '"%s",' "$o"; done)
+  # The origins already allowed stay (another deployment on this bucket,
+  # e.g. a test one: deploy/README.md), unless CORS_REPLACE is set
+  kept=
+  if [ -z "$CORS_REPLACE" ]; then
+    if listed=$($WRANGLER r2 bucket cors list "$BUCKET" 2>&1); then
+      kept=$(printf '%s\n' "$listed" | sed 's/\x1b\[[0-9;]*m//g' |
+        sed -n 's/^ *allowed_origins: *//p' | tr ',' '\n' | tr -d ' ' | grep -E '^https?://' || true)
+    elif ! printf '%s\n' "$listed" | grep -qiE 'no CORS|not exist|not found|10059'; then
+      printf '%s\n' "$listed" >&2
+      echo "$0: cannot read the CORS rules of $BUCKET, to keep their origins (CORS_REPLACE=1: replace them)" >&2
+      return 1
+    fi
+  fi
+  all=$(for o in $ORIGIN $EXTRA_ORIGINS $kept; do echo "$o"; done | awk '!seen[$0]++')
+  say "CORS: $(echo $all) may read the bucket"
+  origins=$(for o in $all; do printf '"%s",' "$o"; done)
   cat > "$OUT/cors.json" <<EOF
 { "rules": [ { "allowed": { "origins": [${origins%,}], "methods": ["GET", "HEAD"] },
                "maxAgeSeconds": 86400 } ] }
