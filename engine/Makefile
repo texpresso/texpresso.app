@@ -85,12 +85,13 @@ default:
 	@echo "  NO_NATIVE=y                 # Disable native builds"
 	@echo "  NO_WASM=y                   # Disable wasm builds"
 	@echo "  NATIVE_DCE=y                # Build a "dce" native variant with dead-code elimination"
+	@echo "  KERNEL_native=DIR KERNEL_wasm=DIR  # The kernel libraries of PROFILE=kernel (kernel.mk)"
 	@echo
 endif
 
 save-default:
 	@mkdir -p $(BUILD_DIRECTORY)
-	@echo -e "PROFILE ?= $(PROFILE)\nNO_NATIVE ?= $(NO_NATIVE)\nNO_WASM ?= $(NO_WASM)\nNATIVE_DCE ?= $(NATIVE_DCE)" | \
+	@echo -e "PROFILE ?= $(PROFILE)\nNO_NATIVE ?= $(NO_NATIVE)\nNO_WASM ?= $(NO_WASM)\nNATIVE_DCE ?= $(NATIVE_DCE)\nKERNEL_native ?= $(KERNEL_native)\nKERNEL_wasm ?= $(KERNEL_wasm)" | \
 		tee $(BUILD_DIRECTORY)/Makefile.default
 
 # Help
@@ -162,6 +163,9 @@ FLAGS_sanitize += -fsanitize=address,undefined
 FLAGS_sanitize_wasm += -gsource-map
 include srcs.mk
 
+# --- kernel profile (kernel.mk) ---
+include kernel.mk
+
 # Entrypoints
 
 .PHONY: all-profiles
@@ -180,7 +184,8 @@ distclean:
 # up files in its directory, then in ../bundle (a link to $(BUNDLE)).
 BUNDLE ?= ../bundles/tt2026
 FORMAT := ../build/txetex.fmt
-FORMAT_ENGINE := $(BUILD_DIRECTORY)/release/dxetex-bin.exe
+# The format is that of the engine of the profile: the kernel has its own
+FORMAT_ENGINE := $(BUILD_DIRECTORY)/$(if $(filter kernel,$(PROFILE)),kernel,release)/dxetex-bin.exe
 FORMAT_DIR := ../build/format
 
 .PHONY: format
