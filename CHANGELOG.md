@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-04
 
+- **The manual has screenshots, and a workflow.** `app/manual.html`
+  (**?** next to the settings, in a tab of its own) opens with how a
+  project goes, from bringing a document to sharing it and keeping a copy,
+  and shows each part of the app: 15 pictures in `app/manual/` (WebP,
+  670 KB), taken from the app itself by `tests/manual/shots.sh` (local
+  server, headless Chromium, a paper and a beamer talk), to run again
+  when the app changes in sight. New in the text: what a `.zip` brought
+  asks, pictures and PDFs shown when opened, slides on by default for
+  beamer, Both on tablets only. The example project's file is now
+  `manual.tex` (a tour in LaTeX, pointing to the manual); projects made
+  before keep their `main.tex`.
+
 - **Mailbox: a Durable Object per room, instead of D1.** On Cloudflare,
   each room is now an object with its own SQLite storage
   (`MailboxRoom`): one request at a time, so no retried appends, and an
