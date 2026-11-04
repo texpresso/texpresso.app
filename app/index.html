@@ -2015,31 +2015,51 @@
 
     // The mark with the tags: the caret, or the selection on the page of
     // its head. The pages near the line SyncTeX gives are searched first.
+    // It is placed at once when these pages are laid out (glyphsNow), in
+    // particular from onDraw: with the page drawn, on the same frame.
+    // Until the engine has the changes of the text (rolled back for them),
+    // the tags are those of the text before: the mark stays.
+    let changesUntaken = false; // changes sent, the engine not rolled back for them
     async function markTags(scroll, request) {
+        // pages laid out each time: a bound in case the output changes
+        for (let tries = 0; tries < 4; tries++) {
+            const missing = markTagsNow(scroll);
+            if (!missing) return;
+            await Promise.all(missing.map(pageGlyphs));
+            if (request !== markRequest) return;
+        }
+    }
+    // The mark with the pages laid out, or the pages it needs
+    function markTagsNow(scroll) {
+        if (!busy) changesUntaken = false;
+        if (debounce || dirty || edited.size || changesUntaken) return null;
+        currentGlyphs();
         const doc = editor.state.doc, { head, anchor } = editor.state.selection.main;
         const at = placeOf(doc, head), path = openPath;
         const near = previewAt(path, at.line)?.page ?? preview.current;
         const order = [near, near - 1, near + 1].filter(i => i >= 0 && i < preview.count);
-        const pagesOf = list => Promise.all(list.map(async index => ({ index, glyphs: await pageGlyphs(index) })));
-        let caret = tags.caret(await pagesOf(order), path, at.line, at.column, textOf);
+        const missing = list => list.filter(i => !glyphsNow.has(i));
+        const pagesOf = list => list.map(index => ({ index, glyphs: glyphsNow.get(index) }));
+        if (missing(order).length) return missing(order);
+        let caret = tags.caret(pagesOf(order), path, at.line, at.column, textOf);
         if (!caret?.exact) {
             const rest = [...Array(preview.count).keys()].filter(i => !order.includes(i));
-            const all = tags.caret(await pagesOf([...order, ...rest]), path, at.line, at.column, textOf);
+            if (missing(rest).length) return missing(rest);
+            const all = tags.caret(pagesOf([...order, ...rest]), path, at.line, at.column, textOf);
             if (all && (!caret || all.exact)) caret = all;
         }
-        if (request !== markRequest) return;
         // While the engine works, the place may not be in the pages yet
-        if ((busy || dirty || debounce) && !caret?.exact) return;
-        if (!caret) return preview.mark(null);
+        if ((busy || dirty || debounce) && !caret?.exact) return null;
+        if (!caret) { preview.mark(null); return null; }
         let rects = caret.rects, kind = 'caret';
         if (anchor !== head) {
             const a = placeOf(doc, Math.min(anchor, head)), b = placeOf(doc, Math.max(anchor, head));
-            const selected = tags.rangeRects(await pageGlyphs(caret.page), path, a.line, a.column, b.line, b.column, textOf);
-            if (request !== markRequest) return;
+            const selected = tags.rangeRects(glyphsNow.get(caret.page), path, a.line, a.column, b.line, b.column, textOf);
             if (selected.length) rects = selected, kind = 'selection';
         }
         preview.mark(caret.page, rects, { scroll: scroll || cursorMoved, kind });
         cursorMoved = false;
+        return null;
     }
 
     // -----------------------------------------------------------
@@ -2947,8 +2967,13 @@
             $('page-count').textContent = count;
             sendView();
         },
-        onDraw(index) {
+        onDraw(index, page) {
             if (index === waitingDraw) drawnPage();
+            // The caret moves with the page drawn
+            if (page) {
+                drawnGlyphs(index, page);
+                if (settings.cursor && tagIndex()) markCursor();
+            }
         },
         onZoom(mode, scale) {
             const custom = zoomSelect.querySelector('option[value=custom]');
@@ -3144,17 +3169,34 @@
         sentBytes.set(path, { source, bytes });
         return bytes;
     }
-    // The tagged glyphs of a page (renderer/xdv.js), for the pages drawn
+    // The tagged glyphs of a page (renderer/xdv.js), for the pages drawn:
+    // pageGlyphs lays the page out, glyphsNow has the pages laid out (or
+    // drawn, drawnGlyphs) for the output shown
     let glyphBytes = null;
-    const glyphCache = new Map();
-    function pageGlyphs(index) {
+    const glyphCache = new Map(), glyphsNow = new Map();
+    function currentGlyphs() {
         if (viewer.bytes !== glyphBytes) {
             glyphBytes = viewer.bytes;
             glyphCache.clear();
+            glyphsNow.clear();
         }
-        if (!glyphCache.has(index))
-            glyphCache.set(index, viewer.layout(index).then(page => page.tagged ?? [], () => []));
+    }
+    function pageGlyphs(index) {
+        currentGlyphs();
+        if (!glyphCache.has(index)) {
+            const bytes = glyphBytes;
+            glyphCache.set(index, viewer.layout(index).then(page => page.tagged ?? [], () => []).then(glyphs => {
+                if (glyphBytes === bytes) glyphsNow.set(index, glyphs);
+                return glyphs;
+            }));
+        }
         return glyphCache.get(index);
+    }
+    function drawnGlyphs(index, page) {
+        currentGlyphs();
+        const glyphs = page.tagged ?? [];
+        glyphsNow.set(index, glyphs);
+        glyphCache.set(index, Promise.resolve(glyphs));
     }
     // Lines from 1, columns in code points
     function placeOf(doc, pos) {
@@ -3425,6 +3467,7 @@
         sendCursor();
         const patched = patching && sendPatches();
         const sent = sendFiles() || patched;
+        if (sent) changesUntaken = true;
         if (!name) {
             report('No main file: create or upload a .tex file', true);
             notifyIdle();
@@ -3697,6 +3740,8 @@
             if (!output) return;
             const chunk = new Uint8Array(data.data);
             output.write(data.offset, chunk);
+            // The engine rolled back: it has the changes
+            if (output === clockOut && !chunk.byteLength) changesUntaken = false;
             if (output === dvi && busy) scheduleRender();
             if (output === log || output === diag || output === terminal) scheduleOutputs();
             return;

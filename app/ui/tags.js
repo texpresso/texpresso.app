@@ -165,8 +165,10 @@ export class Tags {
                     if (!best || d < best.d) best = { d, page: index, g, after: t < target };
                 }
         if (!best) return null;
+        // exact: at the glyph of the character, or just after the one
+        // before it (d 2: the end of a word)
         const { g, after } = best, x = after ? g.x1 : g.x0;
-        return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact: best.d <= 1 };
+        return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact: best.d <= 2 };
     }
 
     // The rectangles of the glyphs from line0, column0 to line1, column1 of
