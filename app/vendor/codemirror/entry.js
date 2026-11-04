@@ -1,7 +1,7 @@
 // Entry point of the CodeMirror bundle (see build.sh).
 export { basicSetup } from 'codemirror';
 export { EditorView, keymap, Decoration, ViewPlugin } from '@codemirror/view';
-export { EditorState, EditorSelection, StateEffect, Compartment } from '@codemirror/state';
+export { EditorState, EditorSelection, StateEffect, Compartment, Prec } from '@codemirror/state';
 export { oneDark } from '@codemirror/theme-one-dark';
 export { indentWithTab } from '@codemirror/commands';
 export { StreamLanguage } from '@codemirror/language';

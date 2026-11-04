@@ -5,6 +5,19 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## 2026-11-04
+
+- **Vim keys** in the editor, a setting (⚙): CodeMirror's Vim mode
+  (@replit/codemirror-vim), with its mode shown below the text and `:w`
+  saving the edits. `vendor/codemirror/vim.js` is loaded only once turned
+  on; the CodeMirror it shares with `codemirror.js` is now in a chunk of
+  its own (`chunk-*.js`, named by its hash: `build.sh` removes the former
+  one).
+- **The preview can be hidden** on wide screens (◨ in the bar of the
+  editor), remembered with the sizes of the panes. Showing a line in the
+  preview (Alt+Enter, ⇥) shows it again. Smaller screens already had
+  their Edit/Both/PDF buttons.
+
 ## 2026-11-03
 
 - **Edits not saved after the browser closed the database.** Browsers
