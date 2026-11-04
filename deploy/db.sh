@@ -58,9 +58,7 @@ case $QUERY in
                 (SELECT COUNT(*) FROM feedback WHERE message <> '') AS messages,
                 (SELECT COUNT(DISTINCT uid) FROM feedback) AS writers,
                 (SELECT COUNT(DISTINCT signature) FROM crashes) AS crashes,
-                (SELECT COALESCE(SUM(count), 0) FROM crashes) AS crash_reports,
-                (SELECT COUNT(*) FROM mailbox_rooms) AS kept_rooms,
-                (SELECT COALESCE(SUM(size), 0) FROM mailbox_rooms) AS kept_bytes" ;;
+                (SELECT COALESCE(SUM(count), 0) FROM crashes) AS crash_reports" ;;
   subscribers)
     run "SELECT email, created_at FROM subscribers ORDER BY created_at" ;;
   feedback)

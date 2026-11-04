@@ -507,7 +507,7 @@
     import { makeZip, readZip, isZip } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
-    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URL, VERSION }
+    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URLS, VERSION }
         from './config.js';
     import { setupFeedback } from './ui/feedback.js';
     import { setupCrashes } from './ui/crashes.js';
@@ -1448,7 +1448,7 @@
             isOpen: path => path === openPath && !!stateTexts.get(path) && stateTexts.get(path) === shared.text(path),
             signaling: SIGNALING_URL, iceServers: ICE_SERVERS,
             onPeers: count => { offerKeep(count); renderShare(); },
-            mailbox: MAILBOX_URL,
+            mailbox: MAILBOX_URLS,
             onKept: state => {
                 if (state) $('keep-offer').hidden = true;
                 if (state?.full) notify('This shared project is too big for its changes to be kept on the server.', true);

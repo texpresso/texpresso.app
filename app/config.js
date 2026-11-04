@@ -42,8 +42,11 @@ const config = {
     crashes: 'crash',
     // The mailbox of shared projects: their changes kept, encrypted, for
     // those who come back (deploy/MAILBOX.md; locally server.py keeps them
-    // in build/mailbox.db), null for none
+    // in build/mailbox.db), null for none: new rooms are made there. And
+    // mailboxes that make no new room, but whose rooms are still read and
+    // written until they expire (after a move to another server)
     mailbox: 'mailbox/',
+    mailboxDraining: [],
     version: 'dev',
 };
 
@@ -59,5 +62,7 @@ export const SIGNALING_URL = resolve(config.signaling.replace(/\/*$/, '/')).repl
 export const ICE_SERVERS = config.iceServers;
 export const FEEDBACK_URL = config.feedback ? resolve(config.feedback) : null;
 export const CRASH_URL = config.crashes ? resolve(config.crashes) : null;
-export const MAILBOX_URL = config.mailbox ? resolve(config.mailbox.replace(/\/*$/, '/')) : null;
+// The mailboxes, the one of new rooms first ([] for none)
+export const MAILBOX_URLS = config.mailbox ? [config.mailbox, ...config.mailboxDraining ?? []]
+    .map(url => resolve(url.replace(/\/*$/, '/'))) : [];
 export const VERSION = config.version;
