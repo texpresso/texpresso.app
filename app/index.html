@@ -303,6 +303,9 @@
                box-shadow: 0 4px 24px rgba(0,0,0,.2); max-width: 26rem; }
   #lock .box p { margin: 0 0 .8rem; }
   #lock .box .buttons { display: flex; justify-content: flex-end; }
+  #lock .box .others { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin-top: .9rem;
+                       padding-top: .8rem; border-top: 1px solid var(--border); }
+  #lock .box .others select { flex: 1; min-width: 8rem; }
   #lock button.primary { background: var(--info); border-color: var(--info); color: white; }
   /* The others left: keep the changes for them? (see ui/mailbox.js) */
   #keep-offer { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 18;
@@ -418,6 +421,9 @@
     <p id="lock-message"></p>
     <div class="buttons"><button class="primary" id="lock-claim">Edit here</button>
       <button class="primary" id="lock-reload" hidden>Reload</button></div>
+    <div class="others" id="lock-others" hidden><label for="lock-project">Or open another project:</label>
+      <select id="lock-project"></select><button id="lock-open">Open</button>
+      <button class="secondary" id="lock-new">New project</button></div>
   </div>
 </div>
 <div id="keep-offer" role="alertdialog" aria-labelledby="keep-offer-text" hidden>
@@ -1300,12 +1306,26 @@
             : `${message} To avoid conflicting changes, a project is edited in one tab at a time.`;
         $('lock-claim').hidden = reload;
         $('lock-reload').hidden = !reload;
+        $('lock-others').hidden = reload;
+        if (!reload) lockOthers();
         $('lock').style.top = `${document.querySelector('header').offsetHeight}px`;
         $('lock').hidden = false;
         $('share').disabled = true;
         document.querySelector('main').inert = true;
         document.activeElement?.blur();
     }
+
+    // Rather than taking this project from the other tab, another one
+    async function lockOthers() {
+        const list = (await Project.list()).filter(p => p.id !== project.id)
+            .sort((a, b) => b.modified - a.modified);
+        $('lock-project').replaceChildren(...list.map(p => new Option(p.name, p.id)));
+        $('lock-project').hidden = $('lock-open').hidden = !list.length;
+        $('lock-others').querySelector('label').textContent = list.length
+            ? 'Or open another project:' : 'Or work on another project:';
+    }
+    $('lock-open').addEventListener('click', () => openProject($('lock-project').value));
+    $('lock-new').addEventListener('click', () => $('new-project').click());
 
     lockChannel?.addEventListener('message', e => {
         if (e.data.claim === lockName) giveWay();

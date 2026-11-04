@@ -7,6 +7,11 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-04
 
+- **The tab locked out of a project can open another.** Below *Edit
+  here*, the overlay of a project edited in another tab lists the other
+  projects (latest first) with *Open*, and *New project*: no need to take
+  the project back, or to find the menu above the overlay.
+
 - **Typing fast no longer makes pages vanish.** Each edit rolls the
   engine back, so in a burst the last pages were dropped and came back,
   and the preview scrolled to the end of the page before. Now: the
