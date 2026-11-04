@@ -27,11 +27,15 @@ a deployment to a server of its own.
   time). Accepting creates the room on the server, and stores the whole
   project there: someone opening the link later gets it from there,
   nobody else online.
-- **Storing.** While a room exists, each browser stores the changes made
-  in it (not those received from the others: their author stores them),
-  grouped every 30 seconds, and when the tab is hidden. Opening the
-  project, it first stores what the room does not have yet, from this
-  browser (made offline, or not stored before the tab closed).
+- **Storing.** While others are online, they have the changes: nothing is
+  stored. The browser left alone stores what the room lacks, its own
+  changes and those of the others it received, as one entry: after a
+  minute without changes, and when the tab is hidden or closes. Hidden or
+  closing, a browser stores even with others online (they may all be
+  leaving at once): two browsers storing the same changes is harmless.
+  Opening the project, alone, a browser first stores what the room does
+  not have yet (changes made offline, or not stored before the tab
+  closed).
 - **Reading.** When the project opens, when the tab comes back, then every
   5 minutes, the browser reads the entries it has not seen. Changes of
   others, read there, are announced, and underlined with the name of
@@ -73,10 +77,10 @@ encrypted bytes do not compress. The server sees the size of the
 compressed entries, as it saw that of the others: it learns nothing more
 that matters, since only those with the link can write.
 
-The header is `{ "clients": [ID…], "user": { "name", "color" } }`: who
-made the update, and the Yjs clients of the updates that are theirs only
-(none for snapshots, and for the changes a browser stores on behalf of
-others); readers ignore fields they do not know.
+The header is `{ "user": { "name", "color" }, "authors": { ID: { "name",
+"color" }… } }`: who stored the entry, and the users of the Yjs clients
+of its update known to that browser (for authorship: an entry holds the
+changes of several people). Readers ignore fields they do not know.
 
 ## API
 

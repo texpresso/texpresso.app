@@ -12,8 +12,9 @@ wrong or new, and its consequences. Known problems are in
   people who were never online at the same time (Europe and Japan) never
   got each other's work. When the last other person leaves, the app now
   offers to keep the changes on the server (also in the Share dialog):
-  every browser of the project then stores its changes there, compressed
-  and encrypted
+  the browser left alone then stores there what the room lacks (its
+  changes and those it got from the others) after a pause, or when its
+  tab is hidden or closes, compressed and encrypted
   with the key of the link (the server cannot read them), and those who
   come back read them, even with nobody online, as does someone opening
   the link for the first time. Opt-in, 7 days after the last change,

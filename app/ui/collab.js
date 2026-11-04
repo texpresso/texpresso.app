@@ -424,7 +424,11 @@ export class Shared {
         this.project = project;
         this.share = share;
         this.isOpen = isOpen;
-        this.options = { signaling, iceServers, onPeers };
+        // The others left: the mailbox stores after a pause
+        this.options = { signaling, iceServers, onPeers: count => {
+            if (!count) this.mailbox?.alone();
+            onPeers(count);
+        } };
         this.onName = onName;
         this.onBundle = onBundle;
         this.doc = new Y.Doc();
@@ -445,7 +449,8 @@ export class Shared {
         this.awareness.setLocalStateField('user', { name: user.name, color: user.color, colorLight: user.color + '33' });
         this.mailbox = mailbox && new Mailbox(mailbox, share, this.doc, {
             user: () => { const { name, color } = getUser(); return { name, color }; },
-            isPeer: origin => origin instanceof Peer || origin === this.persistence,
+            authorOf: client => this.authors.get(client),
+            peers: () => this.provider?.count ?? 0,
             onState: state => {
                 this.awareness.setLocalStateField('kept', !!state);
                 onKept(state);
