@@ -212,7 +212,9 @@ sources as they are. When nothing changed, make does nothing (a fraction
 of a second), so a forgotten rebuild cannot ship a stale engine.
 
 - `format` makes the format of each bundle with the native engine
-  (`build/engine/release/dxetex-bin.exe`), in `build/deploy/formats`,
+  (`build/engine/release/dxetex-bin.exe`; the kernel's own,
+  `build/engine/kernel/dxetex-bin.exe`, with `ENGINE_BUILD=build/engine/kernel`:
+  see `engine/doc/KERNEL.md`), in `build/deploy/formats`,
   when the engine or the bundle changed since it last made it, and uploads
   it under a name made from its contents, unless it is in the bucket
   already. The format depends on the engine's memory layout: an unchanged

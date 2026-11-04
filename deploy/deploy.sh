@@ -165,9 +165,11 @@ mkdir -p "$CACHE" "$OUT/formats"
 say() { printf '\n== %s\n' "$*"; }
 
 # The engine profile built for ENGINE_BUILD (build/engine/PROFILE), and the
-# native engine making the formats
+# native engine making the formats: the kernel's for the kernel, which reads
+# only its own formats, the release's otherwise (engine/Makefile)
 PROFILE=$(basename "$ENGINE_BUILD")
-FORMAT_ENGINE=$REPO/build/engine/release/dxetex-bin.exe
+case $PROFILE in kernel) FORMAT_ENGINE=$ENGINE_BUILD/dxetex-bin.exe ;;
+  *) FORMAT_ENGINE=$REPO/build/engine/release/dxetex-bin.exe ;; esac
 
 # The files of the bundle $1:
 #   B     its name          R     its revision (bundles.toml)
@@ -432,8 +434,10 @@ build_engine() {
   [ -z "$BUILT" ] || return 0
   say "building the engine ($PROFILE), if the sources changed"
   make -C "$ENGINE" -j"$(nproc)" "profile-$PROFILE" NO_NATIVE= NO_WASM= NATIVE_DCE=
-  # The engine making the formats (a target of the engine's Makefile)
-  make -C "$ENGINE" -j"$(nproc)" ../build/engine/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
+  # The engine making the formats (a target of the engine's Makefile), which
+  # the kernel's build has made
+  [ "$PROFILE" = kernel ] ||
+    make -C "$ENGINE" -j"$(nproc)" ../build/engine/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
   BUILT=1
 }
 
@@ -445,7 +449,7 @@ format() {
       [ -f "$BDIR/SHA256SUM" ] || { echo "$0: $BDIR: no bundle there (bundles/build.py $B)" >&2; exit 1; }
       say "format $B: making it from $BDIR"
       rm -f "$BFMT"
-      make -C "$ENGINE" "$BFMT" FORMAT="$BFMT" BUNDLE="$(realpath "$BDIR")"
+      make -C "$ENGINE" "$BFMT" FORMAT="$BFMT" BUNDLE="$(realpath "$BDIR")" FORMAT_ENGINE="$FORMAT_ENGINE"
       format_key > "$BFMT.stamp"
     fi
     fmt=$(format_name)
