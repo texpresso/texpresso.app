@@ -40,7 +40,8 @@ CREATE INDEX IF NOT EXISTS idx_crashes_signature ON crashes (signature, last_at)
 
 -- The mailbox (mailbox.js, deploy/MAILBOX.md): rooms of shared projects
 -- whose changes are kept, and their entries, encrypted by the browsers.
--- token: SHA-256 (hex) of the room's token. Times in seconds since 1970.
+-- token: SHA-256 (hex) of the room's token. Times in seconds since 1970,
+-- created_at in milliseconds (it tells a room from one made again).
 -- day, writes: the writes of the room on that day (days since 1970).
 -- deploy/mailboxd.py makes the same tables.
 CREATE TABLE IF NOT EXISTS mailbox_rooms (

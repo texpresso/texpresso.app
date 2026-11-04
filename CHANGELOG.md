@@ -7,6 +7,28 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-04
 
+- **A manual**, `app/manual.html`, opened from **?** in the header of the
+  app: getting started, the editor and the preview, files and projects,
+  slides, editing together and the changes kept for the absent, the
+  settings, small screens, offline use, what leaves the browser, the
+  limits (XeLaTeX only, no BibTeX/Biber nor external programs) and the
+  keyboard shortcuts.
+- **Mailbox: a room made again is another room.** Stopped then kept again,
+  a room kept its name and started its numbers again: a browser that had
+  not seen it go would have skipped its first entries, and believed it
+  had what it had not. Rooms now say when they were made (`created`, to
+  the millisecond), and a browser seeing another forgets what it read of
+  the former. Found while stress testing the mailbox (`tests/mailbox`:
+  browsers editing, crashing, losing their storage and their network, the
+  room stopped and kept again), against both servers, as were the two
+  below.
+- **Mailbox: deletions made while reading were taken for the room's.** A
+  browser reading entries notes, when the room had all its changes, the
+  deletions it then has; text deleted during the read was noted with them,
+  and never stored. Now noted only if nothing changed meanwhile.
+- **Mailbox: a page closed while reading wrote over its successor.** A
+  request still running when the page was replaced saved what it read
+  over what the new page had saved. Nothing is saved once closed.
 - **Shared projects can keep their changes for those who come back.**
   Changes went from browser to browser only while both were open: two
   people who were never online at the same time (Europe and Japan) never

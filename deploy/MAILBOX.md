@@ -101,11 +101,14 @@ entries are `application/octet-stream`; other answers are JSON. Errors are
 
 **State** of a room, in the answers below:
 
-    { "ok": true, "last": 57, "snapshot": 12, "entries": 46, "size": 182345,
+    { "ok": true, "created": "2026-11-04T09:30:00.123Z", "last": 57, "snapshot": 12, "entries": 46, "size": 182345,
       "expires": "2026-11-11T09:30:00Z",
       "limits": { "size": 20971520, "ttl": 604800 } }
 
-`last`: the sequence number of the last entry (0: none); `snapshot`: that
+`created`: when the room was made, to the millisecond: a room deleted then
+made again under the same name is another room, whose numbers start
+again, and a browser seeing another `created` forgets what it read of the
+former; `last`: the sequence number of the last entry (0: none); `snapshot`: that
 of the last snapshot (0: none); `entries`: entries stored, a snapshot
 counting as one; `size`: their bytes; `expires`: when the room will be
 forgotten, `ttl` seconds after its last write; `limits.size`: the bytes

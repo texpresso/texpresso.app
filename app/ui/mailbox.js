@@ -24,10 +24,11 @@
 // others were read: their users, and the user of Yjs clients (Map).
 //
 // Kept in this browser (localStorage, by room): seen, the number of the
-// last entry read; sv, the state vector of what the room has as far as this
-// browser knows (client → clock); ds, a hash of the deletions of the
-// project when the room last had them all (deletions do not show in state
-// vectors). The room lacks something from here when the project is ahead
+// last entry read; created, when the room was made (a room of the same
+// name made again, after being stopped, is another); sv, the state vector
+// of what the room has as far as this browser knows (client → clock); ds,
+// a hash of the deletions of the project when the room last had them all
+// (deletions do not show in state vectors). The room lacks something from here when the project is ahead
 // of sv, or its deletions changed.
 
 import { Y } from '../vendor/codemirror/codemirror.js';
@@ -92,10 +93,15 @@ export class Mailbox {
         this.timer = null;          // flush
         this.ops = Promise.resolve();
         this.destroyed = false;
-        this.local = { seen: 0, sv: {}, ds: '' };
+        this.local = { seen: 0, created: null, sv: {}, ds: '' };
         try { Object.assign(this.local, JSON.parse(localStorage.getItem(this.storageKey)) ?? {}); } catch {}
 
-        this.onUpdate = (update, origin) => origin === this || this.later(IDLE);
+        this.changes = 0;           // updates not read from the room (see pull)
+        this.onUpdate = (update, origin) => {
+            if (origin === this) return;
+            this.changes++;
+            this.later(IDLE);
+        };
         this.onVisible = () => document.visibilityState === 'hidden' ? this.flush({ closing: true }) : this.refresh();
         this.onOnline = () => this.refresh();
         this.onHide = () => this.flush({ closing: true });
@@ -129,11 +135,14 @@ export class Mailbox {
 
     // Forget what this browser knows of the room
     forget() {
-        this.local = { seen: 0, sv: {}, ds: '' };
+        this.local = { seen: 0, created: null, sv: {}, ds: '' };
         try { localStorage.removeItem(this.storageKey); } catch {}
     }
 
+    // (not once destroyed: a request still running would write over the
+    // state of the Mailbox that replaced this one)
     save() {
+        if (this.destroyed) return;
         try { localStorage.setItem(this.storageKey, JSON.stringify(this.local)); } catch {}
     }
 
@@ -162,6 +171,12 @@ export class Mailbox {
     setState(state) {
         const had = this.state;
         this.state = state;
+        // Another room than the one read so far: none of it is known here
+        if (state?.created && state.created !== this.local.created) {
+            this.forget();
+            this.local.created = state.created;
+            this.save();
+        }
         if (!state) {
             clearTimeout(this.timer);
             this.timer = null;
@@ -262,12 +277,15 @@ export class Mailbox {
     async pull() {
         const reply = await this.request('GET', '/log', { query: `?after=${this.local.seen}` });
         if (reply.status !== 200) return this.gone(reply);
-        // The room had everything from here: it has the result too
+        // The room had everything from here: it has the result too, unless
+        // the project changed meanwhile (its deletions would be taken for
+        // the room's)
+        const changes = this.changes;
         const clean = !(await this.lacks());
         const data = reply.data, view = new DataView(data.buffer, data.byteOffset, data.byteLength);
         const users = new Map(), authors = new Map();
         const me = this.user();
-        for (let at = 0; at + 8 <= data.length;) {
+        for (let at = 0; at + 8 <= data.length && !this.destroyed;) {
             const seq = view.getUint32(at), length = view.getUint32(at + 4);
             const entry = data.subarray(at + 8, at + 8 + length);
             at += 8 + length;
@@ -287,7 +305,10 @@ export class Mailbox {
             }
             this.local.seen = seq;
         }
-        if (clean) this.local.ds = await this.deletions();
+        if (clean) {
+            const ds = await this.deletions();
+            if (this.changes === changes) this.local.ds = ds;
+        }
         this.save();
         if (users.size) this.onAway([...users.values()], authors);
     }
