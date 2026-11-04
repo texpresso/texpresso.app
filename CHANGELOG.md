@@ -7,6 +7,25 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-04
 
+- **Typing fast no longer makes pages vanish.** Each edit rolls the
+  engine back, so in a burst the last pages were dropped and came back,
+  and the preview scrolled to the end of the page before. Now: the
+  preview drops pages past the end of the document only after a second
+  with no edit, once the document is finished and drawn; the cursor mark
+  stays put while the engine has not reached its line (it no longer jumps
+  to the page before); and, in `app/worker.js`, once edits have kept the
+  page shown from being finished for 300 ms, the next ones (and the
+  cursor) are held until it is, or the document is, or for 2 s at most,
+  then given at once: the page shows the text of a moment ago, whole.
+  Typing at the end of a 4-page TikZ document (100 keys, 40 ms apart),
+  the last page is whole 41–50% of the time (38–39% without the hold),
+  and 3% instead of 1% typing on the page before. `HOLD_IN_BURSTS =
+  false` turns the hold off. Holding edits without the cursor made it
+  worse (the engine's snapshot before the cursor line was taken in the
+  wrong place: 2–3%). Seen meanwhile, already there before: after such a
+  burst, the incremental DVI differs from a rebuild (with or without the
+  hold; TikZ `rand`?).
+
 - **The manual has screenshots, and a workflow.** `app/manual.html`
   (**?** next to the settings, in a tab of its own) opens with how a
   project goes, from bringing a document to sharing it and keeping a copy,
