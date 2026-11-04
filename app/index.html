@@ -234,6 +234,9 @@
   body[data-view=files] #preview { display: none; }
   body[data-orient=rows] #split-editor { top: auto; bottom: -4px; left: 0; right: 0; width: auto; height: 8px; cursor: row-resize; }
   body[data-view]:not([data-view=both]) #split-editor { display: none; }
+  /* The preview hidden (wide layout; smaller ones have #views) */
+  body:not([data-layout=wide]) #toggle-preview { display: none; }
+  body[data-layout=wide].no-preview #preview, body[data-layout=wide].no-preview #split-editor { display: none; }
   /* The drawer: over the panes */
   body[data-layout=compact] #sidebar { position: fixed; z-index: 15; left: 0; bottom: var(--keyboard, 0px); top: var(--header, 2.5rem);
     width: min(18rem, 85vw); background: var(--bg); box-shadow: 2px 0 12px rgba(0,0,0,.2);
@@ -349,6 +352,7 @@
       <button class="icon" id="new-frame" title="New frame after this one" hidden>+ Frame</button>
       <button class="icon" id="authors" aria-pressed="true" hidden
               title="Who wrote what: underline the text of the others with their color (since they opened the project)">A̲</button>
+      <button class="icon" id="toggle-preview" aria-pressed="true" title="Hide the preview">◨</button>
       <button class="icon" id="to-preview" title="Show this line in the preview (Alt+Enter). Double-click the preview to come back.">⇥</button></div>
     <div id="source"></div>
     <div id="binary" hidden></div>
@@ -409,6 +413,8 @@
     <label><input type="checkbox" name="cursor"> Show the place of the cursor in the preview</label>
     <p class="hint">The preview scrolls to keep it on screen as you move or type.</p>
     <label><input type="checkbox" name="swap"> Preview on the left</label>
+    <label><input type="checkbox" name="vim"> Vim keys</label>
+    <p class="hint">In the editor: Esc for normal mode, <kbd>:w</kbd> saves.</p>
     <label><input type="checkbox" name="crashes"> Send crash reports</label>
     <p class="hint" id="crashes-hint">When the engine or the app fails: the error, the app's version and the browser,
       never your documents. Repeats are sent once a day.</p>
@@ -481,7 +487,7 @@
     import { setupCrashes } from './ui/crashes.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
-    import { EditorView, EditorState, EditorSelection, Compartment, basicSetup, collabSetup, yCollab, keymap,
+    import { EditorView, EditorState, EditorSelection, Compartment, Prec, basicSetup, collabSetup, yCollab, keymap,
         indentWithTab, StreamLanguage, stex, oneDark } from './vendor/codemirror/codemirror.js';
 
     // -----------------------------------------------------------
@@ -537,10 +543,10 @@
     }
 
     // Settings of this browser (the ⚙ dialog): the place of the cursor in the
-    // preview, the preview on the left, the theme (auto follows the system),
-    // crash reports
+    // preview, the preview on the left, Vim keys, the theme (auto follows the
+    // system), crash reports
     const SETTINGS_KEY = 'texpresso.settings';
-    const settings = { cursor: false, swap: false, theme: 'auto', crashes: true };
+    const settings = { cursor: false, swap: false, vim: false, theme: 'auto', crashes: true };
     try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {}); } catch {}
     const saveSettings = () => {
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
@@ -622,8 +628,10 @@
     const edited = new Set(); // paths edited, not yet saved in the project
 
     const editorTheme = new Compartment(); // see setTheme
+    const editorKeys = new Compartment();  // see setKeys
     const common = [
         editorTheme.of([]),
+        editorKeys.of([]),
         keymap.of([indentWithTab, { key: 'Alt-Enter', run: () => { showInPreview(); return true; } }]),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
@@ -773,7 +781,8 @@
         $('binary').hidden = text;
         if (text) {
             editor.setState(stateOf(path));
-            editor.dispatch({ effects: editorTheme.reconfigure(isDark() ? oneDark : []) });
+            editor.dispatch({ effects: [editorTheme.reconfigure(isDark() ? oneDark : []),
+                                        editorKeys.reconfigure(keys)] });
             if (line) {
                 const doc = editor.state.doc;
                 const pos = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
@@ -1324,10 +1333,29 @@
     }
     systemDark.addEventListener('change', () => settings.theme === 'auto' && setTheme());
 
+    // Vim keys (vendor/codemirror/vim.js, loaded the first time they are
+    // turned on), before the other keys of the editor. :w saves the edits.
+    let keys = [], vimModule = null;
+    async function setKeys() {
+        if (settings.vim && !vimModule) {
+            try {
+                vimModule = await import('./vendor/codemirror/vim.js');
+            } catch (err) {
+                console.warn(err);
+                return notify('Vim keys could not be loaded: check the connection.', true);
+            }
+            vimModule.Vim.defineEx('write', 'w', () => { saveEdits(); project.flush(); notify('Saved.'); });
+        }
+        keys = settings.vim ? Prec.highest(vimModule.vim({ status: true })) : [];
+        editor.dispatch({ effects: editorKeys.reconfigure(keys) });
+    }
+    if (settings.vim) setKeys();
+
     const settingsForm = $('settings-dialog').querySelector('form');
     $('settings').addEventListener('click', () => {
         settingsForm.cursor.checked = settings.cursor;
         settingsForm.swap.checked = settings.swap;
+        settingsForm.vim.checked = settings.vim;
         settingsForm.crashes.checked = settings.crashes;
         settingsForm.crashes.closest('label').hidden = $('crashes-hint').hidden = !CRASH_URL;
         settingsForm.theme.value = settings.theme;
@@ -1358,12 +1386,15 @@
         if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
         settings.cursor = settingsForm.cursor.checked;
         settings.swap = settingsForm.swap.checked;
+        const vimChanged = settings.vim !== settingsForm.vim.checked;
+        settings.vim = settingsForm.vim.checked;
         settings.crashes = settingsForm.crashes.checked;
         settings.theme = settingsForm.theme.value;
         saveSettings();
         document.body.classList.toggle('swap', settings.swap);
         applyLayout();
         setTheme();
+        if (vimChanged) setKeys();
         markCursor({ scroll: true });
     });
 
@@ -1718,7 +1749,7 @@
     // browser.
     // -----------------------------------------------------------
     const LAYOUT_KEY = 'texpresso.layout';
-    const layoutDefaults = { sidebar: null, split: 0.5, splitRows: 0.5, bottom: null, view: null };
+    const layoutDefaults = { sidebar: null, split: 0.5, splitRows: 0.5, bottom: null, view: null, preview: true };
     const layout = { ...layoutDefaults };
     try { Object.assign(layout, JSON.parse(localStorage.getItem(LAYOUT_KEY)) ?? {}); } catch {}
     const mainEl = document.querySelector('main');
@@ -1759,8 +1790,13 @@
         }
         document.documentElement.style.setProperty('--header', `${document.querySelector('header').offsetHeight}px`);
         const sidebar = layout.sidebar === null ? '13rem' : `${limits.sidebar(layout.sidebar)}px`;
-        const both = layoutMode === 'wide' || view === 'both';
-        mainEl.style.gridTemplateColumns = layoutMode === 'wide' ? `${sidebar} ${fraction(limits.split(layout.split))}`
+        const both = layoutMode === 'wide' ? layout.preview : view === 'both';
+        body.classList.toggle('no-preview', !layout.preview);
+        const toggle = $('toggle-preview');
+        toggle.setAttribute('aria-pressed', String(layout.preview));
+        toggle.title = layout.preview ? 'Hide the preview' : 'Show the preview';
+        mainEl.style.gridTemplateColumns = layoutMode === 'wide'
+            ? `${sidebar} ${layout.preview ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)'}`
             : both && orient === 'cols' ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)';
         mainEl.style.gridTemplateRows = both && orient === 'rows' ? fraction(limits.split(layout.splitRows)) : '';
         $('bottom').style.height = layout.bottom === null ? '' : `${limits.bottom(layout.bottom)}px`;
@@ -1781,9 +1817,18 @@
         $('drawer').setAttribute('aria-expanded', String(open));
         applyLayout();
     }
+    // The preview of the wide layout, hidden or shown
+    function showPreview(shown) {
+        layout.preview = shown;
+        saveLayout();
+        applyLayout();
+        requestAnimationFrame(() => editor.requestMeasure());
+    }
+    $('toggle-preview').addEventListener('click', () => showPreview(!layout.preview));
     // Show the editor or the preview, if hidden
     function reveal(pane) {
         toggleDrawer(false);
+        if (layoutMode === 'wide' && pane === 'pdf' && !layout.preview) return showPreview(true);
         if (layoutMode === 'wide' || view === 'both' || view === pane) return;
         setView(layoutMode === 'compact' ? 'both' : pane);
     }
