@@ -87,9 +87,9 @@ I tried various approaches:
   - behavior depend on the precise version installed, which is updated by the distribution
   - our fork of XeTeX derives from Tectonic which applies a few patches on top of (for good reasons imho) to improve the experience, see [tectonic-texlive-bundles](https://github.com/tectonic-typesetting/tectonic-texlive-bundles), and we would like to preserve this behavior.
 
-For these reasons, I couldn't get the testsuite to be reproducible and perform reliably. The simple solution is to stick to use the same source as Tectonic, a tar archive with all the resources that they update from time to time ([default_bundle_v33.tar](https://relay.fullyjustified.net/default_bundle_v33.tar)).
+For these reasons, I couldn't get the testsuite to be reproducible and perform reliably. The simple solution is to stick to use the same source as Tectonic: a flat bundle of TeX Live, pinned by its sha256. At first, the tar archive they published ([default_bundle_v33.tar](https://relay.fullyjustified.net/default_bundle_v33.tar), now the bundle `tt2022`); now also TeX Live 2026 made with their spec (`tt2026`, the default).
 
-To setup the repository, run `./bundle/init.sh`. It downloads and extract the tar archive.
+To setup the repository, run `make bundle` (or `bundles/build.py tt2026`, see [bundles/README.md](../bundles/README.md)). It downloads the archive if asked, checks it, and makes `bundles/tt2026/`, its format and its prefetch lists. The native engine looks for files in `../bundle`, a link to the bundle that the scripts make in their working directory (`BUNDLE` in the Makefile, `bundles/tt2026` by default).
 
 Being able to use system Tectonic or TeXlive provided files makes sense for a desktop application, but with our current web target, it is simpler to control the files we use.
 
