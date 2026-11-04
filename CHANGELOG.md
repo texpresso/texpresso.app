@@ -7,6 +7,17 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **Offline from the first visit, the manual too; a richer install
+  dialog.** The service worker kept only what the app had fetched, so
+  offline the manual (and its pictures), the Vim mode and the PDF.js
+  worker were missing until used once online. It now fetches them when
+  it installs (`ON_DEMAND` in `app/sw.js`, the images read from
+  `manual.html`). The manifest has screenshots (three wide, two narrow,
+  from `app/manual/`) and categories: Chrome shows them in its install
+  dialog. Checked in Chromium: installable, no manifest error; the
+  server stopped after one visit, the app compiles and the manual shows
+  its 15 pictures.
+
 - **A test deployment next to production.** `deploy/test.conf.example`
   reads the production configuration and gives another host, Worker and
   D1 database, on the same bucket (deploy/README.md, "A test

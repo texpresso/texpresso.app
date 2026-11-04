@@ -1,6 +1,9 @@
 // The service worker: the app opens and compiles offline, and can be
 // installed (see manifest.webmanifest).
 //
+// - Installed (the first visit), it keeps what the app fetches only when
+//   needed: the manual, the Vim mode, the PDF.js worker (ON_DEMAND).
+//
 // - Files of the app: from the network first, so that a new deployment (or
 //   a local build) is used at once; from the cache when offline.
 // - Immutable files (Cache-Control: immutable, as the bundle and the format
@@ -12,7 +15,23 @@
 
 const CACHE = 'texpresso';
 
-self.addEventListener('install', () => self.skipWaiting());
+// Fetched when they are first needed, so fetched now: offline, they would
+// be missing until then. With the images of the manual (its <img>).
+const ON_DEMAND = ['manual.html', 'manual.tex', 'vendor/codemirror/vim.js', 'vendor/pdfjs/pdf.worker.min.mjs'];
+
+self.addEventListener('install', e => {
+    self.skipWaiting();
+    e.waitUntil(precache().catch(err => console.warn('service worker: not all kept for offline,', err)));
+});
+
+async function precache() {
+    const cache = await caches.open(CACHE);
+    const manual = await fetch('manual.html');
+    if (!manual.ok) return;
+    const images = [...(await manual.clone().text()).matchAll(/<img[^>]* src="([^"]+)"/g)].map(m => m[1]);
+    await cache.put('manual.html', manual);
+    await Promise.all([...ON_DEMAND.slice(1), ...images].map(url => cache.add(url).catch(() => {})));
+}
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
 self.addEventListener('fetch', e => {
