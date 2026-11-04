@@ -258,7 +258,7 @@
   #preview { display: flex; flex-direction: column; min-height: 0; }
   #preview .bar input { width: 2.5rem; text-align: right; }
   #pages { flex: 1; overflow: auto; background: var(--pages); padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
-  #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); user-select: none; }
   #pages .highlight { position: absolute; pointer-events: none; border-radius: 2px;
     background: rgba(255, 200, 0, .35); outline: 1px solid rgba(230, 160, 0, .8);
     animation: highlight-fade 1.6s ease-in 1 forwards; }
@@ -3242,6 +3242,67 @@
     $('pages').addEventListener('dblclick', e => {
         if (toSource(e.clientX, e.clientY)) e.preventDefault();
     });
+
+    // With the tags, the editor's caret is placed from the preview: a click
+    // puts it at the character clicked, a drag selects, Shift extends the
+    // selection. With a mouse or a pen: on touch screens, the preview
+    // scrolls, and a long press goes to the source. Links are followed.
+    async function caretAt(point) {
+        const index = tagIndex();
+        const found = point && index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf, { caret: true });
+        return found && { ...found, path: projectFile(found.file) };
+    }
+    // The selection from anchor to head ({ path, line, column }; anchor
+    // null: the anchor of the editor), in the file of head
+    function selectFrom(anchor, head) {
+        if (anchor && anchor.path !== head.path) return;
+        if (head.path !== openPath) {
+            if (!anchor) return;
+            openFile(head.path);
+            if (openPath !== head.path) return;
+        }
+        const doc = editor.state.doc, to = posOf(doc, head.line, head.column);
+        const from = anchor ? posOf(doc, anchor.line, anchor.column) : editor.state.selection.main.anchor;
+        editor.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+    }
+    let drag = null;
+    $('pages').addEventListener('pointerdown', e => {
+        drag = null;
+        if (e.button !== 0 || e.pointerType === 'touch' || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!tagIndex() || preview.linkAt(e.clientX, e.clientY)) return;
+        const point = preview.pointAt(e.clientX, e.clientY);
+        if (!point) return;
+        const d = drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, extend: e.shiftKey,
+                           start: caretAt(point), seq: 0, frame: 0 }; // start: where the press was
+        $('pages').setPointerCapture(e.pointerId);
+    });
+    $('pages').addEventListener('pointermove', e => {
+        const d = drag;
+        if (!d || e.pointerId !== d.id) return;
+        if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
+        d.moved = true;
+        const { clientX, clientY } = e;
+        cancelAnimationFrame(d.frame);
+        d.frame = requestAnimationFrame(async () => {
+            const seq = ++d.seq;
+            const [start, head] = await Promise.all([d.start, caretAt(preview.pointAt(clientX, clientY))]);
+            if (drag !== d || seq !== d.seq || !start || !head) return;
+            selectFrom(d.extend ? null : start, head);
+        });
+    });
+    const endDrag = async e => {
+        const d = drag;
+        if (!d || e.pointerId !== d.id) return;
+        drag = null;
+        cancelAnimationFrame(d.frame);
+        if (e.type === 'pointerup' && !d.moved) {
+            const place = await d.start;
+            if (place) selectFrom(d.extend ? null : place, place);
+        }
+        if (!$('source').hidden) editor.focus();
+    };
+    $('pages').addEventListener('pointerup', endDrag);
+    $('pages').addEventListener('pointercancel', endDrag);
     // On touch screens, a long press
     let press = null;
     const endPress = () => {

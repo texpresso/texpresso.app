@@ -18,6 +18,7 @@
 //   const tags = new Tags();
 //   tags.update(clock, files, calls)      // the bytes of the channels
 //   tags.sourceAt(glyphs, x, y, textOf)   // → { file, line, column } or null
+//   tags.sourceAt(glyphs, x, y, textOf, { caret: true })  // between characters
 //   tags.caret(pages, file, line, column, textOf)  // → { page, rects } or null
 //   tags.rangeRects(glyphs, file, from, to, textOf)  // → rects
 //
@@ -107,12 +108,17 @@ export class Tags {
         return found;
     }
 
-    // The source of the glyph nearest to a point of a page (in bp)
-    sourceAt(glyphs, x, y, textOf) {
+    // The source of the glyph nearest to a point of a page (in bp). With
+    // caret, the place of a caret there: after the character of the glyph
+    // when the point is on its right half (a glyph of the text itself, not
+    // made by a macro)
+    sourceAt(glyphs, x, y, textOf, { caret = false } = {}) {
         const order = glyphs.map((g, i) => [boxDistance(g, x, y), i]).sort((a, b) => a[0] - b[0]);
         for (const [, i] of order.slice(0, 64)) {
-            const found = this.placeOfGlyph(glyphs[i], textOf);
-            if (found) return found;
+            const g = glyphs[i], found = this.placeOfGlyph(g, textOf);
+            if (!found) continue;
+            if (caret && x > (g.x0 + g.x1) / 2 && this.place(g.tag, textOf)) found.column++;
+            return found;
         }
         return null;
     }
