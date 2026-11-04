@@ -11,7 +11,8 @@
 //   preview.goto(index)
 //   preview.setSingle(true)               // one page at a time (slides)
 //   preview.highlight(index, rects)       // a moment, scrolled to
-//   preview.mark(index, rects, { scroll }) // lasting (index null: none)
+//   preview.mark(index, rects, { scroll, kind }) // lasting (index null: none);
+//                                         kind 'caret' or 'selection': exact
 //   preview.pointAt(clientX, clientY) / preview.highlight(index, rects)
 //   preview.gotoPoint(index, y)           // y in bp from the top of the page
 //
@@ -454,19 +455,20 @@ export class Preview {
 
     // A lasting mark on rectangles of a page (the place of the cursor), or
     // none (index null). With scroll, the preview scrolls if it is not on
-    // screen.
-    mark(index, rects, { scroll = false } = {}) {
+    // screen. A caret is a rectangle of no width.
+    mark(index, rects, { scroll = false, kind = null } = {}) {
         const page = index === null ? null : this.pages[index];
         if (!page?.size) {
             this.place(null, [], 'cursor-mark');
             return;
         }
-        this.place(page, rects, 'cursor-mark');
+        for (const div of this.place(page, rects, 'cursor-mark', kind === 'caret' ? 0 : 1.5))
+            if (kind) div.classList.add(kind);
         if (scroll && !this.single) this.reveal(page, rects, 0);
     }
 
     // Boxes over rectangles of a page (in bp), replacing those of this class
-    place(page, rects, className) {
+    place(page, rects, className, padX = 1.5) {
         for (const old of this.container.querySelectorAll(`.${className}`)) old.remove();
         if (!page) return [];
         const { width, height } = page.size;
@@ -474,9 +476,9 @@ export class Preview {
             const div = document.createElement('div');
             div.className = className;
             const pad = 1.5; // bp
-            div.style.left = `${(r.x0 - pad) / width * 100}%`;
+            div.style.left = `${(r.x0 - padX) / width * 100}%`;
             div.style.top = `${(r.y0 - pad) / height * 100}%`;
-            div.style.width = `${(r.x1 - r.x0 + 2 * pad) / width * 100}%`;
+            div.style.width = `${(r.x1 - r.x0 + 2 * padX) / width * 100}%`;
             div.style.height = `${(Math.max(r.y1 - r.y0, 6) + 2 * pad) / height * 100}%`;
             page.el.append(div);
             return div;

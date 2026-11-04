@@ -269,6 +269,10 @@
   /* The place of the cursor in the preview (see settings) */
   #pages .cursor-mark { position: absolute; pointer-events: none; border-radius: 2px;
     background: rgba(74, 111, 165, .16); box-shadow: -3px 0 0 var(--info); }
+  /* Exact, with the tags of the kernel engine: a caret, or the selection */
+  #pages .cursor-mark.caret { background: none; box-shadow: none; border-radius: 0;
+    border-left: 2px solid var(--info); margin-left: -1px; }
+  #pages .cursor-mark.selection { box-shadow: none; background: rgba(74, 111, 165, .28); }
 
   /* The preview on the left (or above), the editor on the right (see settings) */
   body.swap #preview { order: 1; }
@@ -739,6 +743,7 @@
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
+    import { Tags } from './ui/tags.js';
     import { makeZip, archiveKind, readArchive, archiveBase } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
@@ -1992,8 +1997,11 @@
     // The place of the cursor in the preview, kept on screen when the
     // cursor moves or the text changes (not when the preview scrolls)
     let cursorMoved = false; // since the preview last scrolled to the mark
+    let markRequest = 0;
     function markCursor({ scroll = false } = {}) {
+        markRequest++;
         if (!settings.cursor || !openPath || $('source').hidden) return preview.mark(null);
+        if (tagIndex()) return markTags(scroll, markRequest);
         const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
         const found = previewAt(openPath, line);
         // While the engine works, the line may not be in the pages yet: the
@@ -2002,6 +2010,35 @@
         if ((busy || dirty || debounce) && found?.line !== line) return;
         if (!found) return preview.mark(null);
         preview.mark(found.page, found.rects, { scroll: scroll || cursorMoved });
+        cursorMoved = false;
+    }
+
+    // The mark with the tags: the caret, or the selection on the page of
+    // its head. The pages near the line SyncTeX gives are searched first.
+    async function markTags(scroll, request) {
+        const doc = editor.state.doc, { head, anchor } = editor.state.selection.main;
+        const at = placeOf(doc, head), path = openPath;
+        const near = previewAt(path, at.line)?.page ?? preview.current;
+        const order = [near, near - 1, near + 1].filter(i => i >= 0 && i < preview.count);
+        const pagesOf = list => Promise.all(list.map(async index => ({ index, glyphs: await pageGlyphs(index) })));
+        let caret = tags.caret(await pagesOf(order), path, at.line, at.column, textOf);
+        if (!caret?.exact) {
+            const rest = [...Array(preview.count).keys()].filter(i => !order.includes(i));
+            const all = tags.caret(await pagesOf([...order, ...rest]), path, at.line, at.column, textOf);
+            if (all && (!caret || all.exact)) caret = all;
+        }
+        if (request !== markRequest) return;
+        // While the engine works, the place may not be in the pages yet
+        if ((busy || dirty || debounce) && !caret?.exact) return;
+        if (!caret) return preview.mark(null);
+        let rects = caret.rects, kind = 'caret';
+        if (anchor !== head) {
+            const a = placeOf(doc, Math.min(anchor, head)), b = placeOf(doc, Math.max(anchor, head));
+            const selected = tags.rangeRects(await pageGlyphs(caret.page), path, a.line, a.column, b.line, b.column, textOf);
+            if (request !== markRequest) return;
+            if (selected.length) rects = selected, kind = 'selection';
+        }
+        preview.mark(caret.page, rects, { scroll: scroll || cursorMoved, kind });
         cursorMoved = false;
     }
 
@@ -2537,7 +2574,12 @@
         for (const output of [log, terminal, diag]) output.finish();
         renderOutputs();
     }
-    const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_SYN]: syn, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag };
+    // The input clock of the kernel engine (enum output_channel in
+    // engine/src/kmain.c), for the tags (ui/tags.js); none with dmain.c
+    const CHAN_CLOCK = 5, CHAN_FILES = 6, CHAN_CALLS = 7;
+    const clockOut = new Output(), filesOut = new Output(), callsOut = new Output();
+    const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_SYN]: syn, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag,
+                       [CHAN_CLOCK]: clockOut, [CHAN_FILES]: filesOut, [CHAN_CALLS]: callsOut };
 
     // -----------------------------------------------------------
     // Problems
@@ -3072,14 +3114,87 @@
         return found && { file: projectFile(found.file), line: found.line };
     }
 
+    // -----------------------------------------------------------
+    // Tags (ui/tags.js): with the kernel engine, the exact places of the
+    // glyphs, for the caret and the selection in the preview, and the
+    // character under a click; SyncTeX otherwise
+    // -----------------------------------------------------------
+    const tags = new Tags();
+    let tagsVersion = null;
+    // The index, or null without the clock
+    function tagIndex() {
+        const version = `${clockOut.version} ${filesOut.version} ${callsOut.version}`;
+        if (version !== tagsVersion) {
+            tagsVersion = version;
+            tags.update(clockOut.data, filesOut.data, callsOut.data);
+        }
+        return tags.empty ? null : tags;
+    }
+    // The bytes of a file of the project as the engine read them (the text
+    // last sent), for a name of the clock
+    const sentBytes = new Map(); // path → { source, bytes }
+    function textOf(name) {
+        const path = projectFile(name.replace(/^(?:\.\/+)+/, ''));
+        if (!project.files.has(path)) return null;
+        const source = sentTexts.get(path)?.doc ?? project.files.get(path);
+        const cached = sentBytes.get(path);
+        if (cached?.source === source) return cached.bytes;
+        const bytes = source instanceof Uint8Array ? source
+            : encoder.encode(typeof source === 'string' ? source : source.toString());
+        sentBytes.set(path, { source, bytes });
+        return bytes;
+    }
+    // The tagged glyphs of a page (renderer/xdv.js), for the pages drawn
+    let glyphBytes = null;
+    const glyphCache = new Map();
+    function pageGlyphs(index) {
+        if (viewer.bytes !== glyphBytes) {
+            glyphBytes = viewer.bytes;
+            glyphCache.clear();
+        }
+        if (!glyphCache.has(index))
+            glyphCache.set(index, viewer.layout(index).then(page => page.tagged ?? [], () => []));
+        return glyphCache.get(index);
+    }
+    // Lines from 1, columns in code points
+    function placeOf(doc, pos) {
+        const line = doc.lineAt(pos);
+        return { line: line.number, column: [...line.text.slice(0, pos - line.from)].length };
+    }
+    function posOf(doc, line, column) {
+        const l = doc.line(Math.max(1, Math.min(line, doc.lines)));
+        let i = 0;
+        for (const ch of l.text) {
+            if (column-- <= 0) break;
+            i += ch.length;
+        }
+        return l.from + i;
+    }
+
+    async function goToSource(point) {
+        const index = tagIndex();
+        const found = index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf);
+        if (found) {
+            const path = projectFile(found.file);
+            openFile(path, found.line);
+            if (openPath === path) {
+                const pos = posOf(editor.state.doc, found.line, found.column);
+                editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+            }
+            reveal('edit');
+            return;
+        }
+        const line = sourceAt(point.index, point.x, point.y);
+        if (line) {
+            openFile(line.file, line.line);
+            reveal('edit');
+        }
+    }
+
     function toSource(clientX, clientY) {
         const point = preview.pointAt(clientX, clientY);
         if (!point) return false;
-        const found = sourceAt(point.index, point.x, point.y);
-        if (found) {
-            openFile(found.file, found.line);
-            reveal('edit');
-        }
+        goToSource(point);
         return true;
     }
     $('pages').addEventListener('dblclick', e => {
@@ -3530,6 +3645,8 @@
         worker.postMessage({ cmd: 'cursor', path: openPath, offset });
     }
     function onCursor() {
+        // The caret follows at once
+        if (settings.cursor && tagIndex()) markCursor();
         clearTimeout(cursorTimer);
         cursorTimer = setTimeout(() => {
             sendCursor();
@@ -3559,6 +3676,7 @@
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
+        tags: () => tagIndex(), pageGlyphs, goToSource,
         problems: () => problems,
         worker: () => worker,
         folderSync: () => folderSync,
