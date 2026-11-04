@@ -10,10 +10,6 @@
 /bundles/texlive-*-texmf.tar.xz*
 /bundles/tlextras-*.tar*
 
-# The earlier bundle and the desktop TeXpresso, not in this repository
-/bundle/
-/texpresso/
-
 # Deployment settings and keys: kept outside the repository (deploy/README.md)
 *.conf
 !deploy/deploy.conf.example
