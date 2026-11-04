@@ -302,6 +302,17 @@
   #lock .box p { margin: 0 0 .8rem; }
   #lock .box .buttons { display: flex; justify-content: flex-end; }
   #lock button.primary { background: var(--info); border-color: var(--info); color: white; }
+  /* The others left: keep the changes for them? (see ui/mailbox.js) */
+  #keep-offer { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 18;
+                width: min(30rem, calc(100vw - 2rem)); box-sizing: border-box; background: var(--bg);
+                border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: 6px;
+                padding: .7rem .9rem; box-shadow: 0 4px 24px rgba(0,0,0,.2); font-size: .9rem; }
+  #keep-offer p { margin: 0 0 .5rem; }
+  #keep-offer small { color: var(--muted); }
+  #keep-offer .buttons { display: flex; justify-content: flex-end; gap: .5rem; }
+  #keep-offer button.primary, #share-keep button.primary { background: var(--info); border-color: var(--info); color: white; }
+  #share-keep { border-top: 1px solid var(--border); margin-top: .7rem; padding-top: .5rem; }
+  #share-keep p { margin: .3rem 0; }
 </style>
 </head>
 <body>
@@ -406,6 +417,13 @@
       <button class="primary" id="lock-reload" hidden>Reload</button></div>
   </div>
 </div>
+<div id="keep-offer" role="alertdialog" aria-labelledby="keep-offer-text" hidden>
+  <p id="keep-offer-text"></p>
+  <p><small>They get them when they open the project again, even if nobody else is online. Kept 7 days after
+    the last change, encrypted with the key of the link, without guarantee: the copy in each browser stays
+    the reference.</small></p>
+  <div class="buttons"><button id="keep-no">No, thanks</button><button class="primary" id="keep-yes">Keep the changes</button></div>
+</div>
 <dialog id="settings-dialog">
   <form method="dialog">
     <p class="dlg-title">Settings</p>
@@ -456,6 +474,10 @@
         <button type="button" id="share-copy">Copy</button></label>
       <label>Your name <input type="text" id="share-name" maxlength="40" spellcheck="false"></label>
       <p class="dlg-note" id="share-users"></p>
+      <div id="share-keep" hidden>
+        <p class="dlg-note" id="share-keep-text"></p>
+        <div class="buttons"><button type="button" id="share-keep-button"></button></div>
+      </div>
       <div class="buttons"><button value="stop" id="share-stop">Stop sharing</button><button value="close" class="primary">Close</button></div>
     </div>
   </form>
@@ -482,7 +504,8 @@
     import { makeZip, readZip, isZip } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
-    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, VERSION } from './config.js';
+    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URL, VERSION }
+        from './config.js';
     import { setupFeedback } from './ui/feedback.js';
     import { setupCrashes } from './ui/crashes.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
@@ -583,6 +606,7 @@
         }
     }
     let shared = null; // the Shared of the project while it is shared and this tab edits it
+    let peersBefore = 0, othersBefore = [], keepDeclined = false; // see offerKeep
 
     // The bundle of TeX Live files of the project (see config.js), or the
     // default one when this version of the app does not have it
@@ -1415,10 +1439,22 @@
     // is connected to the other peers, and the editor edits the shared texts
     // -----------------------------------------------------------
     async function startShared(seed = false) {
+        peersBefore = 0;
+        keepDeclined = false;
         shared = new Shared(project, project.share, {
             isOpen: path => path === openPath && !!stateTexts.get(path) && stateTexts.get(path) === shared.text(path),
             signaling: SIGNALING_URL, iceServers: ICE_SERVERS,
-            onPeers: renderShare,
+            onPeers: count => { offerKeep(count); renderShare(); },
+            mailbox: MAILBOX_URL,
+            onKept: state => {
+                if (state) $('keep-offer').hidden = true;
+                if (state?.full) notify('This shared project is too big for its changes to be kept on the server.', true);
+                renderShare();
+            },
+            onAway: users => {
+                notify(`Changes made by ${users.map(u => u.name).join(', ')} while you were away are in.`);
+                refreshAuthors(editor);
+            },
             onName: async name => {
                 await project.setName(name);
                 renderProjects();
@@ -1498,6 +1534,7 @@
     const shareDialog = $('share-dialog');
     function renderShare() {
         const button = $('share'), users = shared?.users() ?? [], peers = shared?.peers ?? 0;
+        if (!shared) $('keep-offer').hidden = true;
         $('authors').hidden = !shared;
         button.classList.toggle('on', !!shared);
         button.textContent = !shared ? 'Share' : peers ? `Shared · ${peers + 1}` : 'Shared';
@@ -1509,6 +1546,7 @@
         if (!shared) return;
         $('share-link').value = shareLink(project.share);
         if (document.activeElement !== $('share-name')) $('share-name').value = getUser().name;
+        renderKept();
         $('share-users').replaceChildren(peers ? 'Here: ' : 'Nobody else has the project open.', ...users.map(user => {
             const el = document.createElement('span');
             el.className = 'user';
@@ -1517,6 +1555,55 @@
             return el;
         }).filter(() => peers));
     }
+    // The changes kept on the server for those who come back (the mailbox,
+    // see ui/mailbox.js): offered when the last other person leaves, and in
+    // the Share dialog
+    const keptUntil = state => new Date(state.expires).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+    function renderKept() {
+        $('share-keep').hidden = !shared?.canKeep;
+        if (!shared?.canKeep) return;
+        const kept = shared.kept, button = $('share-keep-button');
+        $('share-keep-text').textContent = !kept
+            ? 'Changes go from browser to browser only while both are open. Keep them on the server, encrypted, '
+              + 'for those who come back while nobody else is online?'
+            : kept.full ? 'This project is too big for its changes to be kept on the server.'
+            : `Changes are kept on the server, encrypted, until ${keptUntil(kept)} (7 days after the last one), `
+              + 'without guarantee: the copy in each browser stays the reference.';
+        button.textContent = kept ? 'Stop keeping' : 'Keep changes';
+        button.className = kept ? '' : 'primary';
+    }
+    async function keepChanges() {
+        $('keep-offer').hidden = true;
+        try {
+            await shared.keep();
+            notify(`Changes are kept until ${keptUntil(shared.kept)}.`);
+        } catch (err) {
+            notify(`The changes cannot be kept: ${err.message}.`, true);
+        }
+        renderShare();
+    }
+    $('share-keep-button').addEventListener('click', async () => {
+        if (!shared) return;
+        if (!shared.kept) return keepChanges();
+        if (!confirm('Stop keeping the changes on the server? They are deleted there for everyone; '
+                     + 'the copy in each browser stays as it is.')) return;
+        try { await shared.stopKeeping(); } catch (err) { notify(`Not stopped: ${err.message}.`, true); }
+        renderShare();
+    });
+    // The others left this one alone: offered once a page, while online
+    function offerKeep(peers) {
+        if (peers) othersBefore = shared.users().filter(u => !u.self).map(u => u.name);
+        else if (peersBefore && shared?.canKeep && !shared.kept && !keepDeclined && navigator.onLine) {
+            const who = othersBefore.length ? othersBefore.join(', ') : 'The others';
+            $('keep-offer-text').textContent = `${who} left. Keep your changes for them on the server?`;
+            $('keep-offer').hidden = false;
+        }
+        if (peers) $('keep-offer').hidden = true;
+        peersBefore = peers;
+    }
+    $('keep-yes').addEventListener('click', keepChanges);
+    $('keep-no').addEventListener('click', () => { keepDeclined = true; $('keep-offer').hidden = true; });
+
     function openShareDialog() {
         shareDialog.returnValue = '';
         shareDialog.showModal();

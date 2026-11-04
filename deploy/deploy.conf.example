@@ -17,6 +17,12 @@ BUCKET=texpresso-data
 #DATABASE_NAME=texpresso
 #DATABASE_ID=<id printed by wrangler d1 create>
 
+# The mailbox of shared projects (MAILBOX.md): by default the Worker's, in
+# the database. On a server of its own (mailboxd.py), and read-only while
+# its rooms move there (mailbox-migrate.sh)
+#MAILBOX_URL=https://vps.example.com/mailbox/
+#MAILBOX_READONLY=1
+
 # Optional, with their defaults
 #BUNDLES_DIR=$REPO/bundles      # where NAME/ and NAME.deps are
 #WORKER_NAME=texpresso

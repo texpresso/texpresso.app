@@ -320,6 +320,16 @@ with the deployed site served by `npx wrangler@4 dev` from
 `build/deploy/app` (made by `BUILD_ONLY=1 deploy.sh CONF app`; its
 database is local, `wrangler d1 execute NAME --local --file ...`).
 
+**Changes kept for those who come back.** When the others have left, a
+shared project can keep its changes on the server for 7 days, encrypted
+with the key of the link: the mailbox, specified in
+[MAILBOX.md](MAILBOX.md). With a database, the Worker is the mailbox
+(`APP_URL/mailbox/`, tables in `app/cloudflare/schema.sql`); `MAILBOX_URL`
+puts it on a server of its own (`deploy/mailboxd.py`), and
+`deploy/mailbox-migrate.sh` moves the rooms there (steps in MAILBOX.md).
+Locally, `server.py` is a mailbox too (`build/mailbox.db`): two browsers
+can exchange their changes through it, without signalling.
+
 ## The site and the feedback
 
 **The site** is `site/`, served at the root of the app's host by the

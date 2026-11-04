@@ -21,7 +21,7 @@ import sys
 import os
 import argparse
 from http.server import HTTPServer, SimpleHTTPRequestHandler
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, parse_qs
 import socket
 import json
 import time
@@ -31,6 +31,11 @@ import time
 FEEDBACK = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build', 'feedback.jsonl')
 # The crash reports (cloudflare/crashes.js), likewise, without throttling
 CRASHES = os.path.join(os.path.dirname(FEEDBACK), 'crashes.jsonl')
+# The mailbox of shared projects (deploy/MAILBOX.md): deploy/mailboxd.py, in
+# build/mailbox.db, at .../mailbox/
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'deploy'))
+from mailboxd import Mailbox
+MAILBOX = None
 
 
 class ReuseAddrHTTPServer(HTTPServer):
@@ -104,7 +109,42 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
             self.log_date_time_string(),
             format % args))
 
+    # .../mailbox/REST: the mailbox, under any prefix
+    def mailbox(self):
+        global MAILBOX
+        url = urlsplit(self.path)
+        head, sep, rest = url.path.partition('/mailbox/')
+        if not sep:
+            return False
+        if MAILBOX is None:
+            os.makedirs(os.path.dirname(FEEDBACK), exist_ok=True)
+            MAILBOX = Mailbox(os.path.join(os.path.dirname(FEEDBACK), 'mailbox.db'))
+        length = int(self.headers.get('Content-Length') or 0)
+        body = self.rfile.read(length) if length else b''
+        status, headers, data = MAILBOX.handle(self.command, rest, parse_qs(url.query), self.headers, body)
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        return True
+
+    def do_GET(self):
+        if not self.mailbox():
+            super().do_GET()
+
+    def do_PUT(self):
+        if not self.mailbox():
+            self.send_error(405)
+
+    def do_DELETE(self):
+        if not self.mailbox():
+            self.send_error(405)
+
     def do_POST(self):
+        if self.mailbox():
+            return
         path = urlsplit(self.path).path
         if not path.endswith(('/feedback', '/crash')):
             self.send_error(404, "Not found")

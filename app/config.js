@@ -40,6 +40,10 @@ const config = {
     // Where crash reports go (POST, see cloudflare/crashes.js and
     // ui/crashes.js; locally build/crashes.jsonl), null for none
     crashes: 'crash',
+    // The mailbox of shared projects: their changes kept, encrypted, for
+    // those who come back (deploy/MAILBOX.md; locally server.py keeps them
+    // in build/mailbox.db), null for none
+    mailbox: 'mailbox/',
     version: 'dev',
 };
 
@@ -55,4 +59,5 @@ export const SIGNALING_URL = resolve(config.signaling.replace(/\/*$/, '/')).repl
 export const ICE_SERVERS = config.iceServers;
 export const FEEDBACK_URL = config.feedback ? resolve(config.feedback) : null;
 export const CRASH_URL = config.crashes ? resolve(config.crashes) : null;
+export const MAILBOX_URL = config.mailbox ? resolve(config.mailbox.replace(/\/*$/, '/')) : null;
 export const VERSION = config.version;
