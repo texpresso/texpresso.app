@@ -62,6 +62,15 @@
   th { color: var(--muted); font-weight: 600; font-size: .85rem; }
   .table-wrap { overflow-x: auto; }
   footer { color: var(--muted); font-size: .85rem; margin-top: 3rem; }
+  figure { margin: 1.2rem 0; }
+  figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px;
+               box-shadow: 0 2px 10px rgba(0, 0, 0, .08); }
+  figure.small img { max-width: min(100%, 36rem); }
+  figcaption { color: var(--muted); font-size: .88rem; margin-top: .45rem; }
+  .phones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+  .phones img { border-radius: 10px; }
+  ol.steps { padding-left: 1.3rem; }
+  ol.steps > li { margin: .5rem 0; }
   @media (max-width: 800px) {
     .layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
     nav.toc { position: static; max-height: none; padding: 1rem 0 0; border-bottom: 1px solid var(--border); }
@@ -83,6 +92,7 @@
 <nav class="toc" aria-label="Contents">
   <ol>
     <li><a href="#start">Getting started</a></li>
+    <li><a href="#workflow">How to work</a></li>
     <li><a href="#editor">Writing</a></li>
     <li><a href="#preview">The preview</a></li>
     <li><a href="#problems">Errors and output</a></li>
@@ -110,8 +120,11 @@ no compile button to press, and the pages follow your edits within moments.</p>
 on your device: there is no account, and nothing to install.</p>
 
 <h2 id="start">Getting started</h2>
-<p>The first time, the app opens an example document: change a sentence, and watch the page on
-the right follow. The window has three parts:</p>
+<p>The first time, the app opens an example document, <code>manual.tex</code>: a short tour, written
+in LaTeX. Change a sentence, and watch the page on the right follow. The window has three
+parts:</p>
+<figure><a href="manual/example.webp" target="_blank"><img src="manual/example.webp" alt="The app: the file list on the left, the editor in the middle, the pages on the right" width="1280" height="800" loading="lazy"></a>
+  <figcaption>The example project: files, editor (with its problems below), and the preview.</figcaption></figure>
 <ul>
   <li><strong>Files</strong>, on the left: the files of the project.</li>
   <li><strong>The editor</strong>, in the middle, with the problems of the document below it.</li>
@@ -120,9 +133,38 @@ the right follow. The window has three parts:</p>
 <p>To write your own document, create a project with <span class="ui">+</span> next to the project
 menu at the top, or bring one you have: drop its folder or its <code>.zip</code> on the window.
 <span class="ui">Reset…</span>, at the bottom of the file list, brings the example back.</p>
+<p>This manual opens from <span class="ui">?</span> at the top right of the app, in a tab of its
+own: keep it next to your document.</p>
 
 <div class="note"><p>The first document takes a little longer: the app downloads the engine and
 the packages it needs. They are kept, and later documents start quickly, even offline.</p></div>
+
+<h2 id="workflow">How to work</h2>
+<p>TeXpresso is made for writing with the result in sight, alone or with coauthors. A typical
+project goes like this:</p>
+<ol class="steps">
+  <li><strong>Start a project.</strong> Drop the folder or the <code>.zip</code> of a document you
+    have on the window, and choose <span class="ui">Open it as a new project</span>; or create an
+    empty one with <span class="ui">+</span> at the top. The project and its files stay in your
+    browser (<a href="#projects">Projects</a>).</li>
+  <li><strong>Write, and watch.</strong> Type in the editor: the pages follow within moments. Keep
+    your eyes on the text; glance at the page when you want to see it.
+    <kbd>Alt</kbd>+<kbd>Enter</kbd> shows where you are in the pages, a double-click on the pages
+    brings you back to the source (<a href="#editor">Writing</a>).</li>
+  <li><strong>Fix mistakes as they come.</strong> An error shows below the editor as soon as you
+    make it, with a link to its line; the pages keep the last good state of the rest
+    (<a href="#problems">Errors and output</a>).</li>
+  <li><strong>Bring in your coauthors.</strong> <span class="ui">Share</span> makes a link; whoever
+    opens it edits with you, at the same time, each with their color
+    (<a href="#sharing">Editing together</a>). Working at different hours? Keep the changes on the
+    server when the others leave: whoever comes back gets them
+    (<a href="#keeping">Changes kept for the absent</a>).</li>
+  <li><strong>Keep a copy.</strong> Download the project as a <code>.zip</code>
+    (<span class="ui">⇩</span>) from time to time, and to send it to a journal or a colleague who
+    compiles elsewhere: it holds your sources, not the PDF.</li>
+</ol>
+<div class="note"><p>For slides, the same, with the preview showing one slide at a time, and
+full screen to present (<a href="#slides">Slides</a>).</p></div>
 
 <h2 id="editor">Writing</h2>
 <p>Every change is typeset as you type. Only the part of the document after your edit is
@@ -147,6 +189,8 @@ copy elsewhere, <a href="#files">download the project</a>.</p>
   <li>With <span class="ui">Show the place of the cursor in the preview</span> in the settings, the
     preview marks the line you are editing and keeps it on screen.</li>
 </ul>
+<figure><a href="manual/sync.webp" target="_blank"><img src="manual/sync.webp" alt="The cursor in a theorem of the source, and the same theorem marked in the pages" width="1280" height="800" loading="lazy"></a>
+  <figcaption>The cursor on line 13, in a theorem: the preview marks it.</figcaption></figure>
 
 <h2 id="preview">The preview</h2>
 <p>The bar of the preview moves between pages (<span class="ui">◀ ▶</span>, or type a page number)
@@ -160,11 +204,16 @@ target, and web links open in a new tab.</p>
     Sizes are remembered.</li>
   <li>To have the preview on the left, see the <a href="#settings">settings</a>.</li>
 </ul>
+<figure><a href="manual/no-preview.webp" target="_blank"><img src="manual/no-preview.webp" alt="The editor taking the whole width, the preview hidden" width="1280" height="800" loading="lazy"></a>
+  <figcaption>The preview hidden with ◨: the editor has the width.</figcaption></figure>
 
 <h2 id="problems">Errors and output</h2>
-<p>Below the editor, <span class="ui">Problems</span> lists the errors and warnings of the document.
-Click one to go to its line. <span class="ui">Output</span> shows the log of TeX, as a terminal
-would. The ✓ at the top turns into a mark when something goes wrong; click it for details.</p>
+<p>Below the editor, <span class="ui">Problems</span> lists the errors and warnings of the document,
+with their file and line. Click one to go to its line. <span class="ui">Output</span> shows the log
+of TeX, as a terminal would. The ✓ at the top turns into ✕ when something goes wrong; hover over
+it for details. <span class="ui">▾</span> folds the panel away, to give the editor its height.</p>
+<figure><a href="manual/problems.webp" target="_blank"><img src="manual/problems.webp" alt="An unclosed \emph in the source; the Problems panel lists the error and the warnings it causes" width="1280" height="800" loading="lazy"></a>
+  <figcaption>An <code>\emph{</code> left open: the error, and the undefined reference it causes.</figcaption></figure>
 <p><span class="ui">Rebuild</span> compiles the document again from scratch, with empty auxiliary
 files (<code>.aux</code>, <code>.toc</code>…). Use it if references or the table of contents ever
 look wrong.</p>
@@ -177,11 +226,19 @@ look wrong.</p>
     <code>.zip</code>; <span class="ui">📁</span> uploads a folder. You can also drop files, folders or a
     <code>.zip</code> anywhere on the window.</li>
   <li><span class="ui">⇩</span> downloads the whole project as a <code>.zip</code>.</li>
+  <li>A <code>.zip</code> you bring asks what to do with it: open it as a new project, add its files
+    to this one, extract it into a folder of the project, or keep it as it is.</li>
+  <li>Pictures and PDF files show as such when you open them; the others are listed with their
+    size.</li>
   <li>The <strong>main file</strong>, marked ★, is the one TeX compiles: <span class="ui">★</span>
     next to another <code>.tex</code> file makes it the main one, as does the
     <span class="ui">Main file</span> menu at the top.</li>
   <li>Next to each file, <span class="ui">✎</span> renames it and <span class="ui">✕</span> deletes it.</li>
 </ul>
+<figure class="small"><a href="manual/zip-dialog.webp" target="_blank"><img src="manual/zip-dialog.webp" alt="A dialog: paper.zip, open it as a new project, add its files, extract into a folder, or keep the .zip" width="475" height="279" loading="lazy"></a>
+  <figcaption>Bringing a <code>.zip</code>.</figcaption></figure>
+<figure><a href="manual/overview.webp" target="_blank"><img src="manual/overview.webp" alt="A paper with its sections in a folder and a figure, compiled" width="1280" height="800" loading="lazy"></a>
+  <figcaption>A paper brought as a <code>.zip</code>: <code>main.tex</code> (★, the main file), sections in a folder, a figure.</figcaption></figure>
 
 <h2 id="projects">Projects</h2>
 <p>The menu at the top switches between your projects. Next to it, <span class="ui">+</span> creates
@@ -202,13 +259,16 @@ you change it, so that its pages do not change under you.</p>
 <h2 id="slides">Slides (beamer)</h2>
 <p>For <code>beamer</code> presentations:</p>
 <ul>
-  <li><span class="ui">▭</span> in the bar of the preview shows one slide at a time, following the
-    frame you are editing. The arrow keys, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Space</kbd>,
+  <li>The preview shows one slide at a time, following the frame you are editing; it is on by
+    default for <code>beamer</code> documents, and <span class="ui">▭</span> in the bar of the preview
+    turns it off or on. The arrow keys, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Space</kbd>,
     <kbd>Home</kbd> and <kbd>End</kbd> move between slides.</li>
   <li><span class="ui">⛶</span> presents: the slides in full screen. <kbd>Esc</kbd> leaves.</li>
   <li>In the bar of the editor, a menu lists the frames of the file, and
     <span class="ui">+ Frame</span> adds one after the current frame.</li>
 </ul>
+<figure><a href="manual/slides.webp" target="_blank"><img src="manual/slides.webp" alt="A beamer presentation: the frames menu above the editor, and one slide in the preview" width="1280" height="800" loading="lazy"></a>
+  <figcaption>The cursor in the frame “The idea”: the preview shows its slide.</figcaption></figure>
 
 <h2 id="sharing">Editing together</h2>
 <p><span class="ui">Share</span>, at the top, makes a link: anyone who opens it edits the project
@@ -223,6 +283,10 @@ the link can edit.</p>
   <li><span class="ui">Stop sharing</span> keeps the project in this browser as it is; the others
     keep their copy.</li>
 </ul>
+<figure class="small"><a href="manual/share.webp" target="_blank"><img src="manual/share.webp" alt="The share dialog: the link, your name, who is there, and the changes kept until a date" width="568" height="384" loading="lazy"></a>
+  <figcaption>The share dialog, with the changes kept on the server.</figcaption></figure>
+<figure><a href="manual/authors.webp" target="_blank"><img src="manual/authors.webp" alt="Text added by a coauthor, underlined in his color, and a notice that his changes are in" width="1280" height="800" loading="lazy"></a>
+  <figcaption>Kenji’s sentence, added while Alice was away, underlined in his color.</figcaption></figure>
 <p>The files go directly from browser to browser, encrypted, while the project is open in both. The
 server that puts them in touch sees neither the files nor the key of the link. Some company or
 mobile networks forbid direct connections: two people both on such networks may not see each
@@ -234,6 +298,8 @@ different time zones, say), your coauthor would only get your changes the next t
 online.</p>
 <p>So, when the last other person leaves, TeXpresso offers to <strong>keep the changes on the
 server</strong> (you can also turn it on in the share dialog). Then:</p>
+<figure class="small"><a href="manual/keep-offer.webp" target="_blank"><img src="manual/keep-offer.webp" alt="Kenji left. Keep your changes for them on the server? No, thanks; Keep the changes" width="528" height="196" loading="lazy"></a>
+  <figcaption>The offer, when the last other person leaves.</figcaption></figure>
 <ul>
   <li>When you are left alone, your browser stores the changes there after a pause, and when you
     close or hide the tab.</li>
@@ -251,6 +317,8 @@ server</strong> (you can also turn it on in the share dialog). Then:</p>
 
 <h2 id="settings">Settings</h2>
 <p><span class="ui">⚙</span> at the top. Settings are kept in this browser, and apply at once.</p>
+<figure class="small"><a href="manual/settings.webp" target="_blank"><img src="manual/settings.webp" alt="The settings dialog" width="568" height="486" loading="lazy"></a>
+  <figcaption>The settings.</figcaption></figure>
 <div class="table-wrap"><table>
   <tr><th>Setting</th><th>What it does</th></tr>
   <tr><td>Show the place of the cursor in the preview</td><td>Marks the line you are editing in the
@@ -264,12 +332,19 @@ server</strong> (you can also turn it on in the share dialog). Then:</p>
   <tr><td>Compiled with</td><td>The version of TeX Live of this project. Another version may
     typeset it a little differently; for a shared project, it changes for everyone.</td></tr>
 </table></div>
+<figure><a href="manual/dark.webp" target="_blank"><img src="manual/dark.webp" alt="The app in the dark theme" width="1280" height="800" loading="lazy"></a>
+  <figcaption>The dark theme. The pages stay as they will print.</figcaption></figure>
 
 <h2 id="small">Phones and tablets</h2>
 <p>On a small screen, the file list moves into a drawer (<span class="ui">☰</span>), and buttons at
-the bottom choose what to show: <span class="ui">Files</span>, <span class="ui">Edit</span>,
-<span class="ui">Both</span> or <span class="ui">PDF</span>. Buttons of the top bar that do not fit are
-under <span class="ui">⋯</span>.</p>
+the bottom choose what to show: <span class="ui">Files</span>, <span class="ui">Edit</span> or
+<span class="ui">PDF</span>, and on a tablet <span class="ui">Both</span>. Buttons of the top bar that
+do not fit, the settings and this manual among them, are under <span class="ui">⋯</span>.</p>
+<div class="phones">
+  <figure><a href="manual/phone-edit.webp" target="_blank"><img src="manual/phone-edit.webp" alt="On a phone: the editor" width="585" height="1266" loading="lazy"></a><figcaption>Edit</figcaption></figure>
+  <figure><a href="manual/phone-pdf.webp" target="_blank"><img src="manual/phone-pdf.webp" alt="On a phone: the pages" width="585" height="1266" loading="lazy"></a><figcaption>PDF</figcaption></figure>
+  <figure><a href="manual/phone-more.webp" target="_blank"><img src="manual/phone-more.webp" alt="On a phone: the top bar unfolded by ⋯" width="585" height="1266" loading="lazy"></a><figcaption>⋯ unfolds the top bar</figcaption></figure>
+</div>
 <p>While the on-screen keyboard is open, a row above it has the characters TeX needs and keyboards
 hide: <code>\ { } [ ] $ ^ _ &amp; % ~ #</code>. A long press on the preview jumps to the source.</p>
 

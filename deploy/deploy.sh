@@ -455,7 +455,7 @@ app() {
   rsync -a --exclude _headers "$SITE/public/" "$site/"
   [ ! -d "$SITE/functions" ] || rsync -a "$SITE/functions/" "$OUT/app/functions/"
   rsync -a --exclude '*.map' --exclude build.sh \
-    "$APP/index.html" "$APP/manual.html" "$APP/worker.js" "$APP/main.tex" "$APP/favicon.svg" \
+    "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
     "$APP/renderer" "$APP/ui" "$APP/vendor" "$dir/"
   for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm; do

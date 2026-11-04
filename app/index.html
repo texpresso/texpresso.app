@@ -1639,10 +1639,10 @@
     // A new project starts with the example document
     async function seed() {
         if (project.files.size) return;
-        const text = await (await fetch('main.tex')).text();
+        const text = await (await fetch('manual.tex')).text();
         if (project.files.size) return;
-        project.put('main.tex', text);
-        openFile('main.tex');
+        project.put('manual.tex', text);
+        openFile('manual.tex');
     }
 
     // -----------------------------------------------------------
