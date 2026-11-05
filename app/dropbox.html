@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dropbox login</title>
+<style>
+  :root { --bg: #fff; --fg: #222; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1e1e1e; --fg: #ddd; } }
+  body { margin: 0; padding: 2rem 1rem; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); text-align: center; }
+</style>
+</head>
+<body>
+<p id="message">Connecting to Dropbox…</p>
+<script>
+  // Where dropbox.com sends the login window back: the code goes to the app
+  // (ui/dropbox.js) through a BroadcastChannel, then the window closes
+  const params = new URLSearchParams(location.search);
+  const message = { state: params.get('state'), code: params.get('code'), error: params.get('error') };
+  new BroadcastChannel('texpresso-dropbox').postMessage(message);
+  document.getElementById('message').textContent = message.code
+    ? 'Connected to Dropbox: you can close this window.' : 'Not connected to Dropbox: you can close this window.';
+  setTimeout(() => window.close(), 300);
+</script>
+</body>
+</html>

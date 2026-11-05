@@ -7,6 +7,22 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **Projects sync with a folder of Dropbox.** ☁, next to ⇄ in the files
+  bar, links the project to a folder of the user's Dropbox, both ways,
+  in any browser. The folder sync's passes moved to `app/ui/sync.js`, over
+  a remote: `ui/folder.js` (the folder on disk, stamps mtime:size) and
+  `ui/dropbox.js` (stamps: Dropbox revisions; the folder listed once,
+  then its changes through a cursor, a long poll saying when; a write
+  replaces the revision listed only, else the next pass sees a conflict).
+  Login is OAuth with PKCE, in a window that comes back to
+  `dropbox.html` and passes the code through a BroadcastChannel (the
+  isolated page loses its opener); the tokens are kept in the browser
+  (state store), refreshed when refused, and a refused refresh logs out
+  (Reconnect). One sync per project. Deployed with `DROPBOX_APP_KEY`
+  (deploy/README.md, Dropbox: the app to create); without it, no ☁.
+  Tested against a mock of the API (login window included); not yet
+  against Dropbox itself.
+
 - **The engine's `src/dpx` brought up to upstream dvipdfm-x 20260404,**
   where its subset (image and PDF metadata for the layout) has the code
   upstream changed: a BMP whose header announces a size beyond the
