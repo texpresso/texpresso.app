@@ -7,6 +7,13 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **⇄ toggles the folder sync.** It stays pressed while the project is
+  linked to a folder (synced, or waiting for Reconnect) and, pressed again,
+  unlinks it (the files stay on both sides); its title names the folder.
+  The ✕ next to the folder's name is gone. Tested in Chromium with a
+  folder of the origin's private file system: on, on after a reload, off,
+  off after a reload, the files left in the folder.
+
 - **Edit · Both · PDF on wide screens.** The ◨ of the editor's bar only
   hid the preview; a switch in the header now shows the editor only, both,
   or the preview only (the files stay), as the views of smaller screens

@@ -369,12 +369,11 @@
       <input type="file" id="upload-input" multiple hidden>
       <input type="file" id="upload-folder-input" webkitdirectory hidden>
       <button class="icon" id="download" title="Download the project (.zip)">⇩</button>
-      <button class="icon" id="link-folder" title="Sync the project with a folder on disk, both ways" hidden>⇄</button>
+      <button class="icon" id="link-folder" title="Sync the project with a folder on disk, both ways" aria-pressed="false" hidden>⇄</button>
     </div>
     <ul id="files"></ul>
     <div id="folder-box" hidden><span id="folder-status"></span>
-      <button id="folder-reconnect" hidden>Reconnect</button>
-      <button class="icon" id="folder-unlink" title="Stop syncing with this folder (the files stay on both sides)">✕</button></div>
+      <button id="folder-reconnect" hidden>Reconnect</button></div>
     <div id="feedback-box" hidden>
       <button id="feedback-sidebar" title="TeXpresso is in beta: tell us what works and what does not">Send feedback</button>
     </div>
@@ -2966,8 +2965,7 @@
             if (state === 'conflict') notify(text);
             if (state === 'stopped') {
                 folderSync = null;
-                $('folder-box').hidden = true;
-                $('link-folder').hidden = false;
+                folderLinked(null);
                 notify(text);
             }
         },
@@ -2977,11 +2975,29 @@
         return bytes.length === data.length && bytes.every((v, i) => v === data[i]);
     };
 
+    // ⇄ stays pressed while the project is linked to a folder (synced or
+    // waiting for Reconnect); pressed again, it unlinks
+    function folderLinked(name) {
+        const button = $('link-folder');
+        button.setAttribute('aria-pressed', String(!!name));
+        button.title = name ? `Stop syncing with ${name} (the files stay on both sides)`
+            : 'Sync the project with a folder on disk, both ways';
+        if (!name) $('folder-box').hidden = true;
+    }
+
     function startFolder(link) {
         folderSync?.stop();
         folderSync = new FolderSync(project, link, folderHooks);
-        $('link-folder').hidden = true;
+        folderLinked(folderSync.name);
         folderSync.start();
+    }
+
+    async function unlinkFolder() {
+        folderSync.stop();
+        folderSync = null;
+        folderLinked(null);
+        await Project.setFolder(project.id, null);
+        notify('No longer synced: the files stay in the folder and in the project.');
     }
 
     // What the folder's files replace or join, the first time
@@ -2998,6 +3014,7 @@
     }
 
     $('link-folder').addEventListener('click', async () => {
+        if (folderSync) return unlinkFolder();
         let handle;
         try {
             handle = await showDirectoryPicker({ id: 'texpresso-project', mode: 'readwrite' });
@@ -3023,14 +3040,6 @@
     });
     $('folder-reconnect').addEventListener('click', async () => {
         if (await folderSync?.permitted(true)) folderSync.start();
-    });
-    $('folder-unlink').addEventListener('click', async () => {
-        folderSync?.stop();
-        folderSync = null;
-        await Project.setFolder(project.id, null);
-        $('folder-box').hidden = true;
-        $('link-folder').hidden = false;
-        notify('No longer synced: the files stay in the folder and in the project.');
     });
     if (folderSupported() && $('lock').hidden) {
         $('link-folder').hidden = false;
