@@ -17,7 +17,6 @@ ignore = [
     '''.*/ls-R''',
     '''.*\.fmt''',
     '''.*\.log''',
-    '''.*\.lua''',
     '''.*\.mf''',
     '''.*\.pl''',
     '''.*\.ps''',
@@ -68,14 +67,13 @@ ignore = [
     '''chktex/.*''',
     '''source/.*''',
     '''doc/.*''',
-    '''tex/luatex/.*''',
-    '''tex/lualatex/.*''',
     '''tex/lambda/.*''',
     '''omega/.*''',
 ]
 
 search_order = [
-    "tex/{xelatex,latex,xetex,plain,generic}//",
+    # LuaLaTeX last: of two files of the same name, XeLaTeX's as before
+    "tex/{xelatex,latex,xetex,plain,generic,lualatex,luatex}//",
     "bibtex/{bib,bst,csf}//",
     "web2c//",
     "fonts//",

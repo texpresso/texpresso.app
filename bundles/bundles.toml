@@ -41,7 +41,8 @@ urls = [
 
 [tt2026]
 title = "TeX Live 2026"
-revision = 1
+# 2: with LuaLaTeX (the Lua files, tex/luatex and tex/lualatex)
+revision = 2
 texlive = "texlive-20260301-texmf"
 sha256 = "349eb7c5c2c15333d77490a52934b053c6dcb88834f2224978f7a4edf67940e7"
 size_gb = 5.0
@@ -50,4 +51,4 @@ urls = [
     "https://mirrors.ctan.org/systems/texlive/Source/texlive-20260301-texmf.tar.xz",
 ]
 spec = "specs/texlive2024-0312"
-bundle_sha256 = "c6e9c6f94084658173213bf0873fda013e1e5c424b71ad09520fe242338b8f31"
+bundle_sha256 = "3abf723a01ffa956c2cbd12fdfa31b241daf0eb8e0510da728c5d3414be9318e"
