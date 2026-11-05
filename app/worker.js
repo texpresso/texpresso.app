@@ -68,7 +68,10 @@ function patchFile(path, edits) {
 }
 
 const BUNDLE = BUNDLES.get(new URLSearchParams(self.location.search).get('bundle')) ?? BUNDLES.get(DEFAULT_BUNDLE);
-console.log(`🟢 Worker: bundle ${BUNDLE.name}`);
+// The engine (`worker.js?engine=luatex`: LuaLaTeX, with the format of the
+// bundle for it; XeLaTeX otherwise)
+const LUATEX = new URLSearchParams(self.location.search).get('engine') === 'luatex' && !!BUNDLE.luatexFormat;
+console.log(`🟢 Worker: bundle ${BUNDLE.name}, ${LUATEX ? "LuaLaTeX" : "XeLaTeX"}`);
 
 // name → address of its folder. Files are downloaded once it is known: TeX
 // starts after it, prefetching waits for it.
@@ -238,7 +241,10 @@ function fetchBundleFileAsync(name) {
 // first ([0, n)), then bundle ([n, 2n)), or -1. The contents are kept until
 // the engine fetches them, so each bundle file is downloaded once.
 
+// (/fonts/NAME: a font of the bundle, as the LuaTeX engine names them in
+// the DVI, for xdvipdfmx; see lio.c)
 function getCandidates(path, exts) {
+    path = path.replace(/^\/fonts\//, '');
     return [path, ...exts.map(ext => path + ext)];
 }
 
@@ -320,8 +326,9 @@ console.log(`🟢 Worker: using ${backend} backend`);
 
 // What the engine cannot start without is tried again for longer: over an
 // unstable connection, the first attempts may fail (see STARTUP_DELAYS)
-let format = fetchRetrying(BUNDLE.format, false, STARTUP_DELAYS).then(({ data, detail }) => {
-    if (!data) throw new Error(`${BUNDLE.format}: ${detail ?? 'not found'}`);
+const FORMAT = LUATEX ? BUNDLE.luatexFormat : BUNDLE.format;
+let format = fetchRetrying(FORMAT, false, STARTUP_DELAYS).then(({ data, detail }) => {
+    if (!data) throw new Error(`${FORMAT}: ${detail ?? 'not found'}`);
     return data;
 });
 async function compileRetrying(url) {
@@ -339,7 +346,8 @@ async function compileRetrying(url) {
 
 // tex_start can only run once per instance, so each run gets a fresh one.
 // The compiled module is shared: only instantiation is repeated.
-const build = backend === 'jspi' ? 'dxetex-bin-jspi' : 'dxetex-bin';
+const engineBuild = LUATEX ? 'dluatex-bin' : 'dxetex-bin';
+const build = backend === 'jspi' ? `${engineBuild}-jspi` : engineBuild;
 
 let wasm = Promise.all([
     import(`./${build}.js`),

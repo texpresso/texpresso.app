@@ -4,24 +4,26 @@
 //   project.id, project.name
 //   project.share          // { room, key } if shared (see collab.js), else null
 //   project.bundle         // the name of its bundle (see config.js)
+//   project.engine         // the engine it is compiled with (ENGINES of config.js)
 //   project.files          // path → Uint8Array
 //   project.main           // the file to compile
 //   project.put(path, data) / remove(path) / rename(from, to) / setMain(path)
 //   await project.flush()  // write pending changes
 //
 //   await Project.list()                 // [{ id, name, modified }]
-//   await Project.create(name, entries, { share, bundle })  // the id of a new
-//                          // project, with the default bundle unless given
+//   await Project.create(name, entries, { share, bundle, engine })  // the id of
+//                          // a new project, with the default bundle and engine
+//                          // unless given
 //   await Project.setName(id, name) / Project.delete(id)
 //   await Project.folder(id) / Project.setFolder(id, link)  // see ui/folder.js
 //
 // Listeners registered with onChange(f) are called as f({ put, remove }) with
 // the paths that changed; meta changes (main file...) call f({}).
 //
-// Stores: projects (id → { id, name, created, modified, share, bundle }), files ([id, path]
+// Stores: projects (id → { id, name, created, modified, share, bundle, engine }), files ([id, path]
 // → bytes), meta (id → { main, open, ... }), state ('current' → id).
 
-import { DEFAULT_BUNDLE } from '../config.js';
+import { DEFAULT_BUNDLE, DEFAULT_ENGINE, ENGINES } from '../config.js';
 
 // Kept from the former name of the app, so stored projects are not lost
 const DB_NAME = 'texstation', DB_VERSION = 2;
@@ -192,6 +194,9 @@ export const FIRST_BUNDLE = 'tt2026';
 // The name of a bundle recorded under a former name
 const RENAMED = { tl2026: 'tt2026' };
 export const bundleName = name => RENAMED[name] ?? name ?? FIRST_BUNDLE;
+// The engine of a project: XeLaTeX for those made before there was a choice,
+// and for an engine this version of the app does not know
+export const engineName = name => ENGINES.has(name) ? name : DEFAULT_ENGINE;
 
 const done = tx => new Promise((resolve, reject) => {
     tx.oncomplete = resolve;
@@ -205,6 +210,7 @@ export class Project {
         this.name = record.name;
         this.share = record.share ?? null;
         this.bundle = bundleName(record.bundle);
+        this.engine = engineName(record.engine);
         this.record = record;
         this.files = new Map();
         this.meta = { main: null, open: null };
@@ -219,11 +225,12 @@ export class Project {
     }
 
     // A new project, with files given as [path, bytes]: its id
-    static async create(name, entries = [], { share = null, bundle = DEFAULT_BUNDLE } = {}) {
+    static async create(name, entries = [], { share = null, bundle = DEFAULT_BUNDLE, engine = DEFAULT_ENGINE } = {}) {
         const id = newId(), now = Date.now();
         const tx = await transaction(['projects', 'files'], 'readwrite');
         if (!tx) return id;
-        tx.objectStore('projects').put({ id, name, created: now, modified: now, bundle, ...share && { share } }, id);
+        tx.objectStore('projects').put({ id, name, created: now, modified: now, bundle, engine,
+                                         ...share && { share } }, id);
         for (const [path, data] of entries) tx.objectStore('files').put(data, [id, path]);
         await done(tx);
         return id;
@@ -358,6 +365,12 @@ export class Project {
         this.bundle = bundle;
         this.record = { ...this.record, bundle };
         await Project.update(this.id, { bundle });
+    }
+
+    async setEngine(engine) {
+        this.engine = engine;
+        this.record = { ...this.record, engine };
+        await Project.update(this.id, { engine });
     }
 
     get main() { return this.meta.main; }
