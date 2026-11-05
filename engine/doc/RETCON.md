@@ -77,6 +77,50 @@ The native binary runs as the one of `dmain.c`:
 
 It also saves the clock channels (`doc.tex.N.clock`, `.files`, `.calls`).
 
+## The LuaTeX engine
+
+The same driver runs commode's LuaTeX (`-DRETCON_LUATEX`, the binaries
+`dluatex-bin.*`), from the library of `tools/luatex/build-retcon` with
+`TAGS=1 LIB=DIR` (`LUATEX_native=DIR`, `LUATEX_wasm=DIR`):
+
+    make PROFILE=retcon LUATEX_native=DIR
+
+Where the XeTeX compartment calls the bridge, LuaTeX calls stdio and
+kpathsea, which stay outside the compartment:
+
+- **stdio** (`src/lio.c`, included in `rmain.c`): commode redirects the
+  stdio calls of the compartment to `retcon_io_*`, implemented on the
+  handles and the VFS of the bridge. A `FILE *` of the compartment is a
+  handle: its reads are tracked, a file written is a new version of its
+  entry, the DVI and the log go to their channels, the terminal to
+  `CHAN_OUT`. A handle read out of order (a seek) counts as binary. The
+  pages come at each `eop`, which the clock patch flushes. The format of
+  the host is `texpresso.fmt`, read by zlib from a temporary copy.
+- **kpathsea** (`src/lkpse.c`): the functions of kpathsea the compartment
+  calls, on the lookups of the bridge (the files of the user, then the
+  bundle, flat); the variables of texmf.cnf are a table (the sizes of TeX
+  Live's). libkpathsea is not linked.
+- **The files of the system**: the compartment's primitives (`prims.c` of
+  the library) are compiled with `stat`, `opendir`... renamed to those of
+  `lio.c` (`LUATEX_SYS` in `retcon.mk`), on the VFS. The directories are the
+  root, the cache of luaotfload (`luatex-cache`) and `/fonts`, the fonts of
+  the bundle and the project, which luaotfload scans for its database: the
+  DVI names a font `[/fonts/NAME.otf]`. No processes, no environment.
+- **Errors**: from the clock, after each step (LuaTeX has no diagnostics).
+  LuaTeX ends by `exit`: only a fatal error of the driver fails the run.
+
+The headers of the bridge for this build are in `src/bridge` (TeXpresso's,
+and commode's `tectonic_bridge_core.h`). The format and the database of
+luaotfload are made natively, the bundle being `../bundle` of the working
+directory:
+
+    dluatex-bin.exe texpresso.fmt       # lualatex.ini
+    dluatex-bin.exe texpresso.fmt doc.tex [doc2.tex...]
+
+The second writes `luatex-cache/luatex-cache/generic/names/luaotfload-names.luc.gz`
+(and the caches of the fonts used) among the outputs (`TEXPRESSO_OUTPUTS`):
+they go to the bundle, at these paths.
+
 ## Limits
 
 - The compartment yields only between commands: a loop of expansion inside one

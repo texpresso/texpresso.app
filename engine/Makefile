@@ -86,12 +86,13 @@ default:
 	@echo "  NO_WASM=y                   # Disable wasm builds"
 	@echo "  NATIVE_DCE=y                # Build a "dce" native variant with dead-code elimination"
 	@echo "  RETCON_native=DIR RETCON_wasm=DIR  # The retcon libraries of PROFILE=retcon (retcon.mk)"
+	@echo "  LUATEX_native=DIR LUATEX_wasm=DIR  # The LuaTeX libraries of PROFILE=retcon (retcon.mk)"
 	@echo
 endif
 
 save-default:
 	@mkdir -p $(BUILD_DIRECTORY)
-	@echo -e "PROFILE ?= $(PROFILE)\nNO_NATIVE ?= $(NO_NATIVE)\nNO_WASM ?= $(NO_WASM)\nNATIVE_DCE ?= $(NATIVE_DCE)\nRETCON_native ?= $(RETCON_native)\nRETCON_wasm ?= $(RETCON_wasm)" | \
+	@echo -e "PROFILE ?= $(PROFILE)\nNO_NATIVE ?= $(NO_NATIVE)\nNO_WASM ?= $(NO_WASM)\nNATIVE_DCE ?= $(NATIVE_DCE)\nRETCON_native ?= $(RETCON_native)\nRETCON_wasm ?= $(RETCON_wasm)\nLUATEX_native ?= $(LUATEX_native)\nLUATEX_wasm ?= $(LUATEX_wasm)" | \
 		tee $(BUILD_DIRECTORY)/Makefile.default
 
 # Help
