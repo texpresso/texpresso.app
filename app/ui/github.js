@@ -106,6 +106,10 @@ async function call(path, { method = 'GET', body, raw = false, token } = {}) {
     const text = await response.text();
     let message = text;
     try { message = JSON.parse(text).message ?? text; } catch {}
+    // A fine-grained token without the permission it needs
+    if (response.status === 403 && /not accessible by (personal access|integration)/i.test(message))
+        message = 'the token lacks the permission Contents: Read and write on this repository '
+            + '(to add in the token\'s settings on GitHub: Permissions, Contents)';
     throw new GitHubError(response.status, message);
 }
 

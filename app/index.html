@@ -92,6 +92,9 @@
   #files li.file.active { background: var(--active); }
   #files li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
   #files li.dir { color: var(--muted); font-size: .85rem; }
+  #files li.dir .kind { text-align: center; font-size: .7rem; }
+  #files li.dir .folder { width: 1rem; height: 1rem; flex: none; margin-right: .3rem; }
+  #files li.dir .count { margin-left: .4rem; font-size: .75rem; opacity: .8; }
   #files li .actions { display: none; }
   #files li.file:hover .actions { display: flex; }
   #files li .main-mark { color: var(--star); margin: 0 .2rem; }
@@ -129,6 +132,8 @@
   #github-dialog, #github-commit-dialog, #github-token-dialog { width: min(28rem, calc(100vw - 3rem)); }
   #github-dialog label > span:first-child { width: 6.5rem; flex: none; }
   #github-dialog label input { flex: 1; min-width: 0; }
+  .github-steps { padding-left: 1.2rem; }
+  .github-steps li { margin: .2rem 0; }
   #github-token { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; }
   #github-changes { list-style: none; margin: 0 0 .6rem; padding: .2rem 0; max-height: 10rem; overflow: auto; font-size: .85rem;
                     border: 1px solid var(--border); border-radius: 4px; }
@@ -167,7 +172,7 @@
   /* Moving files and folders in the files pane: where they would go */
   #files li.drop-into { outline: 2px dashed var(--info); outline-offset: -2px; }
   #files.drop-root { outline: 2px dashed var(--info); outline-offset: -2px; }
-  #files li.dir { cursor: default; }
+  #files li.dir { cursor: pointer; user-select: none; }
   #files li.dir:hover { background: var(--hover); }
   #output-dialog { max-width: min(48rem, calc(100vw - 3rem)); }
   #output-text { max-height: 60vh; overflow: auto; margin: 0; padding: .5rem; font-size: .8rem; background: var(--hover);
@@ -640,8 +645,15 @@
   <form method="dialog">
     <p class="dlg-title">Connect to GitHub</p>
     <p class="dlg-note">TeXpresso reaches GitHub with a personal access token, kept in this browser only.
-      <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make one on GitHub</a>:
-      fine-grained, with access to the repositories of your projects, and the permission Contents: Read and write.</p>
+      <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make one on GitHub</a>
+      (a fine-grained token):</p>
+    <ol class="dlg-note github-steps">
+      <li><strong>Repository access</strong>: the repositories of your projects, or all of them.</li>
+      <li><strong>Permissions</strong>, for repositories: add <strong>Contents</strong>, set to
+        <strong>Read and write</strong>. It is the one TeXpresso needs, to read the files of a repository
+        (Pull) and to write them (Commit); a new token does not have it until you add it.</li>
+      <li><strong>Generate token</strong>, and paste it here.</li>
+    </ol>
     <input id="github-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" required>
     <p class="dlg-error"></p>
     <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Connect</button></div>
@@ -1027,6 +1039,7 @@
 
     function openFile(path, line = null) {
         if (path && !project.files.has(path)) path = null;
+        if (path && path !== openPath) openDirsOf(path);
         if (openPath && states.has(openPath)) states.set(openPath, editor.state);
         openPath = path;
         project.setMeta({ open: path });
@@ -1134,9 +1147,55 @@
         if (!project.main) mainSelect.append(new Option('(none)', '', true, true));
     }
 
+    // Folders closed in the files pane, per project, in this browser
+    const CLOSED_KEY = 'texpresso.closed:';
+    let closedDirs = new Set(), closedOf = null;
+    function closed() {
+        if (closedOf !== project.id) {
+            closedOf = project.id;
+            try { closedDirs = new Set(JSON.parse(localStorage.getItem(CLOSED_KEY + project.id)) ?? []); }
+            catch { closedDirs = new Set(); }
+        }
+        return closedDirs;
+    }
+    function saveClosed() {
+        try {
+            if (closedDirs.size) localStorage.setItem(CLOSED_KEY + project.id, JSON.stringify([...closedDirs]));
+            else localStorage.removeItem(CLOSED_KEY + project.id);
+        } catch {}
+    }
+    function setClosed(dir, value) {
+        const set = closed();
+        if (value === set.has(dir)) return;
+        if (value) set.add(dir); else set.delete(dir);
+        saveClosed();
+        renderFiles();
+    }
+    // The folders of path opened (it is shown)
+    function openDirsOf(path) {
+        const set = closed(), parts = path.split('/').slice(0, -1);
+        let changed = false;
+        for (let i = 1; i <= parts.length; i++) changed = set.delete(parts.slice(0, i).join('/')) || changed;
+        if (changed) {
+            saveClosed();
+            renderFiles();
+        }
+    }
+    const FOLDER_ICONS = {
+        closed: '<path d="M1.5 3.5h4.25l1.5 1.5h7.25v8.5h-13z"/>',
+        open: '<path d="M1.5 13.5v-10h4.25l1.5 1.5h6v2"/><path d="M1.5 13.5l2-6h11.25l-2 6z"/>',
+    };
+
     function renderFiles() {
         const rows = [];
         let dirs = [];
+        const shut = closed();
+        // Under a closed folder: [dir, ...] of path's parts up to depth
+        const hiddenAt = (parts, depth) => {
+            for (let i = 1; i <= depth; i++) if (shut.has(parts.slice(0, i).join('/'))) return true;
+            return false;
+        };
+        const count = dir => project.paths().filter(p => p.startsWith(dir + '/')).length;
         // Empty folders, as 'dir/' among the files (forgotten once a file is in)
         const paths = project.paths();
         const folders = project.folders();
@@ -1149,17 +1208,28 @@
             let common = 0;
             while (common < parts.length && parts[common] === dirs[common]) common++;
             for (let d = common; d < parts.length; d++) {
+                if (hiddenAt(parts, d)) continue;
+                const dir = parts.slice(0, d + 1).join('/'), isOpen = !shut.has(dir);
                 const li = document.createElement('li');
-                li.className = 'dir';
+                li.className = 'dir' + (isOpen ? '' : ' closed');
                 li.style.paddingLeft = `${0.4 + d}rem`;
-                li.textContent = parts[d] + '/';
-                li.dataset.dir = parts.slice(0, d + 1).join('/');
-                li.title = 'Right-click for more; drag files here to move them in';
+                li.innerHTML = `<span class="kind"></span><svg class="folder" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                    stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">${FOLDER_ICONS[isOpen ? 'open' : 'closed']}</svg><span class="name"></span>`;
+                li.querySelector('.kind').textContent = isOpen ? '▾' : '▸';
+                li.querySelector('.name').textContent = parts[d];
+                if (!isOpen) {
+                    const n = count(dir);
+                    li.querySelector('.name').after(Object.assign(document.createElement('span'), { className: 'count', textContent: n ? String(n) : '' }));
+                }
+                li.dataset.dir = dir;
+                li.setAttribute('aria-expanded', String(isOpen));
+                li.title = `${isOpen ? 'Click to close' : 'Click to open'}; right-click for more; drag files here to move them in`;
                 li.draggable = true;
+                li.addEventListener('click', () => setClosed(dir, isOpen));
                 rows.push(li);
             }
             dirs = parts;
-            if (!name) continue;
+            if (!name || hiddenAt(parts, parts.length)) continue;
 
             const li = document.createElement('li');
             li.draggable = true;
@@ -1409,7 +1479,8 @@
             setTimeout(() => URL.revokeObjectURL(url), 60000);
         }
     });
-    $('files').addEventListener('dragend', () => { dragged = null; clearDropTarget(); });
+    $('files').addEventListener('dragend', () => { dragged = null; clearDropTarget(); stopDragOver(); });
+    const stopDragOver = () => { clearTimeout(dragOver.timer); dragOver.dir = null; };
     const dragsMove = e => e.dataTransfer?.types.includes(MOVE_TYPE);
     // The folder a drop at e goes to: that of the row under it, '' below them
     const dropDir = e => {
@@ -1431,12 +1502,21 @@
         const dir = dropDir(e);
         if (dragsMove(e)) e.dataTransfer.dropEffect = 'move';
         showDropTarget(dir);
+        // Held over a closed folder: opened
+        const over = e.target.closest('#files li.dir.closed')?.dataset.dir ?? null;
+        if (over !== dragOver.dir) {
+            clearTimeout(dragOver.timer);
+            dragOver.dir = over;
+            if (over) dragOver.timer = setTimeout(() => { dragOver.dir = null; setClosed(over, false); showDropTarget(over); }, 700);
+        }
     });
+    const dragOver = { dir: null, timer: 0 };
     $('files').addEventListener('dragleave', e => {
-        if (!$('files').contains(e.relatedTarget)) clearDropTarget();
+        if (!$('files').contains(e.relatedTarget)) { clearDropTarget(); stopDragOver(); }
     });
     $('files').addEventListener('drop', e => {
         clearDropTarget();
+        stopDragOver();
         if (!dragsMove(e) || !dragged) return;
         e.preventDefault();
         e.stopPropagation();
@@ -4083,7 +4163,8 @@
             try {
                 repo = await GitHub.repo(name);
             } catch (err) {
-                throw err.status === 404 ? new Error(`No repository ${name} that the token reaches`) : err;
+                throw err.status === 404
+                    ? new Error(`No repository ${name} that the token reaches (its Repository access, on GitHub)`) : err;
             }
             const branch = branchIn.value.trim() || repo.branch;
             const dir = dirIn.value.trim().replace(/^\/+|\/+$/g, '');
