@@ -250,6 +250,9 @@ look wrong.</p>
     next to another <code>.tex</code> file makes it the main one, as does the
     <span class="ui">Main file</span> menu at the top.</li>
   <li>Next to each file, <span class="ui">✎</span> renames it and <span class="ui">✕</span> deletes it.</li>
+  <li>A click on a <strong>folder</strong> closes it (<span class="ui">▸</span>, with the number of
+    files in it) or opens it (<span class="ui">▾</span>). Closed folders stay so in this browser; one
+    opens again when a file in it is opened, or when you hold a dragged file over it.</li>
   <li>A <strong>right-click</strong> on a file opens, renames, downloads or deletes it, or makes it the
     main file; on a folder, it creates a file or a folder in it, renames or deletes it; below the
     files, it creates a file or a folder. A folder stays when its last file leaves it.</li>
@@ -311,8 +314,10 @@ since the last commit or pull.</p>
 <p>TeXpresso reaches GitHub with a <em>personal access token</em> that you make on GitHub, kept in
 this browser only, for all its projects: in GitHub's settings, <em>Developer settings</em>,
 <em>Fine-grained tokens</em>, <em>Generate new token</em>; give it access to the repositories of
-your projects (or all of them), and the permission <em>Contents: Read and write</em>. The first
-time, the branch button asks for it.</p>
+your projects (or all of them), and, under <em>Permissions</em>, add <em>Contents</em> set to
+<em>Read and write</em>: a new token does not have it, and without it GitHub refuses to show the
+files of a repository (Pull) or to take new ones (Commit). The first time, the branch button asks
+for the token.</p>
 <ul>
   <li>The repository may be empty: the first commit makes its branch. A branch that does not exist
     yet is made from the default one.</li>

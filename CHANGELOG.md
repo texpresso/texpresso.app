@@ -5,6 +5,19 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## 2026-11-06
+
+- **Folders in the files pane: an icon, and a click opens or closes
+  them.** A closed folder (▸) hides what is in it and shows how many
+  files; the closed ones are kept per project in this browser
+  (localStorage, `texpresso.closed:ID`). Opening a file inside opens its
+  folders; a dragged file held over a closed folder for 0.7 s opens it.
+
+- **GitHub: the token's Contents permission explained.** The token dialog
+  lists the steps, with Contents: Read and write, which a new fine-grained
+  token lacks; GitHub's refusal for it ("Resource not accessible by
+  personal access token") now says which permission to add.
+
 ## 2026-11-05
 
 - **arXiv sources, and tar archives, open like a zip.** arXiv's source
