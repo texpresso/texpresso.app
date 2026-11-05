@@ -253,8 +253,9 @@ export class Project {
         await Project.setOutputs(id, null);
     }
 
-    // The folder on disk the project is synced with (ui/folder.js), in the
-    // state store: { handle, base, prefer }, or null
+    // What the project is synced with (ui/sync.js), in the state store: a
+    // folder on disk { handle, base, prefer } (ui/folder.js), or a folder of
+    // Dropbox { kind: 'dropbox', path, base, prefer } (ui/dropbox.js); or null
     static async folder(id) {
         const tx = await transaction('state').catch(() => null);
         return tx ? (await request(tx.objectStore('state').get('folder:' + id)) ?? null) : null;
@@ -264,6 +265,19 @@ export class Project {
         if (!tx) return;
         if (value) tx.objectStore('state').put(value, 'folder:' + id);
         else tx.objectStore('state').delete('folder:' + id);
+        await done(tx);
+    }
+
+    // Other state of this browser, by key (ui/dropbox.js: its account)
+    static async state(key) {
+        const tx = await transaction('state').catch(() => null);
+        return tx ? (await request(tx.objectStore('state').get(key)) ?? null) : null;
+    }
+    static async setState(key, value) {
+        const tx = await transaction('state', 'readwrite').catch(() => null);
+        if (!tx) return;
+        if (value) tx.objectStore('state').put(value, key);
+        else tx.objectStore('state').delete(key);
         await done(tx);
     }
 

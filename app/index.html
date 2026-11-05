@@ -81,6 +81,10 @@
 
   /* Files */
   #sidebar { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
+  /* Seven buttons beside the title: kept tight, the title whole */
+  #sidebar > .bar { gap: 0; }
+  #sidebar > .bar .title { flex: 1 0 auto; margin-right: .2rem; }
+  #sidebar > .bar button.icon { padding: .1rem .25rem; }
   #files { list-style: none; margin: 0; padding: .25rem 0; overflow: auto; flex: 1; }
   #files li { display: flex; align-items: center; padding: .1rem .4rem; white-space: nowrap; min-height: 1.5rem; }
   #files li.file { cursor: pointer; }
@@ -103,6 +107,15 @@
                 color: var(--muted); border-top: 1px solid var(--border); }
   #folder-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #folder-status::before { content: '⇄ '; }
+  #folder-box[data-kind=dropbox] #folder-status::before { content: '☁ '; }
+  #dropbox-dialog { width: min(26rem, calc(100vw - 3rem)); }
+  #dropbox-dialog .where { display: flex; align-items: center; gap: .4rem; margin: .5rem 0; }
+  #dropbox-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; font-size: .85rem; }
+  #dropbox-folders { list-style: none; margin: 0; padding: 0; height: 14rem; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+  #dropbox-folders button { border: none; background: none; width: 100%; text-align: left; border-radius: 0; padding: .3rem .6rem; }
+  #dropbox-folders button:hover { background: var(--hover); }
+  #dropbox-folders .muted { color: var(--muted); padding: .3rem .6rem; }
+  #dropbox-dialog .account { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
   #folder-box[data-state=error] #folder-status { color: var(--error); }
   #folder-box[data-state=syncing] #folder-status { color: var(--fg); }
   /* Files written by TeX (the outputs pane) */
@@ -419,6 +432,7 @@
       <input type="file" id="upload-folder-input" webkitdirectory hidden>
       <button class="icon" id="download" title="Download the project (.zip)">⇩</button>
       <button class="icon" id="link-folder" title="Sync the project with a folder on disk, both ways" aria-pressed="false" hidden>⇄</button>
+      <button class="icon" id="link-dropbox" title="Sync the project with a folder of your Dropbox, both ways" aria-pressed="false" hidden>☁</button>
     </div>
     <ul id="files"></ul>
     <div id="folder-box" hidden><span id="folder-status"></span>
@@ -580,6 +594,18 @@
   </form>
 </dialog>
 
+<dialog id="dropbox-dialog">
+  <form method="dialog">
+    <p class="dlg-title account"><span id="dropbox-account">Dropbox</span>
+      <button type="button" id="dropbox-disconnect" class="icon" title="Log out of Dropbox in this browser">Disconnect</button></p>
+    <p class="dlg-note">The folder to sync the project with:</p>
+    <div class="where"><button type="button" id="dropbox-up" title="Up">↑</button><span id="dropbox-path">/</span>
+      <button type="button" id="dropbox-new">New folder…</button></div>
+    <ul id="dropbox-folders"></ul>
+    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Sync with this folder</button></div>
+  </form>
+</dialog>
+
 <div id="file-menu" class="menu" role="menu" hidden></div>
 <div id="output-menu" class="menu" role="menu" hidden>
   <button role="menuitem" data-act="show">Show</button>
@@ -618,6 +644,7 @@
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { Sync } from './ui/sync.js';
     import { FolderRemote, folderSupported, folderPaths, upgradeFolderLink } from './ui/folder.js';
+    import { Dropbox, DropboxRemote, dropboxAvailable, dropboxPaths } from './ui/dropbox.js';
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
@@ -3592,29 +3619,39 @@
         return bytes.length === data.length && bytes.every((v, i) => v === data[i]);
     };
 
-    // ⇄ stays pressed while the project is linked to a folder (synced or
-    // waiting for Reconnect); pressed again, it unlinks
-    function folderLinked(name) {
-        const button = $('link-folder');
-        button.setAttribute('aria-pressed', String(!!name));
-        button.title = name ? `Stop syncing with ${name} (the files stay on both sides)`
-            : 'Sync the project with a folder on disk, both ways';
-        if (!name) $('folder-box').hidden = true;
+    // ⇄ (a folder on disk) or ☁ (Dropbox) stays pressed while the project is
+    // linked (synced or waiting for Reconnect); pressed again, it unlinks
+    const FOLDER_TITLE = 'Sync the project with a folder on disk, both ways';
+    const DROPBOX_TITLE = 'Sync the project with a folder of your Dropbox, both ways';
+    function folderLinked(link) {
+        const kind = link ? link.kind ?? 'folder' : null, name = folderSync?.name;
+        const folder = $('link-folder'), dropbox = $('link-dropbox');
+        if (!folder.classList.contains('unavailable')) {
+            folder.setAttribute('aria-pressed', String(kind === 'folder'));
+            folder.title = kind === 'folder' ? `Stop syncing with ${name} (the files stay on both sides)` : FOLDER_TITLE;
+        }
+        dropbox.setAttribute('aria-pressed', String(kind === 'dropbox'));
+        dropbox.title = kind === 'dropbox' ? `Stop syncing with Dropbox: ${link.path || '/'} (the files stay on both sides)`
+            : DROPBOX_TITLE;
+        $('folder-box').dataset.kind = kind ?? '';
+        if (!kind) $('folder-box').hidden = true;
     }
 
     function startFolder(link) {
         folderSync?.stop();
-        folderSync = new Sync(project, upgradeFolderLink(link), new FolderRemote(link.handle), folderHooks);
-        folderLinked(folderSync.name);
+        const remote = link.kind === 'dropbox' ? new DropboxRemote(link) : new FolderRemote(link.handle);
+        folderSync = new Sync(project, link.kind === 'dropbox' ? link : upgradeFolderLink(link), remote, folderHooks);
+        folderLinked(link);
         folderSync.start();
     }
 
-    async function unlinkFolder() {
+    async function unlinkFolder({ quiet = false } = {}) {
+        const where = folderSync.remote.where;
         folderSync.stop();
         folderSync = null;
         folderLinked(null);
         await Project.setFolder(project.id, null);
-        notify('No longer synced: the files stay in the folder and in the project.');
+        if (!quiet) notify(`No longer synced: the files stay in ${where} and in the project.`);
     }
 
     // What the folder's files replace or join, the first time
@@ -3630,11 +3667,38 @@
             resolve(dialog.returnValue === 'ok' ? form.elements.choice.value : null), { once: true }));
     }
 
+    // A first link: the folder's files (paths), and the project's, joined as
+    // asked; then synced
+    async function linkTo(link, name, there) {
+        let prefer = 'folder';
+        if (there.length && project.files.size) {
+            const hasDocument = there.some(p => extension(p) === 'tex');
+            prefer = await askFolder(name, there.length, project.files.size, hasDocument);
+            if (!prefer) return;
+        }
+        if (prefer === 'replace') {
+            await project.clear();
+            prefer = 'folder';
+        }
+        link = { ...link, base: {}, prefer };
+        await Project.setFolder(project.id, link);
+        startFolder(link);
+    }
+
+    // Already synced with something else: stop that first?
+    async function switchingFrom(kind) {
+        if (!folderSync) return true;
+        if ((folderSync.link.kind ?? 'folder') === kind) { await unlinkFolder(); return false; }
+        if (!confirm(`Stop syncing with ${folderSync.remote.where}? (the files stay there and in the project)`)) return false;
+        await unlinkFolder({ quiet: true });
+        return true;
+    }
+
     const FOLDER_UNAVAILABLE = 'Sync with a folder on disk.\nNeeds a desktop Chrome or a Chromium-based browser '
         + '(Edge, Opera, Brave…), the only ones with the File System Access API.';
     $('link-folder').addEventListener('click', async () => {
         if (!folderSupported()) return notify(FOLDER_UNAVAILABLE);
-        if (folderSync) return unlinkFolder();
+        if (!await switchingFrom('folder')) return;
         let handle;
         try {
             handle = await showDirectoryPicker({ id: 'texpresso-project', mode: 'readwrite' });
@@ -3643,36 +3707,98 @@
             return;
         }
         saveEdits();
-        const there = await folderPaths(handle);
-        let prefer = 'folder';
-        if (there.length && project.files.size) {
-            const hasDocument = there.some(p => extension(p) === 'tex');
-            prefer = await askFolder(handle.name, there.length, project.files.size, hasDocument);
-            if (!prefer) return;
-        }
-        if (prefer === 'replace') {
-            await project.clear();
-            prefer = 'folder';
-        }
-        const link = { handle, base: {}, prefer };
-        await Project.setFolder(project.id, link);
-        startFolder(link);
+        await linkTo({ handle }, handle.name, await folderPaths(handle));
     });
+
+    // The Dropbox folder to sync with, chosen in a dialog: its path, or null
+    function chooseDropboxFolder() {
+        const dialog = $('dropbox-dialog'), list = $('dropbox-folders');
+        let path = '';
+        const show = async to => {
+            path = to;
+            $('dropbox-path').textContent = path || '/';
+            $('dropbox-up').disabled = !path;
+            list.replaceChildren(Object.assign(document.createElement('li'), { className: 'muted', textContent: 'Loading…' }));
+            try {
+                const folders = await Dropbox.folders(path);
+                if (path !== to) return;
+                list.replaceChildren(...folders.map(f => {
+                    const li = document.createElement('li');
+                    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: `📁 ${f.name}` });
+                    b.addEventListener('click', () => show(f.path));
+                    li.append(b);
+                    return li;
+                }));
+                if (!folders.length)
+                    list.replaceChildren(Object.assign(document.createElement('li'), { className: 'muted', textContent: 'No folders here' }));
+            } catch (err) {
+                list.replaceChildren(Object.assign(document.createElement('li'), { className: 'muted', textContent: err.message }));
+            }
+        };
+        $('dropbox-up').onclick = () => show(path.slice(0, path.lastIndexOf('/')));
+        $('dropbox-new').onclick = async () => {
+            const name = prompt('Name of the new folder:', project.name)?.trim().replace(/\//g, '-');
+            if (!name) return;
+            try {
+                await show(await Dropbox.createFolder(`${path}/${name}`));
+            } catch (err) {
+                notify(`Cannot make the folder: ${err.message}`, true);
+            }
+        };
+        $('dropbox-disconnect').onclick = async () => {
+            dialog.close();
+            await Dropbox.disconnect();
+            notify('Disconnected from Dropbox');
+        };
+        Dropbox.accountName().then(name => { $('dropbox-account').textContent = name ? `Dropbox of ${name}` : 'Dropbox'; });
+        dialog.returnValue = '';
+        dialog.showModal();
+        show('');
+        return new Promise(resolve => dialog.addEventListener('close', () =>
+            resolve(dialog.returnValue === 'ok' ? path : null), { once: true }));
+    }
+
+    $('link-dropbox').addEventListener('click', async () => {
+        if (!await switchingFrom('dropbox')) return;
+        try {
+            if (!await Dropbox.connected()) await Dropbox.connect();
+        } catch (err) {
+            return notify(`Not connected to Dropbox: ${err.message}`, true);
+        }
+        const path = await chooseDropboxFolder();
+        if (path === null) return;
+        if (!path && !confirm('Sync with the whole of what TeXpresso sees of your Dropbox?')) return;
+        saveEdits();
+        let there;
+        try {
+            there = await dropboxPaths(path);
+        } catch (err) {
+            return notify(`Cannot read the folder: ${err.message}`, true);
+        }
+        await linkTo({ kind: 'dropbox', path }, `Dropbox: ${path || '/'}`, there);
+    });
+
     $('folder-reconnect').addEventListener('click', async () => {
-        if (await folderSync?.permitted(true)) folderSync.start();
+        try {
+            if (await folderSync?.permitted(true)) folderSync.start();
+        } catch (err) {
+            notify(`Cannot reconnect: ${err.message}`, true);
+        }
     });
-    if (folderSupported() && $('lock').hidden) {
-        $('link-folder').hidden = false;
+    if ($('lock').hidden) {
+        if (folderSupported()) $('link-folder').hidden = false;
+        else {
+            // Shown greyed, to say why it is not there (a click on a greyed
+            // button tells it too, for touch screens)
+            const button = $('link-folder');
+            button.hidden = false;
+            button.classList.add('unavailable');
+            button.setAttribute('aria-disabled', 'true');
+            button.title = FOLDER_UNAVAILABLE;
+        }
+        $('link-dropbox').hidden = !dropboxAvailable();
         const link = await Project.folder(project.id);
-        if (link) startFolder(link);
-    } else if ($('lock').hidden) {
-        // Shown greyed, to say why it is not there (a click on a greyed
-        // button tells it too, for touch screens)
-        const button = $('link-folder');
-        button.hidden = false;
-        button.classList.add('unavailable');
-        button.setAttribute('aria-disabled', 'true');
-        button.title = FOLDER_UNAVAILABLE;
+        if (link && (link.kind === 'dropbox' ? dropboxAvailable() : folderSupported())) startFolder(link);
     }
 
     mainSelect.addEventListener('change', () => project.setMain(mainSelect.value || null));

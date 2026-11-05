@@ -24,6 +24,12 @@ BUCKET=texpresso-data
 #MAILBOX_URL=https://vps.example.com/mailbox/
 #MAILBOX_DRAINED=1
 
+# Syncing projects with Dropbox: the app key of a Dropbox app (App Console:
+# scoped access, files.metadata.read/write, files.content.read/write; its
+# OAuth 2 redirect URIs list ${APP_URL}dropbox.html, PKCE: no secret).
+# Without it, no Dropbox button
+#DROPBOX_APP_KEY=
+
 # Optional, with their defaults
 #BUNDLES_DIR=$REPO/bundles      # where NAME/ and NAME.deps are
 #WORKER_NAME=texpresso

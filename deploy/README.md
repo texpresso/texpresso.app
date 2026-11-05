@@ -377,6 +377,34 @@ they expire, a week later (steps in MAILBOX.md).
 Locally, `server.py` is a mailbox too (`build/mailbox.db`): two browsers
 can exchange their changes through it, without signalling.
 
+## Dropbox
+
+Projects can sync with a folder of the user's Dropbox (`app/ui/dropbox.js`):
+the browser talks to Dropbox's API itself, logged in with OAuth and PKCE,
+so there is no secret and nothing on our side but an app key in
+`config.js`. Without `DROPBOX_APP_KEY`, there is no ☁ button.
+
+Once, in the [Dropbox App Console](https://www.dropbox.com/developers/apps):
+
+1. Create app: *Scoped access*; *Full Dropbox* (any folder of the
+   user's: what users expect, their papers are already somewhere) or
+   *App folder* (`Apps/NAME/` only). The code is the same: paths are
+   relative to what the app sees.
+2. Permissions: `files.metadata.read`, `files.metadata.write`,
+   `files.content.read`, `files.content.write` (and `account_info.read`,
+   on by default, for the name shown). Submit.
+3. Settings: *OAuth 2 Redirect URIs*: `APP_URL/dropbox.html` (with
+   `APP_URL` written out), and `http://localhost:8000/beta/dropbox.html`
+   to try it locally; *Allow public clients (Implicit Grant & PKCE)*:
+   Allow. The *App key* goes in `DROPBOX_APP_KEY`; the app secret is
+   not used.
+4. `deploy.sh CONF app`; `check` then says "Dropbox sync on".
+
+A new app is in development: up to 50 users can link it; beyond, apply
+for production in the App Console (Dropbox reviews the app, which can
+take a few weeks: apply early). Locally, set `dropbox: { appKey: '…' }`
+in `app/config.js` (not committed).
+
 ## The site and the feedback
 
 **The site** is `site/`, served at the root of the app's host by the

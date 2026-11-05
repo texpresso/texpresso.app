@@ -492,6 +492,7 @@ app() {
   [ ! -d "$SITE/functions" ] || rsync -a "$SITE/functions/" "$OUT/app/functions/"
   rsync -a --exclude '*.map' --exclude build.sh \
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
+    "$APP/dropbox.html" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
     "$APP/renderer" "$APP/ui" "$APP/vendor" "$dir/"
   for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
@@ -525,10 +526,12 @@ EOF
     /^    crashes: / { printf "    crashes: %s,\n", crashes; next }
     /^    mailbox: / { printf "    mailbox: %s,\n", mailbox; next }
     /^    mailboxDraining: / { printf "    mailboxDraining: %s,\n", draining; next }
+    /^    dropbox: / { printf "    dropbox: %s,\n", dropbox; next }
     /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
     { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" \
       crashes="$([ -n "$DATABASE_ID" ] && echo "'crash'" || echo null)" version="$VERSION" \
       mailbox="'${MAILBOX_URL:-mailbox/}'" \
+      dropbox="$([ -n "$DROPBOX_APP_KEY" ] && echo "{ appKey: '$DROPBOX_APP_KEY' }" || echo null)" \
       draining="$(if [ -n "$MAILBOX_URL" ] && [ -z "$MAILBOX_DRAINED" ]; then echo "[ 'mailbox/' ]"; else echo '[]'; fi)" \
     "$APP/config.js" > "$dir/config.js"
 
@@ -647,6 +650,12 @@ check() {
     esac
     printf '%s\n' "$config" | grep -q "^    crashes: 'crash'," && ok "config.js: crash reports on" ||
       ko "config.js: no crash reports: deploy app again"
+  fi
+  if [ -n "$DROPBOX_APP_KEY" ]; then
+    printf '%s\n' "$config" | grep -q "^    dropbox: { appKey: '$DROPBOX_APP_KEY' }," && ok "config.js: Dropbox sync on" ||
+      ko "config.js: not the Dropbox app key: deploy app again"
+    code=$(curl -s -o /dev/null -w '%{http_code}' "${APP_URL}dropbox.html")
+    [ "$code" = 200 ] && ok "dropbox.html, the login's way back" || ko "dropbox.html: HTTP $code"
   fi
   # The mailbox: a room nobody made is not there (nothing saved); and the
   # Worker's, draining

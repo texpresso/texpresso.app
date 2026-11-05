@@ -47,6 +47,11 @@ const config = {
     // written until they expire (after a move to another server)
     mailbox: 'mailbox/',
     mailboxDraining: [],
+    // Syncing projects with Dropbox: the app key of a Dropbox app (OAuth with
+    // PKCE: no secret), whose redirect URIs list this folder's dropbox.html;
+    // null for none. { appKey } (the endpoints can be changed, for tests:
+    // api, content, notify, authorize)
+    dropbox: null,
     version: 'dev',
 };
 
@@ -65,4 +70,5 @@ export const CRASH_URL = config.crashes ? resolve(config.crashes) : null;
 // The mailboxes, the one of new rooms first ([] for none)
 export const MAILBOX_URLS = config.mailbox ? [config.mailbox, ...config.mailboxDraining ?? []]
     .map(url => resolve(url.replace(/\/*$/, '/'))) : [];
+export const DROPBOX = config.dropbox;
 export const VERSION = config.version;
