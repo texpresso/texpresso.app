@@ -17,6 +17,8 @@ a Worker. They go in an R2 bucket, served on its own domain:
       tt2026/v1.sums                    their sha256
       tt2026/v1-HASH.deps               what to download together
       tt2026/v1-HASH.fmt                its format
+      tt2026/v1-HASH.luatex.fmt         its LuaTeX format, if it has LuaLaTeX
+      tt2026/v1-HASH.luatex-cache.tar   and the caches of luaotfload made with it
 
 A bundle (`tt2026`: TeX Live 2026, as tectonic's spec makes it) is
 deployed at a revision (`v1`), the one `bundles/bundles.toml` gives; files
@@ -219,6 +221,18 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
   it under a name made from its contents, unless it is in the bucket
   already. The format depends on the engine's memory layout: an unchanged
   layout gives the same file.
+  - LuaLaTeX: for a bundle that has it (`lualatex.ini`, `luaotfload.sty`
+    and `luaotfload-main.lua`: built with the Lua files), and an engine
+    build with the LuaTeX engine (`LUATEX_native` and `LUATEX_wasm`, see
+    `engine/doc/RETCON.md`), `format` also makes its LuaTeX format and the
+    caches of luaotfload, with `deploy/luatex-format.sh` (needs node; a
+    minute or two), in `build/deploy/formats/NAME-vREV-luatex`, and uploads
+    them. The format holds Lua bytecode, which depends on the size of
+    `size_t`: it is made by the wasm engine, run by node. The database of
+    the fonts is made natively (a scan of every font needs more memory than
+    wasm32 has), the caches of the fonts `app/manual.tex` uses by the wasm
+    engine; the app caches the others as it runs. Other bundles are
+    offered with XeLaTeX only.
 - `app` builds the site in
   `build/deploy/app`, writes its `config.js`, `_headers`
   (COOP/COEP) and `wrangler.jsonc`, makes the app's tables in the
@@ -242,8 +256,9 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
   - the site's page, each of its functions, and the redirects of
     `site/public/_redirects` (those without `*` or `:placeholder`);
   - for each bundle: offered by `config.js`, its format (the one made
-    here), its list, its prefetch lists and one of its files (with its
-    sha256): brotli encoding, CORS, and cached on a second request.
+    here), its LuaTeX format and caches if it has LuaLaTeX, its list, its
+    prefetch lists and one of its files (with its sha256): brotli
+    encoding, CORS, and cached on a second request.
 
 A route only works if the host has a proxied DNS record (orange cloud in
 DNS > Records). If nothing is served on the app's host yet, add a

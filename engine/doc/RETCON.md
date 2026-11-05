@@ -133,7 +133,9 @@ and `.luc.gz`, if the bundle has none) and the caches of the fonts used (`fonts/
 `.luc`) among the outputs (`/` written `%2F`): they go to the bundle, at
 these paths. The `.lua` files are portable: the scan of all the fonts of
 TeX Live, which needs more than the 2 GB arena of wasm32, can be done
-natively, and the `.luc` files made by `dluatex-node.js` from them. Each `.lua`
+natively, and the `.luc` files made by `dluatex-node.js` from them. The deployment
+does all this with `deploy/luatex-format.sh`, and sends the caches apart
+from the bundle (`luatexCache` in `app/config.js`). Each `.lua`
 of the bundle needs its `.luc`: otherwise luaotfload compiles it at every
 run, and the run writes it.
 
