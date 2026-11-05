@@ -52,6 +52,10 @@ const config = {
     // null for none. { appKey } (the endpoints can be changed, for tests:
     // api, content, notify, authorize)
     dropbox: null,
+    // Committing projects to GitHub and pulling them from it (a personal
+    // access token of the user, kept in the browser: see ui/github.js): the
+    // address of its API; null for none
+    github: 'https://api.github.com',
     version: 'dev',
 };
 
@@ -71,4 +75,5 @@ export const CRASH_URL = config.crashes ? resolve(config.crashes) : null;
 export const MAILBOX_URLS = config.mailbox ? [config.mailbox, ...config.mailboxDraining ?? []]
     .map(url => resolve(url.replace(/\/*$/, '/'))) : [];
 export const DROPBOX = config.dropbox;
+export const GITHUB = config.github;
 export const VERSION = config.version;

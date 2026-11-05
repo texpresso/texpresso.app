@@ -405,6 +405,15 @@ for production in the App Console (Dropbox reviews the app, which can
 take a few weeks: apply early). Locally, set `dropbox: { appKey: '…' }`
 in `app/config.js` (not committed).
 
+## GitHub
+
+Projects can be committed to a repository of GitHub and pulled from it
+(`app/ui/github.js`), with a personal access token each user makes and
+keeps in their browser: GitHub's OAuth needs a secret, and its token
+exchange has no CORS, so a login would need a server; a token needs
+nothing. There is nothing to set up: `github` in `config.js` is the
+address of the API; `null` there removes the button.
+
 ## The site and the feedback
 
 **The site** is `site/`, served at the root of the app's host by the

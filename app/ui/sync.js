@@ -265,7 +265,12 @@ export class Sync {
             changed = true;
         }
 
-        if (changed) await Project.setFolder(project.id, this.link);
+        // The files written before the base that says so (a reload in
+        // between: they would look changed here, and go back there)
+        if (changed) {
+            await project.flush();
+            await Project.setFolder(project.id, this.link);
+        }
         if (conflicts)
             this.hooks.status('conflict', `${conflicts} file(s) changed both here and in ${remote.where}: `
                 + `the version there is kept, the project's saved as NAME.conflict.EXT`);

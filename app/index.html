@@ -117,6 +117,29 @@
   #dropbox-folders .muted { color: var(--muted); padding: .3rem .6rem; }
   #dropbox-dialog .account { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
   #folder-box[data-state=error] #folder-status { color: var(--error); }
+  /* The GitHub repository the project is committed to (ui/github.js) */
+  #link-github svg { display: block; width: 1em; height: 1em; }
+  #github-box { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .3rem;
+                padding: .3rem .6rem; font-size: .8rem; color: var(--muted); border-top: 1px solid var(--border); }
+  #github-status { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
+  #github-box[data-state=error] #github-status { color: var(--error); }
+  #github-box[data-state=busy] #github-status { color: var(--fg); }
+  #github-box button { font-size: .8rem; padding: .1rem .45rem; }
+  #github-pull.due { border-color: var(--info); color: var(--info); }
+  #github-dialog, #github-commit-dialog, #github-token-dialog { width: min(28rem, calc(100vw - 3rem)); }
+  #github-dialog label > span:first-child { width: 6.5rem; flex: none; }
+  #github-dialog label input { flex: 1; min-width: 0; }
+  #github-token { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; }
+  #github-changes { list-style: none; margin: 0 0 .6rem; padding: .2rem 0; max-height: 10rem; overflow: auto; font-size: .85rem;
+                    border: 1px solid var(--border); border-radius: 4px; }
+  #github-changes li { padding: .05rem .5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #github-changes li::before { display: inline-block; width: 1.2rem; color: var(--muted); font-family: ui-monospace, monospace; }
+  #github-changes li.added::before { content: 'A'; }
+  #github-changes li.modified::before { content: 'M'; }
+  #github-changes li.deleted::before { content: 'D'; }
+  #github-message { width: 100%; box-sizing: border-box; min-height: 4rem; font: inherit; }
+  dialog .dlg-error { color: var(--error); font-size: .85rem; margin: .5rem 0 0; }
+  dialog .dlg-error:empty { display: none; }
   #folder-box[data-state=syncing] #folder-status { color: var(--fg); }
   /* Files written by TeX (the outputs pane) */
   #outputs-box { flex: none; border-top: 1px solid var(--border); font-size: .85rem; }
@@ -433,10 +456,14 @@
       <button class="icon" id="download" title="Download the project (.zip)">⇩</button>
       <button class="icon" id="link-folder" title="Sync the project with a folder on disk, both ways" aria-pressed="false" hidden>⇄</button>
       <button class="icon" id="link-dropbox" title="Sync the project with a folder of your Dropbox, both ways" aria-pressed="false" hidden>☁</button>
+      <button class="icon" id="link-github" title="Commit the project to a GitHub repository, and pull from it" aria-pressed="false" aria-label="GitHub" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4.5" cy="3.25" r="1.75"/><circle cx="4.5" cy="12.75" r="1.75"/><circle cx="11.5" cy="5.25" r="1.75"/><path d="M4.5 5v6M11.5 7c0 2.5-2.5 2.5-5.5 4.25"/></svg></button>
     </div>
     <ul id="files"></ul>
     <div id="folder-box" hidden><span id="folder-status"></span>
       <button id="folder-reconnect" hidden>Reconnect</button></div>
+    <div id="github-box" hidden><span id="github-status"></span>
+      <button id="github-pull" title="Bring the changes of the repository into the project">Pull</button>
+      <button id="github-commit" title="Send the changes of the project to the repository, as one commit">Commit…</button></div>
     <details id="outputs-box" hidden>
       <summary title="Files written by TeX. ⚑: kept for the next visit (by default, those LaTeX reads back: .aux, .toc...). Right-click a file for more, or drag it onto the files to add it to the project.">Written by TeX</summary>
       <ul id="outputs"></ul></details>
@@ -586,11 +613,11 @@
   <form method="dialog">
     <p class="dlg-title"></p>
     <p class="dlg-note"></p>
-    <label><input type="radio" name="choice" value="replace"> Open the folder's files: the project's are removed</label>
-    <label><input type="radio" name="choice" value="folder"> Merge: files on one side only are copied to the other; on both sides, the folder's are kept</label>
-    <label><input type="radio" name="choice" value="project"> Merge, but on both sides, the project's are kept</label>
-    <p class="dlg-note">From then on, a change on either side goes to the other while the project is open.</p>
-    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Sync</button></div>
+    <label><input type="radio" name="choice" value="replace"> <span data-text="replace"></span></label>
+    <label><input type="radio" name="choice" value="folder"> <span data-text="folder"></span></label>
+    <label><input type="radio" name="choice" value="project"> <span data-text="project"></span></label>
+    <p class="dlg-note" data-text="then"></p>
+    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary" data-text="ok"></button></div>
   </form>
 </dialog>
 
@@ -603,6 +630,43 @@
       <button type="button" id="dropbox-new">New folder…</button></div>
     <ul id="dropbox-folders"></ul>
     <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Sync with this folder</button></div>
+  </form>
+</dialog>
+
+<dialog id="github-token-dialog">
+  <form method="dialog">
+    <p class="dlg-title">Connect to GitHub</p>
+    <p class="dlg-note">TeXpresso reaches GitHub with a personal access token, kept in this browser only.
+      <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Make one on GitHub</a>:
+      fine-grained, with access to the repositories of your projects, and the permission Contents: Read and write.</p>
+    <input id="github-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" required>
+    <p class="dlg-error"></p>
+    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Connect</button></div>
+  </form>
+</dialog>
+
+<dialog id="github-dialog">
+  <form method="dialog">
+    <p class="dlg-title account"><span id="github-account">GitHub</span>
+      <button type="button" id="github-disconnect" class="icon" title="Forget the token in this browser">Disconnect</button></p>
+    <p class="dlg-note">The repository to commit the project to:</p>
+    <label><span>Repository</span><input id="github-repo" list="github-repos" placeholder="owner/name" autocomplete="off" spellcheck="false" required></label>
+    <datalist id="github-repos"></datalist>
+    <label><span>Branch</span><input id="github-branch" list="github-branches" placeholder="its default branch" autocomplete="off" spellcheck="false"></label>
+    <datalist id="github-branches"></datalist>
+    <label><span>Folder in it</span><input id="github-dir" placeholder="none: all of it" autocomplete="off" spellcheck="false"></label>
+    <p class="dlg-note">Nothing is sent before you commit: Pull brings the changes of the repository into the project, Commit sends those of the project.</p>
+    <p class="dlg-error"></p>
+    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Link</button></div>
+  </form>
+</dialog>
+
+<dialog id="github-commit-dialog">
+  <form method="dialog">
+    <p class="dlg-title"></p>
+    <ul id="github-changes"></ul>
+    <textarea id="github-message" placeholder="What changed" required></textarea>
+    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Commit and push</button></div>
   </form>
 </dialog>
 
@@ -652,6 +716,11 @@
     let dropboxLoading = null;
     const loadDropbox = () => dropboxLoading ??= import('./ui/dropbox.js')
         .catch(err => { dropboxLoading = null; throw err; });
+    // GitHub likewise (null in config.js: none)
+    const githubAvailable = () => appConfig.GITHUB !== null;
+    let githubLoading = null;
+    const loadGitHub = () => githubLoading ??= import('./ui/github.js')
+        .catch(err => { githubLoading = null; throw err; });
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
@@ -3360,6 +3429,7 @@
         problems: () => problems,
         worker: () => worker,
         folderSync: () => folderSync,
+        github: () => github,
         written: () => outputs, kept: () => kept, seeds: () => outputSeeds(),
         exportPdf,
     };
@@ -3667,12 +3737,31 @@
         if (!quiet) notify(`No longer synced: the files stay in ${where} and in the project.`);
     }
 
-    // What the folder's files replace or join, the first time
-    function askFolder(name, there, here, hasDocument) {
-        const dialog = $('folder-dialog'), form = dialog.querySelector('form');
-        dialog.querySelector('.dlg-title').textContent = `Sync with ${name}`;
+    // What the folder's (or repository's) files replace or join, the first time
+    const LINK_TEXTS = {
+        folder: {
+            title: name => `Sync with ${name}`, has: 'The folder has',
+            replace: 'Open the folder\'s files: the project\'s are removed',
+            folder: 'Merge: files on one side only are copied to the other; on both sides, the folder\'s are kept',
+            project: 'Merge, but on both sides, the project\'s are kept',
+            then: 'From then on, a change on either side goes to the other while the project is open.',
+            ok: 'Sync',
+        },
+        github: {
+            title: name => `Link to ${name}`, has: 'The repository has',
+            replace: 'Open the repository\'s files: the project\'s are removed',
+            folder: 'Merge: files on one side only are kept; on both sides, the repository\'s',
+            project: 'Merge, but on both sides, the project\'s are kept (to commit)',
+            then: 'Then Pull brings the changes of the repository, and Commit sends those of the project.',
+            ok: 'Link',
+        },
+    };
+    function askFolder(name, there, here, hasDocument, kind = 'folder') {
+        const dialog = $('folder-dialog'), form = dialog.querySelector('form'), texts = LINK_TEXTS[kind];
+        for (const el of dialog.querySelectorAll('[data-text]')) el.textContent = texts[el.dataset.text];
+        dialog.querySelector('.dlg-title').textContent = texts.title(name);
         dialog.querySelector('.dlg-note').textContent =
-            `The folder has ${there} file(s)${hasDocument ? ', with a document' : ''}; the project, ${here}.`;
+            `${texts.has} ${there} file(s)${hasDocument ? ', with a document' : ''}; the project, ${here}.`;
         form.elements.choice.value = hasDocument ? 'replace' : 'project';
         dialog.returnValue = '';
         dialog.showModal();
@@ -3801,6 +3890,303 @@
             notify(`Cannot reconnect: ${err.message}`, true);
         }
     });
+    // -----------------------------------------------------------
+    // A GitHub repository the project is committed to and pulled from, on
+    // demand (ui/github.js); independent of the sync above
+    // -----------------------------------------------------------
+    let github = null;              // the GitHubRepo, if linked
+    let githubBehind = false, githubBusy = false, githubTimer = null;
+    const GITHUB_POLL_MS = 60000;   // how often the branch is checked (free when unchanged)
+    const GITHUB_TITLE = 'Commit the project to a GitHub repository, and pull from it';
+    const githubHooks = { before: saveEdits, apply: folderHooks.apply, remove: folderHooks.remove };
+
+    function githubShow(state, text) {
+        const box = $('github-box');
+        box.hidden = !github;
+        box.dataset.state = state;
+        $('github-status').textContent = text;
+        $('github-status').title = text;
+        const button = $('link-github');
+        button.setAttribute('aria-pressed', String(!!github));
+        button.title = github ? `Linked to ${github.where}: press to unlink (the files stay on both sides)` : GITHUB_TITLE;
+        $('github-pull').disabled = $('github-commit').disabled = githubBusy;
+    }
+
+    // The status: changes to commit, commits to pull (remote: the branch
+    // asked again)
+    async function githubRefresh({ remote = false } = {}) {
+        if (!github || githubBusy) return;
+        const repo = github;
+        try {
+            const changes = await repo.changes();
+            if (remote) githubBehind = await repo.behind();
+            if (repo !== github || githubBusy) return;
+            const n = changes.length;
+            githubShow('idle', `${repo.where}: ${n ? `${n} change${n > 1 ? 's' : ''} to commit` : 'nothing to commit'}`
+                + (githubBehind ? ' · new commits to pull' : ''));
+            $('github-pull').classList.toggle('due', githubBehind);
+            $('github-commit').disabled = !n;
+        } catch (err) {
+            if (repo === github) githubShow('error', `${repo.where}: ${err.message}`);
+        }
+    }
+    let githubLocalTimer = null;
+    project.onChange(() => {
+        clearTimeout(githubLocalTimer);
+        if (github) githubLocalTimer = setTimeout(() => githubRefresh(), 1000);
+    });
+    function githubPoll() {
+        clearTimeout(githubTimer);
+        if (!github) return;
+        githubTimer = setTimeout(() => {
+            if (document.visibilityState === 'visible') githubRefresh({ remote: true }).finally(githubPoll);
+            else githubPoll();
+        }, GITHUB_POLL_MS);
+    }
+    window.addEventListener('focus', () => github && githubRefresh({ remote: true }));
+
+    // A dialog whose OK runs check (async: its value closes the dialog; an
+    // error is shown in it, the dialog stays): the value, or null if cancelled
+    function askDialog(dialog, check, init = () => {}) {
+        const form = dialog.querySelector('form'), error = dialog.querySelector('.dlg-error');
+        if (error) error.textContent = '';
+        let result = null, checking = false;
+        const submit = async e => {
+            if (e.submitter?.value !== 'ok') return;
+            e.preventDefault();
+            if (checking) return;
+            checking = true;
+            if (error) error.textContent = '';
+            try {
+                result = await check();
+                dialog.close('ok');
+            } catch (err) {
+                if (error) error.textContent = err.message;
+            } finally {
+                checking = false;
+            }
+        };
+        form.addEventListener('submit', submit);
+        dialog.returnValue = '';
+        init();
+        dialog.showModal();
+        return new Promise(resolve => dialog.addEventListener('close', () => {
+            form.removeEventListener('submit', submit);
+            resolve(dialog.returnValue === 'ok' ? result : null);
+        }, { once: true }));
+    }
+
+    // A token asked for, checked and kept: connected?
+    async function askGitHubToken(why = '') {
+        const { GitHub } = await loadGitHub();
+        const dialog = $('github-token-dialog');
+        return !!await askDialog(dialog, async () => {
+            const token = $('github-token').value.trim();
+            try {
+                return await GitHub.connect(token);
+            } catch (err) {
+                throw err.status === 401 ? new Error('GitHub refused this token') : err;
+            }
+        }, () => {
+            $('github-token').value = '';
+            dialog.querySelector('.dlg-error').textContent = why;
+        });
+    }
+
+    // The repository, branch and folder to link to, chosen in a dialog:
+    // { repo, branch, dir, head }, or null
+    async function chooseGitHubRepo() {
+        const { GitHub } = await loadGitHub();
+        const dialog = $('github-dialog');
+        const repoIn = $('github-repo'), branchIn = $('github-branch'), dirIn = $('github-dir');
+        const option = value => Object.assign(document.createElement('option'), { value });
+        let defaults = new Map();
+        GitHub.repos().then(repos => {
+            defaults = new Map(repos.map(r => [r.name, r.branch]));
+            $('github-repos').replaceChildren(...repos.map(r => option(r.name)));
+        }).catch(() => {});
+        const branches = async () => {
+            const name = repoIn.value.trim();
+            branchIn.placeholder = defaults.has(name) ? defaults.get(name) : 'its default branch';
+            $('github-branches').replaceChildren(...(name.includes('/') ?
+                (await GitHub.branches(name).catch(() => [])).map(option) : []));
+        };
+        repoIn.onchange = branches;
+        $('github-disconnect').onclick = async () => {
+            dialog.close();
+            await GitHub.disconnect();
+            notify('Disconnected from GitHub');
+        };
+        GitHub.login().then(login => { $('github-account').textContent = login ? `GitHub: ${login}` : 'GitHub'; });
+        return askDialog(dialog, async () => {
+            const name = repoIn.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$|\/+$/g, '');
+            if (!/^[\w.-]+\/[\w.-]+$/.test(name)) throw new Error('The repository: owner/name');
+            let repo;
+            try {
+                repo = await GitHub.repo(name);
+            } catch (err) {
+                throw err.status === 404 ? new Error(`No repository ${name} that the token reaches`) : err;
+            }
+            const branch = branchIn.value.trim() || repo.branch;
+            const dir = dirIn.value.trim().replace(/^\/+|\/+$/g, '');
+            let head = await GitHub.head(repo.name, branch);
+            // No such branch: made from the default one (none there: the
+            // repository is empty, the first commit makes it)
+            const from = !head && await GitHub.head(repo.name, repo.branch);
+            if (from) {
+                if (!confirm(`Make the branch ${branch} in ${repo.name}, from ${repo.branch}?`)) throw new Error('');
+                await GitHub.createBranch(repo.name, branch, from);
+                head = from;
+            }
+            if (!repo.push) notify(`The token may not push to ${repo.name}: pulling only`, true);
+            return { repo: repo.name, branch, dir, head };
+        }, () => { repoIn.value = ''; branchIn.value = ''; dirIn.value = ''; branches(); });
+    }
+
+    // What runs on GitHub, one at a time: a refused token asks for another,
+    // and runs again
+    async function githubRun(what, f) {
+        if (githubBusy) return;
+        githubBusy = true;
+        githubShow('busy', `${what}…`);
+        try {
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    return await f();
+                } catch (err) {
+                    if (err.status === 401 && attempt === 0 && await askGitHubToken('GitHub refused the token: another one?')) continue;
+                    throw err;
+                }
+            }
+        } catch (err) {
+            console.warn('github:', err);
+            notify(err.message, true);
+        } finally {
+            githubBusy = false;
+            await githubRefresh({ remote: true });
+        }
+    }
+
+    const pulledText = (where, { applied, removed, conflicts }) => conflicts
+        ? `Pulled from ${where}: ${conflicts} file(s) changed on both sides: the repository's version is kept, `
+            + `the project's saved as NAME.conflict.EXT. Merge them, then commit.`
+        : applied || removed ? `Pulled from ${where}: ${applied} file(s) updated${removed ? `, ${removed} removed` : ''}`
+        : `${where}: up to date`;
+
+    async function githubPull() {
+        const repo = github;
+        await githubRun('Pulling', async () => {
+            const pulled = await repo.pull();
+            githubBehind = false;
+            notify(pulledText(repo.where, pulled), false);
+        });
+    }
+
+    async function githubCommit() {
+        const repo = github;
+        let changes;
+        try {
+            changes = await repo.changes();
+        } catch (err) {
+            return notify(err.message, true);
+        }
+        if (!changes.length) return notify('Nothing to commit');
+        const dialog = $('github-commit-dialog');
+        const message = await askDialog(dialog, async () => {
+            const text = $('github-message').value.trim();
+            if (!text) throw new Error('');
+            return text;
+        }, () => {
+            dialog.querySelector('.dlg-title').textContent = `Commit to ${repo.where}`;
+            $('github-changes').replaceChildren(...changes.map(c =>
+                Object.assign(document.createElement('li'), { className: c.kind, textContent: c.path, title: `${c.path}: ${c.kind}` })));
+            $('github-message').value = '';
+        });
+        if (!message) return;
+        await githubRun('Committing', async () => {
+            const { sha, files, pulled } = await repo.commit(message);
+            if (pulled?.conflicts) return notify(pulledText(repo.where, pulled) + ' Nothing committed yet.', true);
+            if (!sha) return notify(pulled ? pulledText(repo.where, pulled) + ': nothing left to commit' : 'Nothing to commit');
+            notify(`Committed ${files} file(s) to ${repo.where}${pulled ? ', after pulling its changes' : ''}`);
+        });
+    }
+
+    async function startGitHub(link) {
+        const { GitHubRepo } = await loadGitHub();
+        github = new GitHubRepo(project, link, githubHooks);
+        githubBehind = false;
+        githubShow('idle', github.where);
+        githubPoll();
+    }
+
+    async function unlinkGitHub() {
+        const where = github.where;
+        clearTimeout(githubTimer);
+        await Project.setState('github:' + project.id, null);
+        github = null;
+        githubShow('idle', '');
+        notify(`No longer linked to ${where}: the files stay in the repository and in the project.`);
+    }
+
+    $('link-github').addEventListener('click', async () => {
+        if (github) {
+            if (confirm(`Unlink ${github.where}? (the files stay in the repository and in the project)`)) await unlinkGitHub();
+            return;
+        }
+        let mod;
+        try {
+            mod = await loadGitHub();
+            if (!await mod.GitHub.connected() && !await askGitHubToken()) return;
+        } catch (err) {
+            return notify(`Not connected to GitHub: ${err.message}`, true);
+        }
+        let chosen;
+        try {
+            chosen = await chooseGitHubRepo();
+        } catch (err) {
+            return notify(err.message, true);
+        }
+        if (!chosen) return;
+        saveEdits();
+        const link = { repo: chosen.repo, branch: chosen.branch, dir: chosen.dir, head: null, tree: null, base: {}, prefer: 'folder' };
+        // The first time: what the repository's files replace or join
+        let there = [];
+        try {
+            if (chosen.head) there = [...(await new mod.GitHubRepo(project, link, githubHooks).list(chosen.head)).files.keys()];
+        } catch (err) {
+            return notify(err.message, true);
+        }
+        if (there.length && project.files.size) {
+            const hasDocument = there.some(p => extension(p) === 'tex');
+            const prefer = await askFolder(`${link.repo}${link.dir ? '/' + link.dir : ''} (${link.branch})`,
+                there.length, project.files.size, hasDocument, 'github');
+            if (!prefer) return;
+            if (prefer === 'replace') await project.clear();
+            else link.prefer = prefer;
+        }
+        await Project.setState('github:' + project.id, link);
+        await startGitHub(link);
+        if (chosen.head) await githubPull();
+        else await githubRefresh();
+    });
+    $('github-pull').addEventListener('click', () => github && githubPull());
+    $('github-commit').addEventListener('click', () => github && githubCommit());
+
+    if ($('lock').hidden) {
+        if (githubAvailable()) {
+            $('link-github').hidden = false;
+            try {
+                const link = await Project.state('github:' + project.id);
+                if (link) {
+                    await startGitHub(link);
+                    githubRefresh({ remote: true });
+                }
+            } catch (err) {
+                console.warn('github:', err);
+            }
+        }
+    }
+
     if ($('lock').hidden) {
         if (folderSupported()) $('link-folder').hidden = false;
         else {

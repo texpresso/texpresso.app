@@ -163,7 +163,8 @@ project goes like this:</p>
     (<span class="ui">⇩</span>) from time to time, and to send it to a journal or a colleague who
     compiles elsewhere: it holds your sources, not the PDF. Or keep it in a folder of your disk,
     synced as you work (<a href="#folder">A folder on your disk</a>), or in your Dropbox
-    (<a href="#dropbox">A folder of your Dropbox</a>).</li>
+    (<a href="#dropbox">A folder of your Dropbox</a>), or commit it to a repository of GitHub
+    (<a href="#github">GitHub</a>).</li>
 </ol>
 <div class="note"><p>For slides, the same, with the preview showing one slide at a time, and
 full screen to present (<a href="#slides">Slides</a>).</p></div>
@@ -293,6 +294,34 @@ new one), and, if both have files, how to join them, as for a folder on disk.</p
     in the dialog of folders, logs out; access can also be removed from your Dropbox account
     settings (<em>Connected apps</em>): then <span class="ui">Reconnect</span> shows under the files.</li>
   <li>A project syncs with one place at a time: a folder on disk or a folder of Dropbox.</li>
+</ul>
+
+<h3 id="github">GitHub</h3>
+<p>The branch button, after <span class="ui">☁</span>, links the project to a repository of GitHub
+(a branch of it, or a folder of that branch). Unlike a synced folder, nothing goes there as you type:
+under the files, <span class="ui">Commit…</span> sends the changes of the project as one commit,
+with the message you write, and <span class="ui">Pull</span> brings the commits made there
+(highlighted when there are some, checked every minute). The status says how many files changed
+since the last commit or pull.</p>
+<p>TeXpresso reaches GitHub with a <em>personal access token</em> that you make on GitHub, kept in
+this browser only, for all its projects: in GitHub's settings, <em>Developer settings</em>,
+<em>Fine-grained tokens</em>, <em>Generate new token</em>; give it access to the repositories of
+your projects (or all of them), and the permission <em>Contents: Read and write</em>. The first
+time, the branch button asks for it.</p>
+<ul>
+  <li>The repository may be empty: the first commit makes its branch. A branch that does not exist
+    yet is made from the default one.</li>
+  <li>The first time, if both have files, you choose as for a folder: open the repository's files,
+    or merge the two.</li>
+  <li>A commit while the branch moved pulls first. A file changed on both sides takes the
+    repository's version, and the project's is saved next to it as <code>NAME.conflict.tex</code>:
+    nothing is committed then; merge the two, delete the copy, and commit.</li>
+  <li>The same files are left out as with a folder; those of the repository stay there.</li>
+  <li>A project can be synced with a folder or Dropbox, and linked to GitHub too.</li>
+  <li>The token refused (expired, or removed on GitHub): the next pull or commit asks for another.
+    <span class="ui">Disconnect</span>, in the dialog of repositories, forgets it.</li>
+  <li>The branch button stays pressed while the project is linked; pressed again, it unlinks, and
+    the files stay on both sides.</li>
 </ul>
 
 <h3 id="written">Files written by TeX</h3>
@@ -447,6 +476,8 @@ device as an app, with its own window and icon.</p>
     encrypted; if the changes are <a href="#keeping">kept</a>, encrypted on the server too.</li>
   <li><strong>Feedback</strong> sends what you write, with the version of the app and of TeX Live,
     and the name and e-mail you choose to give.</li>
+  <li><strong>Dropbox</strong> and <strong>GitHub</strong>, when you link a project to them, get its
+    files, directly from your browser.</li>
   <li><strong>Crash reports</strong> send the error, the app's version and your browser's name, never
     your documents. Turn them off in the settings.</li>
 </ul>

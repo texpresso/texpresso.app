@@ -251,6 +251,7 @@ export class Project {
         await done(tx);
         await Project.setFolder(id, null);
         await Project.setOutputs(id, null);
+        await Project.setState('github:' + id, null);
     }
 
     // What the project is synced with (ui/sync.js), in the state store: a
@@ -268,7 +269,8 @@ export class Project {
         await done(tx);
     }
 
-    // Other state of this browser, by key (ui/dropbox.js: its account)
+    // Other state of this browser, by key (ui/dropbox.js, ui/github.js:
+    // their accounts; the GitHub repository of a project, 'github:' + id)
     static async state(key) {
         const tx = await transaction('state').catch(() => null);
         return tx ? (await request(tx.objectStore('state').get(key)) ?? null) : null;

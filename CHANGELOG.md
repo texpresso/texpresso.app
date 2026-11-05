@@ -7,6 +7,30 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **Projects commit to GitHub and pull from it.** The branch button,
+  after ☁, links the project to a repository (a branch, or a folder of
+  it), on demand rather than synced: Commit… sends the project's changes
+  as one commit with a message, Pull brings the branch's commits; the
+  status counts the changes, and the branch is checked every minute and
+  on focus (conditional requests: free when unchanged). `app/ui/github.js`,
+  over the REST API: the tree of the head commit, blobs by their git
+  SHA-1 (computed in the browser for the project's files: changed is a
+  different sha), a commit as blobs, a tree on the base tree, a commit,
+  and the ref moved without force (refused: the branch moved, pulled and
+  again). A commit after the branch moved pulls first; a file changed on
+  both sides takes the repository's version, the project's saved as
+  NAME.conflict.EXT, and nothing is committed. An empty repository gets
+  one root commit (the contents API makes the branch, a root commit with
+  everything replaces it). Access: a fine-grained personal access token,
+  kept in the browser: GitHub's OAuth would need a server. Independent of
+  the folder or Dropbox sync. Tested against a mock of the API; not yet
+  against GitHub itself.
+
+- **Fix: a pull or sync pass could be undone by a reload.** The base
+  (what was last synced) was saved at once, the project's files after a
+  delay: reloaded in between, the old files looked edited, and went back
+  to Dropbox or the folder. The project is now written first.
+
 - **Fix: deployed without a Dropbox key, the app did not start.**
   `deploy.sh` (`set -eu`) wrote `dropbox: ,` in `config.js` when
   `DROPBOX_APP_KEY` was unset: the variable failed in its `$(...)`, the
