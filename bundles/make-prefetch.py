@@ -24,7 +24,9 @@ BUNDLE.deps: one line per list, `NAME FILE...`; NAME `*` is the startup
 set. Lines starting with # are comments.
 
 The engine is build/engine/release/dxetex-bin.exe with the format FORMAT
-(default build/txetex.fmt), made from BUNDLE (`make -C engine format`).
+(default build/txetex-release.fmt), made from BUNDLE by that engine (see
+build.py: the formats of the retcon engine, build/txetex.fmt, are not for
+it).
 It runs in build/prefetch; the whole takes a few minutes.
 """
 
@@ -35,7 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 SHARE = 0.2
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(REPO, 'build/engine/release/dxetex-bin.exe')
-FORMAT = os.environ.get('FORMAT') or os.path.join(REPO, 'build/txetex.fmt')
+FORMAT = os.environ.get('FORMAT') or os.path.join(REPO, 'build/txetex-release.fmt')
 WORK = os.path.join(REPO, 'build/prefetch')
 
 BODY = '\\begin{document}\nText \\textbf{bold} \\emph{it} $x^2+\\alpha$\n\\end{document}\n'
@@ -132,6 +134,10 @@ def main(bundle, corpus=os.path.join(REPO, 'tests/engine')):
     print(f'compiling {len(packages)} packages and classes', flush=True)
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         _, base = package_reads(None)
+        # Nothing read: the engine does not run (another engine's format?)
+        if not base:
+            sys.exit(f'{EXE} {FORMAT}: a plain article reads no file of the bundle: '
+                     'is the format that of this engine?')
         reads = dict(pool.map(package_reads, packages, chunksize=8))
     lists = {}
     for name, files in reads.items():
