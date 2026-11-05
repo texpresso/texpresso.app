@@ -297,6 +297,15 @@
   #pages:fullscreen { background: black; padding: 0; gap: 0; }
   #pages:fullscreen .page { box-shadow: none; }
   #pages .page canvas { display: block; width: 100% !important; height: 100% !important; }
+  /* The menu of the preview (a right click): editing, forwarded to the editor */
+  #preview-menu { position: fixed; z-index: 1000; min-width: 12rem; padding: 4px 0; background: var(--bg); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+  #preview-menu button { display: flex; justify-content: space-between; gap: 2rem; width: 100%; padding: .3rem .8rem;
+    border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  #preview-menu button:hover:not(:disabled), #preview-menu button:focus-visible { background: var(--hover); outline: none; }
+  #preview-menu button:disabled { color: var(--muted); cursor: default; }
+  #preview-menu kbd { color: var(--muted); font: inherit; font-size: .85em; }
+  #preview-menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
 
   /* Small screens. Layouts (body[data-layout]): wide, the panes side by
      side; compact, the files in a drawer, the editor and the preview side
@@ -3381,7 +3390,142 @@
     $('pages').addEventListener('touchcancel', endPress);
     $('pages').addEventListener('contextmenu', e => {
         if (matchMedia('(pointer: coarse)').matches) e.preventDefault();
+        else openPreviewMenu(e);
     });
+
+    // Editing from the preview, forwarded to the editor: the keys of copy,
+    // cut, paste, undo, redo and select all when the preview has the focus,
+    // and a menu on a right click. Undo, redo and select all run what the
+    // editor binds to their keys: its history, or that of Yjs for a shared
+    // file (which undoes only the local changes).
+    const platform = /Mac|iPhone|iPad/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'win' : 'linux';
+    const editable = () => !!openPath && !$('source').hidden;
+    function runKey(...names) {
+        if (!editable()) return false;
+        for (const bindings of editor.state.facet(keymap))
+            for (const b of bindings)
+                if (names.includes(b[platform] || b.key) && b.run?.(editor)) return true;
+        return false;
+    }
+    function selectedText() {
+        const state = editor.state;
+        return state.selection.ranges.filter(r => !r.empty).map(r => state.sliceDoc(r.from, r.to)).join(state.lineBreak);
+    }
+    function replaceSelection(text, userEvent) {
+        if (!editable() || editor.state.readOnly) return;
+        editor.dispatch(editor.state.replaceSelection(text), { userEvent, scrollIntoView: true });
+    }
+    async function writeClipboard(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            notify('The browser refused to copy: use the keyboard (Ctrl+C) instead', true);
+            return false;
+        }
+    }
+    const editing = {
+        cut: async () => { const t = selectedText(); if (t && await writeClipboard(t)) replaceSelection('', 'delete.cut'); },
+        copy: async () => { const t = selectedText(); if (t) await writeClipboard(t); },
+        paste: async () => {
+            let text;
+            try { text = await navigator.clipboard.readText(); } catch {
+                notify('The browser refused to paste: use the keyboard (Ctrl+V) instead', true);
+                return;
+            }
+            replaceSelection(text, 'input.paste');
+        },
+        undo: () => runKey('Mod-z'),
+        redo: () => runKey('Mod-y', 'Mod-Shift-z', 'Ctrl-Shift-z'),
+        selectAll: () => runKey('Mod-a'),
+    };
+    // The keys, when the preview has the focus
+    for (const type of ['copy', 'cut'])
+        $('pages').addEventListener(type, e => {
+            const text = editable() && selectedText();
+            if (!text) return;
+            e.preventDefault();
+            e.clipboardData.setData('text/plain', text);
+            if (type === 'cut') replaceSelection('', 'delete.cut');
+        });
+    $('pages').addEventListener('paste', e => {
+        if (!editable()) return;
+        e.preventDefault();
+        replaceSelection(e.clipboardData.getData('text/plain'), 'input.paste');
+    });
+    $('pages').addEventListener('keydown', e => {
+        if (!(platform === 'mac' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey) return;
+        const key = e.key.toLowerCase();
+        const action = key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' && !e.shiftKey ? 'redo'
+            : key === 'a' && !e.shiftKey ? 'selectAll' : null;
+        if (action && editable()) {
+            e.preventDefault();
+            editing[action]();
+        }
+    });
+    // The menu
+    const mod = platform === 'mac' ? '⌘' : 'Ctrl+';
+    const previewMenu = document.createElement('div');
+    previewMenu.id = 'preview-menu';
+    previewMenu.setAttribute('role', 'menu');
+    previewMenu.hidden = true;
+    for (const item of [['cut', 'Cut', 'X'], ['copy', 'Copy', 'C'], ['paste', 'Paste', 'V'], null,
+                        ['undo', 'Undo', 'Z'], ['redo', 'Redo', platform === 'mac' ? '⇧Z' : 'Y'], null,
+                        ['selectAll', 'Select all', 'A']]) {
+        if (!item) { previewMenu.append(document.createElement('hr')); continue; }
+        const [action, label, key] = item, b = document.createElement('button');
+        b.setAttribute('role', 'menuitem');
+        b.dataset.action = action;
+        b.append(label);
+        b.append(Object.assign(document.createElement('kbd'), { textContent: mod + key }));
+        b.addEventListener('click', () => {
+            closePreviewMenu();
+            editor.focus();
+            editing[action]();
+        });
+        previewMenu.append(b);
+    }
+    document.body.append(previewMenu);
+    function closePreviewMenu() { previewMenu.hidden = true; }
+    // A right click outside the selection first puts the caret there, as in
+    // the editor. Over a link, or without a text file, the browser's menu.
+    async function openPreviewMenu(e) {
+        if (!editable() || preview.linkAt(e.clientX, e.clientY)) return;
+        e.preventDefault();
+        const { clientX, clientY } = e;
+        const place = await caretAt(preview.pointAt(clientX, clientY));
+        if (place && place.path === openPath) {
+            const pos = posOf(editor.state.doc, place.line, place.column);
+            if (!editor.state.selection.ranges.some(r => !r.empty && r.from <= pos && pos <= r.to))
+                editor.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+        }
+        const text = !!selectedText(), readOnly = editor.state.readOnly;
+        for (const b of previewMenu.querySelectorAll('button'))
+            b.disabled = { cut: !text || readOnly, copy: !text, paste: readOnly }[b.dataset.action] ?? false;
+        previewMenu.hidden = false;
+        const { offsetWidth: w, offsetHeight: h } = previewMenu;
+        previewMenu.style.left = `${Math.max(4, Math.min(clientX, innerWidth - w - 4))}px`;
+        previewMenu.style.top = `${Math.max(4, clientY + h + 4 > innerHeight ? clientY - h : clientY)}px`;
+        previewMenu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+    }
+    document.addEventListener('pointerdown', e => {
+        if (!previewMenu.hidden && !previewMenu.contains(e.target)) closePreviewMenu();
+    }, true);
+    previewMenu.addEventListener('keydown', e => {
+        const items = [...previewMenu.querySelectorAll('button:not(:disabled)')];
+        const i = items.indexOf(document.activeElement);
+        if (e.key === 'Escape' || e.key === 'Tab') {
+            e.preventDefault();
+            closePreviewMenu();
+            editor.focus();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const down = e.key === 'ArrowDown';
+            items[i < 0 ? (down ? 0 : items.length - 1) : (i + (down ? 1 : items.length - 1)) % items.length]?.focus();
+        }
+    });
+    for (const [target, type] of [[window, 'blur'], [window, 'resize'], [$('pages'), 'scroll']])
+        target.addEventListener(type, closePreviewMenu, { passive: true });
 
     // Place of a source line in the preview: { page, line, rects } or null.
     // The file name is the one TeX was given: the project path, or the
