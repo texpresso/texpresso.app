@@ -818,10 +818,11 @@
     }
 
     // Settings of this browser (the ⚙ dialog): the place of the cursor in the
-    // preview, the preview on the left, Vim keys, the theme (auto follows the
-    // system), crash reports
+    // preview (null until set: shown with the tags, see showCursor), the
+    // preview on the left, Vim keys, the theme (auto follows the system),
+    // crash reports
     const SETTINGS_KEY = 'texpresso.settings';
-    const settings = { cursor: false, swap: false, vim: false, theme: 'auto', crashes: true, lowPower: false };
+    const settings = { cursor: null, swap: false, vim: false, theme: 'auto', crashes: true, lowPower: false };
     try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {}); } catch {}
     const saveSettings = () => {
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
@@ -1954,7 +1955,7 @@
 
     const settingsForm = $('settings-dialog').querySelector('form');
     $('settings').addEventListener('click', () => {
-        settingsForm.cursor.checked = settings.cursor;
+        settingsForm.cursor.checked = showCursor();
         settingsForm.swap.checked = settings.swap;
         settingsForm.vim.checked = settings.vim;
         settingsForm.crashes.checked = settings.crashes;
@@ -1986,7 +1987,7 @@
     // Changes apply at once
     settingsForm.addEventListener('change', e => {
         if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
-        settings.cursor = settingsForm.cursor.checked;
+        if (e.target === settingsForm.cursor) settings.cursor = settingsForm.cursor.checked;
         settings.swap = settingsForm.swap.checked;
         const vimChanged = settings.vim !== settingsForm.vim.checked;
         settings.vim = settingsForm.vim.checked;
@@ -2007,9 +2008,14 @@
     // cursor moves or the text changes (not when the preview scrolls)
     let cursorMoved = false; // since the preview last scrolled to the mark
     let markRequest = 0;
+    // Shown unless turned off, with the tags (exact); with SyncTeX, if
+    // turned on
+    function showCursor() {
+        return settings.cursor ?? !!tagIndex();
+    }
     function markCursor({ scroll = false } = {}) {
         markRequest++;
-        if (!settings.cursor || !openPath || $('source').hidden) return preview.mark(null);
+        if (!showCursor() || !openPath || $('source').hidden) return preview.mark(null);
         if (tagIndex()) return markTags(scroll, markRequest);
         const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
         const found = previewAt(openPath, line);
@@ -2981,7 +2987,7 @@
             // The caret moves with the page drawn
             if (page) {
                 drawnGlyphs(index, page);
-                if (settings.cursor && tagIndex()) markCursor();
+                if (showCursor() && tagIndex()) markCursor();
             }
         },
         onZoom(mode, scale) {
@@ -3627,7 +3633,7 @@
                 if (preview.bytes === bytes) drawnVersion = version;
                 if (version === finished) trimWhenQuiet();
                 if (followPending) follow();
-                if (settings.cursor) markCursor();
+                if (showCursor()) markCursor();
                 return preview.count;
             }));
         }, delay));
@@ -3949,7 +3955,7 @@
     }
     function onCursor() {
         // The caret follows at once
-        if (settings.cursor && tagIndex()) markCursor();
+        if (showCursor() && tagIndex()) markCursor();
         clearTimeout(cursorTimer);
         cursorTimer = setTimeout(() => {
             sendCursor();
