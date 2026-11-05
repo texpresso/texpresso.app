@@ -25,7 +25,7 @@
 
 import { Y, syncProtocol, awarenessProtocol, encoding, decoding, IndexeddbPersistence }
     from '../vendor/codemirror/codemirror.js';
-import { isText, decodeText, bundleName } from './project.js';
+import { isText, decodeText, bundleName, engineName } from './project.js';
 import { Mailbox } from './mailbox.js';
 
 const PING_INTERVAL = 30000;
@@ -415,13 +415,14 @@ function setText(ytext, text) {
 export class Shared {
     // isOpen(path): the file is in the editor, bound to its Y.Text (whose
     // changes the editor receives itself)
-    // onName(name), onBundle(bundle): another peer renamed the project, or
-    // changed its bundle
+    // onName(name), onBundle(bundle), onEngine(engine): another peer renamed
+    // the project, or changed its bundle or its engine
     // mailbox: the addresses of the mailboxes, that of new rooms first (see
     // ui/mailbox.js), or none; onKept(state) when the room is kept or
     // not, onAway(users) when changes of others were read there
     constructor(project, share, { isOpen, signaling, iceServers, onPeers = () => {}, onName = () => {},
-                                  onBundle = () => {}, mailbox = [], onKept = () => {}, onAway = () => {} }) {
+                                  onBundle = () => {}, onEngine = () => {}, mailbox = [], onKept = () => {},
+                                  onAway = () => {} }) {
         this.project = project;
         this.share = share;
         this.isOpen = isOpen;
@@ -432,6 +433,7 @@ export class Shared {
         } };
         this.onName = onName;
         this.onBundle = onBundle;
+        this.onEngine = onEngine;
         this.doc = new Y.Doc();
         this.files = this.doc.getMap('files');
         this.meta = this.doc.getMap('meta');
@@ -489,6 +491,7 @@ export class Shared {
                 this.meta.set('main', this.project.main);
                 this.meta.set('name', this.project.name);
                 this.meta.set('bundle', this.project.bundle);
+                this.meta.set('engine', this.project.engine);
             });
             this.doc.clientID = own;
         } else this.pull();
@@ -563,6 +566,10 @@ export class Shared {
         this.meta.set('bundle', bundle);
     }
 
+    setEngine(engine) {
+        this.meta.set('engine', engine);
+    }
+
     // The project like the document. Files only in the project (added while
     // the document could not be saved) go in the document.
     pull() {
@@ -626,6 +633,9 @@ export class Shared {
             // bundles had names, it has none
             const bundle = bundleName(this.meta.get('bundle'));
             if (name && bundle !== this.project.bundle) this.onBundle(bundle);
+            // (none: shared before there was a choice, XeLaTeX)
+            const engine = engineName(this.meta.get('engine'));
+            if (name && bundle === this.project.bundle && engine !== this.project.engine) this.onEngine(engine);
         } finally {
             this.applying = false;
         }

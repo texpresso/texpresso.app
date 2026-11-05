@@ -12,6 +12,10 @@ const config = {
     //           its first line how they are stored (see ui/prefetch.js)
     //   deps    what to download together (make-prefetch.py)
     //   format  the format, made from the bundle for this build of the engine
+    //   luatexFormat  the format of the LuaTeX engine, if the bundle has one:
+    //           its projects can then be compiled with LuaLaTeX (the bundle
+    //           has the Lua files, and the cache of luaotfload made with the
+    //           format, see engine/doc/RETCON.md)
     bundles: {
         tt2022: {
             title: 'TeX Live 2022',
@@ -60,13 +64,18 @@ const config = {
 };
 
 const resolve = url => new URL(url, import.meta.url).href;
-// name → { name, title, files, list, deps, format }, addresses resolved
+// name → { name, title, files, list, deps, format, luatexFormat }, addresses resolved
 export const BUNDLES = new Map(Object.entries(config.bundles).map(([name, b]) => [name, {
     name, title: b.title || name,
     files: resolve(b.files.replace(/\/*$/, '/')), list: resolve(b.list),
     deps: b.deps ? resolve(b.deps) : null, format: resolve(b.format),
+    luatexFormat: b.luatexFormat ? resolve(b.luatexFormat) : null,
 }]));
 export const DEFAULT_BUNDLE = config.defaultBundle;
+// The engines a project can be compiled with (XeLaTeX unless it says so):
+// name → title; LuaLaTeX with the bundles that have its format
+export const ENGINES = new Map([['xetex', 'XeLaTeX'], ['luatex', 'LuaLaTeX']]);
+export const DEFAULT_ENGINE = 'xetex';
 export const SIGNALING_URL = resolve(config.signaling.replace(/\/*$/, '/')).replace(/^http/, 'ws');
 export const ICE_SERVERS = config.iceServers;
 export const FEEDBACK_URL = config.feedback ? resolve(config.feedback) : null;

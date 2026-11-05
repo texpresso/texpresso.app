@@ -594,8 +594,10 @@
     </fieldset>
     <fieldset><legend>This project</legend>
       <label>Compiled with <select name="bundle"></select></label>
+      <label>Engine <select name="engine"></select></label>
     </fieldset>
     <p class="hint" id="bundle-hint"></p>
+    <p class="hint" id="engine-hint"></p>
     <div class="buttons"><button value="close" class="primary">Close</button></div>
   </form>
 </dialog>
@@ -759,7 +761,7 @@
     import { makeZip, archiveKind, readArchive, archiveBase } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
-    import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URLS, VERSION }
+    import { BUNDLES, DEFAULT_BUNDLE, ENGINES, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URLS, VERSION }
         from './config.js';
     import { setupFeedback } from './ui/feedback.js';
     import { setupCrashes } from './ui/crashes.js';
@@ -873,6 +875,10 @@
     // The bundle of TeX Live files of the project (see config.js), or the
     // default one when this version of the app does not have it
     const bundle = BUNDLES.get(project.bundle) ?? BUNDLES.get(DEFAULT_BUNDLE);
+    // Its engine: LuaLaTeX with a bundle that has its format, XeLaTeX
+    // otherwise
+    const engines = [...ENGINES.keys()].filter(name => name !== 'luatex' || bundle.luatexFormat);
+    const engine = engines.includes(project.engine) ? project.engine : 'xetex';
 
     // Feedback, while in beta (see ui/feedback.js): in the sidebar, and in
     // the header where the sidebar is hidden
@@ -1794,6 +1800,15 @@
         try { sessionStorage.setItem('texpresso.notice', why); } catch {}
         location.reload();
     }
+    async function useEngine(name, why) {
+        if (leaving) return;
+        leaving = true;
+        saveEdits();
+        await project.setEngine(name);
+        await project.flush();
+        try { sessionStorage.setItem('texpresso.notice', why); } catch {}
+        location.reload();
+    }
     const bundleTitle = name => BUNDLES.get(name)?.title ?? name;
     $('project').addEventListener('change', e => openProject(e.target.value));
     $('new-project').addEventListener('click', async () => {
@@ -1981,6 +1996,21 @@
             : BUNDLES.size < 2 ? 'The only version of TeX Live of this version of the app.'
             : 'Another version of TeX Live may typeset the document differently.'
               + (shared ? ' Changed for everyone editing the project.' : '');
+        const engineSelect = settingsForm.engine;
+        engineSelect.replaceChildren(...engines.map(name => new Option(ENGINES.get(name), name)));
+        engineSelect.value = engine;
+        engineSelect.disabled = engines.length < 2;
+        $('engine-hint').textContent = engine !== project.engine
+            ? `This project used ${ENGINES.get(project.engine)}, which ${bundle.title} does not have here.`
+            : engines.length < 2 ? `${bundle.title} has only ${ENGINES.get(engine)} here.`
+            : 'LuaLaTeX and XeLaTeX may typeset the document differently.'
+              + (shared ? ' Changed for everyone editing the project.' : '');
+    }
+    async function changeEngine(name) {
+        if (!confirm(`Compile "${project.name}" with ${ENGINES.get(name)}? The document may change; `
+                     + `you can come back to ${ENGINES.get(engine)} here.`)) return renderBundles();
+        shared?.setEngine(name);
+        await useEngine(name, `"${project.name}" is now compiled with ${ENGINES.get(name)}.`);
     }
     async function changeBundle(name) {
         if (!confirm(`Compile "${project.name}" with ${bundleTitle(name)}? The document may change; `
@@ -1991,6 +2021,7 @@
     // Changes apply at once
     settingsForm.addEventListener('change', e => {
         if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
+        if (e.target === settingsForm.engine) return changeEngine(e.target.value);
         if (e.target === settingsForm.cursor) settings.cursor = settingsForm.cursor.checked;
         settings.swap = settingsForm.swap.checked;
         const vimChanged = settings.vim !== settingsForm.vim.checked;
@@ -2098,6 +2129,8 @@
                 renderProjects();
             },
             onBundle: name => useBundle(name, `"${project.name}" is now compiled with ${bundleTitle(name)}, `
+                                               + 'chosen by another person editing it.'),
+            onEngine: name => useEngine(name, `"${project.name}" is now compiled with ${ENGINES.get(name)}, `
                                                + 'chosen by another person editing it.'),
         });
         shared.awareness.on('change', renderShare);
@@ -4132,12 +4165,13 @@
         try { localStorage.setItem(JSPI_WARNED, '1'); } catch {}
     });
 
-    // Forward ?backend=jspi|sync to the worker, with the bundle
+    // Forward ?backend=jspi|sync to the worker, with the bundle and the engine
     function startWorker() {
         ready = false;
         exported?.({ pdf: null, log: '', message: 'the engine was restarted' });
         const params = new URLSearchParams(location.search);
         params.set('bundle', bundle.name);
+        if (engine !== 'xetex') params.set('engine', engine);
         worker = new Worker('worker.js?' + params, { type: 'module', name: 'TeXworker' });
         worker.onmessage = onWorkerMessage;
         viewSent = lastSent = shownAt = -1;
