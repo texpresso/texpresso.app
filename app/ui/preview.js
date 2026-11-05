@@ -43,6 +43,7 @@ export class Preview {
         this.bytes = new Uint8Array(0);
         this.visible = new Set();
         this.current = -1;
+        this.last = -1;          // the last page in the viewport (Infinity: the space after the pages too)
         this.rendering = null;
         this.again = false;
         this.single = false;     // only the current page is shown
@@ -306,7 +307,7 @@ export class Preview {
 
     showOnly(index) {
         this.pages.forEach((page, i) => { page.el.hidden = i !== index; });
-        this.current = index;
+        this.current = this.last = index;
         this.onPage(index, this.pages.length);
         this.schedule();
     }
@@ -314,7 +315,7 @@ export class Preview {
     // The page at the middle of the viewport
     trackPage() {
         if (this.single) {
-            this.current = Math.min(Math.max(0, this.current), this.pages.length - 1);
+            this.current = this.last = Math.min(Math.max(0, this.current), this.pages.length - 1);
             this.onPage(this.current, this.pages.length);
             return;
         }
@@ -325,6 +326,10 @@ export class Preview {
         for (let i = 0; i < this.pages.length; i++)
             if (this.pages[i].el.offsetTop <= middle) current = i;
         this.current = current;
+        const bottom = c.scrollTop + c.clientHeight, end = this.pages.at(-1)?.el;
+        let last = current;
+        while (last + 1 < this.pages.length && this.pages[last + 1].el.offsetTop < bottom) last++;
+        this.last = !end || end.offsetTop + end.offsetHeight < bottom ? Infinity : last;
         // The page at the top, and how far down it: where to come back
         const top = this.pages.findIndex(p => p.el.offsetTop + p.el.offsetHeight > c.scrollTop);
         if (top >= 0) {
