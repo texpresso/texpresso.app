@@ -38,6 +38,7 @@ function pickBackend() {
 // needs them. Changes made during a session are also pushed to the engine.
 const userFiles = new Map();
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 function updateFiles({ put = {}, remove = [] }) {
     for (const [path, contents] of Object.entries(put))
@@ -433,6 +434,42 @@ class Session {
         this.heldSince = 0;
         this.heldCursor = null;   // the cursor in the text with them
         this.changedSince = null; // first change given since the page shown was finished
+        this.outputs = null;      // path → contents of the files TeX wrote, as last posted
+    }
+
+    // Files written by an earlier session (kept by the page): before tex_start
+    seedOutputs(seeds) {
+        const M = this.M;
+        for (const [path, data] of Object.entries(seeds))
+            withString(M, path, pathPtr => {
+                const ptr = M._alloc_buffer(Math.max(1, data.length));
+                M.HEAPU8.set(data, ptr);
+                try { M._tex_seed_output(pathPtr, ptr, data.length); }
+                finally { M._free_buffer(ptr); }
+            });
+    }
+
+    // The files TeX wrote (.aux, .toc...), to the page when the document is
+    // finished: those that changed, all of them the first time
+    postOutputs() {
+        const M = this.M;
+        let p = M._tex_outputs();
+        const heap = M.HEAPU8, view = new DataView(heap.buffer);
+        const u32 = () => { const n = view.getUint32(p, true); p += 4; return n; };
+        const first = !this.outputs, outputs = new Map(), put = {};
+        for (let count = u32(); count > 0; count--) {
+            const n = u32(), path = decoder.decode(heap.subarray(p, p + n));
+            p += n;
+            const len = u32(), data = heap.subarray(p, p + len);
+            p += len;
+            const old = this.outputs?.get(path);
+            if (old && old.length === len && old.every((v, i) => v === data[i])) outputs.set(path, old);
+            else outputs.set(path, put[path] = data.slice());
+        }
+        const remove = [...(this.outputs?.keys() ?? [])].filter(path => !outputs.has(path));
+        this.outputs = outputs;
+        if (first || remove.length || Object.keys(put).length)
+            postMessage({ cmd: 'outputs', id: this.id, put, remove, all: first });
     }
 
     // Returns 1 if the change invalidates part of the run.
@@ -552,6 +589,7 @@ class Session {
     // Called by the engine (host_poll): returns non-zero to stop it, or a
     // Promise of that with JSPI.
     poll(reason, cycle) {
+        if (reason === POLL_DONE) this.postOutputs();
         if (backend !== 'jspi') {
             // No way to receive changes: stop at the end of the document.
             if (reason === POLL_DONE) postMessage({ cmd: 'done', id: this.id });
@@ -608,12 +646,13 @@ Session.prototype.drawn = () => {};
 let session = null;
 let cursor = null; // last { path, offset }, applied to new sessions
 
-async function start(instantiate, fmt, name, id) {
+async function start(instantiate, fmt, name, id, seeds) {
     while (true) {
         const Module = await instantiate();
         session = Module.session;
         session.id = id;
         session.live = true;
+        session.seedOutputs(seeds);
         if (cursor) session.setCursor(cursor.path, cursor.offset);
         const result = await run(Module, fmt, name);
         session.live = false;
@@ -667,7 +706,8 @@ async function run(Module, fmt, name) {
 //
 // - { cmd: 'files', put: { path: string | Uint8Array }, remove: [path] }
 // - { cmd: 'cursor', path, offset }  (offset in bytes)
-// - { cmd: 'start', id, name }
+// - { cmd: 'start', id, name, seeds: { path: Uint8Array } }  (seeds: files
+//   written by TeX in an earlier session, as if by a previous pass)
 // - { cmd: 'stop' }
 //
 // Replies, for the run started with id:
@@ -675,6 +715,8 @@ async function run(Module, fmt, name) {
 // - { cmd: 'paused', id, cycle }  the engine seems to loop, waiting for a change
 // - { cmd: 'failed', id, message }  fatal error, waiting for a change
 // - { cmd: 'unchanged', id }  a change did not affect the finished run
+// - { cmd: 'outputs', id, put: { path: Uint8Array }, remove: [path], all }
+//   files written by TeX, changed (all: every one, the first time)
 // - { cmd: 'result', id, success, fatal }  the run is over
 
 self.onmessage = e => {
@@ -713,7 +755,7 @@ self.onmessage = e => {
                 return;
             }
             Promise.all([wasm, format, backend === 'sync' && startupSet()])
-                .then(([instantiate, fmt]) => start(instantiate, fmt, data.name, data.id))
+                .then(([instantiate, fmt]) => start(instantiate, fmt, data.name, data.id, data.seeds ?? {}))
                 .then(({ success, fatal }) => postMessage({ cmd: 'result', id: data.id, success, fatal }))
                 .catch(err => {
                     if (session) session.live = false;
