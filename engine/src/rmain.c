@@ -34,6 +34,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <limits.h>
+#include <setjmp.h>
+#include <stddef.h>
 #include <strings.h>
 #include <dirent.h>
 #include <time.h>
@@ -255,6 +257,10 @@ struct
 
 enum { NO_CYCLE = UINT_MAX };
 
+// A database BibTeX read (see BibTeX below): edited, it runs again, at the
+// end of the document. Returns the step to go back to, NO_CYCLE if none.
+static unsigned int bib_input_changed(struct vfs_entry *e);
+
 // Marks:
 // - the cursor: snapshot just before reading the line preceding it, so that
 //   edits on the cursor line restart from there;
@@ -412,6 +418,8 @@ static const char *exts_true_type[] = {".ttf", "", ".ttf", NULL};
 static const char *exts_type1[]     = {".pfb", "", ".pfb", NULL};
 static const char *exts_open_type[] = {".otf", "", ".otf", NULL};
 static const char *exts_tex[]       = {".tex", "", ".tex", NULL};
+static const char *exts_bib[]       = {".bib", "", ".bib", NULL};
+static const char *exts_bst[]       = {".bst", "", ".bst", NULL};
 static const char *exts_none[]      = {NULL, "", NULL};
 
 static const char **extensions_to_try(ttbc_file_format format)
@@ -426,6 +434,8 @@ static const char **extensions_to_try(ttbc_file_format format)
     case TTBC_FILE_FORMAT_TYPE1:     return exts_type1;
     case TTBC_FILE_FORMAT_OPEN_TYPE: return exts_open_type;
     case TTBC_FILE_FORMAT_TEX:       return exts_tex;
+    case TTBC_FILE_FORMAT_BIB:       return exts_bib;
+    case TTBC_FILE_FORMAT_BST:       return exts_bst;
     default:
       return exts_none;
   }
@@ -1446,7 +1456,11 @@ int tectonic_flate_decompress_chunk(void *handle, uint8_t *output_ptr, uint64_t 
   strm->next_out = output_ptr;
   int ret = inflate(strm, Z_NO_FLUSH);
   *output_len -= strm->avail_out;
-  return (ret != Z_OK && ret != Z_STREAM_END);
+  /* As upstream dvipdfmx, a truncated stream (no progress) or a data error
+     at the end of the input keeps what was decoded. */
+  if (ret == Z_DATA_ERROR && strm->avail_in == 0)
+    return 0;
+  return ret != Z_OK && ret != Z_STREAM_END && !(ret == Z_BUF_ERROR && *output_len == 0);
 }
 
 void tectonic_flate_free_decompressor(void *handle)
@@ -1750,6 +1764,24 @@ int tex_set_file(const char *path, const void *data, size_t len)
   struct vfs_entry *e = cell->value;
   unsigned int invalid = NO_CYCLE;
 
+  // Rewritten by TeX in a previous pass or session (see converge,
+  // tex_seed_output), as on disk: TeX reads its version. The host's
+  // contents replace it when they differ (an edit, newer); the same ones
+  // (the host took TeX's version) change nothing for TeX.
+  struct vfs_output **base = e ? &e->output : NULL;
+  while (base && *base && (*base)->previous)
+    base = &(*base)->previous;
+  if (base && *base && (*base)->cycle == 0)
+  {
+    struct vfs_output *b = *base;
+    if (b->contents.len == len && memcmp(b->contents.data, data, len) == 0)
+      goto store;
+    if (b->tracker.len > 0)
+      invalid = b->tracker.entries[0].cycle;
+    release_output(b);
+    *base = NULL;
+  }
+
   if (e == NULL)
   {
     // Never looked up. The run may have used a file whose name differs only
@@ -1789,12 +1821,13 @@ int tex_set_file(const char *path, const void *data, size_t len)
     const unsigned char *d = data;
     while (p < old_len && p < len && d[p] == input_at(in, p))
       p++;
-    if (p == old_len && p == len)
+    if (p == old_len && p == len && invalid == NO_CYCLE)
       return 0;
-    if (p < in->read_end)
+    if (p < in->read_end && tracker_cycle(&in->tracker, p) < invalid)
       invalid = tracker_cycle(&in->tracker, p);
   }
 
+store:
   free(e->input.data);
   e->input.data = malloc(len ? len : 1);
   if (e->input.data == NULL)
@@ -1806,6 +1839,9 @@ int tex_set_file(const char *path, const void *data, size_t len)
   for (int i = 0; i < MARK_COUNT; i++)
     if (e == state.marks[i].entry)
       mark_resolve(i, e);
+  unsigned int bib_cycle = bib_input_changed(e);
+  if (bib_cycle < invalid)
+    invalid = bib_cycle;
 
   if (invalid != NO_CYCLE)
     state.passes = 0;
@@ -1814,6 +1850,64 @@ int tex_set_file(const char *path, const void *data, size_t len)
   fprintf(stderr, "tex_set_file(%s, %d bytes): invalidates step %d\n",
           path, (int)len, invalid == NO_CYCLE ? -1 : (int)invalid);
   return invalid != NO_CYCLE;
+}
+
+// A file written by an earlier session, kept by the host (the .aux): the
+// base version of the output, as if written by a previous pass (see
+// converge). Called before tex_start.
+EMSCRIPTEN_KEEPALIVE
+void tex_seed_output(const char *path, const void *data, size_t len)
+{
+  struct xcell *cell = xtable_find(&state.vfs, MK_KEY(path));
+  struct vfs_entry *e = cell->value;
+  if (e == NULL)
+  {
+    cell->key.key = strdup(path);
+    cell->value = e = calloc(1, sizeof(struct vfs_entry));
+    if (e == NULL)
+      abort();
+    e->path = cell->key.key;
+    xtable_increase_count(&state.vfs);
+  }
+  if (e->output)
+    return;
+  struct vfs_output *o = calloc(1, sizeof(struct vfs_output));
+  if (o == NULL)
+    abort();
+  xbuffer_ensure(&o->contents, len);
+  memcpy(o->contents.data, data, len);
+  o->contents.len = len;
+  e->output = o;
+}
+
+// The files written by TeX, for the host: a 32-bit count, then for each
+// file the length of its path, the path, the length of its contents and
+// the contents (lengths 32-bit, little-endian). Files of the host too, when
+// TeX rewrote them. Valid until the next call.
+EMSCRIPTEN_KEEPALIVE
+const void *tex_outputs(void)
+{
+  static struct xbuffer b;
+  uint32_t count = 0;
+  b.len = 4;
+  xbuffer_ensure(&b, b.len);
+  for (struct xcell *c = xtable_first(&state.vfs); c;
+       c = xtable_next(&state.vfs, c))
+  {
+    struct vfs_entry *e = c->value;
+    if (!e || !e->output)
+      continue;
+    uint32_t n = strlen(e->path), len = e->output->contents.len;
+    xbuffer_ensure(&b, b.len + 8 + n + len);
+    memcpy(b.data + b.len, &n, 4);
+    memcpy(b.data + b.len + 4, e->path, n);
+    memcpy(b.data + b.len + 4 + n, &len, 4);
+    memcpy(b.data + b.len + 8 + n, e->output->contents.data, len);
+    b.len += 8 + n + len;
+    count++;
+  }
+  memcpy(b.data, &count, 4);
+  return b.data;
 }
 
 // Text inputs are gap buffers: logical offset i is at data[i] before the gap
@@ -1894,6 +1988,9 @@ int tex_patch_file(const char *path, size_t from, size_t to, const void *data, s
   for (int i = 0; i < MARK_COUNT; i++)
     if (e == state.marks[i].entry)
       mark_resolve(i, e);
+  unsigned int bib_cycle = bib_input_changed(e);
+  if (bib_cycle < invalid)
+    invalid = bib_cycle;
 
   if (invalid != NO_CYCLE)
     state.passes = 0;
@@ -1936,6 +2033,450 @@ static void rollback(void)
   retcon_trail_set_step_limit(state.step_limit);
 }
 
+// BibTeX (src/bibtex), between passes, as latexmk would run it: when the
+// document is finished and the .aux files name a bibliography (\bibdata)
+// whose citations, databases or style changed since BibTeX last ran, or
+// whose .bib files were edited. It reads the .aux files TeX wrote, the .bib
+// files and the style (.bst, from the bundle). Its .bbl and .blg become the
+// base versions of these files, as if written by a previous pass (see
+// converge): the run is invalidated from the first read of the .bbl.
+//
+// Not run when a database is missing: a .bbl of the project (from arXiv,
+// without its .bib) is then read as it is.
+//
+// BibTeX recovers from errors with setjmp/longjmp, which the JSPI build
+// cannot suspend through: the files it reads are looked up (downloaded)
+// before it runs, and it finds them in the VFS.
+
+static struct {
+  // The jobname: the .aux BibTeX starts from is AUX_NAME.aux
+  char *aux_name;
+  // What BibTeX used of the .aux files when it last ran (see bibtex_key)
+  struct xbuffer key;
+  // A database it read changed since (tex_set_file)
+  bool dirty;
+  // The .bib files it read
+  struct vfs_entry **reads;
+  int read_count, read_cap;
+  // Files being written: the .bbl and .blg
+  struct bib_output {
+    char *path;
+    struct xbuffer contents;
+  } outputs[4];
+  int output_count;
+} bib;
+
+static bool bib_read_by(struct vfs_entry *e)
+{
+  for (int i = 0; i < bib.read_count; i++)
+    if (bib.reads[i] == e)
+      return true;
+  return false;
+}
+
+static unsigned int bib_input_changed(struct vfs_entry *e)
+{
+  if (!bib_read_by(e))
+    return NO_CYCLE;
+  bib.dirty = true;
+  // TeX does not read it: back to the end of the run (to its last
+  // snapshot), where converge runs BibTeX
+  return state.cycle;
+}
+
+// Contents of a file as TeX would read it now: the latest version written
+// by TeX, else the input. NULL if missing.
+static const unsigned char *vfs_contents(struct vfs_entry *e, size_t *len,
+                                         struct xbuffer *scratch)
+{
+  if (!e)
+    return NULL;
+  if (e->output)
+  {
+    *len = e->output->contents.len;
+    return e->output->contents.data;
+  }
+  if (!e->input.data)
+    return NULL;
+  struct vfs_input *in = &e->input;
+  if (in->suffix == 0)
+  {
+    *len = in->prefix;
+    return in->data;
+  }
+  xbuffer_ensure(scratch, in->prefix + in->suffix);
+  memcpy(scratch->data, in->data, in->prefix);
+  memcpy(scratch->data + in->prefix, in->data + in->prefix + in->gap, in->suffix);
+  *len = in->prefix + in->suffix;
+  return scratch->data;
+}
+
+// An .aux file written by TeX (never looked up elsewhere)
+static struct vfs_entry *aux_entry(const char *path)
+{
+  struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(path))->value;
+  return e && e->output ? e : NULL;
+}
+
+// The lines of the .aux files BibTeX reads (\citation, \bibdata,
+// \bibstyle), following \@input, appended to key. depth: of \@input.
+static void bibtex_key(const char *path, struct xbuffer *key, int depth)
+{
+  size_t len;
+  struct xbuffer scratch = {0};
+  const unsigned char *data = vfs_contents(aux_entry(path), &len, &scratch);
+  if (!data || depth > 20)
+    return;
+  static const char *commands[] = {"\\citation{", "\\bibdata{", "\\bibstyle{", "\\@input{"};
+  for (size_t i = 0; i < len;)
+  {
+    size_t end = i;
+    while (end < len && data[end] != '\n' && data[end] != '\r')
+      end++;
+    for (int c = 0; c < 4; c++)
+    {
+      size_t n = strlen(commands[c]);
+      if (end - i < n || memcmp(data + i, commands[c], n) != 0)
+        continue;
+      xbuffer_ensure(key, key->len + end - i + 1);
+      memcpy(key->data + key->len, data + i, end - i);
+      key->len += end - i;
+      key->data[key->len++] = '\n';
+      if (c == 3)
+      {
+        // \@input{sub.aux}
+        const unsigned char *close = memchr(data + i + n, '}', end - i - n);
+        if (close)
+        {
+          char sub[PATH_MAX];
+          snprintf(sub, sizeof(sub), "%.*s", (int)(close - (data + i + n)), data + i + n);
+          bibtex_key(sub, key, depth + 1);
+        }
+      }
+    }
+    i = end + 1;
+  }
+  xbuffer_release(&scratch);
+}
+
+// The comma-separated names of a command of key (\bibdata{a,b}): calls f
+// on each, stops at the first returning false.
+static bool bibtex_names(struct xbuffer *key, const char *command,
+                         bool (*f)(const char *name))
+{
+  size_t n = strlen(command);
+  for (size_t i = 0; i < key->len;)
+  {
+    unsigned char *nl = memchr(key->data + i, '\n', key->len - i);
+    size_t end = nl ? (size_t)(nl - key->data) : key->len;
+    if (end - i > n && memcmp(key->data + i, command, n) == 0)
+    {
+      size_t p = i + n;
+      while (p < end && key->data[p] != '}')
+      {
+        size_t q = p;
+        while (q < end && key->data[q] != ',' && key->data[q] != '}')
+          q++;
+        char name[PATH_MAX];
+        snprintf(name, sizeof(name), "%.*s", (int)(q - p), key->data + p);
+        if (*name && !f(name))
+          return false;
+        p = q < end && key->data[q] == ',' ? q + 1 : q;
+      }
+    }
+    i = end + 1;
+  }
+  return true;
+}
+
+static bool bib_found(const char *name)
+{
+  struct vfs_entry *e = open_reader(name, TTBC_FILE_FORMAT_BIB);
+  if (!e)
+    fprintf(stderr, "BibTeX: database %s not found\n", name);
+  return e != NULL;
+}
+
+static bool bst_lookup(const char *name)
+{
+  open_reader(name, TTBC_FILE_FORMAT_BST);
+  return true;
+}
+
+// The memory of a run of BibTeX (bibtex-bridge.h): a list of blocks, all
+// freed after the run
+struct bib_block {
+  struct bib_block *prev, *next;
+  max_align_t data[];
+};
+static struct bib_block bib_blocks = { &bib_blocks, &bib_blocks };
+
+void *bibtex_malloc(size_t size)
+{
+  struct bib_block *b = malloc(sizeof(struct bib_block) + size);
+  if (b == NULL)
+    abort();
+  b->next = bib_blocks.next;
+  b->prev = &bib_blocks;
+  b->next->prev = b;
+  bib_blocks.next = b;
+  return b->data;
+}
+
+void *bibtex_calloc(size_t nelem, size_t elsize)
+{
+  void *p = bibtex_malloc(nelem * elsize);
+  memset(p, 0, nelem * elsize);
+  return p;
+}
+
+void bibtex_free(void *p)
+{
+  if (!p)
+    return;
+  struct bib_block *b = (struct bib_block *)((char *)p - offsetof(struct bib_block, data));
+  b->prev->next = b->next;
+  b->next->prev = b->prev;
+  free(b);
+}
+
+void *bibtex_realloc(void *p, size_t size)
+{
+  if (!p)
+    return bibtex_malloc(size);
+  struct bib_block *b = (struct bib_block *)((char *)p - offsetof(struct bib_block, data));
+  struct bib_block *prev = b->prev, *next = b->next;
+  b = realloc(b, sizeof(struct bib_block) + size);
+  if (b == NULL)
+    abort();
+  prev->next = next->prev = b;
+  return b->data;
+}
+
+void bibtex_free_all(void)
+{
+  while (bib_blocks.next != &bib_blocks)
+    bibtex_free(bib_blocks.next->data);
+}
+
+// Reading files (handles in the memory of the run)
+struct bib_input {
+  const unsigned char *data;
+  size_t len, offset;
+};
+
+// The entry point of BibTeX (bibtex_bindings.h, not included: its History
+// has the names of tt_history_t, with the same values). Its bridge is
+// Tectonic's, whose names are the compartment's here: bibtex.c is compiled
+// with them renamed bibtex_* (retcon.mk), its handles void *.
+typedef struct { int min_crossrefs; } BibtexConfig;
+int tt_engine_bibtex_main(void *api, const BibtexConfig *config, const char *aux_name);
+
+static jmp_buf bib_jmp;
+jmp_buf *bibtex_engine_enter(void *api) { return &bib_jmp; }
+void bibtex_engine_exit(void) {}
+
+void *bibtex_input_open(const char *path, int format, int is_gz)
+{
+  struct vfs_entry *e = format == TTBC_FILE_FORMAT_TEX ? aux_entry(path) : open_reader(path, format);
+  if (!e)
+    return NULL;
+  struct bib_input *in = bibtex_calloc(1, sizeof(struct bib_input));
+  struct xbuffer scratch = {0};
+  in->data = vfs_contents(e, &in->len, &scratch);
+  if (scratch.data)
+  {
+    // (an edited file, in two parts: copied)
+    unsigned char *copy = bibtex_malloc(in->len ? in->len : 1);
+    memcpy(copy, in->data, in->len);
+    in->data = copy;
+    xbuffer_release(&scratch);
+  }
+  if (format == TTBC_FILE_FORMAT_BIB && !bib_read_by(e))
+  {
+    if (bib.read_count == bib.read_cap)
+    {
+      bib.read_cap = bib.read_cap ? bib.read_cap * 2 : 8;
+      bib.reads = realloc(bib.reads, bib.read_cap * sizeof(*bib.reads));
+      if (bib.reads == NULL)
+        abort();
+    }
+    bib.reads[bib.read_count++] = e;
+  }
+  return in;
+}
+
+int bibtex_input_getc(void *handle)
+{
+  struct bib_input *in = handle;
+  return in->offset < in->len ? in->data[in->offset++] : EOF;
+}
+
+int bibtex_input_close(void *handle)
+{
+  return 0;
+}
+
+// Writing: the .bbl and .blg, kept until BibTeX is over; the terminal
+// output goes away (the .blg has it all)
+static int bib_stdout;
+
+void *bibtex_output_open(const char *path, int is_gz)
+{
+  if (bib.output_count == (int)(sizeof(bib.outputs) / sizeof(bib.outputs[0])))
+    return NULL;
+  struct bib_output *o = &bib.outputs[bib.output_count++];
+  o->path = strdup(path);
+  o->contents.len = 0;
+  return o;
+}
+
+void *bibtex_output_open_stdout(void) { return &bib_stdout; }
+
+size_t bibtex_output_write(void *handle, const char *data, size_t len)
+{
+  if (handle == &bib_stdout)
+    return len;
+  struct xbuffer *b = &((struct bib_output *)handle)->contents;
+  xbuffer_ensure(b, b->len + len);
+  memcpy(b->data + b->len, data, len);
+  b->len += len;
+  return len;
+}
+
+int bibtex_output_putc(void *handle, int c)
+{
+  char ch = c;
+  bibtex_output_write(handle, &ch, 1);
+  return c;
+}
+
+int bibtex_fprintf(void *handle, const char *format, ...)
+{
+  char buf[1024];
+  va_list ap;
+  va_start(ap, format);
+  int n = vsnprintf(buf, sizeof(buf), format, ap);
+  va_end(ap);
+  if (n > 0)
+    bibtex_output_write(handle, buf, n < (int)sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+  return n;
+}
+
+int bibtex_output_close(void *handle) { return 0; }
+
+// Contents as the base version of a file, as if written by a previous pass.
+// Returns the cycle of the first read of what the run read instead,
+// NO_CYCLE if it read nothing else.
+static unsigned int install_base(const char *path, const unsigned char *data, size_t len)
+{
+  struct xcell *cell = xtable_find(&state.vfs, MK_KEY(path));
+  struct vfs_entry *e = cell->value;
+  if (e == NULL)
+  {
+    cell->key.key = strdup(path);
+    cell->value = e = calloc(1, sizeof(struct vfs_entry));
+    if (e == NULL)
+      abort();
+    e->path = cell->key.key;
+    xtable_increase_count(&state.vfs);
+  }
+
+  struct vfs_output **slot = &e->output;
+  while (*slot && (*slot)->previous)
+    slot = &(*slot)->previous;
+  if (*slot && (*slot)->cycle != 0)
+    slot = &(*slot)->previous;
+  struct vfs_output *base = *slot;
+
+  unsigned int read = NO_CYCLE;
+  if (base)
+  {
+    if (base->contents.len == len && memcmp(base->contents.data, data, len) == 0)
+      return NO_CYCLE;
+    if (base->tracker.len > 0)
+      read = base->tracker.entries[0].cycle;
+  }
+  else if (e->input.data)
+  {
+    struct vfs_input *in = &e->input;
+    if (in->prefix + in->suffix == len &&
+        memcmp(in->data, data, in->prefix) == 0 &&
+        memcmp(in->data + in->prefix + in->gap, data + in->prefix, in->suffix) == 0)
+      return NO_CYCLE;
+    if (in->tracker.len > 0)
+      read = in->tracker.entries[0].cycle;
+  }
+  else if (e->first_use)
+    read = e->first_use - 1;
+
+  if (!base)
+  {
+    base = calloc(1, sizeof(struct vfs_output));
+    if (base == NULL)
+      abort();
+    *slot = base;
+  }
+  xbuffer_ensure(&base->contents, len);
+  memcpy(base->contents.data, data, len);
+  base->contents.len = len;
+  return read;
+}
+
+// Runs BibTeX if needed: returns the cycle from which the run is invalid,
+// NO_CYCLE if none
+static unsigned int run_bibtex(void)
+{
+  if (!bib.aux_name)
+    return NO_CYCLE;
+  char aux[PATH_MAX];
+  snprintf(aux, sizeof(aux), "%s.aux", bib.aux_name);
+
+  struct xbuffer key = {0};
+  bibtex_key(aux, &key, 0);
+  bool same = key.len == bib.key.len && memcmp(key.data, bib.key.data, key.len) == 0;
+  bool has_data = key.len && memmem(key.data, key.len, "\\bibdata{", 9);
+  if ((same && !bib.dirty) || !has_data)
+  {
+    xbuffer_release(&key);
+    return NO_CYCLE;
+  }
+  // The databases and the style, before (see above)
+  if (!bibtex_names(&key, "\\bibdata{", bib_found))
+  {
+    xbuffer_release(&key);
+    return NO_CYCLE;
+  }
+  bibtex_names(&key, "\\bibstyle{", bst_lookup);
+
+  xbuffer_release(&bib.key);
+  bib.key = key;
+  bib.dirty = false;
+  bib.read_count = 0;
+  bib.output_count = 0;
+
+  BibtexConfig config = { .min_crossrefs = 2 };
+  int history = tt_engine_bibtex_main(NULL, &config, aux);
+  fprintf(stderr, "BibTeX on %s: history %d\n", aux, (int)history);
+
+  unsigned int invalid = NO_CYCLE;
+  for (int i = 0; i < bib.output_count; i++)
+  {
+    struct bib_output *o = &bib.outputs[i];
+    // A fatal error leaves the .bbl unfinished: the last one stays
+    if (str_endswith(o->path, ".bbl") && history >= HISTORY_FATAL_ERROR)
+      continue;
+    unsigned int read = install_base(o->path, o->contents.data ? o->contents.data : (unsigned char *)"",
+                                     o->contents.len);
+    if (read < invalid)
+      invalid = read;
+    free(o->path);
+    xbuffer_release(&o->contents);
+  }
+  bib.output_count = 0;
+  return invalid;
+}
+
 // LaTeX-style convergence. When the document is finished, an output file
 // read by the run may have been rewritten with different contents (.aux,
 // .toc...). The final contents become the "base" version of the file (step
@@ -1949,13 +2490,14 @@ enum { MAX_PASSES = 4 };
 
 static bool converge(void)
 {
-  unsigned int invalid = NO_CYCLE;
+  // (the .bbl, if BibTeX ran: base version, compared to nothing below)
+  unsigned int invalid = run_bibtex();
 
   for (struct xcell *c = xtable_first(&state.vfs); c;
        c = xtable_next(&state.vfs, c))
   {
     struct vfs_entry *e = c->value;
-    if (!e || !e->output || e->input.data)
+    if (!e || !e->output)
       continue;
 
     struct vfs_output *last = e->output, *base = last;
@@ -1971,6 +2513,24 @@ static bool converge(void)
           memcmp(base->contents.data, last->contents.data, last->contents.len) == 0)
         continue;
       read = base->tracker.entries[0].cycle;
+    }
+    else if (e->input.data)
+    {
+      // A file of the host rewritten with other contents: read before?
+      struct vfs_input *in = &e->input;
+      size_t n = in->prefix + in->suffix;
+      if (n == last->contents.len &&
+          memcmp(in->data, last->contents.data, in->prefix) == 0 &&
+          memcmp(in->data + in->prefix + in->gap, last->contents.data + in->prefix, in->suffix) == 0)
+        continue;
+      read = in->tracker.len > 0 ? in->tracker.entries[0].cycle : NO_CYCLE;
+      base = calloc(1, sizeof(struct vfs_output));
+      if (base == NULL)
+        abort();
+      struct vfs_output *o = last;
+      while (o->previous)
+        o = o->previous;
+      o->previous = base;
     }
     else
     {
@@ -1992,6 +2552,9 @@ static bool converge(void)
     memcpy(base->contents.data, last->contents.data, last->contents.len);
     base->contents.len = last->contents.len;
 
+    // (not read: its next reads get the new version, no pass needed)
+    if (read == NO_CYCLE)
+      continue;
     fprintf(stderr, "Converging: %s changed, read at step %u\n", e->path, read);
     if (read < invalid)
       invalid = read;
@@ -2036,6 +2599,16 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
   compartment_set_synctex_enabled(false);
 
   mark_set(MARK_BEGIN_DOCUMENT, jobname);
+
+  // TeX's \jobname: the name of the main file, without folder nor .tex
+  {
+    const char *base = strrchr(jobname, '/');
+    base = base ? base + 1 : jobname;
+    free(bib.aux_name);
+    bib.aux_name = strdup(base);
+    if (str_endswith(bib.aux_name, ".tex"))
+      bib.aux_name[strlen(bib.aux_name) - 4] = '\0';
+  }
 
   // Outputs start empty (the host may have outputs of a previous run)
   for (int chan = CHAN_DVI; chan <= CHAN_CALLS; chan++)
@@ -2264,6 +2837,22 @@ static int host_poll(int reason, unsigned cycle)
   save_channel(CHAN_CLOCK, "clock", run);
   save_channel(CHAN_FILES, "files", run);
   save_channel(CHAN_CALLS, "calls", run);
+  // The files written by TeX (and BibTeX), into $TEXPRESSO_OUTPUTS (tests)
+  const char *outdir = getenv("TEXPRESSO_OUTPUTS");
+  for (struct xcell *c = outdir ? xtable_first(&state.vfs) : NULL; c;
+       c = xtable_next(&state.vfs, c))
+  {
+    struct vfs_entry *e = c->value;
+    if (!e || !e->output || strchr(e->path, '/'))
+      continue;
+    char name[PATH_MAX];
+    snprintf(name, sizeof(name), "%s/%s.%d", outdir, e->path, run);
+    FILE *o = fopen(name, "wb");
+    if (!o)
+      abort();
+    fwrite(e->output->contents.data, 1, e->output->contents.len, o);
+    fclose(o);
+  }
   fprintf(stderr, "# %s at step %u: saved %s.%d.xdv (%d bytes)\n",
           reason == POLL_DONE ? "Done" : "Failed", cycle, script.input, run,
           (int)native_output[CHAN_DVI].len);
