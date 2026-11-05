@@ -599,7 +599,8 @@ EOF
   if [ -n "$DATABASE_ID" ]; then
     say "database $DATABASE_NAME: the tables of the site and the app"
     for schema in "$SITE/schema.sql" "$APP/cloudflare/schema.sql"; do
-      [ ! -f "$schema" ] || (cd "$OUT/app" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --file "$schema")
+      # The schemas only create what is missing: no need to confirm
+      [ ! -f "$schema" ] || (cd "$OUT/app" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$schema")
     done
   fi
 
