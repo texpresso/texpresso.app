@@ -3239,17 +3239,50 @@
         goToSource(point);
         return true;
     }
-    $('pages').addEventListener('dblclick', e => {
-        if (toSource(e.clientX, e.clientY)) e.preventDefault();
+    // A double-click selects the word, as in the editor (with the tags;
+    // otherwise, it goes to the line of the source)
+    $('pages').addEventListener('dblclick', async e => {
+        if (!tagIndex() || e.ctrlKey || e.metaKey || e.altKey || preview.linkAt(e.clientX, e.clientY)) {
+            if (toSource(e.clientX, e.clientY)) e.preventDefault();
+            return;
+        }
+        e.preventDefault();
+        const place = await caretAt(preview.pointAt(e.clientX, e.clientY), false);
+        if (!place) return;
+        if (place.path !== openPath) openFile(place.path);
+        if (place.path !== openPath) return;
+        const { from, to } = groupAt(editor.state, posOf(editor.state.doc, place.line, place.column));
+        editor.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+        editor.focus();
     });
+    // The characters of a kind (word, space, other) around the one at pos,
+    // which the editor's double-click selects
+    function groupAt(state, pos) {
+        const line = state.doc.lineAt(pos), text = line.text, kind = state.charCategorizer(pos);
+        if (!text) return { from: pos, to: pos };
+        const charAt = i => String.fromCodePoint(text.codePointAt(i));
+        let i = Math.min(pos - line.from, text.length - 1);
+        if (i > 0 && /[\uDC00-\uDFFF]/.test(text[i])) i--;
+        const k = kind(charAt(i));
+        let from = i, to = i + charAt(i).length;
+        while (from > 0) {
+            let j = from - 1;
+            if (j > 0 && /[\uDC00-\uDFFF]/.test(text[j])) j--;
+            if (kind(charAt(j)) !== k) break;
+            from = j;
+        }
+        while (to < text.length && kind(charAt(to)) === k) to += charAt(to).length;
+        return { from: line.from + from, to: line.from + to };
+    }
 
     // With the tags, the editor's caret is placed from the preview: a click
     // puts it at the character clicked, a drag selects, Shift extends the
     // selection. With a mouse or a pen: on touch screens, the preview
     // scrolls, and a long press goes to the source. Links are followed.
-    async function caretAt(point) {
+    // (caret false: the place of the character, not between two)
+    async function caretAt(point, caret = true) {
         const index = tagIndex();
-        const found = point && index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf, { caret: true });
+        const found = point && index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf, { caret });
         return found && { ...found, path: projectFile(found.file) };
     }
     // The selection from anchor to head ({ path, line, column }; anchor
