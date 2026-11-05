@@ -56,7 +56,7 @@
 #                   allowed (those of another deployment on the bucket)
 #   CORS_REPLACE    set: setup allows only these, removing the others
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
-#   ENGINE_BUILD    the engine build to deploy (default: build/engine/kernel,
+#   ENGINE_BUILD    the engine build to deploy (default: build/engine/retcon,
 #                   the engine with the tags, which the app needs for its
 #                   caret and clicks; build/engine/release has none)
 #   OUT             working directory (default: build/deploy)
@@ -124,7 +124,7 @@ MAILBOX_URL=${MAILBOX_URL:-}
 MAILBOX_DRAINED=${MAILBOX_DRAINED:-}
 DROPBOX_APP_KEY=${DROPBOX_APP_KEY:-}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
-ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/kernel}
+ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/retcon}
 OUT=${OUT:-$REPO/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
 EXTRA_ORIGINS=${EXTRA_ORIGINS:-}
@@ -167,10 +167,10 @@ mkdir -p "$CACHE" "$OUT/formats"
 say() { printf '\n== %s\n' "$*"; }
 
 # The engine profile built for ENGINE_BUILD (build/engine/PROFILE), and the
-# native engine making the formats: the kernel's for the kernel, which reads
+# native engine making the formats: retcon's for the retcon engine, which reads
 # only its own formats, the release's otherwise (engine/Makefile)
 PROFILE=$(basename "$ENGINE_BUILD")
-case $PROFILE in kernel) FORMAT_ENGINE=$ENGINE_BUILD/dxetex-bin.exe ;;
+case $PROFILE in retcon) FORMAT_ENGINE=$ENGINE_BUILD/dxetex-bin.exe ;;
   *) FORMAT_ENGINE=$REPO/build/engine/release/dxetex-bin.exe ;; esac
 
 # The files of the bundle $1:
@@ -437,8 +437,8 @@ build_engine() {
   say "building the engine ($PROFILE), if the sources changed"
   make -C "$ENGINE" -j"$(nproc)" "profile-$PROFILE" NO_NATIVE= NO_WASM= NATIVE_DCE=
   # The engine making the formats (a target of the engine's Makefile), which
-  # the kernel's build has made
-  [ "$PROFILE" = kernel ] ||
+  # the retcon engine's build has made
+  [ "$PROFILE" = retcon ] ||
     make -C "$ENGINE" -j"$(nproc)" ../build/engine/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
   BUILT=1
 }

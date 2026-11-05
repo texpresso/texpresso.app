@@ -270,7 +270,7 @@
   /* The place of the cursor in the preview (see settings) */
   #pages .cursor-mark { position: absolute; pointer-events: none; border-radius: 2px;
     background: rgba(74, 111, 165, .16); box-shadow: -3px 0 0 var(--info); }
-  /* Exact, with the tags of the kernel engine: a caret, or the selection */
+  /* Exact, with the tags of the retcon engine: a caret, or the selection */
   #pages .cursor-mark.caret { background: none; box-shadow: none; border-radius: 0;
     border-left: 2px solid var(--info); margin-left: -1px; }
   #pages .cursor-mark.selection { box-shadow: none; background: rgba(74, 111, 165, .28); }
@@ -2570,7 +2570,7 @@
             return changed;
         }
     }
-    // enum output_channel in dmain.c and kmain.c (2, SyncTeX in dmain.c, is
+    // enum output_channel in dmain.c and rmain.c (2, SyncTeX in dmain.c, is
     // not read: the tags replace it)
     const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_OUT = 3, CHAN_DIAG = 4;
     const NEWLINE = 10, RECORD_END = 0; // records of the diagnostics, see ui/diagnostics.js
@@ -2603,8 +2603,8 @@
         for (const output of [log, terminal, diag]) output.finish();
         renderOutputs();
     }
-    // The input clock of the kernel engine (enum output_channel in
-    // engine/src/kmain.c), for the tags (ui/tags.js); none with dmain.c
+    // The input clock of the retcon engine (enum output_channel in
+    // engine/src/rmain.c), for the tags (ui/tags.js); none with dmain.c
     const CHAN_CLOCK = 5, CHAN_FILES = 6, CHAN_CALLS = 7;
     const clockOut = new Output(), filesOut = new Output(), callsOut = new Output();
     const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag,
@@ -3122,7 +3122,7 @@
     });
 
     // -----------------------------------------------------------
-    // Tags (ui/tags.js): with the kernel engine, the exact places of the
+    // Tags (ui/tags.js): with the retcon engine, the exact places of the
     // glyphs, for the caret and the selection in the preview, and the
     // character under a click, the pages of a line. The engines without
     // them have none of this.
