@@ -464,8 +464,9 @@ export class Preview {
 
     // A lasting mark on rectangles of a page (the place of the cursor), or
     // none (index null). With scroll, the preview scrolls if it is not on
-    // screen. A caret is a rectangle of no width.
-    mark(index, rects, { scroll = false, kind = null } = {}) {
+    // screen: focus, the rectangles to show (the caret of a selection), or
+    // rects. A caret is a rectangle of no width.
+    mark(index, rects, { scroll = false, kind = null, focus = rects } = {}) {
         const page = index === null ? null : this.pages[index];
         if (!page?.size) {
             this.place(null, [], 'cursor-mark');
@@ -473,7 +474,7 @@ export class Preview {
         }
         for (const div of this.place(page, rects, 'cursor-mark', kind === 'caret' ? 0 : 1.5))
             if (kind) div.classList.add(kind);
-        if (scroll && !this.single) this.reveal(page, rects, 0);
+        if (scroll && !this.single) this.reveal(page, focus, 0);
     }
 
     // Boxes over rectangles of a page (in bp), replacing those of this class

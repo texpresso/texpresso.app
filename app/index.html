@@ -920,7 +920,8 @@
         EditorView.lineWrapping,
         EditorView.updateListener.of(update => {
             if (update.docChanged) onEdit(update.changes);
-            else if (update.selectionSet) onCursor();
+            else if (update.selectionSet)
+                onCursor(update.transactions.some(t => t.isUserEvent('select.preview')));
         }),
     ];
     const extensions = [basicSetup, ...common];
@@ -2063,7 +2064,7 @@
             const selected = tags.rangeRects(glyphsNow.get(caret.page), path, a.line, a.column, b.line, b.column, textOf);
             if (selected.length) rects = selected, kind = 'selection';
         }
-        preview.mark(caret.page, rects, { scroll: scroll || cursorMoved, kind });
+        preview.mark(caret.page, rects, { scroll: scroll || cursorMoved, kind, focus: caret.rects });
         cursorMoved = false;
         return null;
     }
@@ -3274,7 +3275,7 @@
         const from = d.extend ? { from: d.anchor.pos, to: d.anchor.pos } : rangeOf(d.place, d.unit);
         const to = rangeOf(head, d.unit);
         const [anchor, end] = to.from < from.from ? [from.to, to.from] : [from.from, to.to];
-        editor.dispatch({ selection: { anchor, head: end }, scrollIntoView: true });
+        editor.dispatch({ selection: { anchor, head: end }, scrollIntoView: true, userEvent: 'select.preview' });
     }
     let drag = null;
     $('pages').addEventListener('pointerdown', e => {
@@ -3461,7 +3462,7 @@
         if (place && place.path === openPath) {
             const pos = posOf(editor.state.doc, place.line, place.column);
             if (!editor.state.selection.ranges.some(r => !r.empty && r.from <= pos && pos <= r.to))
-                editor.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+                editor.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select.preview' });
         }
         const text = !!selectedText(), readOnly = editor.state.readOnly;
         for (const b of previewMenu.querySelectorAll('button'))
@@ -3919,20 +3920,23 @@
         const [offset] = byteOffsets(editor.state.doc, [head], ascii);
         worker.postMessage({ cmd: 'cursor', path: openPath, offset });
     }
-    function onCursor() {
-        // The caret follows at once
+    // fromPreview: placed by a click or a drag on the preview, which shows
+    // it already (the preview does not scroll under the pointer)
+    function onCursor(fromPreview = false) {
+        // The caret follows at once, kept on screen
+        if (!fromPreview) cursorMoved = true;
         if (showCursor() && tagIndex()) markCursor();
         clearTimeout(cursorTimer);
         cursorTimer = setTimeout(() => {
             sendCursor();
-            onSlidesEdit();
+            onSlidesEdit(fromPreview);
         }, 300);
     }
     // The frames and the slide shown follow the cursor and the edits
     let slidesTimer = null;
-    function onSlidesEdit() {
+    function onSlidesEdit(fromPreview = false) {
         clearTimeout(slidesTimer);
-        cursorMoved = true;
+        if (!fromPreview) cursorMoved = true;
         slidesTimer = setTimeout(() => {
             if (openPath === project.main) updateSlides();
             updateFrames();
