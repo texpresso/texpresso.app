@@ -95,6 +95,13 @@
   #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
   /* Feedback, while in beta: below the files, which seldom fill the sidebar */
   #feedback-box { flex: none; margin: .5rem; }
+  /* The folder on disk the project is synced with (ui/folder.js) */
+  #folder-box { flex: none; display: flex; align-items: center; gap: .3rem; padding: .3rem .6rem; font-size: .8rem;
+                color: var(--muted); border-top: 1px solid var(--border); }
+  #folder-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #folder-status::before { content: '⇄ '; }
+  #folder-box[data-state=error] #folder-status { color: var(--error); }
+  #folder-box[data-state=syncing] #folder-status { color: var(--fg); }
   #feedback-sidebar { width: 100%; padding: .3rem; background: var(--beta); border-color: var(--beta-edge); }
   #feedback-sidebar:hover { filter: brightness(.96); }
   /* Once the chat is closed: where it is still */
@@ -353,8 +360,12 @@
       <input type="file" id="upload-input" multiple hidden>
       <input type="file" id="upload-folder-input" webkitdirectory hidden>
       <button class="icon" id="download" title="Download the project (.zip)">⇩</button>
+      <button class="icon" id="link-folder" title="Sync the project with a folder on disk, both ways" hidden>⇄</button>
     </div>
     <ul id="files"></ul>
+    <div id="folder-box" hidden><span id="folder-status"></span>
+      <button id="folder-reconnect" hidden>Reconnect</button>
+      <button class="icon" id="folder-unlink" title="Stop syncing with this folder (the files stay on both sides)">✕</button></div>
     <div id="feedback-box" hidden>
       <button id="feedback-sidebar" title="TeXpresso is in beta: tell us what works and what does not">Send feedback</button>
     </div>
@@ -491,6 +502,18 @@
     </div>
   </form>
 </dialog>
+<dialog id="folder-dialog">
+  <form method="dialog">
+    <p class="dlg-title"></p>
+    <p class="dlg-note"></p>
+    <label><input type="radio" name="choice" value="replace"> Open the folder's files: the project's are removed</label>
+    <label><input type="radio" name="choice" value="folder"> Merge: files on one side only are copied to the other; on both sides, the folder's are kept</label>
+    <label><input type="radio" name="choice" value="project"> Merge, but on both sides, the project's are kept</label>
+    <p class="dlg-note">From then on, a change on either side goes to the other while the project is open.</p>
+    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Sync</button></div>
+  </form>
+</dialog>
+
 <dialog id="zip-dialog">
   <form method="dialog">
     <p class="dlg-title"></p>
@@ -507,6 +530,7 @@
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
+    import { FolderSync, folderSupported, folderPaths } from './ui/folder.js';
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
@@ -1268,6 +1292,7 @@
     const lockName = `texpresso-project-${project.id}`;
     const lockChannel = globalThis.BroadcastChannel && new BroadcastChannel('texpresso-locks');
     let releaseLock = null; // set while this tab holds the lock
+    let folderSync = null;  // the folder on disk the project is synced with, if any (see the end)
 
     function holdLock(options) {
         return new Promise(granted => {
@@ -1310,6 +1335,7 @@
         if (!reload) lockOthers();
         $('lock').style.top = `${document.querySelector('header').offsetHeight}px`;
         $('lock').hidden = false;
+        folderSync?.stop();
         $('share').disabled = true;
         document.querySelector('main').inert = true;
         document.activeElement?.blur();
@@ -2693,6 +2719,7 @@
         synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
         problems: () => problems,
         worker: () => worker,
+        folderSync: () => folderSync,
     };
 
     // -----------------------------------------------------------
@@ -2887,6 +2914,112 @@
     window.addEventListener('appinstalled', () => $('install').hidden = true);
     // Installed: the projects are kept even when the device is short of space
     if (matchMedia('(display-mode: standalone)').matches) navigator.storage?.persist?.();
+
+    // -----------------------------------------------------------
+    // A folder on disk, synced both ways while the project is open (Chrome,
+    // Edge, Opera on desktop: see ui/folder.js)
+    // -----------------------------------------------------------
+    const folderHooks = {
+        before: saveEdits,
+        // The open file through the editor (its cursor and undo kept), when
+        // its text is UTF-8; the others into the project
+        apply(entries) {
+            const rest = [];
+            for (const [path, data] of entries) {
+                const text = path === openPath && !$('source').hidden && isText(path, data) ? decodeText(data) : null;
+                if (text === null || !sameText(text, data)) { rest.push([path, data]); continue; }
+                const doc = editor.state.doc.toString();
+                let a = 0, b = 0;
+                while (a < doc.length && a < text.length && doc[a] === text[a]) a++;
+                while (b < doc.length - a && b < text.length - a && doc[doc.length - 1 - b] === text[text.length - 1 - b]) b++;
+                editor.dispatch({ changes: { from: a, to: doc.length - b, insert: text.slice(a, text.length - b) } });
+                saveEdits();
+            }
+            if (rest.length) project.putAll(rest);
+        },
+        remove: paths => paths.forEach(path => project.remove(path)),
+        confirm: text => confirm(text),
+        status(state, text) {
+            $('folder-box').hidden = false;
+            $('folder-box').dataset.state = state;
+            $('folder-status').textContent = text;
+            $('folder-status').title = text;
+            $('folder-reconnect').hidden = state !== 'permission';
+            if (state === 'error') notify(text, true);
+            if (state === 'conflict') notify(text);
+            if (state === 'stopped') {
+                folderSync = null;
+                $('folder-box').hidden = true;
+                $('link-folder').hidden = false;
+                notify(text);
+            }
+        },
+    };
+    const sameText = (text, data) => {
+        const bytes = new TextEncoder().encode(text);
+        return bytes.length === data.length && bytes.every((v, i) => v === data[i]);
+    };
+
+    function startFolder(link) {
+        folderSync?.stop();
+        folderSync = new FolderSync(project, link, folderHooks);
+        $('link-folder').hidden = true;
+        folderSync.start();
+    }
+
+    // What the folder's files replace or join, the first time
+    function askFolder(name, there, here, hasDocument) {
+        const dialog = $('folder-dialog'), form = dialog.querySelector('form');
+        dialog.querySelector('.dlg-title').textContent = `Sync with ${name}`;
+        dialog.querySelector('.dlg-note').textContent =
+            `The folder has ${there} file(s)${hasDocument ? ', with a document' : ''}; the project, ${here}.`;
+        form.elements.choice.value = hasDocument ? 'replace' : 'project';
+        dialog.returnValue = '';
+        dialog.showModal();
+        return new Promise(resolve => dialog.addEventListener('close', () =>
+            resolve(dialog.returnValue === 'ok' ? form.elements.choice.value : null), { once: true }));
+    }
+
+    $('link-folder').addEventListener('click', async () => {
+        let handle;
+        try {
+            handle = await showDirectoryPicker({ id: 'texpresso-project', mode: 'readwrite' });
+        } catch (err) {
+            if (err?.name !== 'AbortError') notify(`Cannot open the folder: ${err.message}`, true);
+            return;
+        }
+        saveEdits();
+        const there = await folderPaths(handle);
+        let prefer = 'folder';
+        if (there.length && project.files.size) {
+            const hasDocument = there.some(p => extension(p) === 'tex');
+            prefer = await askFolder(handle.name, there.length, project.files.size, hasDocument);
+            if (!prefer) return;
+        }
+        if (prefer === 'replace') {
+            await project.clear();
+            prefer = 'folder';
+        }
+        const link = { handle, base: {}, prefer };
+        await Project.setFolder(project.id, link);
+        startFolder(link);
+    });
+    $('folder-reconnect').addEventListener('click', async () => {
+        if (await folderSync?.permitted(true)) folderSync.start();
+    });
+    $('folder-unlink').addEventListener('click', async () => {
+        folderSync?.stop();
+        folderSync = null;
+        await Project.setFolder(project.id, null);
+        $('folder-box').hidden = true;
+        $('link-folder').hidden = false;
+        notify('No longer synced: the files stay in the folder and in the project.');
+    });
+    if (folderSupported() && $('lock').hidden) {
+        $('link-folder').hidden = false;
+        const link = await Project.folder(project.id);
+        if (link) startFolder(link);
+    }
 
     mainSelect.addEventListener('change', () => project.setMain(mainSelect.value || null));
     // Start again: the auxiliary files of the run are forgotten

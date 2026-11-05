@@ -7,6 +7,21 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **A project synced with a folder on disk** (Chrome, Edge, Opera on
+  desktop: the File System Access API). ⇄ in the Files bar links the
+  project to a folder; while it is open, `app/ui/folder.js` compares each
+  file with the version last synced (kept with the project, in the state
+  store: `Project.folder`), every 2 s, on focus and after a change, and
+  copies to the other side what changed on one, deletions included. The
+  first time, the folder's files replace the project's, or the two are
+  merged. Changed on both sides: the folder's version wins, the project's
+  is kept as `NAME.conflict.EXT`. The open file takes changes through the
+  editor (cursor and undo kept). Left out: hidden files, LaTeX outputs,
+  the PDF next to its source, files over 50 MB. Many removals at once ask
+  first; refused, the sync stops. Tested in Chromium with a folder of the
+  origin's private file system (same handles): first merge, edits both
+  ways, the open file, deletions, conflict, reload, mass removal.
+
 - **A preprod deployment.** `preprod.conf`: `preprod.texpresso.app`, its
   own Worker (`texpresso-preprod`) and D1 database (`texpresso-preprod`,
   its id to fill in), the production bucket; `prod.conf` lists its origin.

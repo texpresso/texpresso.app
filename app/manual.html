@@ -161,7 +161,8 @@ project goes like this:</p>
     (<a href="#keeping">Changes kept for the absent</a>).</li>
   <li><strong>Keep a copy.</strong> Download the project as a <code>.zip</code>
     (<span class="ui">⇩</span>) from time to time, and to send it to a journal or a colleague who
-    compiles elsewhere: it holds your sources, not the PDF.</li>
+    compiles elsewhere: it holds your sources, not the PDF. Or keep it in a folder of your disk,
+    synced as you work (<a href="#folder">A folder on your disk</a>).</li>
 </ol>
 <div class="note"><p>For slides, the same, with the preview showing one slide at a time, and
 full screen to present (<a href="#slides">Slides</a>).</p></div>
@@ -239,6 +240,27 @@ look wrong.</p>
   <figcaption>Bringing a <code>.zip</code>.</figcaption></figure>
 <figure><a href="manual/overview.webp" target="_blank"><img src="manual/overview.webp" alt="A paper with its sections in a folder and a figure, compiled" width="1280" height="800" loading="lazy"></a>
   <figcaption>A paper brought as a <code>.zip</code>: <code>main.tex</code> (★, the main file), sections in a folder, a figure.</figcaption></figure>
+
+<h3 id="folder">A folder on your disk</h3>
+<p>In Chrome, Edge or Opera on a computer, <span class="ui">⇄</span> links the project to a folder
+on your disk, synced both ways while the project is open: an edit in TeXpresso is written to the
+folder within a few seconds, and a change in the folder (another editor, <code>git pull</code>)
+comes into the project. The first time, if both have files, you choose: open the folder's files
+(the project's are removed), or merge the two, keeping the folder's or the project's version of
+a file that differs.</p>
+<ul>
+  <li>Left out: hidden files and folders (<code>.git</code>...), the outputs of a LaTeX on your
+    computer (<code>.aux</code>, <code>.log</code>, the PDF of a document next to its source...),
+    and files over 50&nbsp;MB.</li>
+  <li>A file changed on both sides at once keeps the folder's version; the project's is saved
+    next to it as <code>NAME.conflict.tex</code>.</li>
+  <li>Removing many files at once (a reset, the folder emptied) asks first; no stops the sync,
+    and nothing is deleted.</li>
+  <li>The browser may ask again, at your next visit, for the right to edit the folder:
+    <span class="ui">Reconnect</span> under the files. Installed as an app, it can remember it.</li>
+  <li><span class="ui">✕</span> next to the folder's name stops the sync; the files stay on both
+    sides.</li>
+</ul>
 
 <h2 id="projects">Projects</h2>
 <p>The menu at the top switches between your projects. Next to it, <span class="ui">+</span> creates

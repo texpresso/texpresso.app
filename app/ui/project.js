@@ -13,6 +13,7 @@
 //   await Project.create(name, entries, { share, bundle })  // the id of a new
 //                          // project, with the default bundle unless given
 //   await Project.setName(id, name) / Project.delete(id)
+//   await Project.folder(id) / Project.setFolder(id, link)  // see ui/folder.js
 //
 // Listeners registered with onChange(f) are called as f({ put, remove }) with
 // the paths that changed; meta changes (main file...) call f({}).
@@ -247,6 +248,21 @@ export class Project {
         tx.objectStore('projects').delete(id);
         tx.objectStore('files').delete(projectKeys(id));
         tx.objectStore('meta').delete(id);
+        await done(tx);
+        await Project.setFolder(id, null);
+    }
+
+    // The folder on disk the project is synced with (ui/folder.js), in the
+    // state store: { handle, base, prefer }, or null
+    static async folder(id) {
+        const tx = await transaction('state').catch(() => null);
+        return tx ? (await request(tx.objectStore('state').get('folder:' + id)) ?? null) : null;
+    }
+    static async setFolder(id, value) {
+        const tx = await transaction('state', 'readwrite').catch(() => null);
+        if (!tx) return;
+        if (value) tx.objectStore('state').put(value, 'folder:' + id);
+        else tx.objectStore('state').delete('folder:' + id);
         await done(tx);
     }
 
