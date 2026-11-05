@@ -264,6 +264,23 @@ a file that differs.</p>
     stops the sync, and the files stay on both sides.</li>
 </ul>
 
+<h3 id="written">Files written by TeX</h3>
+<p>Under the files, <span class="ui">Written by TeX</span> lists the files the document writes:
+<code>.aux</code>, <code>.toc</code>, <code>.out</code>... A click shows one; a right-click offers
+more.</p>
+<ul>
+  <li><span class="ui">⚑</span> keeps a file for your next visit. Those LaTeX reads back
+    (<code>.aux</code>, <code>.toc</code>, <code>.lof</code>, <code>.lot</code>, <code>.out</code>,
+    and beamer's <code>.nav</code>, <code>.snm</code>) are kept by default: references and the table
+    of contents are right as soon as the document shows, instead of after a few passes.</li>
+  <li><span class="ui">Clean</span> (or <span class="ui">Clean all</span>) forgets a file and runs
+    the document again without it, as deleting a broken <code>.aux</code> would on your
+    computer.</li>
+  <li><span class="ui">Add to the project</span>, or dragging a file onto the files, makes it a file
+    of the project: TeX reads it from there from then on, even if the document writes it
+    again. Remove it to go back.</li>
+</ul>
+
 <h2 id="projects">Projects</h2>
 <p>The menu at the top switches between your projects. Next to it, <span class="ui">+</span> creates
 one, <span class="ui">✎</span> renames the current one, and <span class="ui">🗑</span> deletes it.</p>

@@ -250,6 +250,7 @@ export class Project {
         tx.objectStore('meta').delete(id);
         await done(tx);
         await Project.setFolder(id, null);
+        await Project.setOutputs(id, null);
     }
 
     // The folder on disk the project is synced with (ui/folder.js), in the
@@ -263,6 +264,20 @@ export class Project {
         if (!tx) return;
         if (value) tx.objectStore('state').put(value, 'folder:' + id);
         else tx.objectStore('state').delete('folder:' + id);
+        await done(tx);
+    }
+
+    // Files written by TeX kept across sessions (the page's outputs pane),
+    // in the state store: { keep: { path: bool }, files: { path: bytes } }
+    static async outputs(id) {
+        const tx = await transaction('state').catch(() => null);
+        return tx ? (await request(tx.objectStore('state').get('outputs:' + id)) ?? null) : null;
+    }
+    static async setOutputs(id, value) {
+        const tx = await transaction('state', 'readwrite').catch(() => null);
+        if (!tx) return;
+        if (value) tx.objectStore('state').put(value, 'outputs:' + id);
+        else tx.objectStore('state').delete('outputs:' + id);
         await done(tx);
     }
 

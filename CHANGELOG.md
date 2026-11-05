@@ -7,6 +7,22 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **Files written by TeX, listed and kept.** A pane under the files lists
+  what the document writes (`.aux`, `.toc`, `.out`...): shown on a click;
+  kept for the next visit, cleaned, added to the project or downloaded
+  from a right-click; added by a drag onto the files. Kept files, by
+  default those LaTeX reads back (aux, toc, lof, lot, out, nav, snm), are
+  saved in the state store (`Project.outputs`, key `outputs:<id>`) and
+  given to the next session as the base version of the output, as if
+  written by a previous pass (`tex_seed_output`): on the manual, a reload
+  needs no extra pass instead of several. The worker posts the files
+  that changed when the document is finished (`tex_outputs`, message
+  `outputs`). Clean starts the run again without the file. Fixed on the
+  way, in `tex_set_file`: a file given by the page now replaces the base
+  version TeX wrote in a previous pass, which reads preferred, so a file
+  added to the project (or edited there) is the one read. Tested in
+  Chromium, with both engine builds (JSPI and plain).
+
 - **⇄ toggles the folder sync.** It stays pressed while the project is
   linked to a folder (synced, or waiting for Reconnect) and, pressed again,
   unlinks it (the files stay on both sides); its title names the folder.
