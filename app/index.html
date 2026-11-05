@@ -644,7 +644,14 @@
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { Sync } from './ui/sync.js';
     import { FolderRemote, folderSupported, folderPaths, upgradeFolderLink } from './ui/folder.js';
-    import { Dropbox, DropboxRemote, dropboxAvailable, dropboxPaths } from './ui/dropbox.js';
+    // Dropbox: only with an app key in config.js (read as a namespace: a
+    // config.js without it is fine); its code loaded then, and a failure
+    // there leaves the rest of the app as it is
+    import * as appConfig from './config.js';
+    const dropboxAvailable = () => !!appConfig.DROPBOX?.appKey;
+    let dropboxLoading = null;
+    const loadDropbox = () => dropboxLoading ??= import('./ui/dropbox.js')
+        .catch(err => { dropboxLoading = null; throw err; });
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
@@ -3637,9 +3644,15 @@
         if (!kind) $('folder-box').hidden = true;
     }
 
-    function startFolder(link) {
+    async function startFolder(link) {
         folderSync?.stop();
-        const remote = link.kind === 'dropbox' ? new DropboxRemote(link) : new FolderRemote(link.handle);
+        let remote;
+        try {
+            remote = link.kind === 'dropbox' ? new (await loadDropbox()).DropboxRemote(link) : new FolderRemote(link.handle);
+        } catch (err) {
+            console.warn('sync:', err);
+            return notify(`Cannot sync: ${err.message}`, true);
+        }
         folderSync = new Sync(project, link.kind === 'dropbox' ? link : upgradeFolderLink(link), remote, folderHooks);
         folderLinked(link);
         folderSync.start();
@@ -3711,7 +3724,8 @@
     });
 
     // The Dropbox folder to sync with, chosen in a dialog: its path, or null
-    function chooseDropboxFolder() {
+    async function chooseDropboxFolder() {
+        const { Dropbox } = await loadDropbox();
         const dialog = $('dropbox-dialog'), list = $('dropbox-folders');
         let path = '';
         const show = async to => {
@@ -3760,7 +3774,9 @@
 
     $('link-dropbox').addEventListener('click', async () => {
         if (!await switchingFrom('dropbox')) return;
+        let Dropbox, dropboxPaths;
         try {
+            ({ Dropbox, dropboxPaths } = await loadDropbox());
             if (!await Dropbox.connected()) await Dropbox.connect();
         } catch (err) {
             return notify(`Not connected to Dropbox: ${err.message}`, true);
@@ -3797,8 +3813,12 @@
             button.title = FOLDER_UNAVAILABLE;
         }
         $('link-dropbox').hidden = !dropboxAvailable();
-        const link = await Project.folder(project.id);
-        if (link && (link.kind === 'dropbox' ? dropboxAvailable() : folderSupported())) startFolder(link);
+        try {
+            const link = await Project.folder(project.id);
+            if (link && (link.kind === 'dropbox' ? dropboxAvailable() : folderSupported())) await startFolder(link);
+        } catch (err) {
+            console.warn('sync:', err);
+        }
     }
 
     mainSelect.addEventListener('change', () => project.setMain(mainSelect.value || null));
