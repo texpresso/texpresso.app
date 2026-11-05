@@ -76,9 +76,47 @@ profile-retcon: $(RETCON_DIR)/xdvipdfmx.js
 endif
 endif
 
+# The LuaTeX engine: rmain.c driving the LuaTeX of commode
+# (tools/luatex/build-retcon TAGS=1 LIB=DIR, with WASM=... for wasm), whose
+# stdio and kpathsea are lio.c and lkpse.c; LUATEX_native and LUATEX_wasm are
+# the directories of the libraries. Its primitives (prims.c, the outside
+# calls of the compartment) are compiled here, the calls of the files of the
+# system renamed to those of lio.c.
+LUATEX_SYS := stat stat64 lstat lstat64 access opendir readdir readdir64 closedir mkdir \
+  rmdir chdir getcwd unlink remove rename utime readlink symlink link tmpfile tmpfile64 \
+  mkstemp mkstemp64 mkdtemp getenv popen pclose system execv execve fork
+LUATEX_PRIMS_FLAGS := -w -Dexit=retcon_trail_exit $(foreach f,$(LUATEX_SYS),'-D$(f)(...)=lio_$(f)(__VA_ARGS__)')
+# (src/bridge: the headers of the bridge of the retcon engine, from TeXpresso
+# and commode, for the types of rmain.c)
+LUATEX_FLAGS := -DRETCON_LUATEX -Isrc -Isrc/bridge
+
+ifeq ($(NO_NATIVE),)
+ifneq ($(LUATEX_native),)
+LUATEX_NATIVE_OBJS := $(RETCON_DIR)/luatex/rmain_native.o $(RETCON_DIR)/luatex/util_native.o \
+  $(RETCON_DIR)/luatex/lkpse_native.o $(RETCON_DIR)/luatex/prims_native.o $(RETCON_DIR)/bibtex_native.o
+
+$(RETCON_DIR)/luatex/rmain_native.o: src/rmain.c src/lio.c $(LUATEX_native)/include/retcon_clock.h
+	@mkdir -p $(dir $@)
+	$(CC_native) -std=gnu11 -O2 -g -DFORMAT_GENERATION $(LUATEX_FLAGS) -I$(LUATEX_native)/include -c -o $@ $<
+
+$(RETCON_DIR)/luatex/%_native.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(CC_native) -std=gnu11 -O2 -g $(LUATEX_FLAGS) -I$(LUATEX_native)/include -c -o $@ $<
+
+$(RETCON_DIR)/luatex/prims_native.o: $(LUATEX_native)/prims.c
+	@mkdir -p $(dir $@)
+	$(CC_native) -std=gnu11 -O2 $(LUATEX_PRIMS_FLAGS) -I$(LUATEX_native) -c -o $@ $<
+
+$(RETCON_DIR)/dluatex-bin.exe: $(LUATEX_NATIVE_OBJS) $(LUATEX_native)/luatex-retcon.o
+	$(LD_native) -o $@ $^ $(shell cat $(LUATEX_native)/libs) -lz
+
+profile-retcon: $(RETCON_DIR)/dluatex-bin.exe
+endif
+endif
+
 .PHONY: profile-retcon clean-retcon
 profile-retcon:
-	@test -n "$(RETCON_native)$(RETCON_wasm)" || \
+	@test -n "$(RETCON_native)$(RETCON_wasm)$(LUATEX_native)$(LUATEX_wasm)" || \
 	  { echo "The retcon profile needs RETCON_native=DIR and/or RETCON_wasm=DIR"; exit 2; }
 
 clean-retcon:

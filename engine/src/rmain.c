@@ -22,7 +22,20 @@
    (retcon_clock.h); the XDV carries the tags of the glyphs (operation 250).
    The errors are placed with them. */
 
+#ifdef RETCON_LUATEX
+// (memfd_create, stat64)
+#define _GNU_SOURCE
+// The LuaTeX compartment (doc/RETCON.md): its interface is the main, the
+// runtime and the clock; its stdio and kpathsea are implemented here (lio.c)
+#include "tectonic_bridge_core.h"
+int luatex_main(int argc, char **argv);
+// The name of the format of the host, for LuaTeX (--fmt)
+#define LUATEX_FORMAT "texpresso"
+// The directory of the fonts of the VFS, for luaotfload (see lio.c)
+#define LIO_FONTS "/fonts"
+#else
 #include "compartment.h"
+#endif
 #include "retcon_trail.h"
 #include "retcon_clock.h"
 #include "tectonic_bridge_flate.h"
@@ -38,6 +51,7 @@
 #include <stddef.h>
 #include <strings.h>
 #include <dirent.h>
+#include <sys/time.h>
 #include <time.h>
 #ifdef __GLIBC__
 #include <malloc.h>
@@ -145,6 +159,8 @@ typedef struct
   size_t pos;
   enum output_channel chan;
   FILE *file;
+  // The end of the file was read (the stdio of LuaTeX)
+  bool eof;
 } handle_t;
 
 enum { MAX_HANDLES = 256 };
@@ -709,9 +725,9 @@ static struct vfs_entry *try_lookup(const char *prefix, const char *path, const 
   return entry;
 }
 
-static struct vfs_entry *open_reader(const char *path, ttbc_file_format format)
+// The entry of [path] with the extensions [exts0] (see extensions_to_try)
+static struct vfs_entry *open_reader_exts(const char *path, const char **exts0)
 {
-  const char **exts0 = extensions_to_try(format);
   struct vfs_entry *entry;
 
   // Files are relative to the working directory, the root of user files:
@@ -722,6 +738,11 @@ static struct vfs_entry *open_reader(const char *path, ttbc_file_format format)
     while (*path == '/')
       path++;
   }
+#ifdef RETCON_LUATEX
+  // (the fonts of the VFS, in a directory of their own for luaotfload)
+  if (strncmp(path, LIO_FONTS "/", sizeof LIO_FONTS) == 0)
+    path += sizeof LIO_FONTS;
+#endif
 
   // Step 1: find in vfs cache, try all extensions and bundle
   entry = try_lookup("", path, exts0);
@@ -753,7 +774,7 @@ static struct vfs_entry *open_reader(const char *path, ttbc_file_format format)
     {
       fprintf(stderr, "lookup %s: using %s (case differs)\n", path, real);
       nocase_lookup = true;
-      entry = open_reader(real, format);
+      entry = open_reader_exts(real, exts0);
       nocase_lookup = false;
       return entry;
     }
@@ -827,6 +848,11 @@ static struct vfs_entry *open_reader(const char *path, ttbc_file_format format)
   fs_fetch(path, *exts0, index0, entry->input.data, sz);
 
   return entry;
+}
+
+static struct vfs_entry *open_reader(const char *path, ttbc_file_format format)
+{
+  return open_reader_exts(path, extensions_to_try(format));
 }
 
 /***************/
@@ -950,19 +976,9 @@ static void observe(handle_t *h, size_t n)
   }
 }
 
-ttbc_input_handle_t *ttstub_input_open(const char *path, ttbc_file_format format, int is_gz)
+// A file of the VFS opened for reading, whose reads are tracked if [text]
+static handle_t *input_open(const char *path, ttbc_file_format format, bool text)
 {
-  if (is_gz)
-    return NULL;
-
-  if (format == TTBC_FILE_FORMAT_FORMAT)
-  {
-    if (!state.format.data)
-      return NULL;
-    return (void *)new_handle(H_FORMAT);
-  }
-
-  bool text = format == TTBC_FILE_FORMAT_TEX || format == TTBC_FILE_FORMAT_TECTONIC_PRIMARY;
   if (text && !state.aux_file_cycle && str_endswith(path, ".aux"))
   {
     fprintf(stderr, "Opening auxiliary file, good time for snapshot\n");
@@ -988,7 +1004,23 @@ ttbc_input_handle_t *ttstub_input_open(const char *path, ttbc_file_format format
   h->entry = entry;
   h->text = text;
   snprintf(last_open, sizeof last_open, "%s", entry->path);
-  return (void *)h;
+  return h;
+}
+
+ttbc_input_handle_t *ttstub_input_open(const char *path, ttbc_file_format format, int is_gz)
+{
+  if (is_gz)
+    return NULL;
+
+  if (format == TTBC_FILE_FORMAT_FORMAT)
+  {
+    if (!state.format.data)
+      return NULL;
+    return (void *)new_handle(H_FORMAT);
+  }
+
+  bool text = format == TTBC_FILE_FORMAT_TEX || format == TTBC_FILE_FORMAT_TECTONIC_PRIMARY;
+  return (void *)input_open(path, format, text);
 }
 
 ttbc_input_handle_t *ttstub_input_open_primary(void)
@@ -1250,6 +1282,10 @@ void ttstub_pic_set_cached_bounds(const char *name, int type, int page, const fl
 {
 }
 
+#ifdef RETCON_LUATEX
+#include "lio.c"
+#endif
+
 /*******************************/
 /* Reporting errors & warnings */
 /*******************************/
@@ -1337,6 +1373,29 @@ static struct vfs_entry *tag_line(uint32_t tag, int *line)
       *line += 1;
   return e;
 }
+
+#ifdef RETCON_LUATEX
+// The errors of LuaTeX, which has no diagnostics: the new ones of the clock,
+// each placed where it was raised (its message, the first line of the error
+// in the log)
+static void post_errors(void)
+{
+  for (; state.errors < input_clock_error_count; state.errors++)
+  {
+    input_clock_error *err = &input_clock_errors[state.errors];
+    outbuf_putc(&state.bdiag, CHAN_DIAG, 'E');
+    int line;
+    struct vfs_entry *e = tag_line(err->raised, &line);
+    if (e)
+    {
+      int n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d: ", e->path, line);
+      outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n < (int)sizeof scratch_buf ? n : 0);
+    }
+    outbuf_write(&state.bdiag, CHAN_DIAG, input_clock_error_texts + err->text, err->text_len);
+    outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
+  }
+}
+#endif
 
 void ttstub_diag_finish(ttbc_diagnostic_t *diag)
 {
@@ -2578,6 +2637,47 @@ static bool converge(void)
 // Results of tex_start
 enum { TEX_FAILED = 0, TEX_DONE = 1, TEX_RESTART = 2 };
 
+#ifdef RETCON_LUATEX
+// The command line of LuaTeX: the document with the format of the host, in
+// DVI (the tags are operations of the DVI), without stops on errors
+static char *luatex_argv[8];
+static int luatex_argc;
+
+static void luatex_args(const char *jobname)
+{
+  static char *args[] = {"luatex", "--fmt=" LUATEX_FORMAT, "--output-format=dvi",
+                         "--progname=lualatex", "--interaction=nonstopmode", NULL, NULL};
+  free(args[5]);
+  args[5] = strdup(jobname);
+  memcpy(luatex_argv, args, sizeof args);
+  luatex_argc = 6;
+}
+#endif
+
+// A step of the compartment, resumed where it yielded
+static int run_engine(void)
+{
+#ifdef RETCON_LUATEX
+  return luatex_main(luatex_argc, luatex_argv);
+#else
+  return tt_run_engine("xetex.fmt", state.jobname, state.document_time);
+#endif
+}
+
+// The compartment exited: whether the run failed. LuaTeX always ends by
+// exit (with the status 1 after errors): only a fatal error of the driver
+// fails it.
+static bool run_failed(void)
+{
+  int status;
+#ifdef RETCON_LUATEX
+  (void)status;
+  return state.fatal != NULL;
+#else
+  return retcon_trail_exited(&status) || state.fatal;
+#endif
+}
+
 static int drive(void);
 
 // Run the document. In incremental mode (the host waits in POLL_DONE), the
@@ -2595,8 +2695,12 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
   state.jobname = strdup(jobname);
   state.document_time = document_time;
 
+#ifdef RETCON_LUATEX
+  luatex_args(jobname);
+#else
   // No SyncTeX: the tags of the input clock place the glyphs exactly
   compartment_set_synctex_enabled(false);
+#endif
 
   mark_set(MARK_BEGIN_DOCUMENT, jobname);
 
@@ -2650,8 +2754,11 @@ static int drive(void)
   {
     state.cycle += 1;
     elapsed_ms();
-    tt_history_t r = tt_run_engine("xetex.fmt", state.jobname, state.document_time);
+    int r = run_engine();
     int elapsed = elapsed_ms();
+#ifdef RETCON_LUATEX
+    post_errors();
+#endif
 
     if (retcon_trail_is_suspended())
     {
@@ -2683,8 +2790,7 @@ static int drive(void)
     {
       flush_output();
       post_clock();
-      int status;
-      if (retcon_trail_exited(&status) || state.fatal)
+      if (run_failed())
       {
         fprintf(stderr, "# Failed at step %d\n", state.cycle);
         host_fatal(state.fatal ? state.fatal : "the engine stopped");
@@ -2843,10 +2949,15 @@ static int host_poll(int reason, unsigned cycle)
        c = xtable_next(&state.vfs, c))
   {
     struct vfs_entry *e = c->value;
-    if (!e || !e->output || strchr(e->path, '/'))
+    if (!e || !e->output || strncmp(e->path, "bundle://", 9) == 0)
       continue;
+    // (the files of directories with their / as %2F)
+    char flat[PATH_MAX], *q = flat;
+    for (const char *p = e->path; *p && q < flat + sizeof flat - 4; p++)
+      q = *p == '/' ? stpcpy(q, "%2F") : (*q = *p, q + 1);
+    *q = 0;
     char name[PATH_MAX];
-    snprintf(name, sizeof(name), "%s/%s.%d", outdir, e->path, run);
+    snprintf(name, sizeof(name), "%s/%s.%d", outdir, flat, run);
     FILE *o = fopen(name, "wb");
     if (!o)
       abort();
@@ -2907,6 +3018,38 @@ int main(int argc, char **argv)
       return 2;
     }
 
+#ifdef RETCON_LUATEX
+    // lualatex.ini, its jobname the name of the format: the format is
+    // written in the working directory
+    {
+      const char *base = strrchr(format_file, '/');
+      base = base ? base + 1 : format_file;
+      char job[PATH_MAX];
+      snprintf(job, sizeof job, "--jobname=%.*s", (int)(strcspn(base, ".")), base);
+      char *args[] = {"luatex", "-ini", "--progname=lualatex", "--interaction=nonstopmode",
+                      job, "lualatex.ini", NULL};
+      retcon_trail_set_step_limit(0);
+      state.document_time = DOCUMENT_TIME;
+      printf("Running...\n");
+      do
+        luatex_main(6, args);
+      while (retcon_trail_is_suspended());
+      flush_output();
+      int status = 1;
+      retcon_trail_exited(&status);
+      // The terminal, and the log in JOB.log
+      fwrite(native_output[CHAN_OUT].data, 1, native_output[CHAN_OUT].len, stdout);
+      snprintf(job, sizeof job, "%.*s.log", (int)(strcspn(base, ".")), base);
+      FILE *log = fopen(job, "wb");
+      if (log)
+      {
+        fwrite(native_output[CHAN_LOG].data, 1, native_output[CHAN_LOG].len, log);
+        fclose(log);
+      }
+      printf(status == 0 ? "Generated format.\n" : "Error during format generation (status %d).\n", status);
+      return status == 0 ? 0 : 1;
+    }
+#else
     compartment_set_in_initex_mode(true);
     retcon_trail_set_step_limit(0);
     state.jobname = "xelatex.ini";
@@ -2926,6 +3069,7 @@ int main(int argc, char **argv)
     else
       printf("Error during format generation (history %d).\n", result);
     return result == HISTORY_SPOTLESS ? 0 : 1;
+#endif
   }
 #endif
 
