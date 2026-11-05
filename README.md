@@ -162,7 +162,7 @@ The scripts, in `deploy/`:
   then its list `NAME/vREVISION.lst`, which says the folder of each file. `format` makes the
   format of each bundle when the engine changed, and uploads it under a
   name made from its hash. `app` copies the app and the wasm engine of
-  `ENGINE_BUILD` (default `build/engine/release`), writes a `config.js`
+  `ENGINE_BUILD` (default `build/engine/kernel`, the engine with the tags), writes a `config.js`
   with the bundles and the bucket's addresses, and deploys the Worker with
   wrangler. `check` fetches the app, the signalling WebSocket, and for
   each bundle its list, format and a file, and checks their headers.

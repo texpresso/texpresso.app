@@ -38,7 +38,7 @@ BUCKET=texpresso-data
 #EXTRA_ORIGINS="http://localhost:8000"
 #CORS_REPLACE=                  # set: setup removes the origins it is not given
 #RCLONE_REMOTE=r2
-#ENGINE_BUILD=$REPO/build/engine/release
+#ENGINE_BUILD=$REPO/build/engine/kernel
 #OUT=$REPO/build/deploy
 #WRANGLER="npx --yes wrangler@4"
 
