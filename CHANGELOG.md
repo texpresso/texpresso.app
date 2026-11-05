@@ -36,7 +36,7 @@ wrong or new, and its consequences. Known problems are in
   figures whose transparency group is now kept (3 documents, a few dozen
   pixels at 40 dpi with MuPDF). The program is 632 KB (614 KB before).
 
-- **PDF export, with xdvipdfmx.** ⇩ in the bar of the preview downloads
+- **PDF export, with xdvipdfmx.** Export PDF, next to Rebuild, downloads
   the PDF of the document. `engine/src/xdvipdfmx` vendors Tectonic's
   xdvipdfmx (`tectonic_engine_xdvipdfmx` 0.4.4, `tectonic_pdf_io` 0.5.3:
   dvipdfmx of TeX Live 2022) and the C side of its bridge, built as a program of
