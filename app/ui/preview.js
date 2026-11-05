@@ -85,15 +85,25 @@ export class Preview {
         // The layout follows at the next frame: in the observer, pages made
         // taller by fit-width bring a scrollbar, which narrows the container
         // again in the same frame (a loop the browser complains about)
+        // Hidden (the editor only), the container loses its scroll position:
+        // shown again, the place kept by trackPage is restored, once laid
+        // out (until then, pages have their former sizes: not tracked)
         let width = container.clientWidth, height = container.clientHeight, frame = 0;
         new ResizeObserver(() => {
+            if (!container.clientHeight) this.hidden = true;
             cancelAnimationFrame(frame);
             frame = requestAnimationFrame(() => {
                 if (container.clientWidth === width && container.clientHeight === height) return;
                 width = container.clientWidth;
                 height = container.clientHeight;
-                if (this.mode !== 'fit-width' && this.mode !== 'fit-page') return;
-                this.relayout();
+                if (!height) return;
+                if (this.mode === 'fit-width' || this.mode === 'fit-page') this.relayout();
+                if (this.hidden) {
+                    this.hidden = false;
+                    const page = this.pages[this.scrollPlace?.index];
+                    if (page) container.scrollTop = page.el.offsetTop + this.scrollPlace.fraction * page.el.offsetHeight;
+                    this.trackPage();
+                }
             });
         }).observe(container);
 
@@ -309,10 +319,18 @@ export class Preview {
             return;
         }
         const c = this.container, middle = c.scrollTop + c.clientHeight / 2;
+        // Hidden, or just shown (see the constructor): the place stays
+        if (!c.clientHeight || this.hidden) return;
         let current = this.pages.length ? 0 : -1;
         for (let i = 0; i < this.pages.length; i++)
             if (this.pages[i].el.offsetTop <= middle) current = i;
         this.current = current;
+        // The page at the top, and how far down it: where to come back
+        const top = this.pages.findIndex(p => p.el.offsetTop + p.el.offsetHeight > c.scrollTop);
+        if (top >= 0) {
+            const el = this.pages[top].el;
+            this.scrollPlace = { index: top, fraction: el.offsetHeight ? (c.scrollTop - el.offsetTop) / el.offsetHeight : 0 };
+        }
         this.onPage(current, this.pages.length);
     }
 
