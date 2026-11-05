@@ -59,6 +59,10 @@ FLAGS_wasm += -sSUPPORT_LONGJMP=wasm
 LDFLAGS_wasm += -sWASM=1 \
   -sEXPORTED_RUNTIME_METHODS=stackSave,stackRestore,wasmMemory,HEAP8,HEAPU8,HEAP16,HEAPU16,HEAP32,HEAPU32,HEAP64,HEAPU64 \
   -sINITIAL_MEMORY=256MB -sALLOW_MEMORY_GROWTH=1 -sASSERTIONS=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker
+# xdvipdfmx (src.mk): an instance per export, started from the worker
+LDFLAGS_xdvipdfmx_wasm = -sINITIAL_MEMORY=64MB \
+  -sEXPORTED_FUNCTIONS=_xdvipdfmx_export,_xdvipdfmx_pdf,_xdvipdfmx_pdf_size,_xdvipdfmx_log,_malloc,_free \
+  -sEXPORTED_RUNTIME_METHODS=HEAPU8,UTF8ToString
 LDFLAGS_jspi = -sJSPI -sJSPI_IMPORTS=fs_lookup,fs_fetch,host_poll -sJSPI_EXPORTS=tex_start,tex_resume
 
 # Default entrypoint

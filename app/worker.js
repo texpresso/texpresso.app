@@ -368,6 +368,33 @@ let wasm = Promise.all([
 });
 
 // -----------------------------------------------------------------
+// PDF export: xdvipdfmx (engine/src/xdvipdfmx), a module of its own,
+// downloaded the first time. It keeps global state: an instance per export.
+// Files are looked up as TeX's, bundle files fetched synchronously: the
+// export blocks the worker for its duration (a run of TeX waits).
+
+let xdvipdfmx = null;
+
+async function exportPdf(xdv) {
+    xdvipdfmx ??= Promise.all([import('./xdvipdfmx.js'), compileRetrying('xdvipdfmx.wasm')])
+        .catch(err => { xdvipdfmx = null; throw err; });
+    const [[{ default: factory }, compiled], set] = await Promise.all([xdvipdfmx, bundleSet]);
+    const M = await factory({
+        instantiateWasm(imports, receive) {
+            WebAssembly.instantiate(compiled, imports).then(receive);
+            return {};
+        },
+    });
+    M.host = makeHost(M, set, fetchBundleFileSync, null);
+    const ptr = M._malloc(xdv.length);
+    M.HEAPU8.set(xdv, ptr);
+    const failed = M._xdvipdfmx_export(ptr, xdv.length, Date.now() / 1000, 1);
+    const log = M.UTF8ToString(M._xdvipdfmx_log());
+    const at = M._xdvipdfmx_pdf();
+    return { pdf: failed ? null : M.HEAPU8.slice(at, at + M._xdvipdfmx_pdf_size()), log };
+}
+
+// -----------------------------------------------------------------
 // Running the engine
 
 // enum poll_reason in dmain.c
@@ -718,6 +745,8 @@ async function run(Module, fmt, name) {
 //   when the document is finished: the files written by TeX that changed
 //   (all: every one, the first time)
 // - { cmd: 'result', id, success, fatal }  the run is over
+// - { cmd: 'exported', id, pdf, log, message }  after { cmd: 'export', id, xdv }:
+//   the PDF (null if it failed), the messages of xdvipdfmx, or an error
 
 self.onmessage = e => {
     const data = e.data;
@@ -765,6 +794,12 @@ self.onmessage = e => {
 
         case 'stop':
             if (session?.live) session.stop();
+            break;
+
+        case 'export':
+            exportPdf(data.xdv)
+                .then(({ pdf, log }) => postMessage({ cmd: 'exported', id: data.id, pdf, log }, pdf ? [pdf.buffer] : []))
+                .catch(err => postMessage({ cmd: 'exported', id: data.id, pdf: null, log: '', message: err.message }));
             break;
 
         default:

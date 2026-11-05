@@ -494,7 +494,7 @@ app() {
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
     "$APP/renderer" "$APP/ui" "$APP/vendor" "$dir/"
-  for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm; do
+  for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
   done
 
@@ -614,7 +614,7 @@ check() {
     loc=$(get "${APP_URL%/}" | header location)
     case $loc in */"$APP_PATH"/) ok "${APP_URL%/} redirects to $loc" ;; *) ko "${APP_URL%/} does not redirect to $APP_URL" ;; esac
   fi
-  for f in dxetex-bin.wasm dxetex-bin-jspi.wasm; do
+  for f in dxetex-bin.wasm dxetex-bin-jspi.wasm xdvipdfmx.wasm; do
     t=$(get "$APP_URL$f" | header content-type)
     [ "$t" = application/wasm ] && ok "$f: $t" || ko "$f: Content-Type '$t', expected application/wasm"
   done
