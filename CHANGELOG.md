@@ -7,6 +7,20 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **While the user types, the engine stops after the pages on screen.**
+  Each edit rolls it back, so the pages after the viewport were computed
+  only to be thrown away by the next keystroke: now, at the end of the
+  last page in the viewport, the worker waits until the edits stop for
+  300 ms (`TYPING_IDLE_MS`), then goes on; an edit meanwhile wakes it
+  as before. The page sends the last page in the viewport with the page
+  shown (`view`: `last`, Infinity when the space after the pages shows).
+  On a 49-page document, typing at the top keeps the XDV under 50 KB
+  (the whole: 1.2 MB).
+
+- **Low power mode** (⚙): the engine always stops after the pages on
+  screen, and goes on when a later one is shown (`shown`: the status
+  says so); Export PDF asks for the whole document (`whole`) first.
+
 - **Projects commit to GitHub and pull from it.** The branch button,
   after ☁, links the project to a repository (a branch, or a folder of
   it), on demand rather than synced: Commit… sends the project's changes

@@ -560,6 +560,9 @@
     <label><input type="checkbox" name="swap"> Preview on the left</label>
     <label><input type="checkbox" name="vim"> Vim keys</label>
     <p class="hint">In the editor: Esc for normal mode, <kbd>:w</kbd> saves.</p>
+    <label><input type="checkbox" name="lowPower"> Low power</label>
+    <p class="hint">Only the pages on screen are compiled; the next ones as you scroll to them. Saves battery on
+      long documents.</p>
     <label><input type="checkbox" name="crashes"> Send crash reports</label>
     <p class="hint" id="crashes-hint">When the engine or the app fails: the error, the app's version and the browser,
       never your documents. Repeats are sent once a day.</p>
@@ -792,7 +795,7 @@
     // preview, the preview on the left, Vim keys, the theme (auto follows the
     // system), crash reports
     const SETTINGS_KEY = 'texpresso.settings';
-    const settings = { cursor: false, swap: false, vim: false, theme: 'auto', crashes: true };
+    const settings = { cursor: false, swap: false, vim: false, theme: 'auto', crashes: true, lowPower: false };
     try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {}); } catch {}
     const saveSettings = () => {
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
@@ -1860,6 +1863,7 @@
         settingsForm.swap.checked = settings.swap;
         settingsForm.vim.checked = settings.vim;
         settingsForm.crashes.checked = settings.crashes;
+        settingsForm.lowPower.checked = settings.lowPower;
         settingsForm.crashes.closest('label').hidden = $('crashes-hint').hidden = !CRASH_URL;
         settingsForm.theme.value = settings.theme;
         renderBundles();
@@ -1892,12 +1896,15 @@
         const vimChanged = settings.vim !== settingsForm.vim.checked;
         settings.vim = settingsForm.vim.checked;
         settings.crashes = settingsForm.crashes.checked;
+        const powerChanged = settings.lowPower !== settingsForm.lowPower.checked;
+        settings.lowPower = settingsForm.lowPower.checked;
         settings.theme = settingsForm.theme.value;
         saveSettings();
         document.body.classList.toggle('swap', settings.swap);
         applyLayout();
         setTheme();
         if (vimChanged) setKeys();
+        if (powerChanged) sendPower();
         markCursor({ scroll: true });
     });
 
@@ -3069,12 +3076,35 @@
     pageInput.addEventListener('focus', () => pageInput.select());
 
     // The engine computes the page shown first, and waits for it to be drawn
-    // before going on (see POLL_PAGE in dmain.c)
-    let viewSent = -1, waitingDraw = -1;
+    // before going on (see POLL_PAGE in dmain.c); while the user types, it
+    // stops after the last page in the viewport (see TYPING_IDLE_MS in
+    // worker.js)
+    let viewSent = -1, lastSent = -1, waitingDraw = -1;
     function sendView() {
-        if (!worker || preview.current === viewSent) return;
+        if (!worker || (preview.current === viewSent && preview.last === lastSent)) return;
         viewSent = preview.current;
-        worker.postMessage({ cmd: 'view', page: viewSent });
+        lastSent = preview.last;
+        worker.postMessage({ cmd: 'view', page: viewSent, last: lastSent });
+        if (shownAt >= 0 && lastSent > shownAt) goingOn();
+    }
+
+    // Low power mode: the engine stops after the pages in the viewport
+    // ('shown', at shownAt), and goes on when a later one is shown, or the
+    // mode is left, or the whole document is wanted (the PDF)
+    let shownAt = -1;
+    function sendPower() {
+        worker?.postMessage({ cmd: 'power', low: settings.lowPower });
+        if (!settings.lowPower && shownAt >= 0) goingOn();
+    }
+    function wantWhole() {
+        worker?.postMessage({ cmd: 'whole' });
+        if (shownAt >= 0) goingOn();
+    }
+    function goingOn() {
+        shownAt = -1;
+        busy = true;
+        changeStart = performance.now();
+        setStatus('busy', 'Compiling…');
     }
     function drawnPage() {
         waitingDraw = -1;
@@ -3269,6 +3299,7 @@
 
     // The document is finished (again).
     async function onDone() {
+        shownAt = -1;
         busy = false;
         fatalMessage = null;
         finishOutputs();
@@ -3281,6 +3312,20 @@
         if (texError) report(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
         else report(`${count} page(s) in ${ms} ms`);
         lastDuration = ms;
+        notifyIdle();
+    }
+
+    // Low power mode: the pages up to page done, the engine waits for a later
+    // one to be shown
+    async function onShown(page) {
+        busy = false;
+        shownAt = page;
+        renderOutputs();
+        await scheduleRender();
+        const ms = Math.round(performance.now() - changeStart);
+        const texError = firstError();
+        report(`${page + 1} page(s) in ${ms} ms; low power: the next ones as you scroll${texError ? ', with errors: ' + texError : ''}`,
+            !!texError);
         notifyIdle();
     }
 
@@ -3315,8 +3360,15 @@
         button.disabled = true;
         let result;
         try {
-            if (busy || dirty || debounce) notify('The PDF, once compiled…');
+            if (busy || dirty || debounce || settings.lowPower) notify('The PDF, once compiled…');
+            // In low power mode, the whole document (a stop at the pages shown
+            // may have been said before the worker heard it: asked again)
+            if (settings.lowPower) wantWhole();
             await idle();
+            while (shownAt >= 0) {
+                wantWhole();
+                await idle();
+            }
             if (!dvi.length || !worker) {
                 notify('Nothing to download yet: no page', true);
                 return null;
@@ -3488,6 +3540,10 @@
                 onPaused();
                 break;
 
+            case 'shown':
+                onShown(data.page);
+                break;
+
             case 'failed':
                 onFailed(data.message);
                 break;
@@ -3571,8 +3627,9 @@
         params.set('bundle', bundle.name);
         worker = new Worker('worker.js?' + params, { type: 'module', name: 'TeXworker' });
         worker.onmessage = onWorkerMessage;
-        viewSent = -1;
+        viewSent = lastSent = shownAt = -1;
         sendView();
+        sendPower();
         worker.onerror = ev => {
             // This catches errors that bypass the worker’s own handler
             console.error('🛑 Uncaught worker error:', ev.message, ev);

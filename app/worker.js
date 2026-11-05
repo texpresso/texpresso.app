@@ -428,6 +428,13 @@ const HOLD_IN_BURSTS = true;
 const BURST_MS = 300;
 const HOLD_MAX_MS = 2000;
 
+// While the user types, the engine stops after the last page in the
+// viewport, until the edits stop for TYPING_IDLE_MS: the pages after it
+// would be thrown away by the next edit. In low power mode, it stops there
+// always, until a later page is shown (or the whole document is asked for:
+// the PDF).
+const TYPING_IDLE_MS = 300;
+
 // Yields without the 4 ms clamping of nested timers.
 const channel = new MessageChannel();
 const yielded = [];
@@ -460,6 +467,10 @@ class Session {
         this.held = [];           // patches not given to the engine yet (bursts)
         this.heldSince = 0;
         this.heldCursor = null;   // the cursor in the text with them
+        this.lastEdit = 0;        // when the last change came
+        this.recheck = null;      // waiting after the pages shown: whether to go on
+        this.recheckTimer = 0;
+        this.whole = false;       // the whole document wanted, low power or not
         this.changedSince = null; // first change given since the page shown was finished
         this.outputs = null;      // path → contents of the files TeX wrote, as last posted
     }
@@ -548,6 +559,7 @@ class Session {
     // waiting engine is woken up only if the change affects the run. In a
     // burst, edits are held (see HOLD_IN_BURSTS).
     update({ put = {} }, patch = null) {
+        this.lastEdit = performance.now();
         const files = Object.keys(put);
         if (patch && !files.length && this.holding()) {
             this.held.push(patch);
@@ -562,6 +574,8 @@ class Session {
         if (invalidated) this.changedSince ??= performance.now();
         if (!this.wake) return;
         if (invalidated) this.resume(0);
+        // Waiting after the pages shown, for the typing to stop: longer
+        else if (this.state === 'typing') this.recheck();
         else postMessage({ cmd: 'unchanged', id: this.id });
     }
 
@@ -602,6 +616,8 @@ class Session {
     resume(value) {
         const wake = this.wake;
         this.wake = null;
+        this.recheck = null;
+        clearTimeout(this.recheckTimer);
         this.state = 'running';
         wake?.(value);
     }
@@ -625,8 +641,10 @@ class Session {
         const now = performance.now();
         if (this.held.length && now - this.heldSince > HOLD_MAX_MS) this.release();
         // Held edits instead of waiting: the engine goes on with them
-        if (reason === POLL_DONE)
+        if (reason === POLL_DONE) {
+            this.whole = false;
             return this.finishedShown() ? 0 : this.wait('done', { cmd: 'done' });
+        }
         if (reason === POLL_FAILED)
             return this.finishedShown() ? 0 : this.wait('failed', { cmd: 'failed', message: this.fatal });
         if (reason === POLL_EXPANSION) {
@@ -636,8 +654,14 @@ class Session {
         }
         // At the end of the page being looked at, wait for the page to show
         // it before computing the next ones (at most PAGE_WAIT_MS)
-        if (reason === POLL_PAGE && cycle - 1 === view)
-            return this.waitDrawn(cycle - 1);
+        if (reason === POLL_PAGE) {
+            const page = cycle - 1;
+            const drawn = page === view ? this.waitDrawn(page) : null;
+            // After the last page in the viewport: maybe a wait
+            if (page >= viewLast && view >= 0 && (lowPower || now - this.lastEdit < TYPING_IDLE_MS))
+                return drawn ? drawn.then(stop => stop || this.waitShown(page)) : this.waitShown(page);
+            if (drawn) return drawn;
+        }
         // At the end of another page, its outputs are posted: yield anyway,
         // so that edits made meanwhile are seen before the next page
         if (reason !== POLL_PAGE && now - this.lastYield < YIELD_MS) return 0;
@@ -648,9 +672,37 @@ class Session {
     }
 }
 
-// The page shown by the UI (index), whose display comes first
-let view = -1;
+// The page shown by the UI (index), whose display comes first, and the last
+// page in the viewport (Infinity: the space after the pages too)
+let view = -1, viewLast = Infinity;
+let lowPower = false;
 const PAGE_WAIT_MS = 150;
+
+// After page, the last in the viewport: waits while the user types, and in
+// low power mode until a later page is shown (said with 'shown'). 1: stop.
+Session.prototype.waitShown = function (page) {
+    if (this.stopRequested) return 1;
+    const stays = () => lowPower && !this.whole && page >= viewLast;
+    const typing = () => this.lastEdit + TYPING_IDLE_MS - performance.now();
+    if (!stays() && typing() <= 0) return 0;
+    let said = false;
+    return new Promise(resolve => {
+        this.wake = resolve;
+        this.recheck = () => {
+            clearTimeout(this.recheckTimer);
+            const left = typing();
+            if (left > 0) {
+                this.state = 'typing';
+                this.recheckTimer = setTimeout(() => this.recheck?.(), left);
+            } else if (stays()) {
+                this.state = 'shown';
+                if (!said) postMessage({ cmd: 'shown', id: this.id, page });
+                said = true;
+            } else this.resume(0);
+        };
+        this.recheck();
+    });
+};
 
 Session.prototype.waitDrawn = function (page) {
     postMessage({ cmd: 'page', id: this.id, page });
@@ -735,12 +787,17 @@ async function run(Module, fmt, name) {
 // - { cmd: 'start', id, name, seeds: { path: Uint8Array } }  (seeds: files
 //   written by TeX in an earlier session, as if by a previous pass)
 // - { cmd: 'stop' }
+// - { cmd: 'view', page, last }  the page shown, the last in the viewport
+// - { cmd: 'power', low }    low power mode (see TYPING_IDLE_MS)
+// - { cmd: 'whole' }         the whole document, low power or not, once
 //
 // Replies, for the run started with id:
 // - { cmd: 'done', id }       the document is finished (again)
 // - { cmd: 'paused', id, cycle }  the engine seems to loop, waiting for a change
 // - { cmd: 'failed', id, message }  fatal error, waiting for a change
 // - { cmd: 'unchanged', id }  a change did not affect the finished run
+// - { cmd: 'shown', id, page }  low power mode: stopped after page, the last
+//   in the viewport, until a later one is shown
 // - { cmd: 'outputs', id, put: { path: Uint8Array }, remove: [path], all }
 //   when the document is finished: the files written by TeX that changed
 //   (all: every one, the first time)
@@ -767,6 +824,22 @@ self.onmessage = e => {
         // The page shown, and the end of its display after a 'page' message
         case 'view':
             view = data.page;
+            viewLast = data.last ?? data.page;
+            session?.recheck?.();
+            break;
+
+        // Low power mode: the engine stops after the pages shown
+        case 'power':
+            lowPower = data.low;
+            session?.recheck?.();
+            break;
+
+        // The whole document wanted (the PDF), until it is finished
+        case 'whole':
+            if (session) {
+                session.whole = true;
+                session.recheck?.();
+            }
             break;
 
         case 'drawn':
