@@ -46,7 +46,7 @@
   button { border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
   button:hover:not(:disabled) { background: var(--hover); }
   button.icon { border: none; background: none; padding: .1rem .35rem; color: var(--muted); }
-  #upload-folder { filter: grayscale(1); opacity: .7; }
+  #upload-folder span { filter: grayscale(1); opacity: .7; }
   button.icon:hover { color: var(--strong); }
   a.icon { padding: .1rem .35rem; color: var(--muted); text-decoration: none; font-weight: 600; }
   a.icon:hover { color: var(--strong); }
@@ -120,14 +120,19 @@
   #outputs li:hover .keep, #outputs li .keep[aria-pressed=true] { visibility: visible; }
   #outputs li .keep[aria-pressed=true] { color: var(--info); }
   #files.drop-output { outline: 2px dashed var(--info); outline-offset: -2px; }
-  #output-menu { position: fixed; z-index: 50; display: flex; flex-direction: column; min-width: 12rem; padding: .25rem 0;
+  .menu { position: fixed; z-index: 50; display: flex; flex-direction: column; min-width: 12rem; padding: .25rem 0;
                  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px;
                  box-shadow: 0 4px 16px rgba(0,0,0,.2); }
-  #output-menu[hidden] { display: none; }
-  #output-menu button { border: none; background: none; text-align: left; padding: .3rem .9rem; border-radius: 0; color: inherit; }
-  #output-menu button:hover, #output-menu button:focus-visible { background: var(--hover); }
-  #output-menu button[aria-checked=true]::before { content: '✓ '; }
-  #output-menu hr { border: none; border-top: 1px solid var(--border); margin: .25rem 0; width: 100%; }
+  .menu[hidden] { display: none; }
+  .menu button { border: none; background: none; text-align: left; padding: .3rem .9rem; border-radius: 0; color: inherit; }
+  .menu button:hover, .menu button:focus-visible { background: var(--hover); }
+  .menu button[aria-checked=true]::before { content: '✓ '; }
+  .menu hr { border: none; border-top: 1px solid var(--border); margin: .25rem 0; width: 100%; }
+  /* Moving files and folders in the files pane: where they would go */
+  #files li.drop-into { outline: 2px dashed var(--info); outline-offset: -2px; }
+  #files.drop-root { outline: 2px dashed var(--info); outline-offset: -2px; }
+  #files li.dir { cursor: default; }
+  #files li.dir:hover { background: var(--hover); }
   #output-dialog { max-width: min(48rem, calc(100vw - 3rem)); }
   #output-text { max-height: 60vh; overflow: auto; margin: 0; padding: .5rem; font-size: .8rem; background: var(--hover);
                  border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -366,7 +371,7 @@
   #jspi-warning p { margin: 0 0 .5rem; }
   #jspi-warning .buttons { display: flex; justify-content: flex-end; gap: .8rem; align-items: center; }
   /* A feature this browser lacks: shown greyed, explained on hover or click */
-  button.icon.unavailable { opacity: .4; cursor: help; }
+  button.icon.unavailable { opacity: .4; }
   button.icon.unavailable:hover { color: var(--muted); }
   #keep-offer small { color: var(--muted); }
   #keep-offer .buttons { display: flex; justify-content: flex-end; gap: .5rem; }
@@ -409,7 +414,7 @@
       <span class="title">Files</span>
       <button class="icon" id="new-file" title="New file">+</button>
       <button class="icon" id="upload" title="Upload files, or a project as .zip">⇪</button>
-      <button class="icon" id="upload-folder" title="Upload a folder">📁</button>
+      <button class="icon" id="upload-folder" title="Upload a folder"><span>📁</span></button>
       <input type="file" id="upload-input" multiple hidden>
       <input type="file" id="upload-folder-input" webkitdirectory hidden>
       <button class="icon" id="download" title="Download the project (.zip)">⇩</button>
@@ -457,6 +462,8 @@
       <input id="page-input" value="0" aria-label="Page"> <span>/ <span id="page-count">0</span></span>
       <button class="icon" id="next-page" title="Next page">▶</button>
       <span class="title"></span>
+      <button class="icon" id="slides" aria-pressed="false" title="Slides: one slide at a time, following the frame being edited (for beamer)">▭</button>
+      <button class="icon" id="present" title="Present: slides in full screen (arrows to move, Esc to leave)" hidden>⛶</button>
       <button class="icon" id="zoom-out" title="Zoom out">−</button>
       <select id="zoom" aria-label="Zoom">
         <option value="fit-width">Fit width</option>
@@ -467,8 +474,6 @@
         <option value="custom" hidden></option>
       </select>
       <button class="icon" id="zoom-in" title="Zoom in">+</button>
-      <button class="icon" id="slides" aria-pressed="false" title="Slides: one slide at a time, following the frame being edited (for beamer)">▭</button>
-      <button class="icon" id="present" title="Present: slides in full screen (arrows to move, Esc to leave)" hidden>⛶</button>
     </div>
     <div id="pages" tabindex="-1"></div>
   </section>
@@ -575,7 +580,8 @@
   </form>
 </dialog>
 
-<div id="output-menu" role="menu" hidden>
+<div id="file-menu" class="menu" role="menu" hidden></div>
+<div id="output-menu" class="menu" role="menu" hidden>
   <button role="menuitem" data-act="show">Show</button>
   <button role="menuitem" data-act="add">Add to the project</button>
   <button role="menuitem" data-act="keep">Keep for the next visit</button>
@@ -1024,7 +1030,12 @@
     function renderFiles() {
         const rows = [];
         let dirs = [];
-        for (const path of project.paths()) {
+        // Empty folders, as 'dir/' among the files (forgotten once a file is in)
+        const paths = project.paths();
+        const folders = project.folders();
+        const empty = folders.filter(dir => !paths.some(p => p.startsWith(dir + '/')));
+        if (empty.length !== folders.length) project.setFolders(empty);
+        for (const path of [...paths, ...empty.map(dir => dir + '/')].sort((a, b) => a.localeCompare(b))) {
             const parts = path.split('/');
             const name = parts.pop();
             // Headers for the directories not shared with the previous file
@@ -1035,11 +1046,16 @@
                 li.className = 'dir';
                 li.style.paddingLeft = `${0.4 + d}rem`;
                 li.textContent = parts[d] + '/';
+                li.dataset.dir = parts.slice(0, d + 1).join('/');
+                li.title = 'Right-click for more; drag files here to move them in';
+                li.draggable = true;
                 rows.push(li);
             }
             dirs = parts;
+            if (!name) continue;
 
             const li = document.createElement('li');
+            li.draggable = true;
             li.className = 'file' + (path === openPath ? ' active' : '');
             li.style.paddingLeft = `${0.4 + parts.length}rem`;
             li.title = path;
@@ -1076,9 +1092,7 @@
             if (ext === 'tex' && path !== project.main) action('★', 'Make it the main file', () => project.setMain(path));
             if (ext === 'zip') action('⇲', 'Extract…', () => extractZip(path));
             action('✎', 'Rename', () => renameFile(path));
-            action('✕', 'Delete', () => {
-                if (confirm(`Delete ${path}?`)) project.remove(path);
-            });
+            action('✕', 'Delete', () => deleteFile(path));
             li.addEventListener('click', () => {
                 openFile(path);
                 reveal('edit');
@@ -1111,6 +1125,220 @@
         project.rename(path, to);
         if (openPath !== to) openFile(to);
     }
+
+    // Folders: 'a/b' for the files under 'a/b/'
+    const inDir = (dir, path) => !dir || path.startsWith(dir + '/');
+    const dirOf = path => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    const baseName = path => path.slice(path.lastIndexOf('/') + 1);
+    const inFolder = (dir, name) => dir ? `${dir}/${name}` : name;
+
+    function newFileIn(dir) {
+        const path = askPath('Name of the new file:', inFolder(dir, 'chapter.tex'));
+        if (!path) return;
+        if (!project.files.has(path)) project.put(path, '');
+        openFile(path);
+        reveal('edit');
+    }
+
+    function newFolderIn(dir) {
+        const path = askPath('Name of the new folder:', inFolder(dir, 'figures'));
+        if (!path) return;
+        if (!project.paths().some(p => inDir(path, p))) project.setFolders([...project.folders(), path]);
+        renderFiles();
+    }
+
+    // Files and empty folders from one folder to another: false if cancelled
+    function moveDir(from, to) {
+        if (from === to) return true;
+        if (inDir(from, to)) {
+            alert(`Cannot move ${from} into itself`);
+            return false;
+        }
+        flushEdits();
+        const pairs = project.paths().filter(p => inDir(from, p)).map(p => [p, to + p.slice(from.length)]);
+        const clashes = pairs.filter(([, p]) => project.files.has(p) && !inDir(from, p));
+        if (clashes.length && !confirm(`${clashes.map(([, p]) => p).join(', ')} exist(s), replace?`)) return false;
+        keepDir(from);
+        project.setFolders(project.folders().map(d => d === from || inDir(from, d) ? to + d.slice(from.length) : d));
+        const open = pairs.find(([p]) => p === openPath)?.[1];
+        project.renameAll(pairs);
+        if (open) openFile(open);
+        renderFiles();
+        return true;
+    }
+
+    function renameDir(dir) {
+        const to = askPath(`Rename the folder ${dir} to:`, dir);
+        if (to) moveDir(dir, to);
+    }
+
+    function deleteDir(dir) {
+        const paths = project.paths().filter(p => inDir(dir, p));
+        if (paths.length && !confirm(`Delete ${dir}/ and its ${paths.length} file(s)?`)) return;
+        keepDir(dir);
+        project.setFolders(project.folders().filter(d => d !== dir && !inDir(dir, d)));
+        project.removeAll(paths);
+        renderFiles();
+    }
+
+    function moveFile(path, dir) {
+        const to = inFolder(dir, baseName(path));
+        if (to === path) return;
+        flushEdits();
+        if (project.files.has(to) && !confirm(`${to} exists, replace it?`)) return;
+        const open = openPath === path;
+        keepDir(path);
+        project.rename(path, to);
+        if (open) openFile(to);
+    }
+
+    // The folder of a file (or folder) moved or deleted stays, even emptied
+    function keepDir(path) {
+        const dir = dirOf(path);
+        if (dir && !project.folders().includes(dir)) project.setFolders([...project.folders(), dir]);
+    }
+
+    function deleteFile(path) {
+        if (!confirm(`Delete ${path}?`)) return;
+        keepDir(path);
+        project.remove(path);
+    }
+
+    function downloadFile(path) {
+        flushEdits();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([project.files.get(path)]));
+        a.download = baseName(path);
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+
+    // Right-click in the files pane: on a file, a folder, or below them
+    const fileMenu = $('file-menu');
+    let fileMenuActions = [];
+    function openFileMenu(items, x, y) {
+        fileMenuActions = [];
+        fileMenu.replaceChildren(...items.map(item => {
+            if (!item) return document.createElement('hr');
+            const b = document.createElement('button');
+            b.setAttribute('role', 'menuitem');
+            b.textContent = item[0];
+            b.dataset.i = fileMenuActions.push(item[1]) - 1;
+            return b;
+        }));
+        fileMenu.hidden = false;
+        const r = fileMenu.getBoundingClientRect();
+        fileMenu.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width))}px`;
+        fileMenu.style.top = `${Math.max(0, Math.min(y, innerHeight - r.height))}px`;
+        fileMenu.querySelector('button').focus();
+    }
+    const closeFileMenu = () => { fileMenu.hidden = true; };
+    fileMenu.addEventListener('click', e => {
+        const f = fileMenuActions[e.target.closest('button')?.dataset.i];
+        closeFileMenu();
+        f?.();
+    });
+    fileMenu.addEventListener('keydown', e => {
+        const items = [...fileMenu.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') closeFileMenu();
+        else if (e.key === 'ArrowDown') items[(i + 1) % items.length].focus();
+        else if (e.key === 'ArrowUp') items[(i - 1 + items.length) % items.length].focus();
+        else return;
+        e.preventDefault();
+    });
+    document.addEventListener('pointerdown', e => { if (!fileMenu.hidden && !fileMenu.contains(e.target)) closeFileMenu(); });
+    window.addEventListener('blur', closeFileMenu);
+
+    $('files').addEventListener('contextmenu', e => {
+        if ($('lock') && !$('lock').hidden) return;
+        const li = e.target.closest('#files li');
+        e.preventDefault();
+        let items;
+        if (li?.dataset.path) {
+            const path = li.dataset.path, dir = dirOf(path);
+            items = [
+                ['Open', () => { openFile(path); reveal('edit'); }],
+                ...(extension(path) === 'tex' && path !== project.main
+                    ? [['Make it the main file', () => project.setMain(path)]] : []),
+                ...(extension(path) === 'zip' ? [['Extract…', () => extractZip(path)]] : []),
+                ['Rename…', () => renameFile(path)],
+                ['Download', () => downloadFile(path)],
+                ['Delete…', () => deleteFile(path)],
+                null,
+                [dir ? `New file in ${dir}/…` : 'New file…', () => newFileIn(dir)],
+                [dir ? `New folder in ${dir}/…` : 'New folder…', () => newFolderIn(dir)],
+            ];
+        } else if (li?.dataset.dir) {
+            const dir = li.dataset.dir;
+            items = [
+                ['New file in it…', () => newFileIn(dir)],
+                ['New folder in it…', () => newFolderIn(dir)],
+                null,
+                ['Rename…', () => renameDir(dir)],
+                ['Delete…', () => deleteDir(dir)],
+            ];
+        } else {
+            items = [['New file…', () => newFileIn('')], ['New folder…', () => newFolderIn('')]];
+        }
+        openFileMenu(items, e.clientX, e.clientY);
+    });
+
+    // Drag and drop in the files pane: a file or folder onto a folder (or
+    // below the files: to the top) moves it there. A file dragged out of the
+    // window is saved there (Chrome and Edge: DownloadURL).
+    const MOVE_TYPE = 'application/x-texpresso-move';
+    let dragged = null; // { path } or { dir }
+    $('files').addEventListener('dragstart', e => {
+        const li = e.target.closest('#files li');
+        if (!li) return;
+        dragged = li.dataset.path ? { path: li.dataset.path } : { dir: li.dataset.dir };
+        e.dataTransfer.setData(MOVE_TYPE, dragged.path ?? dragged.dir);
+        e.dataTransfer.effectAllowed = 'copyMove';
+        if (dragged.path) {
+            flushEdits();
+            const name = baseName(dragged.path);
+            const url = URL.createObjectURL(new Blob([project.files.get(dragged.path)]));
+            e.dataTransfer.setData('DownloadURL', `application/octet-stream:${name}:${url}`);
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+        }
+    });
+    $('files').addEventListener('dragend', () => { dragged = null; clearDropTarget(); });
+    const dragsMove = e => e.dataTransfer?.types.includes(MOVE_TYPE);
+    // The folder a drop at e goes to: that of the row under it, '' below them
+    const dropDir = e => {
+        const li = e.target.closest('#files li');
+        return li ? li.dataset.dir ?? dirOf(li.dataset.path) : '';
+    };
+    function clearDropTarget() {
+        $('files').classList.remove('drop-root');
+        for (const li of $('files').querySelectorAll('.drop-into')) li.classList.remove('drop-into');
+    }
+    function showDropTarget(dir) {
+        clearDropTarget();
+        if (!dir) $('files').classList.add('drop-root');
+        else $('files').querySelector(`li.dir[data-dir="${CSS.escape(dir)}"]`)?.classList.add('drop-into');
+    }
+    $('files').addEventListener('dragover', e => {
+        if (!dragsMove(e) && !dragsFiles(e)) return;
+        e.preventDefault();
+        const dir = dropDir(e);
+        if (dragsMove(e)) e.dataTransfer.dropEffect = 'move';
+        showDropTarget(dir);
+    });
+    $('files').addEventListener('dragleave', e => {
+        if (!$('files').contains(e.relatedTarget)) clearDropTarget();
+    });
+    $('files').addEventListener('drop', e => {
+        clearDropTarget();
+        if (!dragsMove(e) || !dragged) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dir = dropDir(e);
+        if (dragged.path) moveFile(dragged.path, dir);
+        else if (dirOf(dragged.dir) !== dir && dir !== dragged.dir && !inDir(dragged.dir, dir))
+            moveDir(dragged.dir, inFolder(dir, baseName(dragged.dir)));
+        dragged = null;
+    });
 
     const isDocument = ([path, data]) => /^[^/]+\.tex$/.test(path) && /\\documentclass/.test(decodeText(data));
 
@@ -1182,7 +1410,8 @@
 
     // Uploads, from the file input or drag and drop (with folders). For a zip
     // archive at the top, the user chooses where its files go.
-    async function addFiles(entries) {
+    // into: the folder they go to ('' for the top)
+    async function addFiles(entries, { into = '' } = {}) {
         const plain = [], expanded = [];
         for (const [path, data] of entries) {
             if (path.includes('/') || !/\.zip$/i.test(path) || !isZip(data)) {
@@ -1211,7 +1440,7 @@
             expanded.push(...placed);
         }
         entries = [...projectRoot(plain), ...expanded]
-            .map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
+            .map(([path, data]) => [normalizePath(inFolder(into, path)), data]).filter(([path]) => path);
         if (!entries.length) return;
         if (!confirmReplace(entries)) return;
         project.putAll(entries);
@@ -1310,9 +1539,11 @@
         document.body.classList.remove('dragging');
         const items = [...e.dataTransfer.items].map(item => item.webkitGetAsEntry?.()).filter(Boolean);
         const files = [...e.dataTransfer.files];
+        const into = $('files').contains(e.target) ? dropDir(e) : '';
+        clearDropTarget();
         addFiles(items.length
             ? (await Promise.all(items.map(entry => readEntry(entry)))).flat()
-            : await Promise.all(files.map(async f => [f.name, await readFile(f)])));
+            : await Promise.all(files.map(async f => [f.name, await readFile(f)])), { into });
     });
     $('reset').addEventListener('click', async () => {
         if (!confirm('Remove all the files of the project, and start again from the example?')) return;
@@ -3398,8 +3629,8 @@
             resolve(dialog.returnValue === 'ok' ? form.elements.choice.value : null), { once: true }));
     }
 
-    const FOLDER_UNAVAILABLE = 'Syncing with a folder on disk needs Chrome or Chromium on a computer '
-        + '(or a browser based on it: Edge, Opera, Brave…), the only ones with the File System Access API';
+    const FOLDER_UNAVAILABLE = 'Sync with a folder on disk.\nNeeds a desktop Chrome or a Chromium-based browser '
+        + '(Edge, Opera, Brave…), the only ones with the File System Access API.';
     $('link-folder').addEventListener('click', async () => {
         if (!folderSupported()) return notify(FOLDER_UNAVAILABLE);
         if (folderSync) return unlinkFolder();
