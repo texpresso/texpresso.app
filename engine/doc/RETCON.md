@@ -124,7 +124,7 @@ on the size of `size_t`: those of the app are made by the driver in wasm,
 `dluatex-node.js` (`-DRETCON_NODE`: the native driver, run by node on the
 files), the bundle being `../bundle` of the working directory:
 
-    node --stack-size=8000 dluatex-node.js texpresso.fmt     # lualatex.ini
+    node --stack-size=8000 dluatex-node.js texpresso.fmt     # texpresso-lualatex.ini
     TEXPRESSO_OUTPUTS=out node --stack-size=8000 dluatex-node.js texpresso.fmt doc.tex
 
 (`dluatex-bin.exe` the same, natively.) The second writes the database of
@@ -139,8 +139,21 @@ from the bundle (`luatexCache` in `app/config.js`). Each `.lua`
 of the bundle needs its `.luc`: otherwise luaotfload compiles it at every
 run, and the run writes it.
 
+The documents are in DVI, for xdvipdfmx (the PDF export of the app): the
+format is made from `texpresso-lualatex.ini`, a file of the driver (with
+`texpresso-dvipdfmx.tex`, in `rmain.c`), which inputs `lualatex.ini` and
+adds, before `\dump`, a hook of `class/before`: the class options get
+`dvipdfmx`, unless a document names a driver itself (`dvips`...). LaTeX's
+backend, graphics, color, xcolor and hyperref are then those of dvipdfmx,
+as with `\documentclass[dvipdfmx]{...}`, instead of dvips's (whose
+PostScript specials xdvipdfmx ignores).
+
 ## Limits
 
 - The compartment yields only between commands: a loop of expansion inside one
   command (`\def\a{\a}\a`) is not interrupted (no `POLL_EXPANSION`).
 - No `\write18`, as before.
+- LuaLaTeX: the text of a PDF exported is not extracted well (copy, search):
+  LuaTeX's DVI has glyph ids, which xdvipdfmx maps back to text only in
+  part. The same with TeX Live's `lualatex --output-format=dvi` and
+  `dvipdfmx`.
