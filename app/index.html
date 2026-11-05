@@ -378,6 +378,8 @@
     .bar { min-height: 2.4rem; }
   }
   #pages { touch-action: pan-x pan-y; }
+  /* Over text that has a place in the sources (with the tags) */
+  #pages.over-text { cursor: text; }
 
   /* Dialogs */
   dialog { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem; box-shadow: 0 4px 24px rgba(0,0,0,.25); max-width: min(30rem, calc(100vw - 3rem)); }
@@ -3277,6 +3279,33 @@
         const [anchor, end] = to.from < from.from ? [from.to, to.from] : [from.from, to.to];
         editor.dispatch({ selection: { anchor, head: end }, scrollIntoView: true, userEvent: 'select.preview' });
     }
+    // The text cursor over the text that clicks place the caret in: a glyph
+    // with a place in the project, the pointer level with it and less than
+    // a space away (words of a line make one area). Links keep the hand
+    // (an inline style of the preview), the rest the arrow
+    const hover = { x: 0, y: 0, frame: 0 };
+    function overText(clientX, clientY) {
+        const index = tagIndex(), point = index && preview.pointAt(clientX, clientY);
+        if (!point) return false;
+        currentGlyphs();
+        const glyphs = glyphsNow.get(point.index);
+        if (!glyphs) { pageGlyphs(point.index).then(() => hoverAt(hover.x, hover.y)); return false; }
+        const { x, y } = point, SPACE = 4, PAD = 1; // bp
+        return glyphs.some(g => y >= g.y0 - PAD && y <= g.y1 + PAD && x >= g.x0 - SPACE && x <= g.x1 + SPACE &&
+            index.placeOfGlyph(g, textOf));
+    }
+    function hoverAt(clientX, clientY) {
+        hover.x = clientX, hover.y = clientY;
+        cancelAnimationFrame(hover.frame);
+        hover.frame = requestAnimationFrame(() =>
+            $('pages').classList.toggle('over-text', !!drag || overText(clientX, clientY)));
+    }
+    $('pages').addEventListener('pointermove', e => { if (e.pointerType !== 'touch') hoverAt(e.clientX, e.clientY); }, { passive: true });
+    $('pages').addEventListener('pointerleave', () => {
+        cancelAnimationFrame(hover.frame);
+        $('pages').classList.remove('over-text');
+    });
+
     let drag = null;
     $('pages').addEventListener('pointerdown', e => {
         drag = null;
