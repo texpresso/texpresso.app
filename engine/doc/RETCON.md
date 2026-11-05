@@ -110,16 +110,30 @@ kpathsea, which stay outside the compartment:
   LuaTeX ends by `exit`: only a fatal error of the driver fails the run.
 
 The headers of the bridge for this build are in `src/bridge` (TeXpresso's,
-and commode's `tectonic_bridge_core.h`). The format and the database of
-luaotfload are made natively, the bundle being `../bundle` of the working
-directory:
+and commode's `tectonic_bridge_core.h`). For the app, the library is made
+with `WASM=DIR WASM_EH=1` (setjmp/longjmp by wasm exceptions, which JSPI
+needs), and the engine has an 8 MB stack.
 
-    dluatex-bin.exe texpresso.fmt       # lualatex.ini
-    dluatex-bin.exe texpresso.fmt doc.tex [doc2.tex...]
+The options of LuaTeX are parsed by getopt of libc, outside the
+compartment: `run_engine` starts it again (`optind = 0`) before each run, or
+a run restarted from the beginning would parse none (and PDF output, the
+mode of the format, would be kept).
 
-The second writes `luatex-cache/luatex-cache/generic/names/luaotfload-names.luc.gz`
-(and the caches of the fonts used) among the outputs (`TEXPRESSO_OUTPUTS`):
-they go to the bundle, at these paths.
+The format, and the caches of luaotfload, hold Lua bytecode, which depends
+on the size of `size_t`: those of the app are made by the driver in wasm,
+`dluatex-node.js` (`-DRETCON_NODE`: the native driver, run by node on the
+files), the bundle being `../bundle` of the working directory:
+
+    node --stack-size=8000 dluatex-node.js texpresso.fmt     # lualatex.ini
+    TEXPRESSO_OUTPUTS=out node --stack-size=8000 dluatex-node.js texpresso.fmt doc.tex
+
+(`dluatex-bin.exe` the same, natively.) The second writes the database of
+luaotfload (`luatex-cache/luatex-cache/generic/names/luaotfload-names.lua.gz`
+and `.luc.gz`, if the bundle has none) and the caches of the fonts used (`fonts/otl/NAME.lua` and
+`.luc`) among the outputs (`/` written `%2F`): they go to the bundle, at
+these paths. The `.lua` files are portable: the scan of all the fonts of
+TeX Live, which needs more than the 2 GB arena of wasm32, can be done
+natively, and the `.luc` files made by `dluatex-node.js` from them.
 
 ## Limits
 
