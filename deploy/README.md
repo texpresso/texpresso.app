@@ -212,9 +212,9 @@ sources as they are. When nothing changed, make does nothing (a fraction
 of a second), so a forgotten rebuild cannot ship a stale engine.
 
 - `format` makes the format of each bundle with the native engine
-  (`build/engine/release/dxetex-bin.exe`; the kernel's own,
-  `build/engine/kernel/dxetex-bin.exe`, with `ENGINE_BUILD=build/engine/kernel`:
-  see `engine/doc/KERNEL.md`), in `build/deploy/formats`,
+  (the kernel's own, `build/engine/kernel/dxetex-bin.exe`, see
+  `engine/doc/KERNEL.md`; `build/engine/release/dxetex-bin.exe` with
+  `ENGINE_BUILD=build/engine/release`), in `build/deploy/formats`,
   when the engine or the bundle changed since it last made it, and uploads
   it under a name made from its contents, unless it is in the bucket
   already. The format depends on the engine's memory layout: an unchanged
@@ -270,7 +270,7 @@ After `setup`, once:
    `SHA256SUM` other than that of `bundles.toml`, are warnings.
 3. It asks before going on (`-y` does not ask, `-n` stops after the
    checks: `deploy.sh -n my.conf release`).
-4. It builds the engine of `ENGINE_BUILD` (`make profile-release` with the
+4. It builds the engine of `ENGINE_BUILD` (`make profile-kernel` with the
    native and wasm targets, without changing the profile `make`
    remembers), and the native engine that makes the formats.
 5. It runs `bundle`, `format`, `app` and `check`, and ends with what was

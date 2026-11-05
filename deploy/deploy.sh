@@ -56,7 +56,9 @@
 #                   allowed (those of another deployment on the bucket)
 #   CORS_REPLACE    set: setup allows only these, removing the others
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
-#   ENGINE_BUILD    the engine build to deploy (default: build/engine/release)
+#   ENGINE_BUILD    the engine build to deploy (default: build/engine/kernel,
+#                   the engine with the tags, which the app needs for its
+#                   caret and clicks; build/engine/release has none)
 #   OUT             working directory (default: build/deploy)
 #   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
 #   RECHECK         set: bundle compares again every file of the bundles
@@ -122,7 +124,7 @@ MAILBOX_URL=${MAILBOX_URL:-}
 MAILBOX_DRAINED=${MAILBOX_DRAINED:-}
 DROPBOX_APP_KEY=${DROPBOX_APP_KEY:-}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
-ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/release}
+ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/kernel}
 OUT=${OUT:-$REPO/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
 EXTRA_ORIGINS=${EXTRA_ORIGINS:-}
