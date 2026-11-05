@@ -1,11 +1,11 @@
 // Tags: the places in the sources of the glyphs of the preview, exactly,
-// from the input clock of the engine (the kernel profile, see
-// engine/src/kmain.c).
+// from the input clock of the engine (the retcon profile, see
+// engine/src/rmain.c).
 //
 // Each character the engine reads gets a position of its clock, a tag; the
 // XDV carries the tags of the glyphs (renderer/xdv.js: page.tagged). The
 // engine posts the log of the clock on three channels (CHAN_CLOCK,
-// CHAN_FILES, CHAN_CALLS in kmain.c), which grow and roll back like the
+// CHAN_FILES, CHAN_CALLS in rmain.c), which grow and roll back like the
 // XDV:
 // - the log: an entry (clock, file, offset, parent) wherever the positions
 //   stop following the bytes of a file: a line of a file takes as many

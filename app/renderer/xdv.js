@@ -30,7 +30,7 @@ const DVI_XDV5 = 5, DVI_XDV7 = 7;
 
 // In XDV, the operation 250 (BEGIN_REFLECT in DVI, which XeTeX does not
 // write) carries the tags of an engine with an input clock (TeXpresso's
-// kernel): the context of the next native word (4 bytes), its runs of
+// compartment): the context of the next native word (4 bytes), its runs of
 // consecutive tags, each one its first tag (4) and length (2); a single
 // run of length 0 opens a run of tags for the characters of TFM fonts
 // set after it, each one the tag after the previous.
