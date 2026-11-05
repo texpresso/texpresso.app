@@ -751,7 +751,6 @@
         .catch(err => { githubLoading = null; throw err; });
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
-    import { Synctex } from './ui/synctex.js';
     import { Tags } from './ui/tags.js';
     import { makeZip, archiveKind, readArchive, archiveBase } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
@@ -1955,7 +1954,7 @@
 
     const settingsForm = $('settings-dialog').querySelector('form');
     $('settings').addEventListener('click', () => {
-        settingsForm.cursor.checked = showCursor();
+        settingsForm.cursor.checked = settings.cursor ?? true;
         settingsForm.swap.checked = settings.swap;
         settingsForm.vim.checked = settings.vim;
         settingsForm.crashes.checked = settings.crashes;
@@ -2008,28 +2007,19 @@
     // cursor moves or the text changes (not when the preview scrolls)
     let cursorMoved = false; // since the preview last scrolled to the mark
     let markRequest = 0;
-    // Shown unless turned off, with the tags (exact); with SyncTeX, if
-    // turned on
+    // Shown unless turned off, with the tags (the engines without them have
+    // no place of the cursor)
     function showCursor() {
-        return settings.cursor ?? !!tagIndex();
+        return (settings.cursor ?? true) && !!tagIndex();
     }
     function markCursor({ scroll = false } = {}) {
         markRequest++;
         if (!showCursor() || !openPath || $('source').hidden) return preview.mark(null);
-        if (tagIndex()) return markTags(scroll, markRequest);
-        const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
-        const found = previewAt(openPath, line);
-        // While the engine works, the line may not be in the pages yet: the
-        // mark stays where it is, rather than go (and scroll) to the
-        // nearest line, on the page before
-        if ((busy || dirty || debounce) && found?.line !== line) return;
-        if (!found) return preview.mark(null);
-        preview.mark(found.page, found.rects, { scroll: scroll || cursorMoved });
-        cursorMoved = false;
+        return markTags(scroll, markRequest);
     }
 
     // The mark with the tags: the caret, or the selection on the page of
-    // its head. The pages near the line SyncTeX gives are searched first.
+    // its head. The pages showing its line are searched first.
     // It is placed at once when these pages are laid out (glyphsNow), in
     // particular from onDraw: with the page drawn, on the same frame.
     // Until the engine has the changes of the text (rolled back for them),
@@ -2051,7 +2041,7 @@
         currentGlyphs();
         const doc = editor.state.doc, { head, anchor } = editor.state.selection.main;
         const at = placeOf(doc, head), path = openPath;
-        const near = previewAt(path, at.line)?.page ?? preview.current;
+        const near = previewAt(path, at.line) ?? preview.current;
         const order = [near, near - 1, near + 1].filter(i => i >= 0 && i < preview.count);
         const missing = list => list.filter(i => !glyphsNow.has(i));
         const pagesOf = list => list.map(index => ({ index, glyphs: glyphsNow.get(index) }));
@@ -2576,11 +2566,11 @@
             return changed;
         }
     }
-    // enum output_channel in dmain.c
-    const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_SYN = 2, CHAN_OUT = 3, CHAN_DIAG = 4;
+    // enum output_channel in dmain.c and kmain.c (2, SyncTeX in dmain.c, is
+    // not read: the tags replace it)
+    const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_OUT = 3, CHAN_DIAG = 4;
     const NEWLINE = 10, RECORD_END = 0; // records of the diagnostics, see ui/diagnostics.js
-    const dvi = new Output(), log = new Output(NEWLINE), terminal = new Output(NEWLINE), diag = new Output(RECORD_END),
-        syn = new Output();
+    const dvi = new Output(), log = new Output(NEWLINE), terminal = new Output(NEWLINE), diag = new Output(RECORD_END);
 
     // The problems and the terminal follow the outputs, at most every
     // OUTPUT_DELAY ms during a run
@@ -2613,7 +2603,7 @@
     // engine/src/kmain.c), for the tags (ui/tags.js); none with dmain.c
     const CHAN_CLOCK = 5, CHAN_FILES = 6, CHAN_CALLS = 7;
     const clockOut = new Output(), filesOut = new Output(), callsOut = new Output();
-    const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_SYN]: syn, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag,
+    const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag,
                        [CHAN_CLOCK]: clockOut, [CHAN_FILES]: filesOut, [CHAN_CALLS]: callsOut };
 
     // -----------------------------------------------------------
@@ -3051,14 +3041,7 @@
         const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
         const list = frames(editor.state.doc.toString());
         const frame = list.find(f => line >= f.from && line <= f.to);
-        const index = syncIndex();
-        const pagesOf = f => {
-            for (const name of [openPath, openPath.replace(/\.tex$/, '')]) {
-                const pages = index.pagesOf(name, f.to);
-                if (pages.length) return pages;
-            }
-            return [];
-        };
+        const pagesOf = f => pagesShowing(openPath, f.from, f.to);
         if (frame) {
             const pages = pagesOf(frame);
             if (pages.length) return pages.includes(preview.current) ? preview.current : pages[0];
@@ -3069,11 +3052,7 @@
             return pages.length ? pages.at(-1) : null;
         }
         if (frame) return null;
-        const found = previewAt(openPath, line);
-        // While the engine runs, the slide of the line may not be there yet:
-        // only the line itself, not the nearest one
-        if (!found || (found.line !== line && (busy || dirty))) return null;
-        return found.page;
+        return previewAt(openPath, line);
     }
 
     // Show the slide of the cursor, once it is in the preview
@@ -3139,27 +3118,12 @@
     });
 
     // -----------------------------------------------------------
-    // SyncTeX: double-click in the preview goes to the source, Alt+Enter
-    // (or ⇥) in the editor shows the line in the preview
-    // -----------------------------------------------------------
-    const synctex = new Synctex();
-    const syncIndex = () => {
-        synctex.update(syn.data, syn.takeChanged());
-        return synctex;
-    };
-
-    // Source position of a point of the preview, in a file of the project
-    function sourceAt(index, x, y) {
-        const found = syncIndex().backward(index, x, y, name => project.files.has(projectFile(name)));
-        return found && { file: projectFile(found.file), line: found.line };
-    }
-
-    // -----------------------------------------------------------
     // Tags (ui/tags.js): with the kernel engine, the exact places of the
     // glyphs, for the caret and the selection in the preview, and the
-    // character under a click; SyncTeX otherwise
+    // character under a click, the pages of a line. The engines without
+    // them have none of this.
     // -----------------------------------------------------------
-    const tags = new Tags();
+    const tags = new Tags(name => projectFile(name.replace(/^(?:\.\/+)+/, '')));
     let tagsVersion = null;
     // The index, or null without the clock
     function tagIndex() {
@@ -3171,10 +3135,9 @@
         return tags.empty ? null : tags;
     }
     // The bytes of a file of the project as the engine read them (the text
-    // last sent), for a name of the clock
+    // last sent)
     const sentBytes = new Map(); // path → { source, bytes }
-    function textOf(name) {
-        const path = projectFile(name.replace(/^(?:\.\/+)+/, ''));
+    function textOf(path) {
         if (!project.files.has(path)) return null;
         const source = sentTexts.get(path)?.doc ?? project.files.get(path);
         const cached = sentBytes.get(path);
@@ -3238,12 +3201,6 @@
                 const pos = posOf(editor.state.doc, found.line, found.column);
                 editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
             }
-            reveal('edit');
-            return;
-        }
-        const line = sourceAt(point.index, point.x, point.y);
-        if (line) {
-            openFile(line.file, line.line);
             reveal('edit');
         }
     }
@@ -3533,17 +3490,17 @@
     for (const [target, type] of [[window, 'blur'], [window, 'resize'], [$('pages'), 'scroll']])
         target.addEventListener(type, closePreviewMenu, { passive: true });
 
-    // Place of a source line in the preview: { page, line, rects } or null.
-    // The file name is the one TeX was given: the project path, or the
-    // path without extension (\input{chapter}).
+    // The pages showing lines line0 to line1 of a file (by the tags)
+    function pagesShowing(path, line0, line1) {
+        const index = tagIndex();
+        return index ? index.pagesOf(viewer.doc.pages, path, line0, line1, textOf) : [];
+    }
+    // The page of a line of a file nearest to the page shown, or null
     function previewAt(path, line) {
-        const index = syncIndex();
-        const names = [path, path.replace(/\.tex$/, '')];
-        for (const name of names) {
-            const found = index.forward(name, line, Math.max(0, preview.current));
-            if (found) return found;
-        }
-        return null;
+        const pages = pagesShowing(path, line, line);
+        if (!pages.length) return null;
+        const current = Math.max(0, preview.current);
+        return pages.reduce((a, b) => Math.abs(b - current) < Math.abs(a - current) ? b : a);
     }
 
     function showInPreview() {
@@ -3556,11 +3513,19 @@
                 return true;
             }
         }
-        const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
-        const found = previewAt(openPath, line);
-        if (found) preview.highlight(found.page, found.rects);
-        else notify(`${openPath}:${line} is not in the preview`);
-        return !!found;
+        const path = openPath, line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+        const page = previewAt(path, line);
+        if (page === null) {
+            notify(`${path}:${line} is not in the preview`);
+            return false;
+        }
+        // the glyphs of the line, or the page
+        pageGlyphs(page).then(glyphs => {
+            const rects = tags.rangeRects(glyphs, path, line, 0, line + 1, 0, textOf);
+            const { width, height } = viewer.doc.pages[page]?.size ?? { width: 0, height: 0 };
+            preview.highlight(page, rects.length ? rects : [{ x0: 0, y0: 0, x1: width, y1: height }]);
+        });
+        return true;
     }
     $('to-preview').addEventListener('click', () => { showInPreview(); editor.focus(); });
 
@@ -3984,7 +3949,7 @@
         layout: () => ({ mode: layoutMode, orient, view }), setView, setKeyboard, settings,
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
-        synctex: () => syncIndex(), sourceAt, previewAt, showInPreview,
+        previewAt, pagesShowing, showInPreview,
         tags: () => tagIndex(), pageGlyphs, goToSource,
         problems: () => problems,
         worker: () => worker,
