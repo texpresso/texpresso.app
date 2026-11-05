@@ -276,9 +276,13 @@ more.</p>
   <li><span class="ui">Clean</span> (or <span class="ui">Clean all</span>) forgets a file and runs
     the document again without it, as deleting a broken <code>.aux</code> would on your
     computer.</li>
-  <li><span class="ui">Add to the project</span>, or dragging a file onto the files, makes it a file
-    of the project: TeX reads it from there from then on, even if the document writes it
-    again. Remove it to go back.</li>
+  <li><span class="ui">Add to the project</span>, or dragging a file onto the files, copies it into
+    the project (to download it with the project, or to give it to arXiv).</li>
+  <li>As on your computer, a file TeX writes replaces the file of the same name, one of the
+    project too: TeX reads its own version from then on, until you edit the project's. A file of
+    the project TeX rewrote with other contents shows in <em>italics</em> with
+    <span class="ui">⟳</span>: a click updates it with TeX's version (a <code>.bbl</code> before
+    a submission, say). Until then, TeX's version is kept for your next visit.</li>
 </ul>
 
 <h2 id="projects">Projects</h2>
