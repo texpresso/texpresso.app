@@ -33,6 +33,18 @@ What changes:
   not write it (`compartment_set_synctex_enabled(false)`), and the app does not
   read it; the other profiles, which have no tags, have no navigation
   between the source and the preview.
+- **BibTeX.** As in `dmain.c`, the driver runs Tectonic's BibTeX before
+  each pass of the convergence, on the `.aux` files the pass wrote, and
+  invalidates the run from the first read of a `.bbl` that changed. The
+  bridge names of Tectonic (`ttstub_*`) are the compartment's own, so
+  `src/bibtex` is built with them renamed to `bibtex_*` (`RETCON_BIB_FLAGS`
+  in `retcon.mk`), implemented in `rmain.c` on the virtual file system.
+- **Outputs.** The files the run writes are seeds of the next session
+  (`tex_seed_output`, `tex_outputs`), as with `dmain.c`.
+- **PDF export.** The xdvipdfmx of the release profile, copied next to the
+  engine. It reads operation 250 as `BEGIN_REFLECT`, so the app strips the
+  tags first (`stripTags` in `app/renderer/xdv.js`, recomputing the page
+  pointers).
 
 ## Building
 
