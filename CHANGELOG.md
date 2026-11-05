@@ -10,7 +10,7 @@ wrong or new, and its consequences. Known problems are in
 - **PDF export, with xdvipdfmx.** ⇩ in the bar of the preview downloads
   the PDF of the document. `engine/src/xdvipdfmx` vendors Tectonic's
   xdvipdfmx (`tectonic_engine_xdvipdfmx` 0.4.4, `tectonic_pdf_io` 0.5.3:
-  dvipdfmx 20240407) and the C side of its bridge, built as a program of
+  dvipdfmx of TeX Live 2022) and the C side of its bridge, built as a program of
   its own (`xdvipdfmx.{js,wasm}`, 614 KB, fetched at the first export and
   kept by the service worker for offline use): the engine's `src/dpx` is
   a modified subset of the same files. `host.c` implements the bridge:

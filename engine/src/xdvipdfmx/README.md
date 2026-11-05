@@ -11,7 +11,7 @@ itself is GPL-2.0-or-later, see the headers of the files):
 
 - `dvipdfmx.c`, `xdvipdfmx_bindings.h`: crate `tectonic_engine_xdvipdfmx`
   0.4.4, unchanged;
-- `pdf_io/`: crate `tectonic_pdf_io` 0.5.3 (dvipdfmx 20240407 as adapted
+- `pdf_io/`: crate `tectonic_pdf_io` 0.5.3 (dvipdfmx of TeX Live 2022, as adapted
   by Tectonic: no external programs, I/O through the bridge), with one
   change in `dpx-pdfximage.c` (marked "texpresso"): an image that cannot
   be read or included (PostScript ones: there is no Ghostscript) is left
