@@ -35,6 +35,8 @@
 
 double get_origin (int x);
 
+extern int dvi_ptex_with_vert; /* instantiated in dvipdfmx.c */
+
 void  dvi_reset_global_state (void);
 
 /* returns scale (dvi2pts) */

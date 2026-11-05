@@ -128,6 +128,12 @@ static unsigned int lr_width_stack_depth = 0;
 #define DVI      1
 #define VF       2
 
+#define ENC_UNICODE  1
+#define ENC_UTF16    2
+
+#define ENC_UNICODE  1
+#define ENC_UTF16    2
+
 struct gm {
     spt_t advance, ascent, descent;
 };
@@ -380,7 +386,7 @@ find_post (void)
     post_id_byte = ch;
     if (ch == XDV_ID || ch == XDV_ID_OLD)
         dpx_conf.compat_mode = dpx_mode_xdv_mode;
-    is_ptex = ch == DVIV_ID;
+    dvi_ptex_with_vert = is_ptex = ch == DVIV_ID;
 
     /* Make sure post_post is really there */
     current = current - 5;
@@ -1096,11 +1102,13 @@ dvi_locate_font (const char *tfm_name, spt_t ptsize)
             loaded_fonts[cur_id].padbytes[2] = (mrec->opt.mapc >> 8) & 0xff;
         }
         if (mrec->enc_name && !strcmp(mrec->enc_name, "unicode")) {
-            loaded_fonts[cur_id].is_unicode = 1;
+            loaded_fonts[cur_id].is_unicode = ENC_UNICODE;
             if (mrec->opt.mapc >= 0) {
                 loaded_fonts[cur_id].padbytes[0] = (mrec->opt.mapc >> 24) & 0xff;
                 loaded_fonts[cur_id].padbytes[1] = (mrec->opt.mapc >> 16) & 0xff;
             }
+        } else if (mrec->enc_name && strstr(mrec->enc_name, "UTF16") != NULL) {
+            loaded_fonts[cur_id].is_unicode = ENC_UTF16;
         }
     }
     loaded_fonts[cur_id].minbytes = pdf_dev_font_minbytes(font_id);
@@ -1421,8 +1429,7 @@ dvi_set (int32_t ch)
     switch (font->type) {
     case  PHYSICAL:
         if (ch > 65535) {
-            /* FIXME: uptex specific undocumented */
-            if (!font->is_unicode && tfm_is_jfm(font->tfm_id)) {
+            if (font->is_unicode == ENC_UTF16 && tfm_is_jfm(font->tfm_id)) {
                 wbuf[0] = (UTF32toUTF16HS(ch) >> 8) & 0xff;
                 wbuf[1] =  UTF32toUTF16HS(ch)       & 0xff;
                 wbuf[2] = (UTF32toUTF16LS(ch) >> 8) & 0xff;
@@ -1508,8 +1515,7 @@ dvi_put (int32_t ch)
          * string routine.
          */
         if (ch > 65535) {
-            /* FIXME: uptex specific undocumented */
-            if (!font->is_unicode && tfm_is_jfm(font->tfm_id)) {
+            if (font->is_unicode == ENC_UTF16 && tfm_is_jfm(font->tfm_id)) {
                 wbuf[0] = (UTF32toUTF16HS(ch) >> 8) & 0xff;
                 wbuf[1] =  UTF32toUTF16HS(ch)       & 0xff;
                 wbuf[2] = (UTF32toUTF16LS(ch) >> 8) & 0xff;
@@ -1993,7 +1999,7 @@ do_glyphs (int do_actual_text)
                            (double)((unsigned char)(font->rgba_color >> 24) & 0xff) / 255,
                            (double)((unsigned char)(font->rgba_color >> 16) & 0xff) / 255,
                            (double)((unsigned char)(font->rgba_color >>  8) & 0xff) / 255);
-        pdf_color_push(&color, &color);
+        pdf_color_push(&color, &color, PDF_COLOR_SOURCE_DVIPS);
         /* Opacity:
         * Enter graphics_mode and then enclose with save/resotre
         * since pdf_color_pop() may not restore graphics state.
@@ -2043,7 +2049,7 @@ do_glyphs (int do_actual_text)
             graphics_mode();
             pdf_dev_grestore();
         }
-        pdf_color_pop();
+        pdf_color_pop(PDF_COLOR_SOURCE_DVIPS);
     }
     free(xloc);
     free(yloc);

@@ -68,6 +68,7 @@ struct attr_
     int      bbox_type;  /* Ugh */
     pdf_obj *dict;
     char     tempfile;
+    char    *page_name;
 };
 
 struct pdf_ximage_
@@ -128,6 +129,7 @@ pdf_init_ximage_struct (pdf_ximage *I)
     I->attr.page_no    = 1;
     I->attr.page_count = 1;
     I->attr.bbox_type  = 0;
+    I->attr.page_name  = NULL;
 
     I->attr.dict     = NULL;
     I->attr.tempfile = 0;
@@ -173,7 +175,7 @@ pdf_close_images (void)
                  * pages are imported from that file.
                  */
                 if (dpx_conf.verbose_level > 1 && dpx_conf.file.keep_cache != 1)
-                    dpx_message("pdf_image>> deleting temporary file \"%s\"\n", I->filename);
+                    dpx_message("pdf_image>> deleting temporary file: %s\n", I->filename);
                 dpx_delete_temp_file(I->filename, false); /* temporary filename freed here */
                 I->filename = NULL;
                 dpx_delete_temp_file(I->fullname, false); /* temporary filename freed here */
@@ -262,6 +264,7 @@ load_image (const char *ident, const char *filename, const char *fullname,
     }
 
     I->attr.page_no = options.page_no;
+    I->attr.page_name = options.page_name;
     I->attr.bbox_type = options.bbox_type;
     I->attr.dict = options.dict; /* unsafe? */
 
@@ -351,21 +354,23 @@ pdf_ximage_load_image (const char *ident, const char *filename, load_options opt
     for (i = 0; i < ic->count; i++) {
         I = &ic->ximages[i];
 
-        if (I->filename && streq_ptr(filename, I->filename)) {
-            id = i;
-            break;
-        }
-    }
-
-    if (id >= 0) {
-        if (I->attr.page_no == options.page_no &&
-            !pdf_compare_object(I->attr.dict, options.dict) && /* ????? */
-            I->attr.bbox_type == options.bbox_type) {
-            return id;
-        }
-
+        if (I->filename == NULL || !streq_ptr(filename, I->filename))
+            continue;
+        id = i;
         /* Tectonic: no filename futzing */
         /* f = I->fullname; */
+
+        if (I->attr.page_no != options.page_no)
+            continue;
+        if (!(I->attr.page_name == options.page_name ||
+              streq_ptr(I->attr.page_name, options.page_name)))
+            continue;
+        if (pdf_compare_object(I->attr.dict, options.dict) != 0) /* ????? */
+            continue;
+        if (I->attr.bbox_type != options.bbox_type)
+            continue;
+
+        return id;
     }
 
     /* This happens if we've already inserted the image into the PDF output.
@@ -392,7 +397,7 @@ pdf_ximage_load_image (const char *ident, const char *filename, load_options opt
     }
 
     if (dpx_conf.verbose_level > 0)
-        dpx_message("(Image:%s", filename);
+        dpx_message("\n(Image:%s", filename);
 
     format = source_image_type(handle);
     /* Tectonic: no external tools to deal with funky image formats */

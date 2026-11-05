@@ -43,6 +43,8 @@
 
 #define CHARACTER_INDEX(i)  ((i))
 
+#define IS_WIDE_CHAR(i)     (((i)>=0x2E80 && !(0xFB00<=(i) && (i)<=0xFB06)))
+
 /*
  * TFM Record structure:
  * Multiple TFM's may be read in at once.
@@ -57,7 +59,7 @@ struct tfm_font
     uint32_t nwidths, nheights, ndepths;
     uint32_t nitcor, nlig, nkern, nextens;
     uint32_t nfonparm;
-    uint32_t fontdir;
+    uint32_t fontdir, iswide;
     uint32_t nco, ncw, npc;
     fixword       *header;
     uint32_t      *char_info;
@@ -75,6 +77,7 @@ tfm_font_init (struct tfm_font *tfm)
     tfm->header = NULL;
     tfm->level   = 0;
     tfm->fontdir = 0;
+    tfm->iswide  = 0;
     tfm->nco = tfm->ncw = tfm->npc = 0;
     tfm->char_info    = NULL;
     tfm->width_index  = NULL;
@@ -174,6 +177,7 @@ lookup_range (const struct range_map *map, int charcode)
 
 #define FONT_DIR_HORIZ 0
 #define FONT_DIR_VERT  1
+#define FONT_DIR_RT    5
 
 struct font_metric
 {
@@ -181,7 +185,7 @@ struct font_metric
     fixword  designsize;
     char    *codingscheme;
 
-    int  fontdir;
+    int  level, fontdir, iswide;
     int firstchar, lastchar;
 
     fixword *widths;
@@ -202,7 +206,9 @@ fm_init (struct font_metric *fm)
     fm->tex_name = NULL;
     fm->firstchar = 0;
     fm->lastchar  = 0;
+    fm->level     = 0;
     fm->fontdir   = FONT_DIR_HORIZ;
+    fm->iswide    = 0;
     fm->codingscheme = NULL;
     fm->designsize   = 0;
 
@@ -561,6 +567,9 @@ ofm_do_char_info_one (rust_input_handle_t ofm_handle, struct tfm_font *tfm)
                 tfm->depth_index [i+j+1] = tfm->depth_index [i];
             }
 
+            if (IS_WIDE_CHAR(i) || IS_WIDE_CHAR(i+repeats))
+                tfm->iswide = 1;
+
             /* Skip ahead because we have already handled repeats */
             i += repeats;
         }
@@ -626,7 +635,9 @@ read_ofm (struct font_metric *fm, rust_input_handle_t ofm_handle, off_t ofm_file
     tfm_unpack_header(fm, &tfm);
     fm->firstchar = tfm.bc;
     fm->lastchar  = tfm.ec;
+    fm->level     = tfm.level;
     fm->source    = SOURCE_TYPE_OFM;
+    fm->iswide    = tfm.iswide;
 
     tfm_font_clear(&tfm);
 }
@@ -915,11 +926,17 @@ tfm_get_design_size (int font_id)
     return (double) (fms[font_id].designsize)/FWBASE*(72.0/72.27);
 }
 
-/* Tectonic: no ASCII_PTEX mode */
+/* Tectonic: no ASCII_PTEX mode, but a wide level-1 OFM is reported as 2 */
 int
 tfm_is_jfm (int font_id)
 {
-  return 0;
+    CHECK_ID(font_id);
+
+    if (fms[font_id].source == SOURCE_TYPE_OFM
+        && fms[font_id].level == 1 && fms[font_id].iswide == 1)
+        return 2;
+
+    return 0;
 }
 
 bool

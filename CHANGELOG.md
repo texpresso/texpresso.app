@@ -7,6 +7,23 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **xdvipdfmx brought up to upstream dvipdfm-x 20260404.** The vendored
+  `pdf_io` was dvipdfmx of TeX Live 2022; upstream's changes since then
+  are ported into Tectonic's version (`engine/src/xdvipdfmx/README.md`
+  lists what was left out). Among them: TrueType fonts get a format 4
+  cmap next to the format 6 one; Unicode variation sequences (format 14
+  cmaps) in CID TrueType fonts; an included PDF page keeps its
+  transparency group, and can be chosen by name (`pdf:image named
+  (name)`); a PostScript `clip` is followed by `n`, as PDF requires;
+  `pdf:bcolor`/`ecolor` and `color push`/`pop` no longer pop each
+  other's entries; virtual fonts with large character codes no longer
+  allocate an entry per code; font subset tags come from MD5; bounds
+  checks in the BMP reader; a clearer warning for JPEGs whose JFIF and
+  Exif resolutions differ. On the 216 documents of `tests/engine`, the
+  text of the PDFs is unchanged and pages render the same, except
+  figures whose transparency group is now kept (3 documents, a few dozen
+  pixels at 40 dpi with MuPDF). The program is 632 KB (614 KB before).
+
 - **PDF export, with xdvipdfmx.** ⇩ in the bar of the preview downloads
   the PDF of the document. `engine/src/xdvipdfmx` vendors Tectonic's
   xdvipdfmx (`tectonic_engine_xdvipdfmx` 0.4.4, `tectonic_pdf_io` 0.5.3:

@@ -434,6 +434,10 @@ int tectonic_flate_decompress_chunk(void *handle, uint8_t *output_ptr, uint64_t 
   strm->next_out = output_ptr;
   int ret = inflate(strm, Z_NO_FLUSH);
   *output_len -= strm->avail_out;
+  /* As upstream dvipdfmx, a data error at the end of the input is ignored:
+     what was decoded is kept. */
+  if (ret == Z_DATA_ERROR && strm->avail_in == 0)
+    return 0;
   return ret != Z_OK && ret != Z_STREAM_END && !(ret == Z_BUF_ERROR && *output_len == 0);
 }
 

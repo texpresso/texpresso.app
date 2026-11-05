@@ -331,20 +331,22 @@ parse_pdf_name (const char **pp, const char *endptr)
       dpx_warning("Invalid char in PDF name object. (ignored)");
     } else if (ch == 0) {
       dpx_warning("Null char not allowed in PDF name object. (ignored)");
-    } else if (len < STRING_BUFFER_SIZE) {
-      if (len == PDF_NAME_LEN_MAX) {
-        dpx_warning("PDF name length too long. (>= %d bytes)", PDF_NAME_LEN_MAX);
-      }
+    } else if (len < PDF_NAME_LEN_MAX) {
       name[len++] = ch;
     } else {
-      dpx_warning("PDF name length too long. (>= %d bytes, truncated)",
-           STRING_BUFFER_SIZE);
+      if (len == PDF_NAME_LEN_MAX) {
+        dpx_warning("PDF name length too long. (>= %d bytes, truncated)",
+                    PDF_NAME_LEN_MAX);
+      }
+      len++;  /* count but do not write -- buffer is full */
     }
   }
   if (len < 1) {
     dpx_warning("No valid name object found.");
     return NULL;
   }
+  if (len > PDF_NAME_LEN_MAX)
+    len = PDF_NAME_LEN_MAX;
   name[len] = '\0';
 
   return pdf_new_name(name);
