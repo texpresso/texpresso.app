@@ -290,7 +290,10 @@ setup() {
       return 1
     fi
   fi
-  all=$(for o in $ORIGIN $EXTRA_ORIGINS $kept; do echo "$o"; done | awk '!seen[$0]++')
+  # (an origin is a scheme and a host: a path given, e.g. that of an app,
+  # would match no request, it is dropped)
+  all=$(for o in $ORIGIN $EXTRA_ORIGINS $kept; do echo "$o"; done |
+    sed -E 's|^(https?://[^/]+).*|\1|' | awk '!seen[$0]++')
   say "CORS: $(echo $all) may read the bucket"
   origins=$(for o in $all; do printf '"%s",' "$o"; done)
   cat > "$OUT/cors.json" <<EOF

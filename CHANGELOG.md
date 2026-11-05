@@ -7,6 +7,12 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **CORS origins without a path.** `prod.conf` gave
+  `EXTRA_ORIGINS=https://test.texpresso.app/beta/`: an origin is a scheme
+  and a host, so this one matched no request. `setup` now drops the path
+  of every origin (given or already in the bucket's rule, which it fixes
+  that way), and `prod.conf` gives the origin alone.
+
 - **Offline from the first visit, the manual too; a richer install
   dialog.** The service worker kept only what the app had fetched, so
   offline the manual (and its pictures), the Vim mode and the PDF.js
