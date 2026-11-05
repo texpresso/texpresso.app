@@ -7,6 +7,14 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **Zip archives compressed with Zstandard (method 93) open.** A user's
+  failed ("unsupported compression method 93"): recent 7-Zip forks and
+  Python 3.14 write them. `ui/zip.js` uses the browser's
+  `DecompressionStream('zstd')` when there is one (not in Chrome 156),
+  otherwise fzstd 0.1.1 (`vendor/fzstd.mjs`, MIT, 24 KB, pure JS), loaded
+  the first time such an archive comes; the service worker keeps it for
+  offline use.
+
 - **While the user types, the engine stops after the pages on screen.**
   Each edit rolls it back, so the pages after the viewport were computed
   only to be thrown away by the next keystroke: now, at the end of the

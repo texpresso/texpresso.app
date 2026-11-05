@@ -83,15 +83,30 @@ export async function makeZip(entries, date = new Date()) {
     return new Blob([...parts, ...central, end], { type: 'application/zip' });
 }
 
-async function inflate(bytes) {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+async function decompress(format, bytes) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format));
     return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+const inflate = bytes => decompress('deflate-raw', bytes);
+
+// Zstandard (method 93, as written by recent 7-Zip forks, Python 3.14...):
+// the browser's when it has it, or fzstd (vendor/, loaded when first needed)
+let fzstd = null;
+async function unzstd(bytes) {
+    try {
+        new DecompressionStream('zstd');
+    } catch {
+        fzstd ??= import('../vendor/fzstd.mjs').catch(err => { fzstd = null; throw err; });
+        return (await fzstd).decompress(bytes);
+    }
+    return decompress('zstd', bytes);
 }
 
 export const isZip = bytes => bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
     (bytes[2] === 3 || bytes[2] === 5);
 
-// The files of an archive (stored or deflated, not encrypted, not zip64)
+// The files of an archive (stored, deflated or Zstandard; not encrypted, not
+// zip64)
 export async function readZip(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     // End of central directory: 22 bytes, then a comment of up to 64 KiB
@@ -118,6 +133,7 @@ export async function readZip(bytes) {
         const data = bytes.subarray(start, start + size);
         if (method === 0) entries.push([name, data.slice()]);
         else if (method === 8) entries.push([name, await inflate(data)]);
+        else if (method === 93) entries.push([name, await unzstd(data)]);
         else throw new Error(`${name}: unsupported compression method ${method}`);
     }
     return entries;
