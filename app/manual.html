@@ -271,7 +271,7 @@ more.</p>
 <ul>
   <li><span class="ui">⚑</span> keeps a file for your next visit. Those LaTeX reads back
     (<code>.aux</code>, <code>.toc</code>, <code>.lof</code>, <code>.lot</code>, <code>.out</code>,
-    and beamer's <code>.nav</code>, <code>.snm</code>) are kept by default: references and the table
+    BibTeX's <code>.bbl</code>, and beamer's <code>.nav</code>, <code>.snm</code>) are kept by default: references and the table
     of contents are right as soon as the document shows, instead of after a few passes.</li>
   <li><span class="ui">Clean</span> (or <span class="ui">Clean all</span>) forgets a file and runs
     the document again without it, as deleting a broken <code>.aux</code> would on your
@@ -284,6 +284,16 @@ more.</p>
     <span class="ui">⟳</span>: a click updates it with TeX's version (a <code>.bbl</code> before
     a submission, say). Until then, TeX's version is kept for your next visit.</li>
 </ul>
+
+<h3 id="bibtex">Bibliographies (BibTeX)</h3>
+<p>With <code>\bibliography{refs}</code> and <code>\bibliographystyle{plain}</code>, BibTeX runs by
+itself between the passes of LaTeX, as <code>latexmk</code> would: when a citation, the style or the
+list of databases changes, or when you edit a <code>.bib</code> file of the project. Other edits do
+not run it. Its <code>.bbl</code> and <code>.blg</code> (its log, with its warnings) are under
+<span class="ui">Written by TeX</span>. Styles come from TeX Live (<code>plain</code>,
+<code>alpha</code>, <code>abbrvnat</code>...), or from a <code>.bst</code> file of the project.</p>
+<p>A project with a <code>.bbl</code> but not the <code>.bib</code> it was made from (as on arXiv)
+uses that <code>.bbl</code>: BibTeX runs only when all its databases are there.</p>
 
 <h2 id="projects">Projects</h2>
 <p>The menu at the top switches between your projects. Next to it, <span class="ui">+</span> creates
@@ -416,9 +426,9 @@ are fetched, not your documents.</p>
 <ul>
   <li><strong>XeLaTeX only.</strong> Documents written for pdfLaTeX usually work; those relying on
     pdfLaTeX-only packages or primitives may not. LuaLaTeX documents do not.</li>
-  <li><strong>No BibTeX or Biber.</strong> Bibliographies written with <code>thebibliography</code>
-    work. With BibTeX or <code>biblatex</code>, run it elsewhere and add the <code>.bbl</code> file to
-    the project.</li>
+  <li><strong>No Biber.</strong> BibTeX runs by itself (see <a href="#bibtex">Bibliographies</a>);
+    <code>biblatex</code> with Biber does not: run Biber elsewhere and add the <code>.bbl</code> file
+    to the project.</li>
   <li><strong>No external programs</strong>: no <code>makeindex</code>, no shell escape
     (<code>minted</code>, <code>\write18</code>).</li>
   <li><strong>Fonts</strong> are those of TeX Live: the fonts installed on your computer are not

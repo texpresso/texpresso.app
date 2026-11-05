@@ -23,7 +23,7 @@ AR_dce	?= $(AR_native)
 BUILD_DIRECTORY:=../build/engine
 override FLAGS += $(FLAGS_$(CONFIG)) $(FLAGS_$(VARIANT)) $(FLAGS_$(CONFIG)_$(VARIANT))
 override CFLAGS += $(CFLAGS_$(CONFIG)) $(CFLAGS_$(VARIANT)) $(CFLAGS_$(CONFIG)_$(VARIANT)) \
-		  $(FLAGS) -Isrc/include -Isrc/teckit -Isrc/layout -Isrc/dpx -Isrc/instrument \
+		  $(FLAGS) -Isrc/include -Isrc/teckit -Isrc/layout -Isrc/dpx -Isrc/instrument -Isrc/bibtex \
          -Ivendor/graphite/include -Ivendor/harfbuzz/include
 override CXXFLAGS += -std=c++17 -fno-rtti -fno-exceptions $(CXXFLAGS_$(CONFIG)) $(CXXFLAGS_$(VARIANT)) $(CXXFLAGS_$(CONFIG)_$(VARIANT)) $(CFLAGS)
 override LDFLAGS += -lm -lz $(LDFLAGS_$(CONFIG)) $(LDFLAGS_$(VARIANT)) $(LDFLAGS_$(CONFIG)_$(VARIANT)) $(FLAGS)
@@ -53,6 +53,9 @@ FLAGS_native = -DFORMAT_GENERATION
 # --- WASM configuration
 
 FLAGS_wasm += -sUSE_FREETYPE=1 -sUSE_ICU=1 -sUSE_LIBPNG=1 -DNO_FONTCONFIG
+# setjmp/longjmp (BibTeX, libpng) with wasm exceptions: the default, through
+# JS frames (invoke_*), cannot be suspended by JSPI
+FLAGS_wasm += -sSUPPORT_LONGJMP=wasm
 LDFLAGS_wasm += -sWASM=1 \
   -sEXPORTED_RUNTIME_METHODS=stackSave,stackRestore,wasmMemory,HEAP8,HEAPU8,HEAP16,HEAPU16,HEAP32,HEAPU32,HEAP64,HEAPU64 \
   -sINITIAL_MEMORY=256MB -sALLOW_MEMORY_GROWTH=1 -sASSERTIONS=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker
@@ -128,7 +131,7 @@ endif
 
 # Source directories
 
-SRC_DIRS = src/dpx src/layout src/teckit
+SRC_DIRS = src/dpx src/layout src/teckit src/bibtex
 
 ifdef AMALGAMATED
 SRC_DIRS += src/amalgamation
