@@ -3239,22 +3239,26 @@
         goToSource(point);
         return true;
     }
-    // A double-click selects the word, as in the editor (with the tags;
-    // otherwise, it goes to the line of the source)
-    $('pages').addEventListener('dblclick', async e => {
-        if (!tagIndex() || e.ctrlKey || e.metaKey || e.altKey || preview.linkAt(e.clientX, e.clientY)) {
-            if (toSource(e.clientX, e.clientY)) e.preventDefault();
-            return;
-        }
-        e.preventDefault();
-        const place = await caretAt(preview.pointAt(e.clientX, e.clientY), false);
-        if (!place) return;
-        if (place.path !== openPath) openFile(place.path);
-        if (place.path !== openPath) return;
-        const { from, to } = groupAt(editor.state, posOf(editor.state.doc, place.line, place.column));
-        editor.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
-        editor.focus();
+    // With the tags, the editor's selection is made from the preview, as
+    // in the editor: a click puts the caret at the character clicked, a
+    // double-click selects the word, a triple-click the line, and a drag
+    // from there extends the selection by characters, words or lines; Shift
+    // extends the selection of the editor. With a mouse or a pen: on touch
+    // screens, the preview scrolls, and a long press goes to the source.
+    // Links are followed. Without the tags, a double-click goes to the
+    // source.
+    $('pages').addEventListener('dblclick', e => {
+        if (drag || tagIndex() && !preview.linkAt(e.clientX, e.clientY)) e.preventDefault();
+        else if (toSource(e.clientX, e.clientY)) e.preventDefault();
     });
+    // The place at a point of the preview: { file, line, column, path }.
+    // With caret, between two characters (as a click places the caret),
+    // otherwise of the character there
+    async function caretAt(point, caret = true) {
+        const index = tagIndex();
+        const found = point && index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf, { caret });
+        return found && { ...found, path: projectFile(found.file) };
+    }
     // The characters of a kind (word, space, other) around the one at pos,
     // which the editor's double-click selects
     function groupAt(state, pos) {
@@ -3274,29 +3278,30 @@
         while (to < text.length && kind(charAt(to)) === k) to += charAt(to).length;
         return { from: line.from + from, to: line.from + to };
     }
-
-    // With the tags, the editor's caret is placed from the preview: a click
-    // puts it at the character clicked, a drag selects, Shift extends the
-    // selection. With a mouse or a pen: on touch screens, the preview
-    // scrolls, and a long press goes to the source. Links are followed.
-    // (caret false: the place of the character, not between two)
-    async function caretAt(point, caret = true) {
-        const index = tagIndex();
-        const found = point && index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf, { caret });
-        return found && { ...found, path: projectFile(found.file) };
+    // The range of a place in the editor, by unit (1 character, 2 word, 3
+    // line, with its end)
+    function rangeOf(place, unit) {
+        const state = editor.state, pos = posOf(state.doc, place.line, place.column);
+        if (unit === 2) return groupAt(state, pos);
+        if (unit === 3) {
+            const line = state.doc.lineAt(pos);
+            return { from: line.from, to: Math.min(line.to + 1, state.doc.length) };
+        }
+        return { from: pos, to: pos };
     }
-    // The selection from anchor to head ({ path, line, column }; anchor
-    // null: the anchor of the editor), in the file of head
-    function selectFrom(anchor, head) {
-        if (anchor && anchor.path !== head.path) return;
+    // The selection of a drag, to the place head: from the range of its
+    // start (or the anchor of the editor, with Shift) to that of head
+    function selectTo(d, head) {
         if (head.path !== openPath) {
-            if (!anchor) return;
+            if (d.extend || head.path !== d.place?.path) return;
             openFile(head.path);
             if (openPath !== head.path) return;
         }
-        const doc = editor.state.doc, to = posOf(doc, head.line, head.column);
-        const from = anchor ? posOf(doc, anchor.line, anchor.column) : editor.state.selection.main.anchor;
-        editor.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+        if (d.extend ? d.anchor.path !== head.path : d.place.path !== head.path) return;
+        const from = d.extend ? { from: d.anchor.pos, to: d.anchor.pos } : rangeOf(d.place, d.unit);
+        const to = rangeOf(head, d.unit);
+        const [anchor, end] = to.from < from.from ? [from.to, to.from] : [from.from, to.to];
+        editor.dispatch({ selection: { anchor, head: end }, scrollIntoView: true });
     }
     let drag = null;
     $('pages').addEventListener('pointerdown', e => {
@@ -3305,10 +3310,31 @@
         if (!tagIndex() || preview.linkAt(e.clientX, e.clientY)) return;
         const point = preview.pointAt(e.clientX, e.clientY);
         if (!point) return;
-        const d = drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, extend: e.shiftKey,
-                           start: caretAt(point), seq: 0, frame: 0 }; // start: where the press was
+        const d = drag = { id: e.pointerId, x: e.clientX, y: e.clientY, point, unit: 1, moved: false,
+                 extend: e.shiftKey, anchor: { path: openPath, pos: editor.state.selection.main.anchor },
+                 place: null, seq: 0, frame: 0 };
         $('pages').setPointerCapture(e.pointerId);
+        // the mouse event that follows has the number of clicks
+        setTimeout(() => pressed(d));
     });
+    $('pages').addEventListener('mousedown', e => {
+        if (!drag || drag.unit !== 1 || e.button !== 0) return;
+        drag.unit = (e.detail - 1) % 3 + 1;
+        if (drag.unit > 1) {
+            drag.extend = false;
+            e.preventDefault();
+        }
+    });
+    // The selection at the press: where it was, by the unit
+    async function pressed(d) {
+        if (d.pressed) return;
+        d.pressed = true;
+        const place = await caretAt(d.point, d.unit === 1);
+        // (a quick click may be over: drag null)
+        if (drag !== d && drag !== null || !place) return;
+        d.place = place;
+        if (!d.moved) selectTo(d, place);
+    }
     $('pages').addEventListener('pointermove', e => {
         const d = drag;
         if (!d || e.pointerId !== d.id) return;
@@ -3318,20 +3344,16 @@
         cancelAnimationFrame(d.frame);
         d.frame = requestAnimationFrame(async () => {
             const seq = ++d.seq;
-            const [start, head] = await Promise.all([d.start, caretAt(preview.pointAt(clientX, clientY))]);
-            if (drag !== d || seq !== d.seq || !start || !head) return;
-            selectFrom(d.extend ? null : start, head);
+            const head = await caretAt(preview.pointAt(clientX, clientY), d.unit === 1);
+            if (drag !== d || seq !== d.seq || !head || !d.place && !d.extend) return;
+            selectTo(d, head);
         });
     });
-    const endDrag = async e => {
+    const endDrag = e => {
         const d = drag;
         if (!d || e.pointerId !== d.id) return;
         drag = null;
         cancelAnimationFrame(d.frame);
-        if (e.type === 'pointerup' && !d.moved) {
-            const place = await d.start;
-            if (place) selectFrom(d.extend ? null : place, place);
-        }
         if (!$('source').hidden) editor.focus();
     };
     $('pages').addEventListener('pointerup', endDrag);
