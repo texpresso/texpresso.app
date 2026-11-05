@@ -103,13 +103,35 @@ export class FontManager {
         return this.fontMap;
     }
 
-    // Load what is needed to interpret pages: metrics of all TFM fonts.
+    // Load what is needed to interpret pages: metrics of all TFM fonts (of
+    // LuaTeX's OpenType fonts, the advances of their glyphs).
     async prepareMetrics(doc) {
         await Promise.all([...doc.fonts.values()]
             .filter(def => def.kind === 'tfm' && !this.metricsByName.has(def.name))
             .map(async def => {
-                this.metricsByName.set(def.name, await this.load(def.name + '.tfm', parseTfm));
+                this.metricsByName.set(def.name, def.opentype ? await this.openTypeMetrics(def)
+                                                              : await this.load(def.name + '.tfm', parseTfm));
             }));
+    }
+
+    // The OpenType font of a native font name
+    async openType(name) {
+        const parse = bytes =>
+            opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        for (const file of nativeFileNames(name)) {
+            const font = await this.load(file, parse, true);
+            if (font) return font;
+        }
+        console.warn(`renderer: missing native font ${name}`);
+        return null;
+    }
+
+    async openTypeMetrics(def) {
+        const font = await this.openType(def.name);
+        if (!font) return null;
+        return {
+            width: (id, scale) => id < font.numGlyphs ? font.glyphs.get(id).advanceWidth / font.unitsPerEm * scale : 0,
+        };
     }
 
     metrics(def) {
@@ -121,7 +143,8 @@ export class FontManager {
         await Promise.all([...new Set(defs)]
             .filter(def => !this.faces.has(def))
             .map(async def => {
-                this.faces.set(def, def.kind === 'tfm' ? await this.type1Face(def) : await this.nativeFace(def));
+                this.faces.set(def, def.kind === 'tfm' && !def.opentype ? await this.type1Face(def)
+                                                                        : await this.nativeFace(def));
             }));
     }
 
@@ -144,23 +167,18 @@ export class FontManager {
         };
     }
 
+    // An XDV native font, or a LuaTeX OpenType font (a TFM font definition,
+    // its size the scale)
     async nativeFace(def) {
-        const parse = bytes =>
-            opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-        let font = null;
-        for (const name of nativeFileNames(def.name))
-            if ((font = await this.load(name, parse, true))) break;
-        if (!font) {
-            console.warn(`renderer: missing native font ${def.name}`);
-            return null;
-        }
+        const font = await this.openType(def.name);
+        if (!font) return null;
         if (def.index) console.warn(`renderer: font collections are not supported (${def.name})`);
-        const rgba = def.rgba;
+        const rgba = def.rgba ?? null;
         return {
             unitsPerEm: font.unitsPerEm,
-            size: def.size,
-            extend: def.extend / 65536,
-            slant: def.slant / 65536,
+            size: def.opentype ? def.scale : def.size,
+            extend: (def.extend ?? 65536) / 65536,
+            slant: (def.slant ?? 0) / 65536,
             color: rgba === null ? null :
                 `rgba(${rgba >>> 24},${rgba >>> 16 & 255},${rgba >>> 8 & 255},${(rgba & 255) / 255})`,
             commands: id => id < font.numGlyphs ? openTypeCommands(font.glyphs.get(id)) : null,
