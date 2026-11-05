@@ -1,6 +1,6 @@
 // Tags: the places in the sources of the glyphs of the preview, exactly,
 // from the input clock of the engine (the kernel profile, see
-// engine/src/kmain.c), instead of the lines of SyncTeX.
+// engine/src/kmain.c).
 //
 // Each character the engine reads gets a position of its clock, a tag; the
 // XDV carries the tags of the glyphs (renderer/xdv.js: page.tagged). The
@@ -15,17 +15,20 @@
 // - the contexts of the macro calls, (parent, tag): a glyph made by a
 //   macro of the distribution is placed at the call made in the sources.
 //
-//   const tags = new Tags();
+//   const tags = new Tags(resolve);       // resolve(name): the path of a file of the clock
 //   tags.update(clock, files, calls)      // the bytes of the channels
 //   tags.sourceAt(glyphs, x, y, textOf)   // → { file, line, column } or null
 //   tags.sourceAt(glyphs, x, y, textOf, { caret: true })  // between characters
 //   tags.caret(pages, file, line, column, textOf)  // → { page, rects } or null
 //   tags.rangeRects(glyphs, file, from, to, textOf)  // → rects
+//   tags.pagesOf(pages, file, line0, line1, textOf)  // → indices of the pages
 //
-// Positions are lines from 1 and columns in code points from 0. textOf(name)
-// gives the bytes (UTF-8) of a file of the project as the engine read it,
-// for a name of the clock, or null; glyphs are those of a page, pages
-// [{ index, glyphs }].
+// Positions are lines from 1 and columns in code points from 0. Files are
+// named by their paths (resolve: the name TeX was given, \input{chapter},
+// to that of the project, chapter.tex). textOf(path) gives the bytes
+// (UTF-8) of a file of the project as the engine read it, or null; glyphs
+// are those of a page, pages [{ index, glyphs }] (caret) or the pages of
+// the scanner (pagesOf, renderer/xdv.js: page.tags).
 
 const u32 = (b, i) => (b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24) >>> 0;
 const i32 = (b, i) => b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24;
@@ -48,7 +51,8 @@ function boxDistance(g, x, y) {
 }
 
 export class Tags {
-    constructor() {
+    constructor(resolve = name => name) {
+        this.resolve = resolve;
         this.update(new Uint8Array(0), new Uint8Array(0), new Uint8Array(0));
     }
 
@@ -57,7 +61,7 @@ export class Tags {
         for (let i = 0; i + 16 <= clock.length; i += 16)
             this.log.push({ clock: u32(clock, i), file: i32(clock, i + 4),
                             offset: u32(clock, i + 8), parent: u32(clock, i + 12) });
-        this.files = files.length ? decoder.decode(files).split('\0').slice(0, -1) : [];
+        this.files = files.length ? decoder.decode(files).split('\0').slice(0, -1).map(this.resolve) : [];
         this.calls = [];
         for (let i = 0; i + 8 <= calls.length; i += 8)
             this.calls.push({ parent: u32(calls, i), tag: u32(calls, i + 4) });
@@ -175,6 +179,27 @@ export class Tags {
         // before it (d 2: the end of a word)
         const { g, after } = best, x = after ? g.x1 : g.x0;
         return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact: best.d <= 2 };
+    }
+
+    // The pages showing lines line0 to line1 of file: those with a tag of
+    // them, or a macro call made in them
+    pagesOf(pages, file, line0, line1, textOf) {
+        const iv = this.stretches(file, line0, 0, line1 + 1, 0, textOf);
+        if (!iv.length) return [];
+        const hit = (lo, hi) => iv.some(s => lo < s.to && s.from < hi);
+        const out = [];
+        pages.forEach((page, index) => {
+            const { runs, contexts } = page.tags ?? { runs: [], contexts: [] };
+            let found = false;
+            for (let i = 0; !found && i < runs.length; i += 2) found = hit(runs[i], runs[i + 1]);
+            for (const c0 of contexts) {
+                for (let c = c0; !found && c > 0 && c < this.calls.length; c = this.calls[c].parent)
+                    found = hit(this.calls[c].tag, this.calls[c].tag + 1);
+                if (found) break;
+            }
+            if (found) out.push(index);
+        });
+        return out;
     }
 
     // The rectangles of the glyphs from line0, column0 to line1, column1 of

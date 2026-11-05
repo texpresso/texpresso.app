@@ -451,9 +451,30 @@ export class XdvScanner {
             const pageLink = link;
             let pageSize = size;
             const specials = [], dests = [];
+            // The tags of the page (operation 250): runs [first, end) of
+            // consecutive tags, flat, and the contexts of macro calls; tfm,
+            // the tag of the next character of a TFM font, or -1
+            const runs = [], contexts = new Set();
+            let tfm = -1;
+            const addRun = (first, end) => {
+                if (runs.length && runs[runs.length - 1] === first) runs[runs.length - 1] = end;
+                else runs.push(first, end);
+            };
             for (;;) {
                 const pos = r.pos, op = r.u8();
                 if (op === EOP) break;
+                if (op === BEGIN_REFLECT && isXdv(version)) {
+                    const context = r.u32(), n = r.u16();
+                    if (context) contexts.add(context);
+                    tfm = -1;
+                    for (let i = 0; i < n; i++) {
+                        const first = r.u32(), len = r.u16();
+                        if (n === 1 && len === 0) tfm = first;
+                        else addRun(first, first + len);
+                    }
+                    continue;
+                }
+                if (tfm >= 0 && (op < SET1 + 4 || op >= PUT1 && op < PUT1 + 4)) addRun(tfm, ++tfm);
                 if (op >= FNT_NUM_0 && op < FNT1) { font = op - FNT_NUM_0; continue; }
                 if (op >= FNT1 && op < XXX1) { font = r.uN(op - FNT1 + 1); continue; }
                 if (op >= XXX1 && op < FNT_DEF1) {
@@ -489,7 +510,9 @@ export class XdvScanner {
             }
             // dests: the names of the destinations of the page (hyperref)
             // link: the arguments of a link started on a previous page
-            this.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize, dests, link: pageLink });
+            // tags: its tags, { runs, contexts } (ui/tags.js: pagesOf)
+            this.pages.push({ start, end: r.pos, counts, colors: pageColors, size: pageSize, dests, link: pageLink,
+                              tags: { runs, contexts: [...contexts] } });
             this.states.push({ colors: colors.clone(), size, font, forms: this.store.forms.length, link });
         }
     }
