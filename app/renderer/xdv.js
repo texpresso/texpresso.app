@@ -518,6 +518,65 @@ export class XdvScanner {
     }
 }
 
+// The XDV without the tags of an engine with an input clock (operations
+// 250, see above), for another reader (xdvipdfmx, where 250 is
+// BEGIN_REFLECT): the pointers that the bytes removed shift are recomputed
+// (the previous bop of each bop, the last bop in post, post in post_post).
+// The bytes themselves when there are none.
+export function stripTags(bytes) {
+    const r = new Reader(bytes);
+    let version;
+    try {
+        if (r.u8() !== PRE) return bytes;
+        version = r.u8();
+        r.skip(12);
+        r.skip(r.u8());
+    } catch (e) {
+        if (e instanceof Truncated) return bytes;
+        throw e;
+    }
+    if (!isXdv(version)) return bytes;
+    const out = new Uint8Array(bytes.length);
+    let n = 0, from = 0, stripped = false;
+    // The bytes before at, since the last operation 250, go to out[n...]
+    const copy = at => { out.set(bytes.subarray(from, at), n); n += at - from; };
+    const moved = new Map();  // old offset of a bop or of post → new
+    const pointers = [];      // [new offset of a pointer, its old target]
+    try {
+        while (r.pos < bytes.length) {
+            const at = r.pos, op = r.u8(), here = n + at - from;
+            if (op === BEGIN_REFLECT) {
+                copy(at);
+                r.skip(4);
+                r.skip(6 * r.u16());
+                from = r.pos;
+                stripped = true;
+            } else if (op === BOP) {
+                moved.set(at, here);
+                r.skip(40);
+                pointers.push([here + 41, r.s32()]);
+            } else if (op === POST) {
+                moved.set(at, here);
+                pointers.push([here + 1, r.s32()]);
+                r.skip(24);
+            } else if (op === POST_POST) {
+                pointers.push([here + 1, r.s32()]);
+                break;
+            } else if (op !== EOP && !skipOperands(r, op, version, () => {})) {
+                return bytes;
+            }
+        }
+    } catch (e) {
+        if (!(e instanceof Truncated)) throw e;
+    }
+    if (!stripped) return bytes;
+    copy(bytes.length);
+    const view = new DataView(out.buffer);
+    for (const [at, old] of pointers)
+        if (moved.has(old) && at + 4 <= n) view.setInt32(at, moved.get(old));
+    return out.subarray(0, n);
+}
+
 export function parseXdv(bytes) {
     return new XdvScanner().update(bytes);
 }
