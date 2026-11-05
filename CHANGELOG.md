@@ -7,6 +7,16 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **Missing browser features said, not hidden.** Without WebAssembly
+  JSPI (the worker's test, unless `?backend=` forces one), a card says
+  once per browser (`texpresso.jspi-warned` in localStorage) that the
+  whole document is compiled at each change and suggests updating or
+  another browser (the latest Chrome, Edge, Firefox and Safari have
+  JSPI); then a discreet "(JSPI not available)" in the header links to
+  the manual's new JSPI section. Without the File System Access API,
+  ⇄ is no longer hidden: greyed, with a title, and a click says that
+  folder sync needs Chrome or Chromium on a computer.
+
 - **BibTeX runs by itself.** `engine/src/bibtex/` vendors Tectonic's C
   port of BibTeX (0.1.5, MIT: a translation of 0.99d; upstream has had
   no change of behaviour since), with its I/O bridge implemented in

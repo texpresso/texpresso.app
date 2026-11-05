@@ -250,6 +250,9 @@ folder within a few seconds, and a change in the folder (another editor, <code>g
 comes into the project. The first time, if both have files, you choose: open the folder's files
 (the project's are removed), or merge the two, keeping the folder's or the project's version of
 a file that differs.</p>
+<p>Other browsers (Firefox, Safari, and all browsers on phones and tablets) do not let a page
+write to a folder: there, <span class="ui">⇄</span> is greyed, and hovering or clicking it says
+so.</p>
 <ul>
   <li>Left out: hidden files and folders (<code>.git</code>...), the outputs of a LaTeX on your
     computer (<code>.aux</code>, <code>.log</code>, the PDF of a document next to its source...),
@@ -434,10 +437,20 @@ are fetched, not your documents.</p>
   <li><strong>Fonts</strong> are those of TeX Live: the fonts installed on your computer are not
     available.</li>
   <li>Some rare PDF drawing features (complex shadings) may not show in the preview.</li>
-  <li>Compiling only what follows an edit needs a browser with WebAssembly JSPI (recent Chrome and
-    Edge have it). Other browsers compile the whole document at each change, which is slower on
-    long documents.</li>
+  <li>Compiling only what follows an edit needs a browser with WebAssembly JSPI (see
+    <a href="#jspi">below</a>). Other browsers compile the whole document at each change, which is
+    slower on long documents.</li>
 </ul>
+
+<h3 id="jspi">JSPI</h3>
+<p>JSPI (<a href="https://v8.dev/blog/jspi" target="_blank">JavaScript Promise Integration</a>) is a
+recent addition to WebAssembly: it lets TeX, compiled to WebAssembly, pause in the middle of a
+run, to wait for a file to download or for your next edit, and go on from there. TeXpresso
+uses it to keep the run alive between edits, and to compile again only from the place of a
+change. The latest Chrome, Edge, Firefox and Safari have it. Without it, TeXpresso compiles the
+whole document after each change: it shows a warning once, then
+<span class="ui">(JSPI not available)</span> in the top bar. Updating the browser, or trying
+another one, fixes it.</p>
 
 <h2 id="keys">Keyboard shortcuts</h2>
 <p>On a Mac, <kbd>⌘</kbd> replaces <kbd>Ctrl</kbd>.</p>
