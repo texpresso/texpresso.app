@@ -7,6 +7,30 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **PDF export, with xdvipdfmx.** ⇩ in the bar of the preview downloads
+  the PDF of the document. `engine/src/xdvipdfmx` vendors Tectonic's
+  xdvipdfmx (`tectonic_engine_xdvipdfmx` 0.4.4, `tectonic_pdf_io` 0.5.3:
+  dvipdfmx 20240407) and the C side of its bridge, built as a program of
+  its own (`xdvipdfmx.{js,wasm}`, 614 KB, fetched at the first export and
+  kept by the service worker for offline use): the engine's `src/dpx` is
+  a modified subset of the same files. `host.c` implements the bridge:
+  files are looked up as TeX's (`Module.host`, bundle files fetched
+  synchronously), the XDV and the PDF stay in memory, and a fresh instance
+  runs each export (xdvipdfmx keeps global state). The page's XDV has no
+  postamble (the engine waits for edits instead of ending the run):
+  `complete_xdv` writes it, and the PDF is byte-identical to the one made
+  from the XDV the native engine completes. One change to Tectonic's code:
+  an image that cannot be read or included (PostScript: no Ghostscript) is
+  left out with a warning instead of stopping the export, as dvipdfmx does
+  in compatibility mode; the page names those left out. On the corpus
+  (native, from Tectonic's own XDVs), 212 of 216 documents convert (the 4
+  others use `bbm`, a Metafont-only font); against Tectonic's reference
+  PDFs, rendered at 40 dpi, 130 of the 167 without EPS images or a default
+  paper size are identical, and the others differ by at most 0.12% of a
+  page's pixels. The references used A4 where documents set no page size;
+  the export, like the preview, uses letter. 0.2 s for the example
+  document in the browser.
+
 - **Missing browser features said, not hidden.** Without WebAssembly
   JSPI (the worker's test, unless `?backend=` forces one), a card says
   once per browser (`texpresso.jspi-warned` in localStorage) that the

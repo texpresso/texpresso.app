@@ -2,7 +2,8 @@
 // installed (see manifest.webmanifest).
 //
 // - Installed (the first visit), it keeps what the app fetches only when
-//   needed: the manual, the Vim mode, the PDF.js worker (ON_DEMAND).
+//   needed: the manual, the Vim mode, the PDF.js worker, xdvipdfmx for
+//   the PDF export (ON_DEMAND).
 //
 // - Files of the app: from the network first, so that a new deployment (or
 //   a local build) is used at once; from the cache when offline.
@@ -17,7 +18,8 @@ const CACHE = 'texpresso';
 
 // Fetched when they are first needed, so fetched now: offline, they would
 // be missing until then. With the images of the manual (its <img>).
-const ON_DEMAND = ['manual.html', 'manual.tex', 'vendor/codemirror/vim.js', 'vendor/pdfjs/pdf.worker.min.mjs'];
+const ON_DEMAND = ['manual.html', 'manual.tex', 'vendor/codemirror/vim.js', 'vendor/pdfjs/pdf.worker.min.mjs',
+    'xdvipdfmx.js', 'xdvipdfmx.wasm'];
 
 self.addEventListener('install', e => {
     self.skipWaiting();

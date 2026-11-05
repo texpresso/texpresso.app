@@ -468,6 +468,7 @@
       <button class="icon" id="zoom-in" title="Zoom in">+</button>
       <button class="icon" id="slides" aria-pressed="false" title="Slides: one slide at a time, following the frame being edited (for beamer)">▭</button>
       <button class="icon" id="present" title="Present: slides in full screen (arrows to move, Esc to leave)" hidden>⛶</button>
+      <button class="icon" id="export-pdf" title="Download the PDF">⇩</button>
     </div>
     <div id="pages" tabindex="-1"></div>
   </section>
@@ -2969,6 +2970,60 @@
         notifyIdle();
     }
 
+    // The PDF of the document, made by xdvipdfmx in the worker from the XDV
+    // the preview shows, once compiled. Images it cannot include (PostScript)
+    // are left out, and said.
+    let exported = null; // resolves the export in progress
+    async function exportPdf({ download = true } = {}) {
+        if (exported) return null;
+        const button = $('export-pdf');
+        button.disabled = true;
+        let result;
+        try {
+            if (busy || dirty || debounce) notify('The PDF, once compiled…');
+            await idle();
+            if (!dvi.length || !worker) {
+                notify('Nothing to download yet: no page', true);
+                return null;
+            }
+            notify('Making the PDF…');
+            const xdv = dvi.data.slice();
+            result = await new Promise(resolve => {
+                exported = resolve;
+                worker.postMessage({ cmd: 'export', id: nextId, xdv }, [xdv.buffer]);
+            });
+        } finally {
+            exported = null;
+            button.disabled = false;
+        }
+        const { pdf, log = '', message } = result;
+        if (log) console.log('xdvipdfmx:\n' + log);
+        const left = [...new Set([...log.matchAll(/(?:Failed to read image file: |inclusion failed for ")([^"\n]+)/g)]
+            .map(m => m[1]))];
+        if (!pdf) {
+            const error = message ?? log.match(/^error: (.*)$/m)?.[1] ?? 'unknown error';
+            notify(`No PDF: ${error}`, true);
+            return { pdf, log, left };
+        }
+        if (download) {
+            const stem = (project.main ?? 'document').split('/').pop().replace(/\.tex$/, '');
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
+            a.download = `${stem}.pdf`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        }
+        if (left.length)
+            notify(`PDF without ${left.join(', ')}: ${left.some(f => /\.e?ps$/i.test(f))
+                ? 'PostScript images are not supported, convert them to PDF' : 'not found'}`, true);
+        else if (firstError())
+            notify('PDF downloaded, as the preview shows it: the document has errors', true);
+        else
+            notify('PDF downloaded');
+        return { pdf, log, left };
+    }
+    $('export-pdf').addEventListener('click', () => exportPdf());
+
     // Resolves once all changes have been compiled and rendered.
     function idle() {
         if (!busy && !dirty && !debounce && !stopping) return rendered().then(() => {});
@@ -3040,6 +3095,7 @@
         worker: () => worker,
         folderSync: () => folderSync,
         written: () => outputs, kept: () => kept, seeds: () => outputSeeds(),
+        exportPdf,
     };
 
     // -----------------------------------------------------------
@@ -3086,6 +3142,10 @@
 
             case 'outputs':
                 if (data.id === nextId - 1) gotOutputs(data);
+                break;
+
+            case 'exported':
+                exported?.(data);
                 break;
 
             case 'paused':
@@ -3170,6 +3230,7 @@
     // Forward ?backend=jspi|sync to the worker, with the bundle
     function startWorker() {
         ready = false;
+        exported?.({ pdf: null, log: '', message: 'the engine was restarted' });
         const params = new URLSearchParams(location.search);
         params.set('bundle', bundle.name);
         worker = new Worker('worker.js?' + params, { type: 'module', name: 'TeXworker' });
