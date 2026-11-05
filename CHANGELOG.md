@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **Edit · Both · PDF on wide screens.** The ◨ of the editor's bar only
+  hid the preview; a switch in the header now shows the editor only, both,
+  or the preview only (the files stay), as the views of smaller screens
+  do. `layout.panes` replaces `layout.preview` (a hidden preview becomes
+  Edit). Alt+Enter brings the preview back, a double-click on it the
+  editor (Both). No shortcut: Alt+digit types characters on a Mac, and
+  AltGr+digit (Ctrl+Alt) `~`, `#`, `@` on European keyboards. Fixed on the
+  way, in `ui/preview.js`: shown again, the preview went back to the top
+  of the document (a hidden container loses its scroll) and could show a
+  wrong page number (tracked while the pages had their hidden sizes); it
+  now comes back where it was.
+
 - **A project synced with a folder on disk** (Chrome, Edge, Opera on
   desktop: the File System Access API). ⇄ in the Files bar links the
   project to a folder; while it is open, `app/ui/folder.js` compares each

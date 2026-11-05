@@ -243,9 +243,16 @@
   body[data-view=files] #preview { display: none; }
   body[data-orient=rows] #split-editor { top: auto; bottom: -4px; left: 0; right: 0; width: auto; height: 8px; cursor: row-resize; }
   body[data-view]:not([data-view=both]) #split-editor { display: none; }
-  /* The preview hidden (wide layout; smaller ones have #views) */
-  body:not([data-layout=wide]) #toggle-preview { display: none; }
-  body[data-layout=wide].no-preview #preview, body[data-layout=wide].no-preview #split-editor { display: none; }
+  /* The panes of the wide layout (smaller ones have #views): the editor,
+     both, or the preview */
+  #panes { display: inline-flex; }
+  body:not([data-layout=wide]) #panes { display: none; }
+  #panes button { border-radius: 0; margin-left: -1px; padding: .1rem .55rem; }
+  #panes button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+  #panes button:last-child { border-radius: 0 4px 4px 0; }
+  #panes button[aria-pressed=true] { background: var(--active); border-color: var(--info); position: relative; }
+  body[data-panes=edit] #preview, body[data-panes=pdf] #editor,
+  body[data-panes]:not([data-panes=both]) #split-editor { display: none; }
   /* The drawer: over the panes */
   body[data-layout=compact] #sidebar { position: fixed; z-index: 15; left: 0; bottom: var(--keyboard, 0px); top: var(--header, 2.5rem);
     width: min(18rem, 85vw); background: var(--bg); box-shadow: 2px 0 12px rgba(0,0,0,.2);
@@ -340,6 +347,8 @@
   <label class="secondary">Main file <select id="main"></select></label>
   <button id="run" class="secondary" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
+  <span id="panes" role="group" aria-label="Panes"><button data-panes="edit" title="The editor only">Edit</button><button
+    data-panes="both" title="The editor and the preview">Both</button><button data-panes="pdf" title="The preview only">PDF</button></span>
   <span id="downloads" hidden></span>
   <span id="notice" aria-live="polite"></span>
   <button class="secondary" id="feedback-open" title="TeXpresso is in beta: tell us what works and what does not" hidden>Feedback</button>
@@ -380,7 +389,6 @@
       <button class="icon" id="new-frame" title="New frame after this one" hidden>+ Frame</button>
       <button class="icon" id="authors" aria-pressed="true" hidden
               title="Who wrote what: underline the text of the others with their color (since they opened the project)">A̲</button>
-      <button class="icon" id="toggle-preview" aria-pressed="true" title="Hide the preview">◨</button>
       <button class="icon" id="to-preview" title="Show this line in the preview (Alt+Enter). Double-click the preview to come back.">⇥</button></div>
     <div id="source"></div>
     <div id="binary" hidden></div>
@@ -1889,9 +1897,13 @@
     // browser.
     // -----------------------------------------------------------
     const LAYOUT_KEY = 'texpresso.layout';
-    const layoutDefaults = { sidebar: null, split: 0.5, splitRows: 0.5, bottom: null, view: null, preview: true };
+    const layoutDefaults = { sidebar: null, split: 0.5, splitRows: 0.5, bottom: null, view: null, panes: 'both' };
     const layout = { ...layoutDefaults };
     try { Object.assign(layout, JSON.parse(localStorage.getItem(LAYOUT_KEY)) ?? {}); } catch {}
+    // (saved before: the preview hidden or not)
+    if (layout.preview === false && layout.panes === 'both') layout.panes = 'edit';
+    delete layout.preview;
+    if (!['edit', 'both', 'pdf'].includes(layout.panes)) layout.panes = 'both';
     const mainEl = document.querySelector('main');
     const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), Math.max(lo, hi));
 
@@ -1918,8 +1930,10 @@
         if (layoutMode === 'wide') {
             delete body.dataset.orient;
             delete body.dataset.view;
+            body.dataset.panes = layout.panes;
             body.classList.remove('drawer');
         } else {
+            delete body.dataset.panes;
             body.dataset.orient = orient;
             // Files is a pane of its own only on the smallest screens
             if (!view || (view === 'both' && layoutMode === 'single') || (view === 'files' && layoutMode === 'compact'))
@@ -1930,13 +1944,11 @@
         }
         document.documentElement.style.setProperty('--header', `${document.querySelector('header').offsetHeight}px`);
         const sidebar = layout.sidebar === null ? '13rem' : `${limits.sidebar(layout.sidebar)}px`;
-        const both = layoutMode === 'wide' ? layout.preview : view === 'both';
-        body.classList.toggle('no-preview', !layout.preview);
-        const toggle = $('toggle-preview');
-        toggle.setAttribute('aria-pressed', String(layout.preview));
-        toggle.title = layout.preview ? 'Hide the preview' : 'Show the preview';
+        const both = layoutMode === 'wide' ? layout.panes === 'both' : view === 'both';
+        for (const b of document.querySelectorAll('#panes button'))
+            b.setAttribute('aria-pressed', String(b.dataset.panes === layout.panes));
         mainEl.style.gridTemplateColumns = layoutMode === 'wide'
-            ? `${sidebar} ${layout.preview ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)'}`
+            ? `${sidebar} ${both ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)'}`
             : both && orient === 'cols' ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)';
         mainEl.style.gridTemplateRows = both && orient === 'rows' ? fraction(limits.split(layout.splitRows)) : '';
         $('bottom').style.height = layout.bottom === null ? '' : `${limits.bottom(layout.bottom)}px`;
@@ -1957,19 +1969,24 @@
         $('drawer').setAttribute('aria-expanded', String(open));
         applyLayout();
     }
-    // The preview of the wide layout, hidden or shown
-    function showPreview(shown) {
-        layout.preview = shown;
+    // The panes of the wide layout: 'edit', 'both' or 'pdf'
+    function setPanes(panes) {
+        layout.panes = panes;
         saveLayout();
         applyLayout();
-        requestAnimationFrame(() => editor.requestMeasure());
+        if (panes !== 'pdf') requestAnimationFrame(() => editor.requestMeasure());
+        if (panes === 'edit') editor.focus();
     }
-    $('toggle-preview').addEventListener('click', () => showPreview(!layout.preview));
+    for (const b of document.querySelectorAll('#panes button'))
+        b.addEventListener('click', () => setPanes(b.dataset.panes));
     // Show the editor or the preview, if hidden
     function reveal(pane) {
         toggleDrawer(false);
-        if (layoutMode === 'wide' && pane === 'pdf' && !layout.preview) return showPreview(true);
-        if (layoutMode === 'wide' || view === 'both' || view === pane) return;
+        if (layoutMode === 'wide') {
+            if (layout.panes !== 'both' && layout.panes !== pane) setPanes('both');
+            return;
+        }
+        if (view === 'both' || view === pane) return;
         setView(layoutMode === 'compact' ? 'both' : pane);
     }
     for (const b of document.querySelectorAll('#views button'))
