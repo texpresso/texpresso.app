@@ -636,8 +636,12 @@ static bool lio_dir(const char *path)
 {
   while (path[0] == '.' && path[1] == '/')
     path += 2;
-  return path[0] == 0 || strcmp(path, ".") == 0 || strncmp(path, "luatex-cache", 12) == 0 ||
-         strcmp(path, "/") == 0 || strcmp(path, LIO_FONTS) == 0;
+  // In the cache, what is not a file (luaotfload looks for its files with
+  // lfs.isfile: they would never be found)
+  if (strncmp(path, "luatex-cache", 12) == 0 && (path[12] == 0 || path[12] == '/'))
+    return !open_reader(path, LIO_PLAIN);
+  return path[0] == 0 || strcmp(path, ".") == 0 || strcmp(path, "/") == 0 ||
+         strcmp(path, LIO_FONTS) == 0;
 }
 
 #define LIO_STAT(name, type)                                    \
