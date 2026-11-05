@@ -17,10 +17,13 @@
 // changes. A write replaces the revision listed only (otherwise: null, the
 // next pass sees both changed), a deletion the revision synced.
 
-import { DROPBOX } from '../config.js';
+// (a namespace: a config.js without the entry, older or written by hand, is
+// fine)
+import * as config from '../config.js';
 import { Project } from './project.js';
 import { ignoredDir, syncedPaths } from './sync.js';
 
+const DROPBOX = config.DROPBOX ?? null;
 const API = DROPBOX?.api ?? 'https://api.dropboxapi.com';
 const CONTENT = DROPBOX?.content ?? 'https://content.dropboxapi.com';
 const NOTIFY = DROPBOX?.notify ?? 'https://notify.dropboxapi.com';

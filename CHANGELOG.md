@@ -7,6 +7,17 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **Fix: deployed without a Dropbox key, the app did not start.**
+  `deploy.sh` (`set -eu`) wrote `dropbox: ,` in `config.js` when
+  `DROPBOX_APP_KEY` was unset: the variable failed in its `$(...)`, the
+  value came out empty, and a `config.js` that does not parse stops every
+  module. It is now `null` then, and an empty value in `config.js`
+  refuses the deploy. The page no longer imports `ui/dropbox.js`:
+  it reads the key from `config.js` as a namespace (a `config.js`
+  without the entry, older or written by hand, is fine) and loads the
+  Dropbox code only with a key, a failure there leaving the rest of the
+  app (and the folder sync) as it is.
+
 - **Projects sync with a folder of Dropbox.** ☁, next to ⇄ in the files
   bar, links the project to a folder of the user's Dropbox, both ways,
   in any browser. The folder sync's passes moved to `app/ui/sync.js`, over

@@ -120,6 +120,7 @@ DATABASE_NAME=${DATABASE_NAME:-}
 DATABASE_ID=${DATABASE_ID:-}
 MAILBOX_URL=${MAILBOX_URL:-}
 MAILBOX_DRAINED=${MAILBOX_DRAINED:-}
+DROPBOX_APP_KEY=${DROPBOX_APP_KEY:-}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/release}
 OUT=${OUT:-$REPO/build/deploy}
@@ -518,15 +519,20 @@ EOF
     done
     echo "    },"
   } > "$OUT/bundles.js"
+  # (an empty value would make config.js invalid, and the app stop: refused)
   awk -v bundles="$OUT/bundles.js" -v fallback="$DEFAULT_BUNDLE" '
+    function set(name, value) {
+      if (value == "") { printf "deploy.sh: no value for %s in config.js\n", name > "/dev/stderr"; exit 1 }
+      printf "    %s: %s,\n", name, value
+    }
     /^    bundles: \{/ { skip = 1; while ((getline line < bundles) > 0) print line; next }
     skip { if (/^    \},/) skip = 0; next }
     /^    defaultBundle: / { printf "    defaultBundle: \x27%s\x27,\n", fallback; next }
-    /^    feedback: / { printf "    feedback: %s,\n", feedback; next }
-    /^    crashes: / { printf "    crashes: %s,\n", crashes; next }
-    /^    mailbox: / { printf "    mailbox: %s,\n", mailbox; next }
-    /^    mailboxDraining: / { printf "    mailboxDraining: %s,\n", draining; next }
-    /^    dropbox: / { printf "    dropbox: %s,\n", dropbox; next }
+    /^    feedback: / { set("feedback", feedback); next }
+    /^    crashes: / { set("crashes", crashes); next }
+    /^    mailbox: / { set("mailbox", mailbox); next }
+    /^    mailboxDraining: / { set("mailboxDraining", draining); next }
+    /^    dropbox: / { set("dropbox", dropbox); next }
     /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
     { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" \
       crashes="$([ -n "$DATABASE_ID" ] && echo "'crash'" || echo null)" version="$VERSION" \
