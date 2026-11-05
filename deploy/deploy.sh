@@ -14,6 +14,8 @@
 #   format  make the formats when the engine or a bundle changed, upload
 #           them                                                 per change of the engine
 #   app     build the app and deploy it                           per change of the app
+#           (format and app build the engine first: nothing to do, and
+#           instant, when it is up to date)
 #   check   fetch what a browser would and check the headers
 #
 # CONF is a shell file setting (see deploy.conf.example), in which $CONF_DIR
@@ -422,11 +424,23 @@ $name"
 }
 
 # Making the formats needs the native engine (release builds it)
+# The engine deployed (ENGINE_BUILD) and the one making the formats, built
+# from the sources as they are, once per run: make does nothing when they
+# are up to date
+build_engine() {
+  [ -z "$BUILT" ] || return 0
+  say "building the engine ($PROFILE), if the sources changed"
+  make -C "$ENGINE" -j"$(nproc)" "profile-$PROFILE" NO_NATIVE= NO_WASM= NATIVE_DCE=
+  # The engine making the formats (a target of the engine's Makefile)
+  make -C "$ENGINE" -j"$(nproc)" ../build/engine/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
+  BUILT=1
+}
+
 format() {
+  build_engine
   for name in $BUNDLES; do
     use "$name"
     if ! format_fresh; then
-      [ -f "$FORMAT_ENGINE" ] || { echo "$0: $FORMAT_ENGINE missing: build it (release does)" >&2; exit 1; }
       [ -f "$BDIR/SHA256SUM" ] || { echo "$0: $BDIR: no bundle there (bundles/build.py $B)" >&2; exit 1; }
       say "format $B: making it from $BDIR"
       rm -f "$BFMT"
@@ -467,6 +481,7 @@ site_functions() {
 }
 
 app() {
+  build_engine
   say "building $OUT/app"
   site=$OUT/app/assets
   dir=$site${APP_PATH:+/$APP_PATH}
@@ -862,11 +877,7 @@ EOF
     case $answer in y|Y|yes) ;; *) echo "stopped"; exit 1 ;; esac
   fi
 
-  say "building the engine ($PROFILE)"
-  make -C "$ENGINE" -j"$(nproc)" "profile-$PROFILE" NO_NATIVE= NO_WASM= NATIVE_DCE=
-  # The engine making the formats (a target of the engine's Makefile)
-  make -C "$ENGINE" -j"$(nproc)" ../build/engine/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
-
+  build_engine
   bundle
   format
   app
@@ -880,7 +891,7 @@ EOF
   return $status
 }
 
-DONE=
+DONE= BUILT=
 for command; do
   case $command in
     setup|bundle|format|app|check|release) $command ;;

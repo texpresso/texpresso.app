@@ -7,6 +7,11 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **`deploy.sh format` and `app` build the engine first**, as `release`
+  did alone (`build_engine`, once per run): deployed after an engine
+  change without `make engine`, the app shipped the wasm built before.
+  Up to date, the two makes take a few hundredths of a second.
+
 - **What TeX writes replaces a file of the project, as on disk.** A
   file of the project was read even after TeX rewrote it (`converge`
   skipped files with an input), and the change of e673e06 made it win

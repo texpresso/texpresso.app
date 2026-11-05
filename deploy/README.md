@@ -204,13 +204,12 @@ patches): `bundles/build.py NAME` runs it, the format and
 
 ## Each change of the app
 
-Build the engine first (`release` does it):
-
-    make -C engine PROFILE=release
-
-Then:
-
     deploy/deploy.sh my.conf format app check
+
+`format` and `app` build the engine first (once per run), as `release`
+does: the wasm deployed and the native engine making the formats, from the
+sources as they are. When nothing changed, make does nothing (a fraction
+of a second), so a forgotten rebuild cannot ship a stale engine.
 
 - `format` makes the format of each bundle with the native engine
   (`build/engine/release/dxetex-bin.exe`), in `build/deploy/formats`,
