@@ -1,0 +1,2388 @@
+/* The driver of the retcon engine: dmain.c for the XeTeX of TeXpresso
+   rewritten by commode's retcon, as a compartment (RETCON_native=DIR and
+   RETCON_wasm=DIR in the Makefile, see doc/RETCON.md).
+
+   The compartment logs its mutations on a trail: it takes checkpoints and
+   backtracks to them in place of the snapshots of dmain.c (memsnapshot,
+   snapshot_var and the revertible structures), and it yields at the
+   big_switch of main_control every few thousand passes, or at the next one
+   when asked (retcon_trail_request_yield): the driver gets control back
+   there, between two commands, instead of at the end of a cycle of the
+   engine. The "cycles" of dmain.c are these steps: the driver counts them,
+   and the trackers of the inputs record the step of their reads, so that
+   the invalidation, the marks and the convergence work as in dmain.c.
+
+   The engine calls the tectonic bridge (ttstub_*), implemented here on the
+   VFS and the output channels of dmain.c. The state of the driver that
+   depends on the run (the handles, the positions of the outputs, the log
+   of the entries) is saved with each checkpoint and restored by the
+   backtracks (retcon_trail_attach).
+
+   Each character read gets a tag from the input clock of the compartment
+   (retcon_clock.h); the XDV carries the tags of the glyphs (operation 250).
+   The errors are placed with them. */
+
+#include "compartment.h"
+#include "retcon_trail.h"
+#include "retcon_clock.h"
+#include "tectonic_bridge_flate.h"
+#include "util.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <limits.h>
+#include <strings.h>
+#include <dirent.h>
+#include <time.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#else
+#define EMSCRIPTEN_KEEPALIVE
+#define EM_JS(...)
+#endif
+
+static char *strcats(const char *text[])
+{
+  size_t size = 1;
+  for (const char **t = text; *t; t++)
+    size += strlen(*t);
+  char *data = malloc(size);
+  char *p = data;
+  for (const char **t = text; *t; t++)
+    p = stpcpy(p, *t);
+  *p = 0;
+  return data;
+}
+
+static bool str_endswith(const char *str, const char *sfx)
+{
+  size_t len = strlen(str), slen = strlen(sfx);
+  return len >= slen && strcmp(str + len - slen, sfx) == 0;
+}
+
+enum output_channel
+{
+  CHAN_DVI,
+  CHAN_LOG,
+  // SyncTeX for the other profiles (dmain.c): not written, the tags of the
+  // input clock replace it
+  CHAN_UNUSED,
+  CHAN_OUT,
+  // Diagnostics: 'E' (error) or 'W' (warning), "file:line: message", '\0'
+  CHAN_DIAG,
+  CHAN_COUNT,
+  // The input clock, to place the tags of the XDV (ui/tags.js), posted
+  // when the driver gets control: the log, entries of 16 bytes (clock,
+  // file, offset, parent: little-endian, 4 bytes each, the offset
+  // truncated); the names of the files, each ending with '\0'; the
+  // contexts of the macro calls, 8 bytes each (parent, tag)
+  CHAN_CLOCK = CHAN_COUNT,
+  CHAN_FILES,
+  CHAN_CALLS,
+};
+
+// All state of the frontend
+
+struct vfs_entry {
+  const char *path;
+
+  bool logged;
+
+  // Input contents (received from the editor or disk), a gap buffer;
+  // data == NULL if there is no input.
+  struct vfs_input
+  {
+    unsigned char *data;
+    size_t prefix, gap, suffix, cap;
+    struct xtracker tracker;
+    // One past the last offset read so far (conservative: never decreases)
+    size_t read_end;
+    // Opened as a binary file: any change invalidates from first_use
+    bool binary;
+  } input;
+
+  // 1 + the step at which the engine first looked this entry up, 0 if never
+  unsigned int first_use;
+
+  // Output contents (produced by TeX)
+  struct vfs_output {
+    unsigned int cycle;
+    struct xbuffer contents;
+    struct vfs_output *previous;
+    struct xtracker tracker;
+  } *output;
+};
+
+// The handles of the bridge
+enum handle_kind
+{
+  H_FREE,
+  H_INPUT,   // an entry of the VFS, read
+  H_FORMAT,  // the format, read
+  H_OUTPUT,  // an entry of the VFS, written
+  H_CHANNEL, // an output channel
+  H_FILE,    // a file on disk, written (making the format)
+};
+
+typedef struct
+{
+  enum handle_kind kind;
+  // H_INPUT: read as a text file, whose reads are tracked
+  bool text;
+  struct vfs_entry *entry;
+  struct vfs_output *output;
+  // H_INPUT, H_FORMAT: the position; H_OUTPUT: the length written, saved
+  // with the checkpoints
+  size_t pos;
+  enum output_channel chan;
+  FILE *file;
+} handle_t;
+
+enum { MAX_HANDLES = 256 };
+
+static handle_t handles[MAX_HANDLES];
+static int handle_top;
+
+// The state of the driver saved with a checkpoint
+typedef struct {
+  // Step at which the checkpoint was taken
+  unsigned int cycle;
+
+  // The mark it was taken for (kept until the mark is taken again), or -1
+  int mark;
+
+  int vfs_commit;
+
+  // Position of output streams
+  int pdocument, pstdout, plogfile, pdiag;
+
+  // Pages shipped out, errors seen
+  int pages, errors;
+
+  int handle_top;
+  handle_t handles[];
+} snapshot_t;
+
+enum { SNAPSHOT_MAX = 32 };
+
+struct
+{
+  // The format, kept for the restarts (a backtrack to the first checkpoint)
+  struct
+  {
+    size_t length;
+    void *data;
+  } format;
+  char *jobname;
+  time_t document_time;
+
+  // Various buffer used for outputting information
+  struct outbuf
+  {
+    int offset, bufpos;
+    unsigned char data[1024];
+  } bdocument, bstdout, blogfile, bdiag;
+
+  // Virtual file system
+  // A hashtable of vfs_entry
+  struct xtable vfs;
+
+  struct
+  {
+    struct vfs_entry **data;
+    int len, cap;
+  } entry_log;
+
+  // Snapshots: the state of the driver at each live checkpoint of the
+  // compartment, in order (checkpoint i is snapshots[i])
+  snapshot_t *snapshots[SNAPSHOT_MAX + 1];
+  int snapshot_count;
+
+  // Steps of the compartment since the start of the run (see the trackers)
+  unsigned int cycle;
+  // Passes of the big_switch between two yields
+  long step_limit;
+
+  // Pages shipped out, the end of one not yet given to the host
+  int pages;
+  bool page_done;
+
+  // Errors of the compartment placed in the diagnostics
+  int errors;
+
+  // First step at which a read to a .aux file was attempted.  Used to guess
+  // when all packages are loaded and where document contents begin.
+  uint32_t aux_file_cycle;
+
+  // A snapshot was requested (page end, aux file, cursor)
+  bool want_snapshot;
+  // The mark that requested it, or -1; the mark of the one being taken
+  int snapshot_mark, taking_mark;
+
+  // Earliest step that read input changed by tex_set_file (NO_CYCLE if none)
+  unsigned int invalid_cycle;
+
+  // Snapshots taken when reading a file reaches a position (see marks)
+  struct read_mark
+  {
+    char *path;
+    // MARK_CURSOR: position of the cursor
+    size_t offset;
+    // Snapshot when reading at or after trigger, and before limit
+    size_t trigger, limit;
+    struct vfs_entry *entry;
+    // 1 + the step at which the snapshot was taken, 0 if not yet taken
+    unsigned int taken;
+  } marks[2];
+
+  // The message of a fatal error of the run
+  char *fatal;
+
+  // Convergence passes since the last change of inputs, and in total
+  int passes, total_passes;
+
+  // Take a snapshot when reaching this step (testing)
+  unsigned int snapshot_at;
+} state = { .invalid_cycle = UINT_MAX, .snapshot_at = UINT_MAX, .snapshot_mark = -1,
+            .taking_mark = -1, .step_limit = 1000 };
+
+enum { NO_CYCLE = UINT_MAX };
+
+// Marks:
+// - the cursor: snapshot just before reading the line preceding it, so that
+//   edits on the cursor line restart from there;
+// - \begin{document} in the main file: snapshot at the end of the preamble,
+//   before the .aux file is read, so that LaTeX passes restart from there.
+enum { MARK_CURSOR, MARK_BEGIN_DOCUMENT, MARK_COUNT };
+
+static void mark_use(struct vfs_entry *entry)
+{
+  if (!entry->first_use)
+    entry->first_use = state.cycle + 1;
+}
+
+static char scratch_buf[4096];
+
+static void log_entry(struct vfs_entry *entry)
+{
+  if (entry->logged)
+    return;
+
+  if (state.entry_log.len == state.entry_log.cap)
+  {
+    int cap = state.entry_log.cap;
+    state.entry_log.cap = cap = (cap == 0) ? 8 : (cap * 2);
+    state.entry_log.data = realloc(state.entry_log.data, sizeof(struct vfs_entry *) * cap);
+    if (state.entry_log.data == NULL)
+      abort();
+  }
+
+  state.entry_log.data[state.entry_log.len++] = entry;
+  entry->logged = true;
+}
+
+static int log_entry_commit(void)
+{
+  for (int i = state.entry_log.len - 1; i >= 0 && state.entry_log.data[i]->logged; i--)
+    state.entry_log.data[i]->logged = 0;
+  return state.entry_log.len;
+}
+
+static void release_output(struct vfs_output *output)
+{
+  xtracker_release(&output->tracker);
+  free(output->contents.data);
+  free(output);
+}
+
+static void log_entry_backtrack(unsigned int count, unsigned int cycle)
+{
+  if (state.entry_log.len == 0)
+    return;
+
+  for (unsigned int i = state.entry_log.len - 1; i >= count && i != UINT_MAX; --i)
+  {
+    struct vfs_entry *entry = state.entry_log.data[i];
+    if (entry->logged)
+      entry->logged = 0;
+    xtracker_backtrack(&entry->input.tracker, cycle);
+
+    while (entry->output)
+    {
+      struct vfs_output *output = entry->output;
+      xtracker_backtrack(&output->tracker, cycle);
+      if (output->tracker.len > 0 || output->cycle <= cycle)
+        break;
+      entry->output = output->previous;
+      release_output(output);
+    }
+  }
+  state.entry_log.len = count;
+}
+
+// Yield at the next pass of the compartment to take a snapshot
+static void request_snapshot(void)
+{
+  state.want_snapshot = true;
+  retcon_trail_request_yield();
+}
+
+static unsigned char input_at(struct vfs_input *in, size_t i)
+{
+  return i < in->prefix ? in->data[i] : in->data[in->gap + i];
+}
+
+// Start of the line containing offset i, or of the lines before it
+static size_t line_start(struct vfs_input *in, size_t i, int lines_before)
+{
+  for (; i > 0; i--)
+    if (input_at(in, i - 1) == '\n' && lines_before-- == 0)
+      break;
+  return i;
+}
+
+static void mark_resolve(int index, struct vfs_entry *entry)
+{
+  struct read_mark *m = &state.marks[index];
+  struct vfs_input *in = &entry->input;
+  m->entry = entry;
+  m->trigger = index == MARK_CURSOR ? 0 : SIZE_MAX;
+  m->limit = SIZE_MAX;
+  if (!in->data || entry->output)
+    return;
+  size_t len = in->prefix + in->suffix;
+  if (index == MARK_CURSOR)
+  {
+    // While reading the line before the cursor line
+    size_t offset = m->offset < len ? m->offset : len;
+    m->trigger = line_start(in, offset, 1);
+    m->limit = line_start(in, offset, 0);
+    if (m->limit <= m->trigger)
+      m->limit = m->trigger + 1;
+  }
+  else
+  {
+    static const char pattern[] = "\\begin{document}";
+    size_t n = sizeof(pattern) - 1;
+    for (size_t i = 0; i + n <= len; i++)
+    {
+      size_t k = 0;
+      while (k < n && input_at(in, i + k) == (unsigned char)pattern[k])
+        k++;
+      if (k == n)
+      {
+        m->trigger = line_start(in, i, 0);
+        break;
+      }
+    }
+  }
+}
+
+static void mark_set(int index, const char *path)
+{
+  struct read_mark *m = &state.marks[index];
+  if (!m->path || strcmp(m->path, path) != 0)
+  {
+    free(m->path);
+    m->path = strdup(path);
+    m->entry = NULL;
+  }
+  m->taken = 0;
+  struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(path))->value;
+  if (e)
+    mark_resolve(index, e);
+}
+
+/*********************/
+/* File lookups      */
+/*********************/
+
+static const char *exts_enc[]       = {".enc", "", ".enc", NULL};
+static const char *exts_font_map[]  = {".map", "", ".map", NULL};
+static const char *exts_tfm[]       = {".tfm", "", ".tfm", NULL};
+static const char *exts_vf[]        = {".vf" , "", ".vf" , NULL};
+static const char *exts_true_type[] = {".ttf", "", ".ttf", NULL};
+static const char *exts_type1[]     = {".pfb", "", ".pfb", NULL};
+static const char *exts_open_type[] = {".otf", "", ".otf", NULL};
+static const char *exts_tex[]       = {".tex", "", ".tex", NULL};
+static const char *exts_none[]      = {NULL, "", NULL};
+
+static const char **extensions_to_try(ttbc_file_format format)
+{
+  switch (format)
+  {
+    case TTBC_FILE_FORMAT_ENC:       return exts_enc;
+    case TTBC_FILE_FORMAT_FONT_MAP:  return exts_font_map;
+    case TTBC_FILE_FORMAT_TFM:       return exts_tfm;
+    case TTBC_FILE_FORMAT_VF:        return exts_vf;
+    case TTBC_FILE_FORMAT_TRUE_TYPE: return exts_true_type;
+    case TTBC_FILE_FORMAT_TYPE1:     return exts_type1;
+    case TTBC_FILE_FORMAT_OPEN_TYPE: return exts_open_type;
+    case TTBC_FILE_FORMAT_TEX:       return exts_tex;
+    default:
+      return exts_none;
+  }
+}
+
+#ifdef __EMSCRIPTEN__
+
+// File-system requests are forwarded to Module.host, installed by the worker
+// (see app/worker.js): blocking (Atomics backend) or returning a Promise on
+// which the wasm stack is suspended (JSPI backend). The compartment uses wasm
+// exceptions for setjmp/longjmp: no JS frame is in the way.
+
+EM_JS(int, fs_lookup, (const char *cpath, const char *cexts),
+{
+  const path = UTF8ToString(cpath);
+  const exts = cexts ? UTF8ToString(cexts).split("/") : [];
+  return Module.host.lookup(path, exts);
+})
+
+EM_JS(int, fs_lookup_nocase, (const char *cpath, const char *cexts, char *buf, size_t cap),
+{
+  const path = UTF8ToString(cpath);
+  const exts = cexts ? UTF8ToString(cexts).split("/") : [];
+  const name = Module.host.lookupNocase(path, exts);
+  if (name === null) return 0;
+  stringToUTF8(name, buf, cap);
+  return 1;
+})
+
+EM_JS(size_t, fs_lookup_size, (void),
+{
+  return Module.host.lookupSize();
+})
+
+EM_JS(void, fs_fetch, (const char *cpath, const char *cexts, int index, void *data, size_t sz),
+{
+  const path = UTF8ToString(cpath);
+  const exts = cexts ? UTF8ToString(cexts).split("/") : [];
+  return Module.host.fetch(path, exts, index, data, sz);
+})
+
+EM_JS(void, post_output, (enum output_channel channel, size_t offset,
+                          const uint8_t* ptrA, size_t lenA,
+                          const uint8_t* ptrB, size_t lenB),
+{
+  const out = new Uint8Array(lenA + lenB);
+  out.set(Module.HEAPU8.subarray(ptrA, ptrA + lenA), 0);
+  out.set(Module.HEAPU8.subarray(ptrB, ptrB + lenB), lenA);
+  self.postMessage({'command': 'output', 'offset': offset, 'channel': channel, 'data': out.buffer}, [out.buffer]);
+})
+
+// The message of a fatal error, for the failure reported by the host
+EM_JS(void, host_fatal, (const char *message),
+{
+  if (Module.session) Module.session.fatal = message ? UTF8ToString(message) : null;
+})
+
+#else
+
+static size_t last_lookup_size = 0;
+
+static bool try_fs_lookup(int *counter, char path[PATH_MAX], char *p, const char *cexts)
+{
+  struct stat st;
+
+  if (!cexts)
+    cexts = "";
+
+  while(1)
+  {
+    if (stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG)
+    {
+      last_lookup_size = st.st_size;
+      return true;
+    }
+
+    *counter += 1;
+
+    if (!*cexts)
+      return false;
+
+    char *q = p;
+    while (*cexts && *cexts != '/')
+      *q++ = *cexts++;
+    if (*cexts == '/')
+      cexts++;
+    *q = '\0';
+  }
+}
+
+int fs_lookup(const char *cpath, const char *cexts)
+{
+  char path[PATH_MAX];
+  int counter = 0;
+
+  if (try_fs_lookup(&counter, path, stpcpy(path, cpath), cexts))
+    return counter;
+
+  if (try_fs_lookup(&counter, path, stpcpy(stpcpy(path, "../bundle/"), cpath), cexts))
+      return counter;
+
+  return -1;
+}
+
+// Native version of fs_lookup_nocase: each component of the candidate is
+// matched ignoring case, in the working directory or the bundle.
+static bool try_nocase(const char *root, const char *cand, char *buf, size_t cap)
+{
+  char dir[PATH_MAX];
+  snprintf(dir, sizeof(dir), "%s", root);
+  size_t len = 0; // of the name found, in buf
+  buf[0] = '\0';
+  while (*cand)
+  {
+    const char *end = strchrnul(cand, '/');
+    int n = end - cand;
+    DIR *d = opendir(dir);
+    if (!d)
+      return false;
+    struct dirent *de;
+    while ((de = readdir(d)) &&
+           !(strncasecmp(de->d_name, cand, n) == 0 && de->d_name[n] == '\0'))
+      ;
+    if (de)
+    {
+      len += snprintf(buf + len, cap - len, "%s%s", len ? "/" : "", de->d_name);
+      snprintf(dir + strlen(dir), sizeof(dir) - strlen(dir), "/%s", de->d_name);
+    }
+    closedir(d);
+    if (!de || len >= cap)
+      return false;
+    cand = *end ? end + 1 : end;
+  }
+  struct stat st;
+  return len > 0 && stat(dir, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG;
+}
+
+int fs_lookup_nocase(const char *cpath, const char *cexts, char *buf, size_t cap)
+{
+  static const char *roots[] = {".", "../bundle"};
+  for (int r = 0; r < 2; r++)
+  {
+    // Candidates: the path, then the path with each extension
+    if (try_nocase(roots[r], cpath, buf, cap))
+      return 1;
+    for (const char *e = cexts ? cexts : ""; *e;)
+    {
+      char cand[PATH_MAX];
+      int n = strchrnul(e, '/') - e;
+      snprintf(cand, sizeof(cand), "%s%.*s", cpath, n, e);
+      if (try_nocase(roots[r], cand, buf, cap))
+        return 1;
+      e += n + (e[n] == '/');
+    }
+  }
+  return 0;
+}
+
+size_t fs_lookup_size(void)
+{
+  return last_lookup_size;
+}
+
+void fs_fetch(const char *path, const char *cexts, int ext_index, void *data, size_t sz)
+{
+  char buf[PATH_MAX];
+
+  if (!cexts)
+    cexts = "";
+
+  // Candidates: the path then the path with each extension, in the working
+  // directory (indexes 0..count) then in the bundle
+  if (ext_index > 0)
+  {
+    int count = 0;
+    if (*cexts)
+    {
+      count = 1;
+      for (const char *p = cexts; *p; p++)
+        if (*p == '/')
+          count += 1;
+    }
+
+    char *p;
+    if (ext_index <= count)
+      p = stpcpy(buf, path);
+    else
+    {
+      p = stpcpy(stpcpy(buf, "../bundle/"), path);
+      ext_index -= count + 1;
+      if (ext_index > count)
+          abort();
+    }
+    path = buf;
+    if (ext_index > 0)
+    {
+      while (ext_index > 1)
+      {
+        ext_index -= 1;
+        for (char c = *cexts++; c; c = *cexts++)
+          if (c == '/')
+              break;
+      }
+      while (*cexts && *cexts != '/')
+        *p++ = *cexts++;
+      *p = '\0';
+    }
+  }
+
+  FILE *f = fopen(path, "rb");
+  if (!f)
+  {
+    fprintf(stderr, "failed to read %s\n", path);
+    abort();
+  }
+
+  while (sz > 0)
+  {
+    ssize_t n = fread(data, 1, sz, f);
+    if (n <= 0)
+    {
+      fprintf(stderr, "failed to read %s (expecting %d bytes, got %d)\n", path, (int)sz, (int)n);
+      abort();
+    }
+    data += n;
+    sz -= n;
+  }
+
+  fclose(f);
+}
+
+// Outputs of the run, assembled from offset-tagged chunks
+static struct xbuffer native_output[CHAN_CALLS + 1];
+
+void post_output(enum output_channel channel, size_t offset,
+                 const uint8_t *ptrA, size_t lenA, const uint8_t *ptrB,
+                 size_t lenB)
+{
+  struct xbuffer *b = &native_output[channel];
+  size_t len = offset + lenA + lenB;
+  if (len > b->cap)
+  {
+    b->cap = len > 2 * b->cap ? len : 2 * b->cap;
+    b->data = realloc(b->data, b->cap);
+    if (b->data == NULL)
+      abort();
+  }
+  if (lenA) memcpy(b->data + offset, ptrA, lenA);
+  if (lenB) memcpy(b->data + offset + lenA, ptrB, lenB);
+  b->len = len;
+  if (channel == CHAN_OUT && getenv("KMAIN_VERBOSE"))
+    fprintf(stderr, "%.*s%.*s", (int)lenA, (char *)(ptrA ? ptrA : (void *)""),
+            (int)lenB, (char *)(ptrB ? ptrB : (void *)""));
+}
+
+static void host_fatal(const char *message) {}
+
+#endif
+
+static struct vfs_entry *try_lookup(const char *prefix, const char *path, const char **exts)
+{
+  exts += 1;
+  struct vfs_entry *entry;
+  do
+  {
+    entry = xtable_find(&state.vfs, MK_KEY(prefix, path, *exts))->value;
+    if (!entry || entry->input.data || entry->output)
+      return entry;
+    exts++;
+  } while (*exts);
+  return entry;
+}
+
+static struct vfs_entry *open_reader(const char *path, ttbc_file_format format)
+{
+  const char **exts0 = extensions_to_try(format);
+  struct vfs_entry *entry;
+
+  // Files are relative to the working directory, the root of user files:
+  // "./name" is "name" (so that edits of "name" invalidate it)
+  while (path[0] == '.' && path[1] == '/')
+  {
+    path += 2;
+    while (*path == '/')
+      path++;
+  }
+
+  // Step 1: find in vfs cache, try all extensions and bundle
+  entry = try_lookup("", path, exts0);
+
+  if (entry && !entry->input.data && !entry->output)
+    entry = try_lookup("bundle://", path, exts0);
+
+  if (entry)
+  {
+    mark_use(entry);
+    if (!entry->input.data && !entry->output)
+      return NULL;
+    return entry;
+  }
+
+  // Step 2a: lookup file system
+  int index0 = fs_lookup(path, *exts0);
+  int index = index0;
+
+  // Not found: a file whose name differs only by case (from Windows) is
+  // opened under its own name, so that its edits invalidate the run. The
+  // requested name is not cached as missing: it is looked up again, and a
+  // file with this exact name, if added, is found.
+  static bool nocase_lookup = false;
+  if (index0 == -1 && !nocase_lookup)
+  {
+    char real[PATH_MAX];
+    if (fs_lookup_nocase(path, *exts0, real, sizeof(real)))
+    {
+      fprintf(stderr, "lookup %s: using %s (case differs)\n", path, real);
+      nocase_lookup = true;
+      entry = open_reader(real, format);
+      nocase_lookup = false;
+      return entry;
+    }
+  }
+
+  // Step 2b: populate cache until reaching the cell that matched on the VFS
+  const char *prefix = "";
+  const char **exts = exts0 + 1;
+  struct xcell *cell;
+
+  while (1)
+  {
+    const char **key = MK_KEY(prefix, path, *exts);
+    cell = xtable_find(&state.vfs, key);
+    if (xcell_key_is_empty(cell->key))
+    {
+      assert(cell->value == 0);
+
+      cell->value = entry = calloc(1, sizeof(struct vfs_entry));
+      if (entry == NULL)
+        abort();
+
+      entry->path = cell->key.key = strcats(key);
+
+      // This can grow the table: cell is no longer valid after it
+      xtable_increase_count(&state.vfs);
+    }
+    else
+    {
+      // The cell can exist already: a file set by the host before TeX
+      // looked it up (tex_set_file), or a missing file
+      assert(cell->value != 0);
+      entry = cell->value;
+    }
+    mark_use(entry);
+
+    if (index == 0)
+      break;
+
+    exts += 1;
+    index -= 1;
+
+    if (!*exts)
+    {
+      if (!*prefix)
+      {
+        exts = exts0 + 1;
+        prefix = "bundle://";
+      }
+      else
+        break;
+    }
+  }
+
+  if (index != 0)
+    return NULL;
+
+  // Step 3: fetch contents, copy in successful entry
+  assert(entry);
+
+  // Contents set by the host are the latest ones
+  if (entry->input.data || entry->output)
+    return entry;
+
+  size_t sz = fs_lookup_size();
+  entry->input.data = malloc(sz ? sz : 1);
+  if (entry->input.data == NULL)
+    abort();
+  entry->input.prefix = sz;
+  entry->input.cap = sz;
+  fs_fetch(path, *exts0, index0, entry->input.data, sz);
+
+  return entry;
+}
+
+/***************/
+/* Data output */
+/***************/
+
+static void outbuf_flush(struct outbuf *buf, enum output_channel chan, const void *extra, size_t extra_len)
+{
+  if (buf->bufpos + extra_len == 0)
+    return;
+
+  post_output(chan, buf->offset, buf->data, buf->bufpos, extra, extra_len);
+  buf->offset += buf->bufpos + extra_len;
+  buf->bufpos = 0;
+}
+
+// The channels of the outbufs (CHAN_UNUSED aside)
+static const enum output_channel buffered[] = {CHAN_DVI, CHAN_LOG, CHAN_OUT, CHAN_DIAG};
+enum { BUFFERED = sizeof(buffered) / sizeof(buffered[0]) };
+
+static struct outbuf *channel_buffer(enum output_channel chan)
+{
+  switch (chan)
+  {
+    case CHAN_DVI: return &state.bdocument;
+    case CHAN_LOG: return &state.blogfile;
+    case CHAN_OUT: return &state.bstdout;
+    default:       return &state.bdiag;
+  }
+}
+
+static void outbuf_putc(struct outbuf *buf, enum output_channel chan, int c)
+{
+  if (buf->bufpos == sizeof(buf->data))
+    outbuf_flush(buf, chan, NULL, 0);
+  buf->data[buf->bufpos++] = c;
+}
+
+static void outbuf_write(struct outbuf *buf, enum output_channel chan, const void *data, size_t len)
+{
+  if (buf->bufpos + len > sizeof(buf->data))
+    outbuf_flush(buf, chan, data, len);
+  else
+  {
+    memcpy(buf->data + buf->bufpos, data, len);
+    buf->bufpos += len;
+  }
+}
+
+static void flush_output(void)
+{
+  for (int i = 0; i < BUFFERED; i++)
+    outbuf_flush(channel_buffer(buffered[i]), buffered[i], NULL, 0);
+}
+
+/*************************************/
+/* The bridge: the I/O of the engine */
+/*************************************/
+
+static char last_open[PATH_MAX + 1];
+
+static handle_t *new_handle(enum handle_kind kind)
+{
+  for (int i = 0; i < MAX_HANDLES; i++)
+    if (handles[i].kind == H_FREE)
+    {
+      handles[i] = (handle_t){.kind = kind};
+      if (i >= handle_top)
+        handle_top = i + 1;
+      return &handles[i];
+    }
+  fprintf(stderr, "[compartment] all handles are in use\n");
+  return NULL;
+}
+
+static size_t entry_length(struct vfs_entry *e)
+{
+  return e->output ? e->output->contents.len : e->input.prefix + e->input.suffix;
+}
+
+// The bytes [from, from + n) of the contents of [e]
+static void entry_copy(struct vfs_entry *e, size_t from, void *data, size_t n)
+{
+  if (e->output)
+    memcpy(data, e->output->contents.data + from, n);
+  else
+  {
+    struct vfs_input *in = &e->input;
+    size_t a = from < in->prefix ? in->prefix - from : 0;
+    if (a > n)
+      a = n;
+    memcpy(data, in->data + from, a);
+    memcpy((char *)data + a, in->data + in->gap + from + a, n - a);
+  }
+}
+
+// The engine reads the text of [h] from its position: the read is tracked
+// for the invalidation, and the marks are checked
+static void observe(handle_t *h, size_t n)
+{
+  struct vfs_entry *e = h->entry;
+  size_t pos = h->pos;
+  log_entry(e);
+  if (e->output)
+  {
+    xtracker_entry(&e->output->tracker, state.cycle, pos);
+    return;
+  }
+  xtracker_entry(&e->input.tracker, state.cycle, pos);
+  if (e->input.read_end < pos + n)
+    e->input.read_end = pos + n;
+  for (int i = 0; i < MARK_COUNT; i++)
+  {
+    struct read_mark *m = &state.marks[i];
+    if (e == m->entry && !m->taken && pos + n > m->trigger && pos < m->limit)
+    {
+      m->taken = state.cycle + 1;
+      state.snapshot_mark = i;
+      request_snapshot();
+    }
+  }
+}
+
+ttbc_input_handle_t *ttstub_input_open(const char *path, ttbc_file_format format, int is_gz)
+{
+  if (is_gz)
+    return NULL;
+
+  if (format == TTBC_FILE_FORMAT_FORMAT)
+  {
+    if (!state.format.data)
+      return NULL;
+    return (void *)new_handle(H_FORMAT);
+  }
+
+  bool text = format == TTBC_FILE_FORMAT_TEX || format == TTBC_FILE_FORMAT_TECTONIC_PRIMARY;
+  if (text && !state.aux_file_cycle && str_endswith(path, ".aux"))
+  {
+    fprintf(stderr, "Opening auxiliary file, good time for snapshot\n");
+    state.aux_file_cycle = state.cycle;
+    request_snapshot();
+  }
+
+  struct vfs_entry *entry = open_reader(path, format);
+  if (!entry || (!entry->input.data && !entry->output))
+    return NULL;
+
+  if (!text)
+    entry->input.binary = true;
+  else
+    for (int i = 0; i < MARK_COUNT; i++)
+      if (state.marks[i].path && !state.marks[i].entry &&
+          strcmp(entry->path, state.marks[i].path) == 0)
+        mark_resolve(i, entry);
+
+  handle_t *h = new_handle(H_INPUT);
+  if (!h)
+    return NULL;
+  h->entry = entry;
+  h->text = text;
+  snprintf(last_open, sizeof last_open, "%s", entry->path);
+  return (void *)h;
+}
+
+ttbc_input_handle_t *ttstub_input_open_primary(void)
+{
+  return ttstub_input_open(state.jobname, TTBC_FILE_FORMAT_TEX, 0);
+}
+
+static size_t handle_length(handle_t *h)
+{
+  return h->kind == H_FORMAT ? state.format.length : entry_length(h->entry);
+}
+
+int ttstub_input_close(ttbc_input_handle_t *handle)
+{
+  handle_t *h = (void *)handle;
+  if (h)
+    h->kind = H_FREE;
+  return 0;
+}
+
+int ttstub_input_getc(ttbc_input_handle_t *handle)
+{
+  handle_t *h = (void *)handle;
+  if (h->pos >= handle_length(h))
+    return EOF;
+  if (h->kind == H_FORMAT)
+    return ((unsigned char *)state.format.data)[h->pos++];
+  if (h->text)
+    observe(h, 1);
+  unsigned char c;
+  entry_copy(h->entry, h->pos++, &c, 1);
+  return c;
+}
+
+int ttstub_input_ungetc(ttbc_input_handle_t *handle, int ch)
+{
+  handle_t *h = (void *)handle;
+  if (h->pos == 0)
+    return EOF;
+  h->pos -= 1;
+  return ch;
+}
+
+ssize_t ttstub_input_read(ttbc_input_handle_t *handle, char *data, size_t len)
+{
+  handle_t *h = (void *)handle;
+  size_t size = handle_length(h);
+  size_t n = h->pos < size ? size - h->pos : 0;
+  if (n > len)
+    n = len;
+  if (h->kind == H_FORMAT)
+    memcpy(data, (char *)state.format.data + h->pos, n);
+  else
+  {
+    if (h->text && n > 0)
+      observe(h, n);
+    entry_copy(h->entry, h->pos, data, n);
+  }
+  h->pos += n;
+  return n;
+}
+
+size_t ttstub_input_seek(ttbc_input_handle_t *handle, ssize_t offset, int whence)
+{
+  handle_t *h = (void *)handle;
+  size_t size = handle_length(h);
+  if (whence == SEEK_CUR)
+    offset += h->pos;
+  else if (whence == SEEK_END)
+    offset += size;
+  if (offset < 0)
+    offset = 0;
+  else if ((size_t)offset > size)
+    offset = size;
+  h->pos = offset;
+  return offset;
+}
+
+size_t ttstub_input_get_size(ttbc_input_handle_t *handle)
+{
+  return handle_length((void *)handle);
+}
+
+time_t ttstub_input_get_mtime(ttbc_input_handle_t *handle)
+{
+  // A reasonable approximation
+  return 0;
+}
+
+ssize_t ttstub_get_last_input_abspath(char *buffer, size_t len)
+{
+  size_t llen = strlen(last_open);
+  memmove(buffer, last_open, llen > len ? len : llen);
+  if (llen < len)
+    buffer[llen] = '\0';
+  return llen;
+}
+
+// A file written by TeX: a new version of its entry
+static handle_t *open_output(const char *path)
+{
+  struct xcell *cell = xtable_find(&state.vfs, MK_KEY(path));
+  if (xcell_key_get(cell->key) == NULL)
+    cell->key.key = strdup(path);
+
+  struct vfs_entry *e = cell->value;
+  if (e == NULL)
+  {
+    cell->value = e = calloc(1, sizeof(struct vfs_entry));
+    if (e == NULL)
+      abort();
+    e->path = cell->key.key;
+    xtable_increase_count(&state.vfs);
+  }
+
+  struct vfs_output *o = calloc(1, sizeof(struct vfs_output));
+  if (o == NULL)
+    abort();
+  o->cycle = state.cycle;
+  o->previous = e->output;
+  e->output = o;
+  // Logged so that a rollback before this step drops this version
+  log_entry(e);
+
+  handle_t *h = new_handle(H_OUTPUT);
+  if (h)
+  {
+    h->entry = e;
+    h->output = o;
+  }
+  return h;
+}
+
+static handle_t *channel_handle(enum output_channel chan)
+{
+  handle_t *h = new_handle(H_CHANNEL);
+  if (h)
+    h->chan = chan;
+  return h;
+}
+
+ttbc_output_handle_t *ttstub_output_open(char const *path, int is_gz)
+{
+  if (is_gz)
+    return NULL;
+  const char *ext = strrchr(path, '.');
+  ext = ext ? ext + 1 : "";
+  if (strcmp(ext, "xdv") == 0 || strcmp(ext, "dvi") == 0)
+    return (void *)channel_handle(CHAN_DVI);
+  if (strcmp(ext, "log") == 0)
+    return (void *)channel_handle(CHAN_LOG);
+  return (void *)open_output(path);
+}
+
+ttbc_output_handle_t *ttstub_output_open_format(char const *path, int is_gz)
+{
+#ifdef FORMAT_GENERATION
+  printf("Opening %s for format output.\n", path);
+  FILE *f = is_gz ? NULL : fopen(path, "wb");
+  if (!f)
+    return NULL;
+  handle_t *h = new_handle(H_FILE);
+  if (h)
+    h->file = f;
+  return (void *)h;
+#else
+  return NULL;
+#endif
+}
+
+ttbc_output_handle_t *ttstub_output_open_stdout(void)
+{
+  return (void *)channel_handle(CHAN_OUT);
+}
+
+size_t ttstub_output_write(ttbc_output_handle_t *handle, const char *data, size_t len)
+{
+  handle_t *h = (void *)handle;
+  switch (h->kind)
+  {
+    case H_CHANNEL:
+      outbuf_write(channel_buffer(h->chan), h->chan, data, len);
+      return len;
+    case H_FILE:
+      return fwrite(data, 1, len, h->file);
+    case H_OUTPUT:
+    {
+      struct xbuffer *b = &h->output->contents;
+      xbuffer_ensure(b, b->len + len);
+      memcpy(b->data + b->len, data, len);
+      b->len += len;
+      return len;
+    }
+    default:
+      return 0;
+  }
+}
+
+int ttstub_output_putc(ttbc_output_handle_t *handle, int c)
+{
+  char ch = c;
+  ttstub_output_write(handle, &ch, 1);
+  return c;
+}
+
+// The XDV is flushed at the end of each page (dvi_eop): the compartment yields
+// at its next pass, where the outputs of the page (the log follows the
+// XDV) are complete
+int ttstub_output_flush(ttbc_output_handle_t *handle)
+{
+  handle_t *h = (void *)handle;
+  if (h->kind == H_FILE)
+    fflush(h->file);
+  else if (h->kind == H_CHANNEL && h->chan == CHAN_DVI)
+  {
+    state.pages += 1;
+    state.page_done = true;
+    request_snapshot();
+  }
+  return 0;
+}
+
+int ttstub_output_close(ttbc_output_handle_t *handle)
+{
+  handle_t *h = (void *)handle;
+  if (!h)
+    return 0;
+  if (h->kind == H_FILE)
+    fclose(h->file);
+  else if (h->kind == H_CHANNEL)
+    outbuf_flush(channel_buffer(h->chan), h->chan, NULL, 0);
+  h->kind = H_FREE;
+  return 0;
+}
+
+PRINTF_FUNC(2, 3)
+int ttstub_fprintf(ttbc_output_handle_t *handle, const char *format, ...)
+{
+  va_list ap;
+  va_start(ap, format);
+  int len = vsnprintf(scratch_buf, sizeof scratch_buf, format, ap);
+  va_end(ap);
+  if (len >= (int)sizeof scratch_buf)
+    len = sizeof scratch_buf - 1;
+  return ttstub_output_write(handle, scratch_buf, len);
+}
+
+int ttstub_shell_escape(const unsigned short *cmd, size_t len)
+{
+  return 0;
+}
+
+int ttstub_pic_get_cached_bounds(const char *name, int type, int page, float bounds[4])
+{
+  return 0;
+}
+
+void ttstub_pic_set_cached_bounds(const char *name, int type, int page, const float bounds[4])
+{
+}
+
+/*******************************/
+/* Reporting errors & warnings */
+/*******************************/
+
+static enum { DIAG_NONE, DIAG_WARN, DIAG_ERROR } diag_kind;
+static char diag_buf[1024];
+static size_t diag_len;
+
+// Rolling back abandons a diagnostic being captured: its output is gone
+static void diag_reset(void)
+{
+  diag_kind = DIAG_NONE;
+  diag_len = 0;
+}
+
+void ttbc_diag_append(ttbc_diagnostic_t *diag, const char *text)
+{
+  if (diag_kind == DIAG_NONE)
+    return;
+  while (diag_len < sizeof(diag_buf) && *text)
+    diag_buf[diag_len++] = *text++;
+}
+
+ttbc_diagnostic_t *ttbc_diag_begin_warning(void)
+{
+  diag_kind = DIAG_WARN;
+  diag_len = 0;
+  return (void *)diag_buf;
+}
+
+ttbc_diagnostic_t *ttbc_diag_begin_error(void)
+{
+  diag_kind = DIAG_ERROR;
+  diag_len = 0;
+  return (void *)diag_buf;
+}
+
+// The text file of the VFS named [name] by the clock
+static struct vfs_entry *clock_entry_file(int serial)
+{
+  if (serial < 0 || serial >= input_clock_file_count)
+    return NULL;
+  const char *name = input_clock_files[serial];
+  while (name[0] == '.' && name[1] == '/')
+    name += 2;
+  struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(name))->value;
+  if (!e || !e->input.data)
+    e = xtable_find(&state.vfs, MK_KEY(name, ".tex"))->value;
+  return e && e->input.data ? e : NULL;
+}
+
+// The entry of the log of the clock for [tag]
+static int clock_entry(uint32_t tag)
+{
+  int lo = 0, hi = input_clock_log_len;
+  while (lo < hi)
+  {
+    int mid = (lo + hi) / 2;
+    if (input_clock_log[mid].clock <= tag)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo - 1;
+}
+
+// The file and line of [tag], in a file of the user
+static struct vfs_entry *tag_line(uint32_t tag, int *line)
+{
+  if (tag == 0)
+    return NULL;
+  int i = clock_entry(tag);
+  if (i < 0)
+    return NULL;
+  input_clock_entry *ce = &input_clock_log[i];
+  struct vfs_entry *e = clock_entry_file(ce->file);
+  if (!e || strncmp(e->path, "bundle://", 9) == 0)
+    return NULL;
+  size_t b = ce->offset + (tag - ce->clock), len = e->input.prefix + e->input.suffix;
+  if (b > len)
+    b = len;
+  *line = 1;
+  for (size_t k = 0; k < b; k++)
+    if (input_at(&e->input, k) == '\n')
+      *line += 1;
+  return e;
+}
+
+void ttstub_diag_finish(ttbc_diagnostic_t *diag)
+{
+  if (diag_kind == DIAG_NONE)
+    return;
+  fprintf(stderr, "%s: %.*s\n", diag_kind == DIAG_ERROR ? "error" : "warning",
+          (int)diag_len, diag_buf);
+  outbuf_putc(&state.bdiag, CHAN_DIAG, diag_kind == DIAG_ERROR ? 'E' : 'W');
+  // An error of the compartment, placed where it was raised
+  if (diag_kind == DIAG_ERROR && input_clock_error_count > state.errors)
+  {
+    state.errors = input_clock_error_count;
+    int line;
+    struct vfs_entry *e = tag_line(input_clock_errors[state.errors - 1].raised, &line);
+    if (e)
+    {
+      int n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d: ", e->path, line);
+      outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n < (int)sizeof scratch_buf ? n : 0);
+    }
+  }
+  outbuf_write(&state.bdiag, CHAN_DIAG, diag_buf, diag_len);
+  outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
+  diag_reset();
+}
+
+void ttbc_diag_finish(ttbc_diagnostic_t *diag)
+{
+  ttstub_diag_finish(diag);
+}
+
+PRINTF_FUNC(2, 3)
+void ttstub_diag_printf(ttbc_diagnostic_t *diag, const char *format, ...)
+{
+  va_list ap;
+  va_start(ap, format);
+  vsnprintf(scratch_buf, sizeof scratch_buf, format, ap);
+  va_end(ap);
+  ttbc_diag_append(diag, scratch_buf);
+}
+
+PRINTF_FUNC(1, 2) void ttstub_issue_warning(const char *format, ...)
+{
+  va_list ap;
+  va_start(ap, format);
+  vsnprintf(scratch_buf, sizeof scratch_buf, format, ap);
+  va_end(ap);
+  ttbc_diag_begin_warning();
+  ttbc_diag_append(NULL, scratch_buf);
+  ttstub_diag_finish(NULL);
+}
+
+PRINTF_FUNC(1, 2) void ttstub_issue_error(const char *format, ...)
+{
+  va_list ap;
+  va_start(ap, format);
+  vsnprintf(scratch_buf, sizeof scratch_buf, format, ap);
+  va_end(ap);
+  ttbc_diag_begin_error();
+  ttbc_diag_append(NULL, scratch_buf);
+  ttstub_diag_finish(NULL);
+}
+
+// A fatal error of the engine ends the compartment call; the driver waits for a
+// change and backtracks
+NORETURN PRINTF_FUNC(1, 2) int _tt_abort(const char *format, ...)
+{
+  va_list ap;
+  va_start(ap, format);
+  vsnprintf(scratch_buf, sizeof scratch_buf, format, ap);
+  va_end(ap);
+  fprintf(stderr, "Fatal error: %s\n", scratch_buf);
+  free(state.fatal);
+  state.fatal = strdup(scratch_buf);
+  retcon_trail_exit(3);
+}
+
+/***************************/
+/* Compression and hashing */
+/***************************/
+
+#include "picohash.h"
+#include <zlib.h>
+
+FlateResult tectonic_flate_compress(uint8_t *output_ptr, uint64_t *output_len,
+                                    const uint8_t *input_ptr, uint64_t input_len,
+                                    uint32_t compression_level)
+{
+  uLongf len = *output_len;
+  int ret = compress2(output_ptr, &len, input_ptr, input_len, compression_level);
+  *output_len = len;
+  return ret == Z_OK ? FlateResult_Success : FlateResult_OtherError;
+}
+
+FlateResult tectonic_flate_decompress(uint8_t *output_ptr, unsigned long *output_len,
+                                      const uint8_t *input_ptr, uint64_t input_len)
+{
+  return uncompress(output_ptr, output_len, input_ptr, input_len);
+}
+
+void *tectonic_flate_new_decompressor(const uint8_t *input_ptr, uint64_t input_len)
+{
+  z_stream *strm = calloc(1, sizeof(z_stream));
+  if (inflateInit(strm) != Z_OK)
+  {
+    free(strm);
+    return NULL;
+  }
+  strm->avail_in = input_len;
+  strm->next_in = (void*)input_ptr;
+  return strm;
+}
+
+int tectonic_flate_decompress_chunk(void *handle, uint8_t *output_ptr, uint64_t *output_len)
+{
+  z_stream *strm = handle;
+  strm->avail_out = *output_len;
+  strm->next_out = output_ptr;
+  int ret = inflate(strm, Z_NO_FLUSH);
+  *output_len -= strm->avail_out;
+  return (ret != Z_OK && ret != Z_STREAM_END);
+}
+
+void tectonic_flate_free_decompressor(void *handle)
+{
+  z_stream *strm = handle;
+  inflateEnd(strm);
+  free(strm);
+}
+
+int ttbc_get_data_md5(const uint8_t *data, size_t len, uint8_t *digest)
+{
+  _picohash_md5_ctx_t ctx;
+  _picohash_md5_init(&ctx);
+  _picohash_md5_update(&ctx, data, len);
+  _picohash_md5_final(&ctx, digest);
+  return 0;
+}
+
+int ttstub_get_file_md5(char const *path, char *digest)
+{
+  struct vfs_entry *e = open_reader(path, TTBC_FILE_FORMAT_PROGRAM_DATA);
+  if (!e || (!e->output && !e->input.data))
+    return 1;
+  _picohash_md5_ctx_t ctx;
+  _picohash_md5_init(&ctx);
+  if (e->output)
+    _picohash_md5_update(&ctx, e->output->contents.data, e->output->contents.len);
+  else
+  {
+    struct vfs_input *in = &e->input;
+    _picohash_md5_update(&ctx, in->data, in->prefix);
+    _picohash_md5_update(&ctx, in->data + in->prefix + in->gap, in->suffix);
+  }
+  _picohash_md5_final(&ctx, digest);
+  return 0;
+}
+
+/*********************/
+/* The input clock   */
+/*********************/
+
+// What the host has of the clock: entries of the log, files and calls, and
+// the length of the names posted
+static struct { int log, files, calls; size_t names; } clock_posted;
+
+static void put_u32(unsigned char *p, uint32_t v)
+{
+  p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24;
+}
+
+// Post what the clock gained since the last time
+static void post_clock(void)
+{
+  unsigned char buf[16 * 64];
+  while (clock_posted.log < input_clock_log_len)
+  {
+    int n = input_clock_log_len - clock_posted.log;
+    if (n > 64)
+      n = 64;
+    for (int i = 0; i < n; i++)
+    {
+      input_clock_entry *e = &input_clock_log[clock_posted.log + i];
+      put_u32(buf + 16 * i, e->clock);
+      put_u32(buf + 16 * i + 4, e->file);
+      put_u32(buf + 16 * i + 8, e->offset);
+      put_u32(buf + 16 * i + 12, e->parent);
+    }
+    post_output(CHAN_CLOCK, 16 * clock_posted.log, buf, 16 * n, NULL, 0);
+    clock_posted.log += n;
+  }
+  for (; clock_posted.files < input_clock_file_count; clock_posted.files++)
+  {
+    const char *name = input_clock_files[clock_posted.files];
+    size_t len = strlen(name) + 1;
+    post_output(CHAN_FILES, clock_posted.names, (const uint8_t *)name, len, NULL, 0);
+    clock_posted.names += len;
+  }
+  while (clock_posted.calls < input_clock_call_count)
+  {
+    int n = input_clock_call_count - clock_posted.calls;
+    if (n > 128)
+      n = 128;
+    for (int i = 0; i < n; i++)
+    {
+      input_clock_call *c = &input_clock_calls[clock_posted.calls + i];
+      put_u32(buf + 8 * i, c->parent);
+      put_u32(buf + 8 * i + 4, c->tag);
+    }
+    post_output(CHAN_CALLS, 8 * clock_posted.calls, buf, 8 * n, NULL, 0);
+    clock_posted.calls += n;
+  }
+}
+
+// After a backtrack: the host drops what the clock no longer has
+static void truncate_clock(void)
+{
+  if (clock_posted.log > input_clock_log_len)
+    clock_posted.log = input_clock_log_len;
+  if (clock_posted.calls > input_clock_call_count)
+    clock_posted.calls = input_clock_call_count;
+  if (clock_posted.files > input_clock_file_count)
+  {
+    clock_posted.files = input_clock_file_count;
+    clock_posted.names = 0;
+    for (int i = 0; i < clock_posted.files; i++)
+      clock_posted.names += strlen(input_clock_files[i]) + 1;
+  }
+  post_output(CHAN_CLOCK, 16 * clock_posted.log, NULL, 0, NULL, 0);
+  post_output(CHAN_FILES, clock_posted.names, NULL, 0, NULL, 0);
+  post_output(CHAN_CALLS, 8 * clock_posted.calls, NULL, 0, NULL, 0);
+}
+
+/*********************/
+/* control           */
+/*********************/
+
+// Incremental mode: the driver regularly gives control to the host, which
+// can change input files (tex_set_file) and decide to pause or stop.
+enum poll_reason
+{
+  // Periodic, at each step of the compartment
+  POLL_STEP = 0,
+  // (dmain.c: a cycle expanding for long; the compartment only yields between
+  // commands)
+  POLL_EXPANSION = 1,
+  // The document is finished: wait for changes
+  POLL_DONE = 2,
+  // The run failed with a fatal error: wait for changes
+  POLL_FAILED = 3,
+  // A page is finished and its outputs flushed (the "cycle" is then the
+  // number of pages)
+  POLL_PAGE = 4,
+};
+
+// Returns non-zero to stop the engine
+#ifdef __EMSCRIPTEN__
+EM_JS(int, host_poll, (int reason, unsigned cycle),
+{
+  return Module.host.poll(reason, cycle);
+})
+#else
+static int host_poll(int reason, unsigned cycle);
+#endif
+
+/*********************/
+/* snapshot          */
+/*********************/
+
+static void *outside_save(void)
+{
+  // So that the positions of the outputs are those of the checkpoint
+  flush_output();
+  snapshot_t *s = malloc(sizeof *s + handle_top * sizeof(handle_t));
+  if (!s)
+    abort();
+  s->cycle = state.cycle;
+  s->mark = state.taking_mark;
+  s->pdocument = state.bdocument.offset;
+  s->pstdout = state.bstdout.offset;
+  s->plogfile = state.blogfile.offset;
+  s->pdiag = state.bdiag.offset;
+  s->pages = state.pages;
+  s->errors = state.errors;
+  s->handle_top = handle_top;
+  memcpy(s->handles, handles, handle_top * sizeof(handle_t));
+  for (int i = 0; i < handle_top; i++)
+    if (s->handles[i].kind == H_OUTPUT)
+      s->handles[i].pos = s->handles[i].output->contents.len;
+  s->vfs_commit = log_entry_commit();
+  state.snapshots[state.snapshot_count++] = s;
+  return s;
+}
+
+static void outside_restore(void *saved)
+{
+  snapshot_t *s = saved;
+  state.cycle = s->cycle;
+  state.bdocument.offset = s->pdocument;
+  state.bstdout.offset = s->pstdout;
+  state.blogfile.offset = s->plogfile;
+  state.bdiag.offset = s->pdiag;
+  for (int i = 0; i < BUFFERED; i++)
+    channel_buffer(buffered[i])->bufpos = 0;
+  diag_reset();
+  state.pages = s->pages;
+  state.errors = s->errors;
+
+  memcpy(handles, s->handles, s->handle_top * sizeof(handle_t));
+  for (int i = s->handle_top; i < handle_top; i++)
+    handles[i].kind = H_FREE;
+  handle_top = s->handle_top;
+  for (int i = 0; i < handle_top; i++)
+    if (handles[i].kind == H_OUTPUT)
+      handles[i].output->contents.len = handles[i].pos;
+  log_entry_backtrack(s->vfs_commit, state.cycle);
+
+  if (state.cycle < state.aux_file_cycle)
+    state.aux_file_cycle = 0;
+  for (int i = 0; i < MARK_COUNT; i++)
+    if (state.cycle + 1 < state.marks[i].taken)
+      state.marks[i].taken = 0;
+
+  // An empty write at the restored position tells the host to truncate
+  for (int i = 0; i < BUFFERED; i++)
+    post_output(buffered[i], channel_buffer(buffered[i])->offset, NULL, 0, NULL, 0);
+}
+
+static void outside_release(void *saved)
+{
+  for (int i = state.snapshot_count; i-- > 0;)
+    if (state.snapshots[i] == saved)
+    {
+      memmove(&state.snapshots[i], &state.snapshots[i + 1],
+              (state.snapshot_count - i - 1) * sizeof(snapshot_t *));
+      state.snapshot_count -= 1;
+      break;
+    }
+  free(saved);
+}
+
+static const struct retcon_trail_outside outside = {
+  outside_save, outside_restore, outside_release, NULL
+};
+
+// Snapshots are taken at every page, so they have to be thinned out. When
+// all slots are used, the snapshot whose removal leaves the smallest gap goes
+// (the one being taken counts): they stay spread over the run, and an edit
+// anywhere restarts close to it. The first one, and the latest ones taken for
+// marks (the cursor, \begin{document}), are kept.
+static void snapshot_push(void)
+{
+  int mark = state.snapshot_mark;
+  state.snapshot_mark = -1;
+  if (mark >= 0)
+    for (int i = 0; i < state.snapshot_count; i++)
+      if (state.snapshots[i]->mark == mark)
+        state.snapshots[i]->mark = -1;
+
+  if (state.snapshot_count == SNAPSHOT_MAX)
+  {
+    int victim = -1;
+    unsigned int best = UINT_MAX;
+    for (int i = 1; i < SNAPSHOT_MAX; i++)
+    {
+      if (state.snapshots[i]->mark >= 0)
+        continue;
+      unsigned int next = i + 1 < SNAPSHOT_MAX ? state.snapshots[i + 1]->cycle : state.cycle;
+      unsigned int gap = next - state.snapshots[i - 1]->cycle;
+      if (gap < best)
+      {
+        best = gap;
+        victim = i;
+      }
+    }
+    assert(victim > 0);
+    retcon_trail_drop(victim);
+  }
+  state.taking_mark = mark;
+  retcon_trail_checkpoint();
+  state.taking_mark = -1;
+}
+
+static int elapsed_ms(void)
+{
+  static int last = 0;
+#ifdef __EMSCRIPTEN__
+  int time = emscripten_get_now();
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  int time = (ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+#endif
+  int delta = time - last;
+  last = time;
+  return delta;
+}
+
+EMSCRIPTEN_KEEPALIVE
+char *alloc_buffer(size_t size) { return (char *)malloc(size); }
+
+EMSCRIPTEN_KEEPALIVE
+void free_buffer(char *ptr) { free(ptr); }
+
+// The step of the first read of a text file at or after offset.
+static unsigned int tracker_cycle(struct xtracker *t, size_t offset)
+{
+  unsigned int cycle = NO_CYCLE;
+  for (unsigned int i = 0; i < t->len && t->entries[i].offset <= offset; i++)
+    cycle = t->entries[i].cycle;
+  return cycle;
+}
+
+// Set the contents of a user file. Parts of the run that depend on the
+// changed contents are invalidated: the engine rolls back to the latest
+// snapshot before them when it next gives control to the driver.
+// Returns 1 if the change invalidates part of the run.
+EMSCRIPTEN_KEEPALIVE
+int tex_set_file(const char *path, const void *data, size_t len)
+{
+  struct xcell *cell = xtable_find(&state.vfs, MK_KEY(path));
+  struct vfs_entry *e = cell->value;
+  unsigned int invalid = NO_CYCLE;
+
+  if (e == NULL)
+  {
+    // Never looked up. The run may have used a file whose name differs only
+    // by case instead (see open_reader): the new one has to be found.
+    for (struct xcell *c = xtable_first(&state.vfs); c; c = xtable_next(&state.vfs, c))
+    {
+      struct vfs_entry *other = c->value;
+      if (!other || !other->first_use || !other->path)
+        continue;
+      const char *name = other->path;
+      if (strncmp(name, "bundle://", 9) == 0)
+        name += 9;
+      if (strcasecmp(name, path) == 0 && other->first_use - 1 < invalid)
+        invalid = other->first_use - 1;
+    }
+
+    // Make it available
+    cell = xtable_find(&state.vfs, MK_KEY(path));
+    cell->key.key = strdup(path);
+    cell->value = e = calloc(1, sizeof(struct vfs_entry));
+    if (e == NULL)
+      abort();
+    e->path = cell->key.key;
+    xtable_increase_count(&state.vfs);
+  }
+  else if (!e->input.data || e->input.binary)
+  {
+    // Was missing, or read as a whole
+    if (e->first_use)
+      invalid = e->first_use - 1;
+  }
+  else
+  {
+    // Text: invalidate from the first read of the first changed byte
+    struct vfs_input *in = &e->input;
+    size_t old_len = in->prefix + in->suffix, p = 0;
+    const unsigned char *d = data;
+    while (p < old_len && p < len && d[p] == input_at(in, p))
+      p++;
+    if (p == old_len && p == len)
+      return 0;
+    if (p < in->read_end)
+      invalid = tracker_cycle(&in->tracker, p);
+  }
+
+  free(e->input.data);
+  e->input.data = malloc(len ? len : 1);
+  if (e->input.data == NULL)
+    abort();
+  memcpy(e->input.data, data, len);
+  e->input.prefix = e->input.cap = len;
+  e->input.gap = e->input.suffix = 0;
+
+  for (int i = 0; i < MARK_COUNT; i++)
+    if (e == state.marks[i].entry)
+      mark_resolve(i, e);
+
+  if (invalid != NO_CYCLE)
+    state.passes = 0;
+  if (invalid < state.invalid_cycle)
+    state.invalid_cycle = invalid;
+  fprintf(stderr, "tex_set_file(%s, %d bytes): invalidates step %d\n",
+          path, (int)len, invalid == NO_CYCLE ? -1 : (int)invalid);
+  return invalid != NO_CYCLE;
+}
+
+// Text inputs are gap buffers: logical offset i is at data[i] before the gap
+// (i < prefix), at data[gap + i] after it. Edits from the host happen near
+// the cursor, where the gap stays.
+
+static void input_move_gap(struct vfs_input *in, size_t offset)
+{
+  if (offset < in->prefix)
+  {
+    size_t n = in->prefix - offset;
+    memmove(in->data + offset + in->gap, in->data + offset, n);
+    in->prefix -= n;
+    in->suffix += n;
+  }
+  else if (offset > in->prefix)
+  {
+    size_t n = offset - in->prefix;
+    memmove(in->data + in->prefix, in->data + in->prefix + in->gap, n);
+    in->prefix += n;
+    in->suffix -= n;
+  }
+}
+
+// Make room for len bytes in the gap
+static void input_reserve(struct vfs_input *in, size_t len)
+{
+  if (in->gap >= len)
+    return;
+  size_t cap = in->prefix + in->suffix + len;
+  cap += cap / 8 + 4096;
+  unsigned char *data = malloc(cap);
+  if (data == NULL)
+    abort();
+  size_t gap = cap - in->prefix - in->suffix;
+  memcpy(data, in->data, in->prefix);
+  memcpy(data + in->prefix + gap, in->data + in->prefix + in->gap, in->suffix);
+  free(in->data);
+  in->data = data;
+  in->gap = gap;
+  in->cap = cap;
+}
+
+// Replace bytes [from, to) of a text file set by the host with len bytes of
+// data. Returns 1 if the change invalidates part of the run, 0 if not, and
+// -1 if the file cannot be patched (unknown, binary...): the host sets it
+// in full instead.
+EMSCRIPTEN_KEEPALIVE
+int tex_patch_file(const char *path, size_t from, size_t to, const void *data, size_t len)
+{
+  struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(path))->value;
+  if (!e || !e->input.data || e->input.binary || e->output)
+    return -1;
+  struct vfs_input *in = &e->input;
+  if (from > to || to > in->prefix + in->suffix)
+    return -1;
+
+  // The first changed byte
+  const unsigned char *d = data;
+  size_t p = from;
+  while (p < to && p - from < len && input_at(in, p) == d[p - from])
+    p++;
+  if (p == to && to - from == len)
+    return 0;
+
+  unsigned int invalid = NO_CYCLE;
+  if (p < in->read_end)
+    invalid = tracker_cycle(&in->tracker, p);
+
+  input_move_gap(in, to);
+  in->prefix = from;
+  in->gap += to - from;
+  input_reserve(in, len);
+  memcpy(in->data + in->prefix, data, len);
+  in->prefix += len;
+  in->gap -= len;
+
+  for (int i = 0; i < MARK_COUNT; i++)
+    if (e == state.marks[i].entry)
+      mark_resolve(i, e);
+
+  if (invalid != NO_CYCLE)
+    state.passes = 0;
+  if (invalid < state.invalid_cycle)
+    state.invalid_cycle = invalid;
+  fprintf(stderr, "tex_patch_file(%s, %d-%d, %d bytes): invalidates step %d\n",
+          path, (int)from, (int)to, (int)len, invalid == NO_CYCLE ? -1 : (int)invalid);
+  return invalid != NO_CYCLE;
+}
+
+// Position of the user cursor: a snapshot is taken just before reading the
+// line preceding it.
+EMSCRIPTEN_KEEPALIVE
+void tex_set_cursor(const char *path, size_t offset)
+{
+  state.marks[MARK_CURSOR].offset = offset;
+  mark_set(MARK_CURSOR, path);
+}
+
+// Restore the latest snapshot taken before the invalidated step (the first
+// one, before the run, restarts it)
+static void rollback(void)
+{
+  unsigned int cycle = state.invalid_cycle;
+  state.invalid_cycle = NO_CYCLE;
+
+  int i = state.snapshot_count - 1;
+  while (i > 0 && state.snapshots[i]->cycle >= cycle)
+    i--;
+
+  fprintf(stderr, "Rollback: step %d invalidated, restarting from step %d (snapshot %d)\n",
+          (int)cycle, (int)state.snapshots[i]->cycle, i);
+  retcon_trail_backtrack(i);
+  truncate_clock();
+  state.want_snapshot = false;
+  state.snapshot_mark = -1;
+  state.page_done = false;
+  free(state.fatal);
+  state.fatal = NULL;
+  retcon_trail_set_step_limit(state.step_limit);
+}
+
+// LaTeX-style convergence. When the document is finished, an output file
+// read by the run may have been rewritten with different contents (.aux,
+// .toc...). The final contents become the "base" version of the file (step
+// 0, kept by rollbacks, as if written by a previous run), and the run is
+// invalidated from the first read of the stale contents.
+//
+// A file looked up while missing and written later is stale from the
+// lookup. Returns true if the run has to continue.
+
+enum { MAX_PASSES = 4 };
+
+static bool converge(void)
+{
+  unsigned int invalid = NO_CYCLE;
+
+  for (struct xcell *c = xtable_first(&state.vfs); c;
+       c = xtable_next(&state.vfs, c))
+  {
+    struct vfs_entry *e = c->value;
+    if (!e || !e->output || e->input.data)
+      continue;
+
+    struct vfs_output *last = e->output, *base = last;
+    while (base->previous)
+      base = base->previous;
+    unsigned int read;
+    if (base->cycle == 0)
+    {
+      // Read stale contents of the previous pass?
+      if (base == last || base->tracker.len == 0)
+        continue;
+      if (base->contents.len == last->contents.len &&
+          memcmp(base->contents.data, last->contents.data, last->contents.len) == 0)
+        continue;
+      read = base->tracker.entries[0].cycle;
+    }
+    else
+    {
+      // Missing when looked up? Looked up during the step that opened it
+      // for writing counts: \tableofcontents reads the .toc, then opens it.
+      if (!e->first_use || e->first_use - 1 > base->cycle)
+        continue;
+      read = e->first_use - 1;
+      base = calloc(1, sizeof(struct vfs_output));
+      if (base == NULL)
+        abort();
+      struct vfs_output *o = last;
+      while (o->previous)
+        o = o->previous;
+      o->previous = base;
+    }
+
+    xbuffer_ensure(&base->contents, last->contents.len);
+    memcpy(base->contents.data, last->contents.data, last->contents.len);
+    base->contents.len = last->contents.len;
+
+    fprintf(stderr, "Converging: %s changed, read at step %u\n", e->path, read);
+    if (read < invalid)
+      invalid = read;
+  }
+
+  if (invalid == NO_CYCLE)
+    return false;
+
+  if (state.passes >= MAX_PASSES)
+  {
+    fprintf(stderr, "Not converging after %d passes, giving up\n", state.passes);
+    return false;
+  }
+  state.passes += 1;
+  state.total_passes += 1;
+  if (invalid < state.invalid_cycle)
+    state.invalid_cycle = invalid;
+  return true;
+}
+
+// Results of tex_start
+enum { TEX_FAILED = 0, TEX_DONE = 1, TEX_RESTART = 2 };
+
+static int drive(void);
+
+// Run the document. In incremental mode (the host waits in POLL_DONE), the
+// run continues after each change of the inputs and never returns unless
+// the host stops it.
+EMSCRIPTEN_KEEPALIVE
+int tex_start(void *format_data, size_t format_length, const char *jobname, size_t document_time)
+{
+  // Kept for the restarts
+  state.format.data = malloc(format_length ? format_length : 1);
+  if (!state.format.data)
+    abort();
+  memcpy(state.format.data, format_data, format_length);
+  state.format.length = format_length;
+  state.jobname = strdup(jobname);
+  state.document_time = document_time;
+
+  // No SyncTeX: the tags of the input clock place the glyphs exactly
+  compartment_set_synctex_enabled(false);
+
+  mark_set(MARK_BEGIN_DOCUMENT, jobname);
+
+  // Outputs start empty (the host may have outputs of a previous run)
+  for (int chan = CHAN_DVI; chan <= CHAN_CALLS; chan++)
+    if (chan != CHAN_UNUSED)
+      post_output(chan, 0, NULL, 0, NULL, 0);
+
+  // The first checkpoint is the state before the run: a backtrack to it
+  // restarts the run
+  retcon_trail_attach(&outside);
+  state.snapshot_count = 0;
+  retcon_trail_checkpoint();
+  retcon_trail_set_step_limit(state.step_limit);
+  elapsed_ms();
+  return drive();
+}
+
+// Kept for the protocol of dmain.c: the compartment does not unwind
+EMSCRIPTEN_KEEPALIVE
+int tex_resume(void)
+{
+  return TEX_FAILED;
+}
+
+// Steps of about 10 ms
+static void adapt_step_limit(int elapsed)
+{
+  if (elapsed < 5 && state.step_limit < 1000000)
+    state.step_limit *= 2;
+  else if (elapsed > 20 && state.step_limit > 16)
+    state.step_limit /= 2;
+  retcon_trail_set_step_limit(state.step_limit);
+}
+
+// The driver loop: run, take snapshots, poll, converge, wait for changes.
+static int drive(void)
+{
+  printf("Running...\n");
+  while (1)
+  {
+    state.cycle += 1;
+    elapsed_ms();
+    tt_history_t r = tt_run_engine("xetex.fmt", state.jobname, state.document_time);
+    int elapsed = elapsed_ms();
+
+    if (retcon_trail_is_suspended())
+    {
+      adapt_step_limit(elapsed);
+      if (state.cycle >= state.snapshot_at)
+      {
+        state.snapshot_at = NO_CYCLE;
+        state.want_snapshot = true;
+      }
+      post_clock();
+      if (state.page_done)
+      {
+        state.page_done = false;
+        flush_output();
+        if (host_poll(POLL_PAGE, state.pages))
+          return TEX_FAILED;
+      }
+      if (state.want_snapshot && state.invalid_cycle == NO_CYCLE)
+      {
+        state.want_snapshot = false;
+        if (getenv("KMAIN_VERBOSE"))
+          fprintf(stderr, "Taking snapshot (step %d)\n", state.cycle);
+        snapshot_push();
+      }
+      if (state.invalid_cycle == NO_CYCLE && host_poll(POLL_STEP, state.cycle))
+        return TEX_FAILED;
+    }
+    else
+    {
+      flush_output();
+      post_clock();
+      int status;
+      if (retcon_trail_exited(&status) || state.fatal)
+      {
+        fprintf(stderr, "# Failed at step %d\n", state.cycle);
+        host_fatal(state.fatal ? state.fatal : "the engine stopped");
+        while (state.invalid_cycle == NO_CYCLE)
+          if (host_poll(POLL_FAILED, state.cycle))
+            return TEX_FAILED;
+      }
+      else
+      {
+        fprintf(stderr, "# Finished in %d steps (history %d)\n", state.cycle, r);
+        // Rerun if auxiliary files changed, otherwise wait for a change that
+        // invalidates part of the run
+        if (!converge())
+          state.passes = 0;
+        while (state.invalid_cycle == NO_CYCLE)
+          if (host_poll(POLL_DONE, state.cycle))
+            return TEX_DONE;
+      }
+    }
+
+    if (state.invalid_cycle != NO_CYCLE)
+      rollback();
+  }
+}
+
+#ifndef __EMSCRIPTEN__
+
+enum { DOCUMENT_TIME = 1704067200 };
+
+static void usage(void)
+{
+#ifdef FORMAT_GENERATION
+  printf("Format generation: kxetex <format-file>\n");
+#endif
+  printf("Document generation: kxetex <format-file> <input.tex> [<version>...]\n");
+  printf("  Each time the document is finished, the output is\n"
+         "  saved to <input.tex>.<n>.xdv (and .out, .diag, .clock...) and the contents of <input.tex> are\n"
+         "  replaced by the next version, continuing the run incrementally.\n"
+         "  CURSOR=<offset> sets the cursor position in <input.tex>.\n"
+         "  RANDOM_WALK=<n> [SEED=<s>]: after the first run, roll back <n> times\n"
+         "  to a random step (taking a snapshot there) and check that the\n"
+         "  output does not change.\n");
+}
+
+// Edit script of the test driver
+static struct
+{
+  const char *input;
+  char **versions;
+  int count, next, run;
+
+  // Random walk: output of the first run, remaining walks, failures
+  struct xbuffer reference;
+  int walks, failures, passes;
+  unsigned int target;
+} script;
+
+// The outputs of a run: the document, the diagnostics and the clock, then
+// the files written by TeX
+static void collect_outputs(struct xbuffer *b)
+{
+  b->len = 0;
+  static const enum output_channel channels[] = {CHAN_DVI, CHAN_DIAG, CHAN_CLOCK, CHAN_FILES, CHAN_CALLS};
+  for (int i = 0; i < (int)(sizeof(channels) / sizeof(channels[0])); i++)
+  {
+    struct xbuffer *o = &native_output[channels[i]];
+    xbuffer_ensure(b, b->len + o->len + 1);
+    memcpy(b->data + b->len, o->data, o->len);
+    b->len += o->len;
+    b->data[b->len++] = 0;
+  }
+  for (struct xcell *c = xtable_first(&state.vfs); c;
+       c = xtable_next(&state.vfs, c))
+  {
+    struct vfs_entry *e = c->value;
+    if (!e || !e->output)
+      continue;
+    size_t n = strlen(e->path) + 1, len = e->output->contents.len;
+    xbuffer_ensure(b, b->len + n + len);
+    memcpy(b->data + b->len, e->path, n);
+    memcpy(b->data + b->len + n, e->output->contents.data, len);
+    b->len += n + len;
+  }
+}
+
+// Random walk: compare with the outputs of the first run, then roll back
+// to a random step. Returns false when the walk is over.
+static bool random_walk(unsigned cycle)
+{
+  static struct xbuffer out;
+  collect_outputs(&out);
+  if (!script.reference.data)
+  {
+    xbuffer_ensure(&script.reference, out.len);
+    memcpy(script.reference.data, out.data, out.len);
+    script.reference.len = out.len;
+    script.passes = state.total_passes;
+  }
+  else if (out.len != script.reference.len ||
+           memcmp(out.data, script.reference.data, out.len) != 0)
+  {
+    fprintf(stderr, "# Random walk: output differs after rollback to step %u\n",
+            script.target);
+    script.failures += 1;
+  }
+  else if (state.total_passes != script.passes)
+  {
+    fprintf(stderr, "# Random walk: rerun needed after rollback to step %u\n",
+            script.target);
+    script.failures += 1;
+    script.passes = state.total_passes;
+  }
+  else
+    fprintf(stderr, "# Random walk: same output after rollback to step %u\n",
+            script.target);
+
+  if (script.walks == 0)
+    return false;
+  script.walks -= 1;
+  script.target = 1 + (unsigned)rand() % cycle;
+  state.invalid_cycle = script.target;
+  state.snapshot_at = script.target;
+  return true;
+}
+
+static void save_channel(enum output_channel chan, const char *ext, int run)
+{
+  char name[PATH_MAX];
+  snprintf(name, sizeof(name), "%s.%d.%s", script.input, run, ext);
+  FILE *f = fopen(name, "wb");
+  if (!f)
+    abort();
+  fwrite(native_output[chan].data, 1, native_output[chan].len, f);
+  fclose(f);
+}
+
+static int host_poll(int reason, unsigned cycle)
+{
+  if (reason == POLL_STEP || reason == POLL_PAGE)
+    return 0;
+
+  if (reason == POLL_DONE && script.walks >= 0 && random_walk(cycle))
+    return 0;
+  script.walks = -1;
+
+  int run = script.run++;
+  save_channel(CHAN_DVI, "xdv", run);
+  save_channel(CHAN_OUT, "out", run);
+  save_channel(CHAN_DIAG, "diag", run);
+  save_channel(CHAN_CLOCK, "clock", run);
+  save_channel(CHAN_FILES, "files", run);
+  save_channel(CHAN_CALLS, "calls", run);
+  fprintf(stderr, "# %s at step %u: saved %s.%d.xdv (%d bytes)\n",
+          reason == POLL_DONE ? "Done" : "Failed", cycle, script.input, run,
+          (int)native_output[CHAN_DVI].len);
+#ifdef __GLIBC__
+  fprintf(stderr, "# Heap in use: %zu KiB\n", mallinfo2().uordblks / 1024);
+#endif
+
+  if (script.next == script.count)
+    return 1;
+
+  const char *version = script.versions[script.next++];
+  FILE *f = fopen(version, "rb");
+  if (!f)
+  {
+    fprintf(stderr, "Cannot read %s\n", version);
+    abort();
+  }
+  struct xbuffer b = {0};
+  char chunk[4096];
+  size_t n;
+  while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0)
+  {
+    xbuffer_ensure(&b, b.len + n);
+    memcpy(b.data + b.len, chunk, n);
+    b.len += n;
+  }
+  fclose(f);
+  fprintf(stderr, "# Edit: %s := %s\n", script.input, version);
+  tex_set_file(script.input, b.data, b.len);
+  xbuffer_release(&b);
+  return 0;
+}
+
+int main(int argc, char **argv)
+{
+  if (argc < 2)
+  {
+    printf("Usage error: expecting a format file.\n");
+    usage();
+    return 1;
+  }
+
+  const char *format_file = argv[1];
+
+#ifdef FORMAT_GENERATION
+  if (argc == 2)
+  {
+    if (fs_lookup(format_file, "") != -1)
+    {
+      printf("Format file already exists. Aborting generation.");
+      usage();
+      return 2;
+    }
+
+    compartment_set_in_initex_mode(true);
+    retcon_trail_set_step_limit(0);
+    state.jobname = "xelatex.ini";
+    printf("Running...\n");
+    tt_history_t result;
+    // resumed after the yields asked for snapshots, none taken here
+    do
+      result = tt_run_engine(format_file, "xelatex.ini", DOCUMENT_TIME);
+    while (retcon_trail_is_suspended());
+    flush_output();
+    int status;
+    // A fatal error ends the compartment call (_tt_abort)
+    if (retcon_trail_exited(&status) || state.fatal)
+      result = HISTORY_FATAL_ERROR;
+    if (result == HISTORY_SPOTLESS)
+      printf("Generated format.\n");
+    else
+      printf("Error during format generation (history %d).\n", result);
+    return result == HISTORY_SPOTLESS ? 0 : 1;
+  }
+#endif
+
+  if (argc >= 3)
+  {
+    const char *input_file = argv[2];
+    script.input = input_file;
+    script.versions = argv + 3;
+    script.count = argc - 3;
+    const char *cursor = getenv("CURSOR");
+    if (cursor)
+      tex_set_cursor(input_file, atoi(cursor));
+    const char *walks = getenv("RANDOM_WALK"), *seed = getenv("SEED");
+    script.walks = walks ? atoi(walks) : -1;
+    srand(seed ? atoi(seed) : 1);
+    int index = fs_lookup(format_file, "");
+    if (index == -1)
+    {
+      printf("Cannot find format file: %s\n", format_file);
+      return 1;
+    }
+
+    size_t sz = fs_lookup_size();
+    void *fmt = malloc(sz);
+    fs_fetch(format_file, "", index, fmt, sz);
+
+    printf("tex_start: %d\n", tex_start(fmt, sz, input_file, DOCUMENT_TIME));
+    free(fmt);
+
+    // The complete document, with its postamble, for other DVI tools
+    char name[PATH_MAX];
+    snprintf(name, sizeof(name), "%s.xdv", input_file);
+    FILE *f = fopen(name, "wb");
+    if (f)
+    {
+      fwrite(native_output[CHAN_DVI].data, 1, native_output[CHAN_DVI].len, f);
+      fclose(f);
+    }
+
+    if (script.failures)
+      fprintf(stderr, "# Random walk: %d failures\n", script.failures);
+    return script.failures ? 1 : 0;
+  }
+
+  usage();
+  return 1;
+}
+
+#endif
