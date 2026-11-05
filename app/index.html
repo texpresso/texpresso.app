@@ -736,6 +736,7 @@
 
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
+    import { stripTags } from './renderer/xdv.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { Sync } from './ui/sync.js';
     import { FolderRemote, folderSupported, folderPaths, upgradeFolderLink } from './ui/folder.js';
@@ -3875,7 +3876,10 @@
                 return null;
             }
             notify('Making the PDF…');
-            const xdv = dvi.data.slice();
+            // (without the tags of the retcon engine, the one with a clock:
+            // 250 is another operation for xdvipdfmx, BEGIN_REFLECT, which
+            // the XDV of the other engines can have)
+            const xdv = (clockOut.length ? stripTags(dvi.data) : dvi.data).slice();
             result = await new Promise(resolve => {
                 exported = resolve;
                 worker.postMessage({ cmd: 'export', id: nextId, xdv }, [xdv.buffer]);
