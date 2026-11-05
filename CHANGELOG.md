@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **The engine's `src/dpx` brought up to upstream dvipdfm-x 20260404,**
+  where its subset (image and PDF metadata for the layout) has the code
+  upstream changed: a BMP whose header announces a size beyond the
+  largest known header is refused (it overran a buffer); a PDF name
+  longer than 127 bytes is truncated (it could overrun a buffer); a
+  truncated flate stream, or one with a data error at its end, keeps
+  what was decoded (`dmain.c`); the JPEG warning for different JFIF and
+  Exif resolutions. Upstream's new page lookup (pages by named
+  destination) is not ported: XeTeX only includes PDF pages by number,
+  which upstream finds as before. The 216 XDVs of `tests/engine` are
+  unchanged.
+
 - **xdvipdfmx brought up to upstream dvipdfm-x 20260404.** The vendored
   `pdf_io` was dvipdfmx of TeX Live 2022; upstream's changes since then
   are ported into Tectonic's version (`engine/src/xdvipdfmx/README.md`
