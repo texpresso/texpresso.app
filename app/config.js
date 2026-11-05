@@ -14,8 +14,10 @@ const config = {
     //   format  the format, made from the bundle for this build of the engine
     //   luatexFormat  the format of the LuaTeX engine, if the bundle has one:
     //           its projects can then be compiled with LuaLaTeX (the bundle
-    //           has the Lua files, and the cache of luaotfload made with the
-    //           format, see engine/doc/RETCON.md)
+    //           has the Lua files, see engine/doc/RETCON.md)
+    //   luatexCache  the caches of luaotfload made with that format, if they
+    //           are not in the bundle: an ustar archive of luatex-cache/
+    //           (deploy/luatex-format.sh)
     bundles: {
         tt2022: {
             title: 'TeX Live 2022',
@@ -64,12 +66,14 @@ const config = {
 };
 
 const resolve = url => new URL(url, import.meta.url).href;
-// name → { name, title, files, list, deps, format, luatexFormat }, addresses resolved
+// name → { name, title, files, list, deps, format, luatexFormat, luatexCache },
+// addresses resolved
 export const BUNDLES = new Map(Object.entries(config.bundles).map(([name, b]) => [name, {
     name, title: b.title || name,
     files: resolve(b.files.replace(/\/*$/, '/')), list: resolve(b.list),
     deps: b.deps ? resolve(b.deps) : null, format: resolve(b.format),
     luatexFormat: b.luatexFormat ? resolve(b.luatexFormat) : null,
+    luatexCache: b.luatexFormat && b.luatexCache ? resolve(b.luatexCache) : null,
 }]));
 export const DEFAULT_BUNDLE = config.defaultBundle;
 // The engines a project can be compiled with (XeLaTeX unless it says so):
