@@ -34,7 +34,12 @@ const DVI_XDV5 = 5, DVI_XDV7 = 7;
 // consecutive tags, each one its first tag (4) and length (2); a single
 // run of length 0 opens a run of tags for the characters of TFM fonts
 // set after it, each one the tag after the previous.
+//
+// In DVI (version 2), where 250 is not an operation, it carries the tags of
+// the LuaTeX engine, in the same format.
 const isXdv = version => version >= DVI_XDV5 && version <= DVI_XDV7;
+const DVI_ID = 2;
+const hasTags = version => isXdv(version) || version === DVI_ID;
 
 class Reader {
     constructor(bytes, pos = 0) {
@@ -87,8 +92,9 @@ class Truncated extends Error {
 function readFontDef(r, op) {
     const id = r.uN(op - FNT_DEF1 + 1);
     const checksum = r.u32(), scale = r.s32(), designSize = r.s32();
-    const area = r.u8(), name = r.u8();
-    return { kind: 'tfm', id, checksum, scale, designSize, name: r.string(area + name) };
+    const area = r.u8(), length = r.u8(), name = r.string(area + length);
+    // LuaTeX's OpenType fonts, "[file]": their characters are glyph ids
+    return { kind: 'tfm', id, checksum, scale, designSize, name, opentype: name.startsWith('[') };
 }
 
 function readNativeFontDef(r, version) {
@@ -119,7 +125,7 @@ function skipOperands(r, op, version, onFontDef) {
         (op >= FNT_NUM_0 && op < FNT1) || op === END_REFLECT)
         return true;
     if (op === BEGIN_REFLECT) {
-        if (isXdv(version)) { r.skip(4); r.skip(6 * r.u16()); }
+        if (hasTags(version)) { r.skip(4); r.skip(6 * r.u16()); }
         return true;
     }
     if (op < SET_RULE) { r.skip(op - SET1 + 1); return true; }
@@ -463,7 +469,7 @@ export class XdvScanner {
             for (;;) {
                 const pos = r.pos, op = r.u8();
                 if (op === EOP) break;
-                if (op === BEGIN_REFLECT && isXdv(version)) {
+                if (op === BEGIN_REFLECT && hasTags(version)) {
                     const context = r.u32(), n = r.u16();
                     if (context) contexts.add(context);
                     tfm = -1;
@@ -535,7 +541,7 @@ export function stripTags(bytes) {
         if (e instanceof Truncated) return bytes;
         throw e;
     }
-    if (!isXdv(version)) return bytes;
+    if (!hasTags(version)) return bytes;
     const out = new Uint8Array(bytes.length);
     let n = 0, from = 0, stripped = false;
     // The bytes before at, since the last operation 250, go to out[n...]
@@ -832,7 +838,7 @@ class Interpreter {
                     break;
                 }
                 case BEGIN_REFLECT:
-                    if (isXdv(this.doc.version)) this.readTags(r);
+                    if (hasTags(this.doc.version)) this.readTags(r);
                     break;
                 case END_REFLECT: break;
                 default: throw new Error(`unexpected opcode ${op} at ${pos}`);
