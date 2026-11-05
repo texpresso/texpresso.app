@@ -616,7 +616,8 @@
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
-    import { FolderSync, folderSupported, folderPaths } from './ui/folder.js';
+    import { Sync } from './ui/sync.js';
+    import { FolderRemote, folderSupported, folderPaths, upgradeFolderLink } from './ui/folder.js';
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
@@ -3603,7 +3604,7 @@
 
     function startFolder(link) {
         folderSync?.stop();
-        folderSync = new FolderSync(project, link, folderHooks);
+        folderSync = new Sync(project, upgradeFolderLink(link), new FolderRemote(link.handle), folderHooks);
         folderLinked(folderSync.name);
         folderSync.start();
     }
