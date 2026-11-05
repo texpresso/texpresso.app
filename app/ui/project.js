@@ -396,6 +396,46 @@ export class Project {
         this.notify({ put: [to], remove: [from] });
     }
 
+    // Several renames at once (a folder moved): [from, to] pairs
+    renameAll(pairs) {
+        pairs = pairs.filter(([from, to]) => from !== to && this.files.has(from));
+        if (!pairs.length) return;
+        const moved = pairs.map(([from, to]) => [from, to, this.files.get(from)]);
+        for (const [from] of moved) {
+            this.files.delete(from);
+            this.save(from, null);
+        }
+        for (const [from, to, data] of moved) {
+            this.files.set(to, data);
+            this.save(to, data);
+            if (this.meta.main === from) this.meta.main = to;
+            if (this.meta.open === from) this.meta.open = to;
+        }
+        this.saveMeta();
+        const to = new Set(moved.map(([, to]) => to));
+        this.notify({ put: [...to], remove: moved.map(([from]) => from).filter(p => !to.has(p)) });
+    }
+
+    // Several files deleted at once (a folder)
+    removeAll(paths) {
+        paths = paths.filter(p => this.files.delete(p));
+        if (!paths.length) return;
+        for (const path of paths) this.save(path, null);
+        if (paths.includes(this.meta.main)) this.setMain(this.guessMain(), { silent: true });
+        if (paths.includes(this.meta.open)) this.setMeta({ open: null });
+        this.notify({ remove: paths });
+    }
+
+    // Empty folders, made in the files pane: kept with the project until a
+    // file goes in (the files alone say which folders exist)
+    folders() {
+        return this.meta.folders ?? [];
+    }
+
+    setFolders(folders) {
+        this.setMeta({ folders: [...new Set(folders)].sort() });
+    }
+
     // The .tex file with \documentclass, preferring main.tex
     guessMain() {
         const candidates = this.texFiles().filter(p =>
