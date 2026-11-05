@@ -280,6 +280,14 @@ function makeHost(M, set, fetchBundleFile, session) {
                     return i;
                 }
             }
+            // (the engine's files, as files of the bundle)
+            for (let i = 0; i < candidates.length; i++) {
+                const data = engineFiles.get(candidates[i]);
+                if (data) {
+                    found = data;
+                    return candidates.length + i;
+                }
+            }
             return tryBundle(candidates, 0);
         },
         // After lookup failed: the name of a file matching a candidate when
@@ -331,6 +339,28 @@ let format = fetchRetrying(FORMAT, false, STARTUP_DELAYS).then(({ data, detail }
     if (!data) throw new Error(`${FORMAT}: ${detail ?? 'not found'}`);
     return data;
 });
+
+// name → contents: the files given to the engine before those of the bundle,
+// the caches of luaotfload made with the LuaTeX format (luatexCache, an
+// ustar archive: see deploy/luatex-format.sh)
+const engineFiles = new Map();
+function untar(tar, files) {
+    const text = (at, n) => new TextDecoder().decode(tar.subarray(at, at + n)).replace(/\0.*$/s, '');
+    for (let at = 0; at + 512 <= tar.length && tar[at]; ) {
+        const prefix = text(at + 345, 155), name = text(at + 0, 100);
+        const size = parseInt(text(at + 124, 12).trim() || '0', 8);
+        const type = String.fromCharCode(tar[at + 156]);
+        if (type === '0' || type === '\0')
+            files.set(prefix ? `${prefix}/${name}` : name, tar.slice(at + 512, at + 512 + size));
+        at += 512 + Math.ceil(size / 512) * 512;
+    }
+}
+const engineCache = LUATEX && BUNDLE.luatexCache
+    ? fetchRetrying(BUNDLE.luatexCache, false, STARTUP_DELAYS).then(({ data, detail }) => {
+        if (!data) throw new Error(`${BUNDLE.luatexCache}: ${detail ?? 'not found'}`);
+        untar(data, engineFiles);
+    })
+    : null;
 async function compileRetrying(url) {
     for (let attempt = 0; ; attempt++) {
         try {
@@ -354,6 +384,7 @@ let wasm = Promise.all([
     compileRetrying(`${build}.wasm`),
     bundleSet,
     format, // ready when the engine is
+    engineCache,
 ]).then(([{ default: factory }, compiled, set]) => {
     const fetchBundleFile = backend === 'jspi' ? fetchBundleFileAsync : fetchBundleFileSync;
     const instantiate = () => factory({
