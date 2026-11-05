@@ -449,7 +449,7 @@
     <div class="bar">
       <span class="title">Files</span>
       <button class="icon" id="new-file" title="New file">+</button>
-      <button class="icon" id="upload" title="Upload files, or a project as .zip">⇪</button>
+      <button class="icon" id="upload" title="Upload files, or a project as .zip or .tar.gz">⇪</button>
       <button class="icon" id="upload-folder" title="Upload a folder"><span>📁</span></button>
       <input type="file" id="upload-input" multiple hidden>
       <input type="file" id="upload-folder-input" webkitdirectory hidden>
@@ -470,7 +470,7 @@
     <div id="feedback-box" hidden>
       <button id="feedback-sidebar" title="TeXpresso is in beta: tell us what works and what does not">Send feedback</button>
     </div>
-    <div class="hint">Drop files, folders or a .zip anywhere to add them.
+    <div class="hint">Drop files, folders or a .zip (or arXiv's .tar.gz) anywhere to add them.
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
   </aside>
   <section id="editor">
@@ -701,7 +701,7 @@
     <label data-choice="root"><input type="radio" name="choice" value="root"> Add its files to the project</label>
     <label data-choice="folder"><input type="radio" name="choice" value="folder"> Extract into the folder
       <input type="text" name="folder" aria-label="Folder" spellcheck="false"></label>
-    <label data-choice="keep"><input type="radio" name="choice" value="keep"> Keep the .zip file as it is</label>
+    <label data-choice="keep"><input type="radio" name="choice" value="keep"> Keep the archive as it is</label>
     <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">OK</button></div>
   </form>
 </dialog>
@@ -727,7 +727,7 @@
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Synctex } from './ui/synctex.js';
-    import { makeZip, readZip, isZip } from './ui/zip.js';
+    import { makeZip, archiveKind, readArchive, archiveBase } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
     import { BUNDLES, DEFAULT_BUNDLE, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URLS, VERSION }
@@ -1072,10 +1072,10 @@
         } else if (ext === 'pdf') {
             const drawable = await viewer.images.get(path, 1, 1.5);
             if (drawable && openPath === path) box.append(drawable.source);
-        } else if (ext === 'zip' && isZip(data)) {
+        } else if (archiveKind(path, data)) {
             let files;
             try {
-                files = await readZip(data);
+                files = await readArchive(path, data);
             } catch (err) {
                 box.append(` Cannot read the archive: ${err.message}.`);
                 return;
@@ -1197,7 +1197,7 @@
                 actions.append(b);
             };
             if (ext === 'tex' && path !== project.main) action('★', 'Make it the main file', () => project.setMain(path));
-            if (ext === 'zip') action('⇲', 'Extract…', () => extractZip(path));
+            if (archiveKind(path, project.files.get(path))) action('⇲', 'Extract…', () => extractZip(path));
             action('✎', 'Rename', () => renameFile(path));
             action('✕', 'Delete', () => deleteFile(path));
             li.addEventListener('click', () => {
@@ -1367,7 +1367,7 @@
                 ['Open', () => { openFile(path); reveal('edit'); }],
                 ...(extension(path) === 'tex' && path !== project.main
                     ? [['Make it the main file', () => project.setMain(path)]] : []),
-                ...(extension(path) === 'zip' ? [['Extract…', () => extractZip(path)]] : []),
+                ...(archiveKind(path, project.files.get(path)) ? [['Extract…', () => extractZip(path)]] : []),
                 ['Rename…', () => renameFile(path)],
                 ['Download', () => downloadFile(path)],
                 ['Delete…', () => deleteFile(path)],
@@ -1460,19 +1460,20 @@
         return inner.some(isDocument) ? inner : entries;
     }
 
-    // Files of an archive, without those of the system (macOS metadata...)
-    const zipFiles = async data => (await readZip(data))
+    // Files of an archive (zip, tar, gzip: see ui/zip.js), without those of
+    // the system (macOS metadata...)
+    const zipFiles = async (name, data) => (await readArchive(name, data))
         .filter(([path]) => !/(^|\/)(__MACOSX\/|\.DS_Store$|Thumbs\.db$)/.test(path));
 
     // Where the files of an archive go: { choice, folder } or null (cancel).
     // choice is 'project' (a new project), 'root', 'folder' or 'keep'.
-    function askZip(name, files, choices, folderName = name.replace(/\.zip$/i, '')) {
+    function askZip(name, files, choices, folderName = archiveBase(name)) {
         const dialog = $('zip-dialog'), form = dialog.querySelector('form');
         const hasDocument = projectRoot(files).some(isDocument);
         if (!hasDocument) choices = choices.filter(c => c !== 'project');
         dialog.querySelector('.dlg-title').textContent = name;
         dialog.querySelector('.dlg-note').textContent =
-            `A zip archive of ${files.length} file(s)${hasDocument ? ', with a document' : ''}.`;
+            `An archive of ${files.length} file(s)${hasDocument ? ', with a document' : ''}.`;
         for (const label of dialog.querySelectorAll('label[data-choice]'))
             label.hidden = !choices.includes(label.dataset.choice);
         const folder = form.elements.folder;
@@ -1515,19 +1516,19 @@
         return confirm(`Replace ${existing.length} existing file(s)? ${names}${existing.length > 5 ? '…' : ''}`);
     }
 
-    // Uploads, from the file input or drag and drop (with folders). For a zip
-    // archive at the top, the user chooses where its files go.
+    // Uploads, from the file input or drag and drop (with folders). For an
+    // archive at the top (zip, tar, gzip), the user chooses where its files go.
     // into: the folder they go to ('' for the top)
     async function addFiles(entries, { into = '' } = {}) {
         const plain = [], expanded = [];
         for (const [path, data] of entries) {
-            if (path.includes('/') || !/\.zip$/i.test(path) || !isZip(data)) {
+            if (path.includes('/') || !archiveKind(path, data)) {
                 plain.push([path, data]);
                 continue;
             }
             let files;
             try {
-                files = await zipFiles(data);
+                files = await zipFiles(path, data);
             } catch (err) {
                 notify(`Cannot open ${path}: ${err.message}`, true);
                 continue;
@@ -1542,7 +1543,7 @@
             if (!placed) continue;
             if (answer.choice === 'project') {
                 const files = placed.map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
-                return openProject(await Project.create(path.replace(/\.zip$/i, ''), files));
+                return openProject(await Project.create(archiveBase(path), files));
             }
             expanded.push(...placed);
         }
@@ -1559,7 +1560,7 @@
     async function extractZip(path) {
         let files;
         try {
-            files = await zipFiles(project.files.get(path));
+            files = await zipFiles(path, project.files.get(path));
         } catch (err) {
             notify(`Cannot open ${path}: ${err.message}`, true);
             return;

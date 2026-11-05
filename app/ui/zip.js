@@ -1,7 +1,13 @@
-// Zip archives, compressed with the browser's deflate.
+// Archives: zip (made and read, compressed with the browser's deflate), and
+// read only: tar, gzipped or not, and a single gzipped file (arXiv's
+// sources: a .tar.gz, or a .gz of the one .tex file, saved with these
+// names or none).
 //
 //   const blob = await makeZip([[path, bytes], ...]);
 //   const entries = await readZip(bytes);   // [[path, bytes], ...] of the files
+//   archiveKind(name, bytes)                // 'zip', 'tar', 'gzip' or null
+//   await readArchive(name, bytes)          // [[path, bytes], ...]
+//   archiveBase(name)                       // 'paper' for paper.tar.gz
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 
@@ -137,4 +143,128 @@ export async function readZip(bytes) {
         else throw new Error(`${name}: unsupported compression method ${method}`);
     }
     return entries;
+}
+
+// -----------------------------------------------------------------
+// tar and gzip
+
+const isGzip = bytes => bytes.length >= 18 && bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 8;
+
+// A tar header at offset at: its checksum (the sum of its bytes, the field
+// counted as spaces) is right
+function isTarHeader(bytes, at = 0) {
+    if (bytes.length < at + 512) return false;
+    const field = text(bytes, at + 148, 8).trim();
+    if (!/^[0-7]+$/.test(field)) return false;
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : bytes[at + i];
+    return sum === parseInt(field, 8);
+}
+
+// A NUL-terminated string of a field
+function text(bytes, at, length) {
+    let end = at;
+    while (end < at + length && bytes[end]) end++;
+    return decoder.decode(bytes.subarray(at, end));
+}
+
+// A number of a field: octal, or base 256 (high bit set) for large ones
+function number(bytes, at, length) {
+    if (bytes[at] & 0x80) {
+        let value = bytes[at] & 0x7f;
+        for (let i = at + 1; i < at + length; i++) value = value * 256 + bytes[i];
+        return value;
+    }
+    return parseInt(text(bytes, at, length).trim() || '0', 8);
+}
+
+// The files of a tar archive (regular files; links and devices left out).
+// Long names: ustar's prefix, pax headers (path), GNU's ././@LongLink.
+export function readTar(bytes) {
+    const entries = [];
+    let at = 0, longName = null, pax = {};
+    while (at + 512 <= bytes.length) {
+        if (bytes.subarray(at, at + 512).every(b => b === 0)) break;   // the end
+        if (!isTarHeader(bytes, at)) throw new Error('invalid tar archive');
+        const size = number(bytes, at + 124, 12), type = String.fromCharCode(bytes[at + 156] || 0x30);
+        let name = text(bytes, at, 100);
+        if (text(bytes, at + 257, 5) === 'ustar') {
+            const prefix = text(bytes, at + 345, 155);
+            if (prefix) name = `${prefix}/${name}`;
+        }
+        const data = bytes.subarray(at + 512, at + 512 + size);
+        if (data.length < size) throw new Error('truncated tar archive');
+        at += 512 + Math.ceil(size / 512) * 512;
+        if (type === 'L') { longName = text(data, 0, data.length); continue; }
+        if (type === 'x') { pax = paxRecords(data); continue; }
+        if (type === 'g') continue;
+        name = pax.path ?? longName ?? name;
+        longName = null;
+        pax = {};
+        if ((type === '0' || type === '7') && !name.endsWith('/'))
+            entries.push([name.replace(/^(?:\.\/+)+/, ''), data.slice()]);
+    }
+    return entries;
+}
+
+// "LENGTH key=value\n" records
+function paxRecords(data) {
+    const out = {};
+    let at = 0;
+    while (at < data.length) {
+        const space = data.indexOf(0x20, at);
+        const length = parseInt(decoder.decode(data.subarray(at, space)), 10);
+        if (space < 0 || !(length > 0)) break;
+        const record = decoder.decode(data.subarray(space + 1, at + length - 1));
+        const eq = record.indexOf('=');
+        if (eq > 0) out[record.slice(0, eq)] = record.slice(eq + 1);
+        at += length;
+    }
+    return out;
+}
+
+const gunzip = bytes => decompress('gzip', bytes);
+
+// The name a gzip member was made from (FNAME), if it says
+function gzipName(bytes) {
+    if (!(bytes[3] & 8)) return null;
+    let at = 10;
+    if (bytes[3] & 4) at += 2 + (bytes[10] | bytes[11] << 8);   // FEXTRA
+    const end = bytes.indexOf(0, at);
+    if (end < 0) return null;
+    // (latin-1, by the format)
+    const name = String.fromCharCode(...bytes.subarray(at, Math.min(end, at + 255)));
+    return name.split(/[\\/]/).pop() || null;
+}
+
+const ARCHIVE_EXT = /\.(?:zip|tar\.gz|tgz|tar|gz)$/i;
+export const archiveBase = name => name.replace(ARCHIVE_EXT, '') || name;
+
+// What archive bytes named name are. A zip only with its extension (a
+// .docx is a zip too); tar and gzip with theirs, or with no extension
+// (arXiv's downloads, saved as 2401.12345)
+export function archiveKind(name, bytes) {
+    const base = name.split('/').pop();
+    const ext = /\.([^.]*)$/.exec(base)?.[1].toLowerCase() ?? '';
+    const bare = !ext || /^\d+v?\d*$/.test(ext);   // none (2401.12345v2: not an extension)
+    if (ext === 'zip') return isZip(bytes) ? 'zip' : null;
+    if ((bare || ext === 'gz' || ext === 'tgz') && isGzip(bytes)) return 'gzip';
+    if ((bare || ext === 'tar') && isTarHeader(bytes)) return 'tar';
+    return null;
+}
+
+// The files of an archive (see archiveKind). A gzipped tar gives its files;
+// a single gzipped file, itself: named as it was, or as the archive (a .tex
+// if it looks like TeX)
+export async function readArchive(name, bytes) {
+    const kind = archiveKind(name, bytes);
+    if (kind === 'zip') return readZip(bytes);
+    if (kind === 'tar') return readTar(bytes);
+    if (kind !== 'gzip') throw new Error('not an archive');
+    const data = await gunzip(bytes);
+    if (isTarHeader(data)) return readTar(data);
+    let inner = gzipName(bytes) ?? archiveBase(name.split('/').pop());
+    if (!/\.[a-z]\w*$/i.test(inner) && /^\s*[\\%]/.test(decoder.decode(data.subarray(0, 200))))
+        inner += '.tex';
+    return [[inner, data]];
 }

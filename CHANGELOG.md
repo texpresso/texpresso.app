@@ -7,6 +7,16 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **arXiv sources, and tar archives, open like a zip.** arXiv's source
+  download is a gzipped tar, or a single gzipped .tex, saved as
+  `.tar.gz`, `.gz` or with no extension (`2401.12345`). `ui/zip.js` reads
+  tar (ustar, pax and GNU long names; regular files only; each header's
+  checksum checked) and gzip (the browser's `DecompressionStream`), and
+  tells the kind from the bytes: a zip still needs `.zip` (a `.docx` is
+  one), tar and gzip their extensions or none. A single gzipped file takes
+  its name from the gzip header, or the archive's, as a `.tex` when it
+  looks like TeX. Uploads, drops, the file view and Extract… take them.
+
 - **Zip archives compressed with Zstandard (method 93) open.** A user's
   failed ("unsupported compression method 93"): recent 7-Zip forks and
   Python 3.14 write them. `ui/zip.js` uses the browser's
