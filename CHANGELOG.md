@@ -7,6 +7,11 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **A preprod deployment.** `preprod.conf`: `preprod.texpresso.app`, its
+  own Worker (`texpresso-preprod`) and D1 database (`texpresso-preprod`,
+  its id to fill in), the production bucket; `prod.conf` lists its origin.
+  Releases go test → preprod → production.
+
 - **CORS origins without a path.** `prod.conf` gave
   `EXTRA_ORIGINS=https://test.texpresso.app/beta/`: an origin is a scheme
   and a host, so this one matched no request. `setup` now drops the path

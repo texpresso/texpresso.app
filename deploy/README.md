@@ -318,6 +318,11 @@ Then, for each release:
     deploy/deploy.sh test.conf release          # try it on the test host
     deploy/deploy.sh my.conf release
 
+More stages are more configurations of the same kind: `preprod.conf`,
+at the top of the repository, is one (`preprod.texpresso.app`), for the
+last try of a release as it will be in production, `test.conf` staying
+for experiments.
+
 `setup` adds the test origin to the bucket's CORS policy, keeping
 production's (and production's `setup` keeps the test's). To remove an
 origin: `CORS_REPLACE=1 deploy/deploy.sh my.conf setup`, which allows
