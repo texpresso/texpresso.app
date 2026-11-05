@@ -40,6 +40,7 @@
 #include "dpx-cidtype0.h"
 #include "dpx-cmap.h"
 #include "dpx-dpxconf.h"
+#include "dpx-dpxcrypt.h"
 #include "dpx-error.h"
 #include "dpx-mem.h"
 #include "dpx-pdfencoding.h"
@@ -60,10 +61,10 @@ pdf_font_set_dpi (int font_dpi)
   PKFont_set_dpi(font_dpi);
 }
 
-/* Tectonic: If we're using deterministic "unique" tags, `state` is a counter
- * incremented every time we generate a tag. If we're emulating stock
- * xdvipdfmx behavior, it is a boolean flag indicating whether we need to seed
- * the random number generator (`first` in the reference source).
+/* Tectonic: `state` counts the tags generated. With deterministic "unique"
+ * tags, it is printed as is; otherwise, as in stock xdvipdfmx, the tag is
+ * taken from the MD5 digest of the count (stock xdvipdfmx also hashes the DVI
+ * and PDF file names, which aren't known here).
  */
 static int unique_tag_state = 1;
 static int unique_tags_deterministic = 0;
@@ -83,9 +84,10 @@ pdf_font_set_deterministic_unique_tags(int value)
 void
 pdf_font_make_uniqueTag (char *tag)
 {
-  // TODO: remove randomized tag emulation
-  int    i;
-  char   ch;
+  MD5_CONTEXT state;
+  unsigned char digest[16];
+  unsigned char unique_tag_count_bytes[4];
+  int i, ch;
 
   if (unique_tags_deterministic) {
       snprintf(tag, 7, "%06d", unique_tag_state);
@@ -93,15 +95,20 @@ pdf_font_make_uniqueTag (char *tag)
       return;
   }
 
-  /* below, stock xdvipdfmx behavior: randomized tags */
+  /* below, stock xdvipdfmx behavior */
 
-  if (unique_tag_state) {
-    srand(0);
-    unique_tag_state = 0;
-  }
+  unique_tag_count_bytes[0] = unique_tag_state;
+  unique_tag_count_bytes[1] = unique_tag_state >> 8;
+  unique_tag_count_bytes[2] = unique_tag_state >> 16;
+  unique_tag_count_bytes[3] = unique_tag_state >> 24;
+  unique_tag_state++;
+
+  MD5_init(&state);
+  MD5_write(&state, unique_tag_count_bytes, sizeof(unique_tag_count_bytes));
+  MD5_final(digest, &state);
 
   for (i = 0; i < 6; i++) {
-    ch = rand() % 26;
+    ch = digest[i] % 26;
     tag[i] = ch + 'A';
   }
   tag[6] = '\0';
@@ -1084,7 +1091,7 @@ pdf_font_get_uniqueTag (pdf_font *font)
 }
 
 /*
- * Please don’t use TFM widths for the /Widths
+ * Please don't use TFM widths for the /Widths
  * entry of the font dictionary.
  *
  * PDF 32000-1:2008 (p.255)

@@ -1018,7 +1018,7 @@ pdf_load_fontmap_file (const char *filename, int mode)
     ttstub_input_close(handle);
 
     if (dpx_conf.verbose_level)
-        dpx_message(">");
+        dpx_message(">\n");
 
     return error;
 }

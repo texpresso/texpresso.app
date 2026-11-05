@@ -770,15 +770,16 @@ read_APP1_Exif (struct JPEG_info *info, rust_input_handle_t handle, size_t lengt
         info->xdpi = exifxdpi;
         info->ydpi = exifydpi;
     } else {
-        double xxx1 = floor(exifxdpi + 0.5);
-        double xxx2 = floor(info->xdpi + 0.5);
-        double yyy1 = floor(exifydpi + 0.5);
-        double yyy2 = floor(info->ydpi + 0.5);
+        double xx_e = floor(exifxdpi + 0.5);
+        double xx_j = floor(info->xdpi + 0.5);
+        double yy_e = floor(exifydpi + 0.5);
+        double yy_j = floor(info->ydpi + 0.5);
 
-        if (xxx1 != xxx2 || yyy1 != yyy2) {
-            dpx_warning("JPEG: Inconsistent resolution may have been "
-                        "specified in Exif and JFIF: %gx%g - %gx%g",
-                        xres * res_unit, yres * res_unit, info->xdpi, info->ydpi);
+        if (xx_e != xx_j || yy_e != yy_j) {
+            dpx_warning("%s: Image contains both JFIF and Exif segments, but "
+                        "their resolutions do not match. I will use the JFIF "
+                        "value (%gx%g DPI) and ignore the Exif one (%gx%g DPI).",
+                        JPEG_DEBUG_STR, xx_j, yy_j, xx_e, yy_e);
         }
     }
 

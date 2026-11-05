@@ -32,6 +32,9 @@
 
 void tfm_reset_global_state(void);
 
+#define UCS_LASTCHAR   0x10FFFFUL
+#define JFM_LASTCHAR   0xFFFFFFUL
+
 int  tfm_open (const char * tex_name, int must_exist);
 void tfm_close_all (void);
 

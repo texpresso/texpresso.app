@@ -162,7 +162,9 @@ bmp_include_image (pdf_ximage *ximage, rust_input_handle_t handle)
         return -1;
     }
 
-    if (info.width == 0 || info.height == 0 || num_palette < 1) {
+    if (info.width <= 0 || info.height <= 0 || num_palette < 1 ||
+        info.width > (INT_MAX - 7) / 24 ||
+        (info.width * hdr.bit_count + 7) / 8 > (INT_MAX - 3) / info.height) {
         dpx_warning("Invalid BMP file: width=%u, height=%d, #palette=%d",
                     info.width, info.height, num_palette);
         return -1;
@@ -226,7 +228,7 @@ bmp_include_image (pdf_ximage *ximage, rust_input_handle_t handle)
                     return -1;
                 }
             }
-        } else if (hdr.compression == DIB_COMPRESS_RLE8) {
+        } else if (hdr.compression == DIB_COMPRESS_RLE8 && hdr.bit_count == 8) {
             stream_data_ptr = NEW(rowbytes*info.height, unsigned char);
             if (read_raster_rle8(stream_data_ptr, info.width, info.height, handle) < 0) {
                 dpx_warning("Reading BMP raster data failed...");
@@ -234,7 +236,7 @@ bmp_include_image (pdf_ximage *ximage, rust_input_handle_t handle)
                 free(stream_data_ptr);
                 return -1;
             }
-        } else if (hdr.compression == DIB_COMPRESS_RLE4) {
+        } else if (hdr.compression == DIB_COMPRESS_RLE4 && hdr.bit_count == 4) {
             stream_data_ptr = NEW(rowbytes*info.height, unsigned char);
             if (read_raster_rle4(stream_data_ptr, info.width, info.height, handle) < 0) {
                 dpx_warning("Reading BMP raster data failed...");
@@ -314,6 +316,10 @@ read_header (rust_input_handle_t handle, struct hdr_info *hdr)
 
     /* info header */
     hdr->hsize  = ULONG_LE(p); p += 4;
+    if (hdr->hsize < DIB_CORE_HEADER_SIZE || hdr->hsize > DIB_INFO_HEADER_SIZE5) {
+        dpx_warning("Unknown BMP header type.");
+        return -1;
+    }
     if (ttstub_input_read(handle, (char *) p, hdr->hsize - 4) != hdr->hsize - 4) {
         dpx_warning("Could not read BMP file header...");
         return -1;
@@ -392,6 +398,10 @@ read_raster_rle8 (unsigned char *data_ptr,
                     h += tt_get_unsigned_byte(handle);
                     v += tt_get_unsigned_byte(handle);
                     count += 2;
+                    if (v >= height) {
+                        dpx_warning("RLE decode failed...");
+                        return -1;
+                    }
                     break;
                 default:
                     h += b1;
@@ -471,6 +481,10 @@ read_raster_rle4 (unsigned char *data_ptr,
                     h += tt_get_unsigned_byte(handle);
                     v += tt_get_unsigned_byte(handle);
                     count += 2;
+                    if (v >= height) {
+                        dpx_warning("RLE decode failed...");
+                        return -1;
+                    }
                     break;
                 default:
                     if (h + b1 > width) {
@@ -482,7 +496,8 @@ read_raster_rle4 (unsigned char *data_ptr,
                         for (i = 0; i < nbytes; i++) {
                             b = tt_get_unsigned_byte(handle);
                             *p++ |= (b >> 4) & 0x0f;
-                            *p    = (b << 4) & 0xf0;
+                            if (2 * i + 1 < b1)
+                                *p    = (b << 4) & 0xf0;
                         }
                     } else {
                         if (ttstub_input_read(handle, (char *) p, nbytes) != nbytes) {

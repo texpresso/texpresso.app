@@ -97,8 +97,15 @@ pdf_obj *pdf_get_colorspace_reference      (int cspc_id);
  * See remark in spc_color.c.
  */
 void     pdf_color_set   (pdf_color *sc, pdf_color *fc);
-void     pdf_color_push  (pdf_color *sc, pdf_color *fc);
-void     pdf_color_pop   (void);
+/* Source tags for color stack entries.
+ * Used to prevent cross-pops between "color push"/"color pop" (dvips-compatible)
+ * and "pdf:bcolor"/"pdf:ecolor" (dvipdfmx-specific) mechanisms.
+ */
+#define PDF_COLOR_SOURCE_DVIPS   0  /* "color push" / "color pop" */
+#define PDF_COLOR_SOURCE_BCOLOR  1  /* "pdf:bcolor" / "pdf:ecolor" */
+
+void     pdf_color_push  (pdf_color *sc, pdf_color *fc, int source);
+void     pdf_color_pop   (int source);
 
 /* Color stack
  */
