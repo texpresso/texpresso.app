@@ -13,6 +13,8 @@
 #   bundle  compress and upload the bundles, with their lists    per new bundle
 #   format  make the formats when the engine or a bundle changed, upload
 #           them                                                 per change of the engine
+#           (and those of LuaTeX, with the caches of luaotfload, for the
+#           bundles that have LuaLaTeX: see LuaTeX below)
 #   app     build the app and deploy it                           per change of the app
 #           (format and app build the engine first: nothing to do, and
 #           instant, when it is up to date)
@@ -77,6 +79,15 @@
 #                     it (see bundle-lists.py)
 #   ID-HASH.deps      what to download together, named by contents
 #   ID-HASH.fmt       the formats, named by their contents
+#   ID-HASH.luatex.fmt          the LuaTeX formats, and the caches of
+#   ID-HASH.luatex-cache.tar    luaotfload made with them (ustar)
+#
+# LuaTeX: LuaLaTeX is offered with the bundles that have it (lualatex.ini,
+# luaotfload.sty and luaotfload-main.lua: a bundle built with the Lua files),
+# when the engine build has the LuaTeX engine (dluatex-bin.*, dluatex-node.*:
+# LUATEX_native and LUATEX_wasm, engine/doc/RETCON.md). Its format and the
+# caches of luaotfload are made by deploy/luatex-format.sh (with node), from
+# the bundle and app/manual.tex.
 
 set -eu
 usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
@@ -179,12 +190,15 @@ case $PROFILE in retcon) FORMAT_ENGINE=$ENGINE_BUILD/dxetex-bin.exe ;;
 #   BDIR  the bundle        BDEPS its prefetch lists
 #   BFMT  its format        BR    its compressed copy (the files it stores)
 #   BLIST its list as in the bucket (in CACHE, see bundle)
+#   LDIR  where its LuaTeX format LFMT and caches LTAR are made
 use() {
   B=$1 BDIR=$BUNDLES_DIR/$1 BDEPS=$BUNDLES_DIR/$1.deps
   R=$(toml revision); R=${R:-1}
   case $R in ''|*[!0-9]*|0*) echo "$0: bundles.toml: revision '$R' of $B: a number from 1" >&2; exit 1 ;; esac
   ID=$B/v$R
   BFMT=$OUT/formats/$B-v$R.fmt BR=$OUT/$B-v$R-br BLIST=$CACHE/$ID.lst
+  LDIR=$OUT/formats/$B-v$R-luatex
+  LFMT=$LDIR/texpresso.fmt LTAR=$LDIR/luatex-cache.tar
   mkdir -p "$CACHE/$B"
 }
 bundle_sum() { cat "$BDIR/SHA256SUM"; }
@@ -269,6 +283,32 @@ deps_name() {
 format_name() {
   [ -f "$BFMT" ] || { echo "$0: $BFMT missing: run format" >&2; exit 1; }
   echo "$ID-$(sha256sum "$BFMT" | cut -c1-16).fmt"
+}
+
+# LuaTeX: the bundle has LuaLaTeX, the engine build has the LuaTeX engine
+has_luatex() {
+  [ -f "$BDIR/lualatex.ini" ] && [ -f "$BDIR/luaotfload.sty" ] && [ -f "$BDIR/luaotfload-main.lua" ]
+}
+LUATEX_FILES="dluatex-bin.js dluatex-bin.wasm dluatex-bin-jspi.js dluatex-bin-jspi.wasm"
+luatex_engine() {
+  for f in $LUATEX_FILES dluatex-bin.exe dluatex-node.js dluatex-node.wasm; do
+    [ -f "$ENGINE_BUILD/$f" ] || return 1
+  done
+}
+use_luatex() { has_luatex && luatex_engine; }
+# Their names in the bucket, from their contents
+luatex_names() {
+  [ -f "$LFMT" ] && [ -f "$LTAR" ] || { echo "$0: $LDIR: no LuaTeX format: run format" >&2; exit 1; }
+  LFMT_NAME=$ID-$(sha256sum "$LFMT" | cut -c1-16).luatex.fmt
+  LTAR_NAME=$ID-$(sha256sum "$LTAR" | cut -c1-16).luatex-cache.tar
+}
+# What they are made from: the engines, the script, the sample, the bundle
+luatex_key() {
+  printf '%s %s\n' "$( (cd "$ENGINE_BUILD" && cat dluatex-bin.exe dluatex-node.js dluatex-node.wasm;
+    cat "$DEPLOY/luatex-format.sh" "$APP/manual.tex") | sha256sum | cut -c1-64)" "$(bundle_sum)"
+}
+luatex_fresh() {
+  [ -f "$LFMT" ] && [ -f "$LTAR" ] && [ -f "$LDIR.stamp" ] && [ "$(cat "$LDIR.stamp")" = "$(luatex_key)" ]
 }
 
 # What a format is made from: the engine generating it, and the bundle
@@ -465,6 +505,38 @@ format() {
       DONE="${DONE}format  $fmt uploaded
 "
     fi
+    format_luatex
+  done
+}
+
+# The LuaTeX format of $B, and the caches of luaotfload
+format_luatex() {
+  if ! has_luatex; then
+    say "format $B: no LuaLaTeX (the bundle has no luaotfload-main.lua: built without the Lua files)"
+    return 0
+  elif ! luatex_engine; then
+    say "format $B: no LuaLaTeX: the engine build has no LuaTeX engine (LUATEX_native, LUATEX_wasm)"
+    return 0
+  fi
+  if ! luatex_fresh; then
+    say "format $B: making the LuaTeX format from $BDIR"
+    rm -f "$LDIR.stamp"
+    "$DEPLOY/luatex-format.sh" "$ENGINE_BUILD" "$BDIR" "$APP/manual.tex" "$LDIR"
+    luatex_key > "$LDIR.stamp"
+  fi
+  luatex_names
+  for pair in "$LFMT $LFMT_NAME application/octet-stream" "$LTAR $LTAR_NAME application/x-tar"; do
+    set -- $pair
+    if [ -n "$(rclone lsf --s3-no-check-bucket "$REMOTE/$2" 2>/dev/null)" ]; then
+      say "format $B: $2 already uploaded"
+      DONE="${DONE}format  $2 already uploaded
+"
+    else
+      say "format $B: $2"
+      put "$1" "$2" "$3"
+      DONE="${DONE}format  $2 uploaded
+"
+    fi
   done
 }
 
@@ -505,6 +577,10 @@ app() {
   for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
   done
+  # The LuaTeX engine, if built
+  if luatex_engine; then
+    for f in $LUATEX_FILES; do cp -L "$ENGINE_BUILD/$f" "$dir/$f"; done
+  fi
 
   # config.js with the bundles of this deployment, at their revision; their
   # formats are those uploaded by format
@@ -513,13 +589,20 @@ app() {
     for name in $BUNDLES; do
       use "$name"
       deps=$(deps_name) fmt=$(format_name) title=$(toml title | tr -d "'\\\\")
+      luatex=
+      if use_luatex; then
+        luatex_names
+        luatex="
+            luatexFormat: '$DATA_URL/$LFMT_NAME',
+            luatexCache: '$DATA_URL/$LTAR_NAME',"
+      fi
       cat <<EOF
         '$B': {
             title: '$title',
             files: '$DATA_URL/files/',
             list: '$DATA_URL/$ID.lst',
             deps: '${deps:+$DATA_URL/$deps}',
-            format: '$DATA_URL/$fmt',
+            format: '$DATA_URL/$fmt',$luatex
         },
 EOF
     done
@@ -596,6 +679,8 @@ EOF
 }
 EOF
   echo "$(find "$site" -type f | wc -l) files, $(du -sh "$site" | cut -f1)"
+  lua=$(for name in $BUNDLES; do use "$name"; ! use_luatex || printf '%s ' "$B"; done)
+  echo "LuaLaTeX with: ${lua:-no bundle}"
   [ -z "${BUILD_ONLY:-}" ] || return 0
 
   if [ -n "$DATABASE_ID" ]; then
@@ -630,7 +715,9 @@ check() {
     loc=$(get "${APP_URL%/}" | header location)
     case $loc in */"$APP_PATH"/) ok "${APP_URL%/} redirects to $loc" ;; *) ko "${APP_URL%/} does not redirect to $APP_URL" ;; esac
   fi
-  for f in dxetex-bin.wasm dxetex-bin-jspi.wasm xdvipdfmx.wasm; do
+  wasms="dxetex-bin.wasm dxetex-bin-jspi.wasm xdvipdfmx.wasm"
+  ! luatex_engine || wasms="$wasms dluatex-bin.wasm dluatex-bin-jspi.wasm"
+  for f in $wasms; do
     t=$(get "$APP_URL$f" | header content-type)
     [ "$t" = application/wasm ] && ok "$f: $t" || ko "$f: Content-Type '$t', expected application/wasm"
   done
@@ -742,6 +829,22 @@ check() {
     elif [ -f "$BFMT" ] && [ "$fmt" = "$(format_name)" ]; then data "$DATA_URL/$fmt" "$(sha256sum < "$BFMT" | cut -c1-64)"
     else ko "config.js: format $fmt, not that of $BFMT: deploy app again"
     fi
+    # LuaLaTeX: the LuaTeX format and caches made here
+    lfmt=$(printf '%s\n' "$entry" | sed -n "s|^ *luatexFormat: '$DATA_URL/\(.*\)',|\1|p")
+    ltar=$(printf '%s\n' "$entry" | sed -n "s|^ *luatexCache: '$DATA_URL/\(.*\)',|\1|p")
+    if use_luatex; then
+      if [ -f "$LFMT" ] && [ -f "$LTAR" ]; then
+        luatex_names
+        [ "$lfmt" = "$LFMT_NAME" ] && data "$DATA_URL/$lfmt" "$(sha256sum < "$LFMT" | cut -c1-64)" ||
+          ko "config.js: LuaTeX format '$lfmt', not that of $LFMT: deploy app again"
+        [ "$ltar" = "$LTAR_NAME" ] && data "$DATA_URL/$ltar" "$(sha256sum < "$LTAR" | cut -c1-64)" ||
+          ko "config.js: LuaTeX caches '$ltar', not those of $LTAR: deploy app again"
+      else
+        ko "$B has LuaLaTeX, but no LuaTeX format was made here: run format"
+      fi
+    elif [ -n "$lfmt" ]; then
+      ko "config.js offers LuaLaTeX with $B, which has no LuaTeX format here: deploy app again"
+    fi
     list=$(curl -s --compressed "$DATA_URL/$ID.lst")
     if printf '%s\n' "$entry" | grep -qF "list: '$DATA_URL/$ID.lst',"; then data "$DATA_URL/$ID.lst"
     else ko "config.js: not the list of $ID: deploy app again"
@@ -815,7 +918,7 @@ EOF
   done
 
   say "tools and logins"
-  for t in make emcc pkg-config rclone brotli curl rsync sha256sum awk python3; do
+  for t in make emcc pkg-config rclone brotli curl rsync sha256sum awk python3 node tar; do
     command -v "$t" > /dev/null 2>&1 || bad "$t not found"
   done
   set -- $WRANGLER
@@ -882,6 +985,15 @@ EOF
       echo "  format made from it and this engine; made again if the build changes the engine"
     else
       echo "  format to make after the build (about a minute)"
+    fi
+    if ! has_luatex; then
+      echo "  no LuaLaTeX: the bundle has no luaotfload-main.lua (built without the Lua files)"
+    elif ! luatex_engine; then
+      warn "the bundle has LuaLaTeX, but $ENGINE_BUILD has no LuaTeX engine yet (LUATEX_native, LUATEX_wasm): XeLaTeX only, unless the build makes it"
+    elif luatex_fresh; then
+      echo "  LuaLaTeX: its format made from it and this engine"
+    else
+      echo "  LuaLaTeX: its format and the caches of luaotfload to make after the build (a minute or two)"
     fi
   done
 
