@@ -91,6 +91,9 @@
   #files li .actions { display: none; }
   #files li.file:hover .actions { display: flex; }
   #files li .main-mark { color: var(--star); margin: 0 .2rem; }
+  /* Rewritten by TeX: the project's version is not the one read */
+  #files li.rewritten .name { color: var(--warning); font-style: italic; }
+  #files li .update { color: var(--warning); }
   #files li .kind { width: 1.8rem; color: var(--muted); font-size: .75rem; flex: none; }
   #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
   /* Feedback, while in beta: below the files, which seldom fill the sidebar */
@@ -110,6 +113,8 @@
                 min-height: 1.4rem; cursor: pointer; }
   #outputs li:hover { background: var(--hover); }
   #outputs li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  #outputs li.rewritten .name { color: var(--warning); }
+  #outputs li .keep:disabled { opacity: 1; cursor: default; }
   #outputs li .size { color: var(--muted); font-size: .75rem; }
   #outputs li .keep { color: var(--muted); padding: 0 .2rem; visibility: hidden; }
   #outputs li:hover .keep, #outputs li .keep[aria-pressed=true] { visibility: visible; }
@@ -683,6 +688,12 @@
         : hashParams().get('project'));
     $('lock').hidden = true;
     $('lock-claim').hidden = false;
+
+    // Files written by TeX: those of the current run (path → contents), and
+    // those kept for the next visit (see the outputs pane)
+    const outputs = new Map();
+    const kept = (await Project.outputs(project.id)) ?? { keep: {}, files: {}, over: {} };
+    kept.over ??= {};
     {
         const params = hashParams();
         if (params.get('project') !== project.id || params.has('join')) {
@@ -1021,6 +1032,15 @@
                 star.textContent = '★';
                 star.title = 'Main file';
                 li.querySelector('.name').after(star);
+            }
+            if (rewritten(path)) {
+                li.classList.add('rewritten');
+                const update = document.createElement('button');
+                update.className = 'icon update';
+                update.textContent = '⟳';
+                update.title = 'TeX rewrote this file (it reads its own version): click to update the project\'s';
+                update.addEventListener('click', e => { e.stopPropagation(); updateFromTex(path); });
+                li.querySelector('.name').after(update);
             }
             const actions = li.querySelector('.actions');
             const action = (label, title, f) => {
@@ -1750,36 +1770,67 @@
 
     // -----------------------------------------------------------
     // Files written by TeX (.aux, .toc, .out...), listed under the files.
-    // Kept ones (by default, those LaTeX reads back) are saved with the project and given
-    // to the next session as if written by a previous pass: references and
-    // contents are right from the first pass. Cleaning one starts the run
-    // again without it. Added to the project, a file is read from there.
+    // As on disk, what TeX writes replaces the file, a file of the project
+    // too: TeX reads its version from then on, until the project's is
+    // edited. A file of the project TeX rewrote is marked in the files, with
+    // a button to take TeX's version.
+    //
+    // Kept files are saved with the project and given to the next session
+    // as if written by a previous pass: references and contents are right
+    // from the first pass. By default, those LaTeX reads back, and those of
+    // the project TeX rewrote (unless the project's was edited since: kept.over
+    // has the version TeX's replaced). Cleaning one runs again without it.
     // -----------------------------------------------------------
-    const outputs = new Map();   // path → contents, of the current run
-    const kept = (await Project.outputs(project.id)) ?? { keep: {}, files: {} };
     const KEPT_BY_DEFAULT = new Set(['aux', 'toc', 'lof', 'lot', 'out', 'nav', 'snm']);
-    const keeps = path => kept.keep[path] ?? KEPT_BY_DEFAULT.has(extension(path));
+    const keeps = path => project.files.has(path) || (kept.keep[path] ?? KEPT_BY_DEFAULT.has(extension(path)));
     let keptTimer = null;
     const saveKept = () => {
         clearTimeout(keptTimer);
         keptTimer = setTimeout(() => Project.setOutputs(project.id, kept), 500);
     };
-    // For the next run (a file of the project is read instead)
-    const outputSeeds = () => Object.fromEntries(Object.entries(kept.files)
-        .filter(([path]) => keeps(path) && !project.files.has(path)));
+    function sameBytes(a, b) {
+        return !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
+    }
+    // TeX's version of a file of the project differs from it (the file list
+    // asks, from the start)
+    function rewritten(path) {
+        return project.files.has(path) && outputs.has(path) && !sameBytes(outputs.get(path), project.files.get(path));
+    }
+
+    // For the next run
+    const outputSeeds = () => Object.fromEntries(Object.entries(kept.files).filter(([path]) =>
+        keeps(path) && (!project.files.has(path) || sameBytes(project.files.get(path), kept.over[path]))));
 
     function gotOutputs({ put, remove, all }) {
         if (all) outputs.clear();
         for (const path of remove) outputs.delete(path);
         for (const [path, data] of Object.entries(put)) {
             outputs.set(path, data);
-            if (keeps(path)) { kept.files[path] = data; saveKept(); }
+            if (keeps(path)) kept.files[path] = data;
         }
+        // TeX's versions are newer than the project's files as they are
+        saveEdits();
+        for (const path of Object.keys(kept.files)) {
+            const data = project.files.get(path);
+            if (outputs.has(path) && data) kept.over[path] = data;
+            else delete kept.over[path];
+        }
+        saveKept();
         renderWritten();
+        renderFiles();
+    }
+
+    // Takes TeX's version of a file of the project
+    function updateFromTex(path) {
+        const data = outputs.get(path);
+        if (!data) return;
+        project.put(path, data);
+        notify(`${path}: the project has TeX's version now.`);
     }
 
     function renderWritten() {
-        const paths = [...outputs.keys()].filter(path => !project.files.has(path)).sort();
+        // (a file of the project with the same contents: nothing to show)
+        const paths = [...outputs.keys()].filter(path => !project.files.has(path) || rewritten(path)).sort();
         $('outputs-box').hidden = !paths.length;
         $('outputs').replaceChildren(...paths.map(path => {
             const li = document.createElement('li');
@@ -1788,11 +1839,20 @@
             li.draggable = true;
             li.innerHTML = '<span class="name"></span><span class="size"></span><button class="icon keep">⚑</button>';
             li.querySelector('.name').textContent = path;
+            if (project.files.has(path)) {
+                li.classList.add('rewritten');
+                li.title = `${path}: TeX wrote a version that differs from the project's (it reads its own). `
+                    + 'Click to show it, right-click to update the project\'s file.';
+            }
             const size = outputs.get(path).length;
             li.querySelector('.size').textContent = size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KiB`;
             const keep = li.querySelector('.keep');
             keep.setAttribute('aria-pressed', String(keeps(path)));
             keep.title = keeps(path) ? 'Kept for the next visit: click to stop keeping it' : 'Keep it for the next visit';
+            if (project.files.has(path)) {
+                keep.disabled = true;
+                keep.title = 'Kept for the next visit, until the project\'s file is edited';
+            }
             return li;
         }));
     }
@@ -1807,13 +1867,11 @@
     }
 
     function addOutput(path) {
+        if (project.files.has(path)) return updateFromTex(path);
         const data = outputs.get(path);
         if (!data) return;
-        if (project.files.has(path) && !confirm(`Replace ${path} of the project?`)) return;
         project.put(path, data);
-        delete kept.files[path];
-        saveKept();
-        notify(`${path} is now a file of the project: TeX reads it from there.`);
+        notify(`${path} is now a file of the project too.`);
     }
 
     // The run starts again without them
@@ -1841,6 +1899,8 @@
         if (!data) return;
         const dialog = $('output-dialog');
         dialog.querySelector('.dlg-title').textContent = path;
+        dialog.querySelector('button[value=add]').textContent =
+            project.files.has(path) ? 'Update the project\'s file' : 'Add to the project';
         $('output-text').textContent = isText(path, data) ? decodeText(data)
             : `${(data.length / 1024).toFixed(1)} KiB, not text.`;
         dialog.returnValue = '';
@@ -1857,6 +1917,9 @@
         const keep = menu.querySelector('[data-act=keep]');
         keep.setAttribute('role', 'menuitemcheckbox');
         keep.setAttribute('aria-checked', String(keeps(path)));
+        keep.disabled = project.files.has(path);
+        menu.querySelector('[data-act=add]').textContent =
+            project.files.has(path) ? 'Update the project\'s file' : 'Add to the project';
         menu.hidden = false;
         const r = menu.getBoundingClientRect();
         menu.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width))}px`;
@@ -1889,7 +1952,7 @@
     $('outputs').addEventListener('click', e => {
         const li = outputRow(e);
         if (!li) return;
-        if (e.target.closest('.keep')) keepOutput(li.dataset.path, !keeps(li.dataset.path));
+        if (e.target.closest('.keep')) !e.target.closest('.keep').disabled && keepOutput(li.dataset.path, !keeps(li.dataset.path));
         else showOutput(li.dataset.path);
     });
     $('outputs').addEventListener('contextmenu', e => {
@@ -2955,7 +3018,7 @@
         problems: () => problems,
         worker: () => worker,
         folderSync: () => folderSync,
-        written: () => outputs, kept: () => kept,
+        written: () => outputs, kept: () => kept, seeds: () => outputSeeds(),
     };
 
     // -----------------------------------------------------------

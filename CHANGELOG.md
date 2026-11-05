@@ -7,6 +7,25 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **What TeX writes replaces a file of the project, as on disk.** A
+  file of the project was read even after TeX rewrote it (`converge`
+  skipped files with an input), and the change of e673e06 made it win
+  over TeX's version, both wrong for a document that writes a file and
+  reads it back, in the same run or the next one. Now TeX's version is
+  read once written: `converge` treats a rewritten file of the host like
+  its outputs (a pass from its first read when the contents differ), and
+  `tex_set_file` keeps TeX's version when given the same contents, and
+  drops it for others (an edit, newer). In the page, a file of the
+  project TeX rewrote with other contents is in italics with ⟳ to take
+  TeX's version (also "Update the project's file" in the outputs pane);
+  TeX's version is kept for the next visit, unless the project's file is
+  edited before (`kept.over`: the version it replaced). The worker now
+  posts `outputs` at each end of the document. On the corpus (216
+  documents, native engine, against the engine before): 148 identical
+  XDVs; the 68 others ship a `.aux` that TeX rewrites differently, and
+  64 of them are now closer in size to Tectonic's reference (which
+  reruns as on disk).
+
 - **Files written by TeX, listed and kept.** A pane under the files lists
   what the document writes (`.aux`, `.toc`, `.out`...): shown on a click;
   kept for the next visit, cleaned, added to the project or downloaded

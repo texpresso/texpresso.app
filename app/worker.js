@@ -449,8 +449,8 @@ class Session {
             });
     }
 
-    // The files TeX wrote (.aux, .toc...), to the page when the document is
-    // finished: those that changed, all of them the first time
+    // The files TeX wrote (.aux, .toc...), to the page each time the document
+    // is finished: those that changed, all of them the first time
     postOutputs() {
         const M = this.M;
         let p = M._tex_outputs();
@@ -468,8 +468,7 @@ class Session {
         }
         const remove = [...(this.outputs?.keys() ?? [])].filter(path => !outputs.has(path));
         this.outputs = outputs;
-        if (first || remove.length || Object.keys(put).length)
-            postMessage({ cmd: 'outputs', id: this.id, put, remove, all: first });
+        postMessage({ cmd: 'outputs', id: this.id, put, remove, all: first });
     }
 
     // Returns 1 if the change invalidates part of the run.
@@ -716,7 +715,8 @@ async function run(Module, fmt, name) {
 // - { cmd: 'failed', id, message }  fatal error, waiting for a change
 // - { cmd: 'unchanged', id }  a change did not affect the finished run
 // - { cmd: 'outputs', id, put: { path: Uint8Array }, remove: [path], all }
-//   files written by TeX, changed (all: every one, the first time)
+//   when the document is finished: the files written by TeX that changed
+//   (all: every one, the first time)
 // - { cmd: 'result', id, success, fatal }  the run is over
 
 self.onmessage = e => {
