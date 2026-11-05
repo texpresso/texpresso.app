@@ -1781,7 +1781,7 @@
     // the project TeX rewrote (unless the project's was edited since: kept.over
     // has the version TeX's replaced). Cleaning one runs again without it.
     // -----------------------------------------------------------
-    const KEPT_BY_DEFAULT = new Set(['aux', 'toc', 'lof', 'lot', 'out', 'nav', 'snm']);
+    const KEPT_BY_DEFAULT = new Set(['aux', 'toc', 'lof', 'lot', 'out', 'nav', 'snm', 'bbl']);
     const keeps = path => project.files.has(path) || (kept.keep[path] ?? KEPT_BY_DEFAULT.has(extension(path)));
     let keptTimer = null;
     const saveKept = () => {

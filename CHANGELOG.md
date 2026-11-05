@@ -7,6 +7,27 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-05
 
+- **BibTeX runs by itself.** `engine/src/bibtex/` vendors Tectonic's C
+  port of BibTeX (0.1.5, MIT: a translation of 0.99d; upstream has had
+  no change of behaviour since), with its I/O bridge implemented in
+  `dmain.c` (files from the VFS, outputs into it). `converge` runs it
+  before the passes when the `\bibdata`/`\bibstyle`/`\citation` lines
+  of the main `.aux` changed, or a `.bib` it read was edited (TeX never
+  reads the `.bib`: `bib_input_changed` invalidates from the current
+  cycle); its `.bbl` and `.blg` become base versions, and the run is
+  invalidated from the first read of the `.bbl`. Skipped when a database
+  is missing (arXiv sources ship the `.bbl` alone), and the `.bbl` is not
+  replaced after a fatal error. `.bbl` is now kept by default in the
+  page. BibTeX's globals are reset before each run and its allocations
+  come from an arena freed after it (`BIBTEX_ARENA`): in one wasm
+  instance, the second run otherwise saw the first one's state (spurious
+  "to sort, need author or key" warnings). setjmp/longjmp now use wasm
+  exceptions (`-sSUPPORT_LONGJMP=wasm`): Emscripten's default goes
+  through JS `invoke_*` frames, which JSPI cannot suspend ("trying to
+  suspend JS frames" at BibTeX's first file lookup). On the corpus, the
+  11 documents shipping their `.bib` give a `.bbl` byte-identical to TeX
+  Live's `bibtex` 0.99e from the same `.aux`.
+
 - **`deploy.sh format` and `app` build the engine first**, as `release`
   did alone (`build_engine`, once per run): deployed after an engine
   change without `make engine`, the app shipped the wasm built before.
