@@ -693,7 +693,7 @@ Session.prototype.waitShown = function (page) {
     const stays = () => lowPower && !this.whole && page >= viewLast;
     const typing = () => this.lastEdit + TYPING_IDLE_MS - performance.now();
     if (!stays() && typing() <= 0) return 0;
-    let said = false;
+    let said = false, idleSince = null;
     return new Promise(resolve => {
         this.wake = resolve;
         this.recheck = () => {
@@ -701,12 +701,20 @@ Session.prototype.waitShown = function (page) {
             const left = typing();
             if (left > 0) {
                 this.state = 'typing';
+                if (idleSince === null) {
+                    idleSince = performance.now();
+                    postMessage({ cmd: 'typing', id: this.id, page });
+                }
                 this.recheckTimer = setTimeout(() => this.recheck?.(), left);
             } else if (stays()) {
                 this.state = 'shown';
                 if (!said) postMessage({ cmd: 'shown', id: this.id, page });
                 said = true;
-            } else this.resume(0);
+            } else {
+                if (idleSince !== null)
+                    postMessage({ cmd: 'idled', id: this.id, ms: performance.now() - idleSince });
+                this.resume(0);
+            }
         };
         this.recheck();
     });
@@ -806,6 +814,9 @@ async function run(Module, fmt, name) {
 // - { cmd: 'unchanged', id }  a change did not affect the finished run
 // - { cmd: 'shown', id, page }  low power mode: stopped after page, the last
 //   in the viewport, until a later one is shown
+// - { cmd: 'typing', id, page }  stopped after page, the last in the viewport,
+//   until the edits pause (TYPING_IDLE_MS)
+// - { cmd: 'idled', id, ms }  then going on, after waiting ms
 // - { cmd: 'outputs', id, put: { path: Uint8Array }, remove: [path], all }
 //   when the document is finished: the files written by TeX that changed
 //   (all: every one, the first time)

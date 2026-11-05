@@ -3638,6 +3638,7 @@
         shownAt = -1;
         busy = true;
         changeStart = performance.now();
+        idleMs = 0;
         setStatus('busy', 'Compiling…');
     }
     function drawnPage() {
@@ -3699,7 +3700,10 @@
     let busy = false;        // the engine is working on the latest change
     let stopping = false;    // the run was asked to stop, to start again
     let dirty = false, debounce = null;
-    let changeStart = 0, lastDuration = 0, lastStatus = ['ok', 'Ready'];
+    // The times reported are from the change, without the waits of the
+    // engine for the typing to pause (idleMs, see TYPING_IDLE_MS in worker.js)
+    let changeStart = 0, idleMs = 0, lastDuration = 0, lastStatus = ['ok', 'Ready'];
+    const elapsed = () => Math.round(performance.now() - changeStart - idleMs);
     let idleWaiters = [];
 
     function report(text, isError = false) {
@@ -3774,6 +3778,7 @@
             if (sent) {
                 busy = true;
                 changeStart = performance.now();
+                idleMs = 0;
                 setStatus('busy', 'Compiling…');
             } else
                 notifyIdle();
@@ -3784,6 +3789,7 @@
         busy = live = true;
         fatalMessage = null;
         changeStart = performance.now();
+        idleMs = 0;
         setStatus('busy', 'Compiling…');
         let result = null, failure = null;
         try {
@@ -3801,7 +3807,7 @@
             fatalMessage = failure ?? result.fatal;
             renderOutputs();
             await scheduleRender();
-            const ms = Math.round(performance.now() - changeStart);
+            const ms = elapsed();
             const texError = firstError();
             if (failure)
                 report(`Failed after ${ms} ms: ${failure}${texError ? ' — ' + texError : ''}`, true);
@@ -3842,7 +3848,7 @@
         finished = firstError() ? -1 : dvi.version;
         await scheduleRender();
         const count = viewer.doc.pages.length; // not the pages kept
-        const ms = Math.round(performance.now() - changeStart);
+        const ms = elapsed();
         const texError = firstError();
         if (texError) report(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
         else report(`${count} page(s) in ${ms} ms`);
@@ -3857,7 +3863,7 @@
         shownAt = page;
         renderOutputs();
         await scheduleRender();
-        const ms = Math.round(performance.now() - changeStart);
+        const ms = elapsed();
         const texError = firstError();
         report(`${page + 1} page(s) in ${ms} ms; low power: the next ones as you scroll${texError ? ', with errors: ' + texError : ''}`,
             !!texError);
@@ -3880,7 +3886,7 @@
         fatalMessage = message;
         renderOutputs();
         await scheduleRender();
-        const ms = Math.round(performance.now() - changeStart);
+        const ms = elapsed();
         report(`Stopped after ${ms} ms: ${firstError() ?? message}; waiting for an edit`, true);
         notifyIdle();
     }
@@ -4088,6 +4094,17 @@
 
             case 'shown':
                 onShown(data.page);
+                break;
+
+            // While typing, the engine waits after the pages in the viewport
+            case 'typing':
+                if (data.id === nextId - 1 && busy)
+                    setStatus('busy', `Page ${data.page + 1} in ${elapsed()} ms`);
+                break;
+
+            case 'idled':
+                // (a wait ended as an edit came: not before the change)
+                if (data.id === nextId - 1) idleMs += Math.min(data.ms, performance.now() - changeStart - idleMs);
                 break;
 
             case 'failed':
