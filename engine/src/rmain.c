@@ -64,6 +64,13 @@ int luatex_main(int argc, char **argv);
 #define EM_JS(...)
 #endif
 
+// The engine of the worker (see app/worker.js). RETCON_NODE is the native
+// driver in wasm, run by node on the files: the LuaTeX format, and the caches
+// of Lua bytecode made with it, are those of wasm
+#if defined(__EMSCRIPTEN__) && !defined(RETCON_NODE)
+#define RETCON_WORKER
+#endif
+
 static char *strcats(const char *text[])
 {
   size_t size = 1;
@@ -457,7 +464,7 @@ static const char **extensions_to_try(ttbc_file_format format)
   }
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef RETCON_WORKER
 
 // File-system requests are forwarded to Module.host, installed by the worker
 // (see app/worker.js): blocking (Atomics backend) or returning a Promise on
@@ -1655,7 +1662,7 @@ enum poll_reason
 };
 
 // Returns non-zero to stop the engine
-#ifdef __EMSCRIPTEN__
+#ifdef RETCON_WORKER
 EM_JS(int, host_poll, (int reason, unsigned cycle),
 {
   return Module.host.poll(reason, cycle);
@@ -2658,6 +2665,10 @@ static void luatex_args(const char *jobname)
 static int run_engine(void)
 {
 #ifdef RETCON_LUATEX
+  // The options are parsed by getopt of libc, outside the compartment: its
+  // state is not rolled back with it. 0 starts it again (glibc and musl),
+  // for a run from the beginning; a resumed run has parsed them already.
+  optind = 0;
   return luatex_main(luatex_argc, luatex_argv);
 #else
   return tt_run_engine("xetex.fmt", state.jobname, state.document_time);
@@ -2816,7 +2827,7 @@ static int drive(void)
   }
 }
 
-#ifndef __EMSCRIPTEN__
+#ifndef RETCON_WORKER
 
 enum { DOCUMENT_TIME = 1704067200 };
 

@@ -703,7 +703,7 @@ static bool lio_font(const char *name)
 
 static void lio_list(struct lio_dir *d, const char *dir, bool fonts)
 {
-#ifndef __EMSCRIPTEN__
+#ifndef RETCON_WORKER
   DIR *sys = opendir(dir);
   struct dirent *e;
   while (sys && (e = readdir(sys)))

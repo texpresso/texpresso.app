@@ -18,6 +18,10 @@ RETCON_BIB_FLAGS := -Isrc/include -Isrc/bibtex \
   -Dttstub_fprintf=bibtex_fprintf \
   -Dttbc_global_engine_enter=bibtex_engine_enter -Dttbc_global_engine_exit=bibtex_engine_exit
 
+# setjmp/longjmp by wasm exceptions, as in the compartment: JSPI suspends the
+# lookups of files through them
+RETCON_WASM_FLAGS := -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_ZLIB=1
+
 ifeq ($(NO_NATIVE),)
 ifneq ($(RETCON_native),)
 RETCON_NATIVE_OBJS := $(patsubst src/%.c,$(RETCON_DIR)/%_native.o,$(RETCON_SRCS)) \
@@ -42,9 +46,6 @@ ifeq ($(NO_WASM),)
 ifneq ($(RETCON_wasm),)
 RETCON_WASM_OBJS := $(patsubst src/%.c,$(RETCON_DIR)/%_wasm.o,$(RETCON_SRCS)) \
   $(RETCON_DIR)/bibtex_wasm.o
-# setjmp/longjmp by wasm exceptions, as in the compartment: JSPI suspends the
-# lookups of files through them
-RETCON_WASM_FLAGS := -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_ZLIB=1
 
 $(RETCON_DIR)/bibtex_wasm.o: src/bibtex/bibtex.c src/bibtex/bibtex-bridge.h
 	@mkdir -p $(dir $@)
@@ -111,6 +112,49 @@ $(RETCON_DIR)/dluatex-bin.exe: $(LUATEX_NATIVE_OBJS) $(LUATEX_native)/luatex-ret
 	$(LD_native) -o $@ $^ $(shell cat $(LUATEX_native)/libs) -lz
 
 profile-retcon: $(RETCON_DIR)/dluatex-bin.exe
+endif
+endif
+
+ifeq ($(NO_WASM),)
+ifneq ($(LUATEX_wasm),)
+LUATEX_WASM_OBJS := $(RETCON_DIR)/luatex/rmain_wasm.o $(RETCON_DIR)/luatex/util_wasm.o \
+  $(RETCON_DIR)/luatex/lkpse_wasm.o $(RETCON_DIR)/luatex/prims_wasm.o $(RETCON_DIR)/bibtex_wasm.o
+
+$(RETCON_DIR)/luatex/rmain_wasm.o: src/rmain.c src/lio.c $(LUATEX_wasm)/include/retcon_clock.h
+	@mkdir -p $(dir $@)
+	$(CC_wasm) -std=gnu11 -O2 $(RETCON_WASM_FLAGS) $(LUATEX_FLAGS) -I$(LUATEX_wasm)/include -c -o $@ $<
+
+$(RETCON_DIR)/luatex/%_wasm.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(CC_wasm) -std=gnu11 -O2 $(RETCON_WASM_FLAGS) $(LUATEX_FLAGS) -I$(LUATEX_wasm)/include -c -o $@ $<
+
+$(RETCON_DIR)/luatex/prims_wasm.o: $(LUATEX_wasm)/prims.c
+	@mkdir -p $(dir $@)
+	$(CC_wasm) -std=gnu11 -O2 $(RETCON_WASM_FLAGS) $(LUATEX_PRIMS_FLAGS) -I$(LUATEX_wasm) -c -o $@ $<
+
+# (LuaTeX and its Lua need more than the 64KB stack of emscripten)
+LUATEX_WASM_LINK = $(LUATEX_WASM_OBJS) $(LUATEX_wasm)/luatex-retcon.a \
+  $(shell cat $(LUATEX_wasm)/libs) $(RETCON_WASM_FLAGS) $(LDFLAGS_wasm) -O2 -sSTACK_SIZE=8MB
+
+$(RETCON_DIR)/dluatex-bin.js: $(LUATEX_WASM_OBJS) $(LUATEX_wasm)/luatex-retcon.a
+	$(LD_wasm) -o $@ $(LUATEX_WASM_LINK)
+
+$(RETCON_DIR)/dluatex-bin-jspi.js: $(LUATEX_WASM_OBJS) $(LUATEX_wasm)/luatex-retcon.a
+	$(LD_wasm) -o $@ $(LUATEX_WASM_LINK) $(LDFLAGS_jspi)
+
+# The native driver in wasm, run by node on the files (NODERAWFS): it makes
+# the format of the wasm engine, and the caches of luaotfload, as dluatex-bin.exe
+# does natively. Lua bytecode, in both, depends on the size of size_t.
+$(RETCON_DIR)/luatex/rmain_node.o: src/rmain.c src/lio.c $(LUATEX_wasm)/include/retcon_clock.h
+	@mkdir -p $(dir $@)
+	$(CC_wasm) -std=gnu11 -O2 $(RETCON_WASM_FLAGS) -DRETCON_NODE -DFORMAT_GENERATION $(LUATEX_FLAGS) -I$(LUATEX_wasm)/include -c -o $@ $<
+
+$(RETCON_DIR)/dluatex-node.js: $(RETCON_DIR)/luatex/rmain_node.o $(LUATEX_WASM_OBJS) $(LUATEX_wasm)/luatex-retcon.a
+	$(LD_wasm) -o $@ $< $(filter-out %/rmain_wasm.o,$(LUATEX_WASM_OBJS)) $(LUATEX_wasm)/luatex-retcon.a \
+	  $(shell cat $(LUATEX_wasm)/libs) $(RETCON_WASM_FLAGS) -O2 -sSTACK_SIZE=8MB -sNODERAWFS=1 \
+	  -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sEXIT_RUNTIME=1 -sENVIRONMENT=node
+
+profile-retcon: $(RETCON_DIR)/dluatex-bin.js $(RETCON_DIR)/dluatex-bin-jspi.js $(RETCON_DIR)/dluatex-node.js
 endif
 endif
 
