@@ -39,7 +39,10 @@ static const char *const variables[][2] = {
   {"TEXMFSYSVAR", "luatex-cache"},
   {"openout_any", "a"},
   {"openin_any", "a"},
-  {"shell_escape", "f"},
+  // the restricted shell escape, for extractbb only, which lio.c answers
+  // (lio_popen)
+  {"shell_escape", "p"},
+  {"shell_escape_commands", "extractbb"},
   // the sizes of TeX Live's texmf.cnf
   {"buf_size", "200000"},
   {"dvi_buf_size", "16384"},

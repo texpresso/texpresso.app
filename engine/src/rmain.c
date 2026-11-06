@@ -152,6 +152,7 @@ enum handle_kind
   H_OUTPUT,  // an entry of the VFS, written
   H_CHANNEL, // an output channel
   H_FILE,    // a file on disk, written (making the format)
+  H_DATA,    // bytes of the driver, read (the output of a command)
 };
 
 typedef struct
@@ -161,11 +162,14 @@ typedef struct
   bool text;
   struct vfs_entry *entry;
   struct vfs_output *output;
-  // H_INPUT, H_FORMAT: the position; H_OUTPUT: the length written, saved
+  // H_INPUT, H_FORMAT, H_DATA: the position; H_OUTPUT: the length written, saved
   // with the checkpoints
   size_t pos;
   enum output_channel chan;
   FILE *file;
+  // H_DATA: the bytes, kept by the driver
+  const char *data;
+  size_t length;
   // The end of the file was read (the stdio of LuaTeX)
   bool eof;
 } handle_t;
@@ -1037,7 +1041,11 @@ ttbc_input_handle_t *ttstub_input_open_primary(void)
 
 static size_t handle_length(handle_t *h)
 {
-  return h->kind == H_FORMAT ? state.format.length : entry_length(h->entry);
+  if (h->kind == H_FORMAT)
+    return state.format.length;
+  if (h->kind == H_DATA)
+    return h->length;
+  return entry_length(h->entry);
 }
 
 int ttstub_input_close(ttbc_input_handle_t *handle)
@@ -1055,6 +1063,8 @@ int ttstub_input_getc(ttbc_input_handle_t *handle)
     return EOF;
   if (h->kind == H_FORMAT)
     return ((unsigned char *)state.format.data)[h->pos++];
+  if (h->kind == H_DATA)
+    return ((unsigned char *)h->data)[h->pos++];
   if (h->text)
     observe(h, 1);
   unsigned char c;
@@ -1080,6 +1090,8 @@ ssize_t ttstub_input_read(ttbc_input_handle_t *handle, char *data, size_t len)
     n = len;
   if (h->kind == H_FORMAT)
     memcpy(data, (char *)state.format.data + h->pos, n);
+  else if (h->kind == H_DATA)
+    memcpy(data, h->data + h->pos, n);
   else
   {
     if (h->text && n > 0)

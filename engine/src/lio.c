@@ -23,6 +23,7 @@
 #include <zlib.h>
 #include <utime.h>
 #include "retcon_io.h"
+#include "extractbb.c"
 #ifdef __linux__
 #include <sys/mman.h>
 #endif
@@ -43,7 +44,7 @@ static handle_t *lio(FILE *f)
 
 static bool lio_reading(handle_t *h)
 {
-  return h->kind == H_INPUT || h->kind == H_FORMAT;
+  return h->kind == H_INPUT || h->kind == H_FORMAT || h->kind == H_DATA;
 }
 
 // A lookup without extensions (LuaTeX gives the names kpathsea found)
@@ -578,6 +579,8 @@ void *kpse_io_gzdopen(int fd, const char *mode)
     size_t n = size - at < sizeof chunk ? size - at : sizeof chunk;
     if (h->kind == H_FORMAT)
       memcpy(chunk, (char *)state.format.data + at, n);
+    else if (h->kind == H_DATA)
+      memcpy(chunk, h->data + at, n);
     else
       entry_copy(h->entry, at, chunk, n);
     for (size_t w = 0; w < n;)
@@ -842,8 +845,49 @@ char *lio_mkdtemp(char *template) { (void)template; errno = EPERM; return NULL; 
 
 char *lio_getenv(const char *name) { (void)name; return NULL; }
 
-FILE *lio_popen(const char *cmd, const char *mode) { (void)cmd; (void)mode; errno = EPERM; return NULL; }
-int lio_pclose(FILE *f) { (void)f; return -1; }
+// The commands of the restricted shell escape (lkpse.c): only extractbb,
+// answered by extractbb.c. The figure is read as a binary file: any change
+// invalidates from its first use.
+FILE *lio_popen(const char *cmd, const char *mode)
+{
+  char file[PATH_MAX];
+  int page;
+  enum xbb_box box;
+  if (strcmp(mode, "r") != 0 || !xbb_command(cmd, file, sizeof file, &page, &box))
+  {
+    errno = EPERM;
+    return NULL;
+  }
+  handle_t *fig = input_open(file, LIO_PLAIN, false);
+  if (!fig)
+  {
+    errno = ENOENT;
+    return NULL;
+  }
+  size_t len = entry_length(fig->entry);
+  unsigned char *data = malloc(len ? len : 1);
+  if (!data)
+    abort();
+  entry_copy(fig->entry, 0, data, len);
+  log_entry(fig->entry);
+  ttstub_input_close((void *)fig);
+  const char *text = xbb_answer(file, data, len, page, box);
+  free(data);
+  handle_t *h = text ? new_handle(H_DATA) : NULL;
+  if (!h)
+  {
+    errno = EINVAL;
+    return NULL;
+  }
+  h->data = text;
+  h->length = strlen(text);
+  return (FILE *)h;
+}
+
+int lio_pclose(FILE *f)
+{
+  return lio(f) ? retcon_io_fclose(f) : -1;
+}
 int lio_system(const char *cmd) { (void)cmd; return -1; }
 int lio_execv(const char *path, char *const *argv) { (void)path; (void)argv; errno = EPERM; return -1; }
 int lio_execve(const char *path, char *const *argv, char *const *envp)
