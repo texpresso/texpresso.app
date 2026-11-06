@@ -662,8 +662,10 @@ class Interpreter {
 
     // The glyphs of a native word: XDV does not map glyphs to characters,
     // so they are matched one to one when they are as many, proportionally
-    // otherwise (ligatures, decompositions), as in texpresso's dvi_prim.c
-    tagGlyphs(st, width, dx, dy) {
+    // otherwise (ligatures, decompositions), as in texpresso's dvi_prim.c.
+    // The word is the operation at [pos, end): dvi { pos, end, code (the
+    // glyph), font, index (in the word), word: true }
+    tagGlyphs(st, width, dx, dy, ids, pos, end) {
         const t = this.tags, runs = t.runs;
         t.runs = null;
         if (!runs || !this.recordingTags) return;
@@ -677,7 +679,8 @@ class Interpreter {
                 if (k < base + runs[r][1]) { tag = runs[r][0] + (k - base); break; }
             const h1 = i + 1 < n ? dx[i + 1] : width;
             this.tagged.push({ tag, context: t.context, word, glyph: i, character: k,
-                               ...this.textBox(st, dx[i], h1, dy[i], size) });
+                               ...this.textBox(st, dx[i], h1, dy[i], size),
+                               dvi: { pos, end, code: ids[i], font: st.font, index: i, word: true } });
         }
     }
 
@@ -834,8 +837,12 @@ class Interpreter {
                     const width = r.s32(), n = r.u16();
                     const dx = [], dy = [];
                     for (let i = 0; i < n; i++) { dx.push(r.s32()); dy.push(r.s32()); }
-                    for (let i = 0; i < n; i++) this.glyph(st, r.u16(), dx[i], dy[i]);
-                    this.tagGlyphs(st, width, dx, dy);
+                    const ids = [];
+                    for (let i = 0; i < n; i++) {
+                        ids.push(r.u16());
+                        this.glyph(st, ids[i], dx[i], dy[i]);
+                    }
+                    this.tagGlyphs(st, width, dx, dy, ids, pos, r.pos);
                     if (this.link && n) this.extendLinkText(st, 0, 0, width);
                     st.h += width;
                     break;
