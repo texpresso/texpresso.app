@@ -15,6 +15,8 @@
 //                                         kind 'caret' or 'selection': exact
 //   preview.pointAt(clientX, clientY) / preview.highlight(index, rects)
 //   preview.gotoPoint(index, y)           // y in bp from the top of the page
+//   preview.setOverride({ index, bytes, doc, pageBytes, base, onDrawn, rebase } | null)
+//                                         a page drawn from other bytes (ui/overlay.js)
 //
 // Links of the drawn pages are followed on click with onLink(action).
 
@@ -53,6 +55,13 @@ export class Preview {
         this.again = false;
         this.single = false;     // only the current page is shown
         this.wheelTime = 0;
+        // A page drawn from other bytes than the output's (the overlay of
+        // the edits): { index, bytes, doc, pageBytes, onDrawn(layout) },
+        // made on the bytes base of the page in the output. When the output
+        // has another version of the page, rebase(index, layout, source)
+        // gives the override on it, or null: the page of the output is shown.
+        this.override = null;
+        this.markIndex = null;   // the page of the mark
 
         // Pages within a screen of the viewport are drawn
         this.observer = new IntersectionObserver(entries => {
@@ -371,11 +380,25 @@ export class Preview {
         const bytes = this.bytes;
         const docPages = this.viewer.doc.pages;
         // Nearest pages first
-        const order = [...this.visible].filter(i => i < docPages.length)
+        const over = this.override;
+        const order = [...this.visible].filter(i => i < docPages.length || i === over?.index)
             .sort((a, b) => Math.abs(a - this.current) - Math.abs(b - this.current));
         for (const i of order) {
             const page = this.pages[i];
-            const pageBytes = bytes.subarray(docPages[i].start, docPages[i].end);
+            if (!page) continue;
+            let o = this.override?.index === i ? this.override : null;
+            if (o && i < docPages.length && !sameBytes(o.base, bytes.subarray(docPages[i].start, docPages[i].end))) {
+                // laid out without drawing: the overlay is made again on it
+                const source = { bytes: this.viewer.bytes, doc: this.viewer.doc };
+                let layout = null;
+                try {
+                    layout = source.bytes === bytes ? await this.viewer.layout(i) : null;
+                } catch {}
+                const next = layout && this.viewer.bytes === source.bytes ? o.rebase?.(i, layout, source) ?? null : null;
+                if (this.override === o) this.override = next;
+                o = next;
+            }
+            const pageBytes = o ? o.pageBytes : bytes.subarray(docPages[i].start, docPages[i].end);
             const pixels = this.pixelsOf(page);
             if (page.drawn && samePixels(page.drawn.pixels, pixels) && sameBytes(page.drawn.bytes, pageBytes))
                 continue;
@@ -385,13 +408,18 @@ export class Preview {
             }
             let layout = null;
             try {
-                layout = await this.viewer.renderPage(i, page.canvas, this.scale, pixels);
+                layout = await this.viewer.renderPage(i, page.canvas, this.scale, pixels, o);
                 page.links = layout.links ?? [];
             } catch (err) {
                 page.links = [];
                 console.error(`renderer: page ${i + 1}:`, err);
             }
             page.drawn = { bytes: pageBytes.slice(), pixels };
+            if (o) {
+                if (layout) o.onDrawn?.(layout);
+                if (this.again && this.override !== o) return;
+                continue;
+            }
             // the layout is that of the output now if the page did not change
             const now = this.viewer.doc.pages[i];
             const current = now && sameBytes(pageBytes, this.viewer.bytes.subarray(now.start, now.end));
@@ -468,6 +496,7 @@ export class Preview {
     // rects. A caret is a rectangle of no width.
     mark(index, rects, { scroll = false, kind = null, focus = rects } = {}) {
         const page = index === null ? null : this.pages[index];
+        this.markIndex = page?.size ? index : null;
         if (!page?.size) {
             this.place(null, [], 'cursor-mark');
             return;
@@ -504,6 +533,12 @@ export class Preview {
         const bottom = page.el.offsetTop + Math.max(...rects.map(r => r.y1)) * k;
         if (top < c.scrollTop + margin || bottom > c.scrollTop + c.clientHeight - margin)
             c.scrollTop = Math.max(0, (top + bottom) / 2 - c.clientHeight / 3);
+    }
+
+    setOverride(override) {
+        if (!override && !this.override) return;
+        this.override = override;
+        return this.schedule();
     }
 
     // Redraw everything (e.g. a user file used by the document changed)

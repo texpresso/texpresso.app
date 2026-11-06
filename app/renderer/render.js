@@ -329,8 +329,9 @@ export class XdvViewer {
         return this.doc.pages.findIndex(page => page.dests?.includes(name));
     }
 
-    async renderPage(index, canvas, zoom = 1, pixels = null) {
-        const { doc, bytes, fonts, images } = this;
+    // source: { bytes, doc } to draw in place of the output (ui/overlay.js)
+    async renderPage(index, canvas, zoom = 1, pixels = null, source = null) {
+        const { fonts, images } = this, { doc, bytes } = source ?? this;
         await fonts.prepareMetrics(doc);
         const page = interpretPage(bytes, doc, index, def => fonts.metrics(def));
         if (typeof zoom === 'function') zoom = zoom(page.width);

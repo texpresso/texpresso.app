@@ -648,13 +648,16 @@ class Interpreter {
         }
     }
 
-    // A character of a TFM font, of a width (DVI units)
-    tagChar(st, width) {
+    // A character of a TFM font, of a width (DVI units), set by the
+    // operation at [pos, end) of the bytes; dvi: { pos, end, code, font,
+    // width }, for the overlay of the edits (ui/overlay.js)
+    tagChar(st, width, code, pos, end) {
         const t = this.tags;
         if (t.tfmNext < 0 || !this.recordingTags) return;
         const size = (st.font?.scale ?? 0) * this.s;
         this.tagged.push({ tag: t.tfmNext++, context: 0, word: t.words - 1, glyph: 0,
-                           character: t.tfmIndex++, ...this.textBox(st, 0, width, 0, size) });
+                           character: t.tfmIndex++, ...this.textBox(st, 0, width, 0, size),
+                           dvi: { pos, end, code, font: st.font, width } });
     }
 
     // The glyphs of a native word: XDV does not map glyphs to characters,
@@ -773,22 +776,22 @@ class Interpreter {
     run(st, start, end = Infinity) {
         const r = new Reader(this.bytes, start);
         const fonts = this.doc.fonts;
-        const setChar = (code, move) => {
+        const setChar = (code, move, pos) => {
             this.glyph(st, code);
             const width = this.charWidth(st.font, code);
-            this.tagChar(st, width);
+            this.tagChar(st, width, code, pos, r.pos);
             if (move) st.h += width;
         };
         while (r.pos < end) {
             const pos = r.pos, op = r.u8();
-            if (op < SET1) { setChar(op, true); continue; }
+            if (op < SET1) { setChar(op, true, pos); continue; }
             if (op >= FNT_NUM_0 && op < FNT1) { st.font = fonts.get(op - FNT_NUM_0) ?? null; continue; }
             switch (op) {
                 case SET1: case SET1 + 1: case SET1 + 2: case SET1 + 3:
-                    setChar(r.uN(op - SET1 + 1), true); break;
+                    setChar(r.uN(op - SET1 + 1), true, pos); break;
                 case SET_RULE: this.rule(st, r, true); break;
                 case PUT1: case PUT1 + 1: case PUT1 + 2: case PUT1 + 3:
-                    setChar(r.uN(op - PUT1 + 1), false); break;
+                    setChar(r.uN(op - PUT1 + 1), false, pos); break;
                 case PUT_RULE: this.rule(st, r, false); break;
                 case NOP: break;
                 case EOP: return;
