@@ -78,6 +78,8 @@ export class FontManager {
         this.metricsByName = new Map(); // tfm name → metrics | null
         this.faces = new Map(); // font def key → face | null
         this.fontMap = null;
+        this.openTypes = new Map(); // native font name → OpenType font, once loaded
+        this.cmaps = new Map();     // native font name → cmap (see cmap)
     }
 
     load(name, parse, quiet = false) {
@@ -120,7 +122,10 @@ export class FontManager {
             opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
         for (const file of nativeFileNames(name)) {
             const font = await this.load(file, parse, true);
-            if (font) return font;
+            if (font) {
+                this.openTypes.set(name, font);
+                return font;
+            }
         }
         console.warn(`renderer: missing native font ${name}`);
         return null;
@@ -184,6 +189,26 @@ export class FontManager {
             commands: id => id < font.numGlyphs ? openTypeCommands(font.glyphs.get(id)) : null,
             paths: new Map(),
         };
+    }
+
+    // The characters and glyphs of a native font already loaded (by a page
+    // drawn), or null: { glyph(codePoint) → id or 0, char(id) → code point
+    // or -1, advance(id) in font units, unitsPerEm }
+    cmap(name) {
+        if (this.cmaps.has(name)) return this.cmaps.get(name);
+        const font = this.openTypes.get(name);
+        if (!font) return null;
+        const map = font.tables.cmap?.glyphIndexMap ?? {}, chars = new Map();
+        for (const [c, id] of Object.entries(map))
+            if (!chars.has(id) || +c < chars.get(id)) chars.set(id, +c);
+        const cmap = {
+            unitsPerEm: font.unitsPerEm,
+            glyph: c => map[c] ?? 0,
+            char: id => chars.get(id) ?? -1,
+            advance: id => id < font.numGlyphs ? font.glyphs.get(id).advanceWidth ?? 0 : 0,
+        };
+        this.cmaps.set(name, cmap);
+        return cmap;
     }
 
     // { path: Path2D in glyph units (y up), matrix: [a, b, c, d] to DVI units (y down), color }
