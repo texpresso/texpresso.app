@@ -96,7 +96,7 @@ ifneq ($(LUATEX_native),)
 LUATEX_NATIVE_OBJS := $(RETCON_DIR)/luatex/rmain_native.o $(RETCON_DIR)/luatex/util_native.o \
   $(RETCON_DIR)/luatex/lkpse_native.o $(RETCON_DIR)/luatex/prims_native.o $(RETCON_DIR)/bibtex_native.o
 
-$(RETCON_DIR)/luatex/rmain_native.o: src/rmain.c src/lio.c $(LUATEX_native)/include/retcon_clock.h
+$(RETCON_DIR)/luatex/rmain_native.o: src/rmain.c src/lio.c src/extractbb.c $(LUATEX_native)/include/retcon_clock.h
 	@mkdir -p $(dir $@)
 	$(CC_native) -std=gnu11 -O2 -g -DFORMAT_GENERATION $(LUATEX_FLAGS) -I$(LUATEX_native)/include -c -o $@ $<
 
@@ -120,7 +120,7 @@ ifneq ($(LUATEX_wasm),)
 LUATEX_WASM_OBJS := $(RETCON_DIR)/luatex/rmain_wasm.o $(RETCON_DIR)/luatex/util_wasm.o \
   $(RETCON_DIR)/luatex/lkpse_wasm.o $(RETCON_DIR)/luatex/prims_wasm.o $(RETCON_DIR)/bibtex_wasm.o
 
-$(RETCON_DIR)/luatex/rmain_wasm.o: src/rmain.c src/lio.c $(LUATEX_wasm)/include/retcon_clock.h
+$(RETCON_DIR)/luatex/rmain_wasm.o: src/rmain.c src/lio.c src/extractbb.c $(LUATEX_wasm)/include/retcon_clock.h
 	@mkdir -p $(dir $@)
 	$(CC_wasm) -std=gnu11 -O2 $(RETCON_WASM_FLAGS) $(LUATEX_FLAGS) -I$(LUATEX_wasm)/include -c -o $@ $<
 
@@ -145,7 +145,7 @@ $(RETCON_DIR)/dluatex-bin-jspi.js: $(LUATEX_WASM_OBJS) $(LUATEX_wasm)/luatex-ret
 # The native driver in wasm, run by node on the files (NODERAWFS): it makes
 # the format of the wasm engine, and the caches of luaotfload, as dluatex-bin.exe
 # does natively. Lua bytecode, in both, depends on the size of size_t.
-$(RETCON_DIR)/luatex/rmain_node.o: src/rmain.c src/lio.c $(LUATEX_wasm)/include/retcon_clock.h
+$(RETCON_DIR)/luatex/rmain_node.o: src/rmain.c src/lio.c src/extractbb.c $(LUATEX_wasm)/include/retcon_clock.h
 	@mkdir -p $(dir $@)
 	$(CC_wasm) -std=gnu11 -O2 $(RETCON_WASM_FLAGS) -DRETCON_NODE -DFORMAT_GENERATION $(LUATEX_FLAGS) -I$(LUATEX_wasm)/include -c -o $@ $<
 
