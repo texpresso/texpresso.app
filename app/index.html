@@ -758,6 +758,7 @@
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Tags } from './ui/tags.js';
+    import { Overlay } from './ui/overlay.js';
     import { makeZip, archiveKind, readArchive, archiveBase } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
@@ -917,6 +918,8 @@
     // -----------------------------------------------------------
     const states = new Map(); // path → EditorState
     let openPath = null;
+    // The edits shown before the engine has them (ui/overlay.js)
+    let overlay = null;
     const edited = new Set(); // paths edited, not yet saved in the project
 
     const editorTheme = new Compartment(); // see setTheme
@@ -928,7 +931,10 @@
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
         EditorView.updateListener.of(update => {
-            if (update.docChanged) onEdit(update.changes);
+            if (update.docChanged) {
+                if (openPath) overlay?.seed(openPath, update.startState.doc);
+                onEdit(update.changes);
+            }
             else if (update.selectionSet)
                 onCursor(update.transactions.some(t => t.isUserEvent('select.preview')));
         }),
@@ -1025,6 +1031,7 @@
             project.put(path, state.doc.toString(), { silent: true });
             pendingPut.add(path);
             sentTexts.set(path, { doc: state.doc, ascii: isAscii(project.files.get(path)), changes: null });
+            overlay?.sent(path, state.doc);
         }
         edited.clear();
     }
@@ -1040,6 +1047,7 @@
                 project.put(path, state.doc.toString(), { silent: true });
                 pendingPut.add(path);
                 sentTexts.set(path, { doc: state.doc, ascii: isAscii(project.files.get(path)), changes: null });
+                overlay?.sent(path, state.doc);
                 continue;
             }
             if (!sentText.changes) continue;
@@ -1051,6 +1059,7 @@
             worker.postMessage({ cmd: 'patch', path, edits }, edits.map(([, , text]) => text.buffer));
             sentText.doc = state.doc;
             sentText.changes = null;
+            overlay?.sent(path, state.doc);
             unsaved.add(path);
             sent = true;
         }
@@ -3016,6 +3025,8 @@
             if (page) {
                 drawnGlyphs(index, page);
                 if (showCursor() && tagIndex()) markCursor();
+                overlay.drawn(index, page);
+                overlay.update();
             }
         },
         onZoom(mode, scale) {
@@ -3027,6 +3038,11 @@
             if (!slides && project.meta.zoom !== mode) project.setMeta({ zoom: mode });
         },
         onLink: followLink,
+    });
+    overlay = new Overlay(preview, viewer, {
+        tags: () => showCursor() ? tagIndex() : null,
+        path: () => openPath,
+        doc: () => openPath && !$('source').hidden ? editor.state.doc : null,
     });
 
     // Links of the document (hyperref): web addresses open in a new tab,
@@ -3977,6 +3993,7 @@
             }
         }
         requestCompile();
+        overlay?.update();
     }
 
     // The engine takes a snapshot just before the cursor line.
@@ -4027,7 +4044,7 @@
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         previewAt, pagesShowing, showInPreview,
-        tags: () => tagIndex(), pageGlyphs, goToSource,
+        tags: () => tagIndex(), pageGlyphs, goToSource, overlay: () => overlay,
         problems: () => problems,
         worker: () => worker,
         folderSync: () => folderSync,
