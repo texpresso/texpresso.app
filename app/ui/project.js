@@ -236,6 +236,28 @@ export class Project {
         return id;
     }
 
+    // A copy of the project id named name (its files and settings, not its
+    // sharing nor its syncs): the id of the copy
+    static async copy(id, name) {
+        const tx = await transaction(['projects', 'files', 'meta']);
+        if (!tx) return null;
+        const files = tx.objectStore('files');
+        const [record, keys, values, meta] = await Promise.all([
+            request(tx.objectStore('projects').get(id)),
+            request(files.getAllKeys(projectKeys(id))), request(files.getAll(projectKeys(id))),
+            request(tx.objectStore('meta').get(id)),
+        ]);
+        if (!record) return null;
+        const copy = await Project.create(name, keys.map(([, path], i) => [path, values[i]]),
+                                          { bundle: record.bundle, engine: record.engine });
+        if (meta) {
+            const out = await transaction('meta', 'readwrite');
+            out.objectStore('meta').put(meta, copy);
+            await done(out);
+        }
+        return copy;
+    }
+
     static async setName(id, name) {
         await Project.update(id, { name });
     }
