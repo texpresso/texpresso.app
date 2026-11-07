@@ -73,17 +73,19 @@ class Reader {
         this.need(n);
         let s = '';
         for (let i = 0; i < n; i += 8192)
-            s += String.fromCharCode(...this.bytes.subarray(this.pos + i, this.pos + Math.min(n, i + 8192)));
+            s += String.fromCharCode.apply(null, this.bytes.subarray(this.pos + i, this.pos + Math.min(n, i + 8192)));
         this.pos += n;
         return s;
     }
     string(n) {
         this.need(n);
-        const s = new TextDecoder().decode(this.bytes.subarray(this.pos, this.pos + n));
+        const s = utf8Decoder.decode(this.bytes.subarray(this.pos, this.pos + n));
         this.pos += n;
         return s;
     }
 }
+
+const utf8Decoder = new TextDecoder();
 
 class Truncated extends Error {
     constructor() { super('truncated DVI'); }
@@ -622,13 +624,18 @@ class Interpreter {
     // The box of text from h0 to h1 (DVI units, from the current point) at
     // a baseline dy below it, of a font size (bp), on the page
     textBox(st, h0, h1, dy, size) {
-        const s = this.s, [x, y] = this.currentPoint(st), base = y - dy * s;
-        const corners = [[x + h0 * s, base - 0.25 * size], [x + h1 * s, base - 0.25 * size],
-                         [x + h0 * s, base + 0.8 * size], [x + h1 * s, base + 0.8 * size]]
-            .map(([px, py]) => this.toPage(st, px, py));
-        const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
-        return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys),
-                 baseline: this.toPage(st, x + h0 * s, base)[1] };
+        // (the corners of the box, through the CTM, without arrays: once
+        // per glyph)
+        const s = this.s, x = (st.h - st.origin.h) * s, y = -(st.v - st.origin.v) * s, base = y - dy * s;
+        const m = st.gs.ctm, a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5];
+        const xa = x + h0 * s, xb = x + h1 * s, ya = base - 0.25 * size, yb = base + 0.8 * size;
+        const ax0 = a * xa, ax1 = a * xb, cy0 = c * ya, cy1 = c * yb;
+        const bx0 = b * xa, bx1 = b * xb, dy0 = d * ya, dy1 = d * yb;
+        return { x0: Math.min(ax0 + cy0 + e, ax1 + cy0 + e, ax0 + cy1 + e, ax1 + cy1 + e),
+                 x1: Math.max(ax0 + cy0 + e, ax1 + cy0 + e, ax0 + cy1 + e, ax1 + cy1 + e),
+                 y0: Math.min(bx0 + dy0 + f, bx1 + dy0 + f, bx0 + dy1 + f, bx1 + dy1 + f),
+                 y1: Math.max(bx0 + dy0 + f, bx1 + dy0 + f, bx0 + dy1 + f, bx1 + dy1 + f),
+                 baseline: b * xa + d * base + f };
     }
 
     get recordingTags() { return !this.forms.length && !this.replaying; }
@@ -757,10 +764,14 @@ class Interpreter {
     glyph(st, glyph, dx = 0, dy = 0) {
         const font = st.font;
         if (!font || !this.dc.out) return;
-        const s = this.s, [x, y] = this.currentPoint(st), gs = st.gs;
-        // Glyph matrices (fonts.js) are in DVI units, y down
+        const s = this.s, gs = st.gs;
+        const gx = (st.h - st.origin.h) * s + dx * s, gy = -(st.v - st.origin.v) * s - dy * s;
+        // Glyph matrices (fonts.js) are in DVI units, y down: their CTM is
+        // compose([s, 0, 0, -s, gx, gy], gs.ctm), written out (once per glyph)
+        const [a, b, c, d, e, f] = gs.ctm;
         emit(this.dc, { type: 'glyph', font, glyph,
-                        ctm: compose([s, 0, 0, -s, x + dx * s, y - dy * s], gs.ctm),
+                        ctm: [a * s + c * 0, b * s + d * 0, a * 0 + c * -s, b * 0 + d * -s,
+                              a * gx + c * gy + e, b * gx + d * gy + f],
                         color: gs.fill, alpha: gs.fillAlpha, blend: gs.blend });
         if (this.link) this.extendLinkText(st, dx, dy, font.kind === 'tfm' ? this.charWidth(font, glyph) : 0);
     }
@@ -830,7 +841,8 @@ class Interpreter {
                     break;
                 }
                 case FNT_DEF1: case FNT_DEF1 + 1: case FNT_DEF1 + 2: case FNT_DEF1 + 3:
-                    readFontDef(r, op); break; // already collected by XdvScanner
+                    // (already collected by XdvScanner)
+                    r.skip(op - FNT_DEF1 + 1 + 12); r.skip(r.u8() + r.u8()); break;
                 case XDV_NATIVE_FONT_DEF: readNativeFontDef(r, this.doc.version); break;
                 case XDV_GLYPHS: case XDV_TEXT_GLYPHS: {
                     if (op === XDV_TEXT_GLYPHS) r.skip(2 * r.u16());
