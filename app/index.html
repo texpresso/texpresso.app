@@ -53,7 +53,26 @@
 
   header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
   header .brand { font-weight: 600; }
-  #project { max-width: 14rem; }
+  #project { display: inline-flex; align-items: center; gap: .3rem; max-width: 16rem; border-color: transparent;
+             background: none; font-weight: 600; padding: .15rem .4rem; }
+  #project:hover { border-color: var(--border); }
+  #project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #project .caret { color: var(--muted); font-size: .8em; }
+  /* The projects of this browser */
+  #projects-dialog { width: min(38rem, calc(100vw - 3rem)); }
+  #projects-dialog .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  #projects-list { list-style: none; margin: .6rem 0; padding: 0; max-height: min(26rem, 60vh); overflow-y: auto;
+                   border: 1px solid var(--border); border-radius: 6px; }
+  #projects-list li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .1rem .8rem;
+                      padding: .45rem .7rem; border-top: 1px solid var(--border); }
+  #projects-list li:first-child { border-top: none; }
+  #projects-list li.current { background: var(--active); }
+  #projects-list .open { grid-row: span 2; justify-self: start; border: none; background: none; padding: 0; text-align: left;
+                         font-weight: 600; color: var(--info); cursor: pointer; }
+  #projects-list li.current .open { color: var(--fg); cursor: default; }
+  #projects-list .open small { display: block; font-weight: normal; color: var(--muted); font-size: .8rem; }
+  #projects-list .actions { grid-row: span 2; display: flex; gap: .2rem; }
+  #projects-list .actions button { font-size: .8rem; padding: .05rem .45rem; }
   header .project { display: flex; align-items: center; gap: .1rem; }
   #status { width: 1.2rem; text-align: center; font-weight: 700; color: var(--muted); cursor: default; }
   #status.ok { color: var(--ok); }
@@ -468,7 +487,8 @@
 <header>
   <button class="icon" id="drawer" title="Show or hide the files" aria-label="Files" aria-expanded="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/><path class="fill" d="M2.2 3.2h3.1v9.6H2.2z" fill="currentColor" stroke="none"/></svg></button>
   <span class="brand secondary">TeXpresso</span>
-  <span class="project"><select id="project" aria-label="Project" title="Projects in this browser"></select>
+  <span class="project"><button id="project" title="Projects in this browser: open another one, make a new one"
+    aria-haspopup="dialog"><span id="project-name"></span> <span class="caret" aria-hidden="true">▾</span></button>
     <button class="icon secondary in-menu" id="new-project" title="New project">+</button>
     <button class="icon secondary in-menu" id="rename-project" title="Rename this project">✎</button>
     <button class="icon secondary in-menu" id="delete-project" title="Delete this project">🗑</button>
@@ -600,6 +620,15 @@
     the reference.</small></p>
   <div class="buttons"><button id="keep-no">No, thanks</button><button class="primary" id="keep-yes">Keep the changes</button></div>
 </div>
+<dialog id="projects-dialog" aria-labelledby="projects-title">
+  <form method="dialog">
+    <div class="dlg-head"><p class="dlg-title" id="projects-title">Projects</p>
+      <button type="button" class="primary" id="projects-new">New project…</button></div>
+    <p class="dlg-note">Kept in this browser.</p>
+    <ul id="projects-list"></ul>
+    <div class="buttons"><button value="close">Close</button></div>
+  </form>
+</dialog>
 <dialog id="settings-dialog">
   <form method="dialog">
     <p class="dlg-title">Settings</p>
@@ -1812,12 +1841,91 @@
     // -----------------------------------------------------------
     // Projects: switching opens the page again on the other one
     // -----------------------------------------------------------
-    async function renderProjects() {
-        const list = (await Project.list()).sort((a, b) => a.name.localeCompare(b.name));
-        const select = $('project');
-        select.replaceChildren(...list.map(p => new Option(p.name, p.id, false, p.id === project.id)));
-        if (!list.some(p => p.id === project.id)) select.append(new Option(project.name, project.id, false, true));
+    function renderProjects() {
+        $('project-name').textContent = project.name;
         document.title = `${project.name} — TeXpresso`;
+        if ($('projects-dialog').open) renderProjectList();
+    }
+    // The projects, the last edited first: open one, rename, duplicate or
+    // delete it (changing project is rare: a dialog, not the header)
+    const ago = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+    function editedAgo(time) {
+        const s = (time - Date.now()) / 1000;
+        for (const [unit, n] of [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]])
+            if (Math.abs(s) >= n) return ago.format(Math.round(s / n), unit);
+        return 'just now';
+    }
+    async function renderProjectList() {
+        const list = (await Project.list()).sort((a, b) => (b.id === project.id) - (a.id === project.id) || b.modified - a.modified);
+        if (!list.some(p => p.id === project.id)) list.unshift({ id: project.id, name: project.name, engine: project.engine, modified: Date.now() });
+        $('projects-list').replaceChildren(...list.map(p => {
+            const li = document.createElement('li'), current = p.id === project.id;
+            li.classList.toggle('current', current);
+            const open = document.createElement('button');
+            open.type = 'button';
+            open.className = 'open';
+            open.textContent = p.name;
+            open.title = current ? 'The project open' : `Open ${p.name}`;
+            const info = document.createElement('small');
+            info.textContent = [current ? 'open' : null, ENGINES.get(p.engine) ?? ENGINES.get('xetex'),
+                                `edited ${editedAgo(p.modified)}`, p.share ? 'shared' : null].filter(Boolean).join(' · ');
+            open.append(info);
+            if (!current) open.addEventListener('click', () => openProject(p.id));
+            const actions = document.createElement('span');
+            actions.className = 'actions';
+            for (const [label, run] of [['Rename', () => renameProject(p)], ['Duplicate', () => duplicateProject(p)],
+                                        ['Delete', () => deleteProject(p)]]) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.textContent = label;
+                b.title = `${label} ${p.name}`;
+                b.addEventListener('click', run);
+                actions.append(b);
+            }
+            li.append(open, actions);
+            return li;
+        }));
+    }
+    function showProjects() {
+        renderProjectList();
+        $('projects-dialog').showModal();
+    }
+    $('project').addEventListener('click', showProjects);
+    $('projects-new').addEventListener('click', () => $('new-project').click());
+    async function renameProject(p) {
+        const name = prompt('New name of the project:', p.name)?.trim();
+        if (!name || name === p.name) return;
+        if (p.id === project.id) {
+            await project.setName(name);
+            shared?.setName(name);
+        } else await Project.setName(p.id, name);
+        renderProjects();
+        renderProjectList();
+    }
+    async function duplicateProject(p) {
+        const name = prompt('Name of the copy:', `${p.name} (copy)`)?.trim();
+        if (!name) return;
+        if (p.id === project.id) {
+            saveEdits();
+            await project.flush();
+        }
+        const id = await Project.copy(p.id, name);
+        if (id) openProject(id);
+    }
+    async function deleteProject(p) {
+        if (!confirm(`Delete the project "${p.name}" and all its files? This cannot be undone.`)) return;
+        if (p.id !== project.id) {
+            if (p.share) await forgetShare(p.share);
+            await Project.delete(p.id);
+            return renderProjectList();
+        }
+        project.discard();
+        await shared?.clear();
+        shared = null;
+        if (project.share) await forgetShare(project.share);
+        await Project.delete(project.id);
+        const others = (await Project.list()).sort((a, b) => b.modified - a.modified);
+        openProject(others[0]?.id ?? await Project.create('My project'));
     }
     function openProject(id) {
         const params = hashParams();
@@ -1855,28 +1963,13 @@
         location.reload();
     }
     const bundleTitle = name => BUNDLES.get(name)?.title ?? name;
-    $('project').addEventListener('change', e => openProject(e.target.value));
     $('new-project').addEventListener('click', async () => {
         const name = prompt('Name of the new project:', 'Untitled')?.trim();
         if (name) openProject(await Project.create(name));
     });
-    $('rename-project').addEventListener('click', async () => {
-        const name = prompt('New name of the project:', project.name)?.trim();
-        if (!name || name === project.name) return;
-        await project.setName(name);
-        shared?.setName(name);
-        renderProjects();
-    });
-    $('delete-project').addEventListener('click', async () => {
-        if (!confirm(`Delete the project "${project.name}" and all its files? This cannot be undone.`)) return;
-        project.discard();
-        await shared?.clear();
-        shared = null;
-        if (project.share) await forgetShare(project.share);
-        await Project.delete(project.id);
-        const others = (await Project.list()).sort((a, b) => b.modified - a.modified);
-        openProject(others[0]?.id ?? await Project.create('My project'));
-    });
+    const currentProject = () => ({ id: project.id, name: project.name, share: project.share });
+    $('rename-project').addEventListener('click', () => renameProject(currentProject()));
+    $('delete-project').addEventListener('click', () => deleteProject(currentProject()));
 
     // -----------------------------------------------------------
     // One tab at a time edits a project: the others show an overlay, with a
@@ -4380,7 +4473,9 @@
     const altKey = platform === 'mac' ? '⌥' : 'Alt+';
     const menus = [
         { label: 'Project', items: () => [
+            { label: 'Open a project…', action: showProjects },
             { label: 'New project…', action: click('new-project') },
+            { label: 'Duplicate…', action: () => duplicateProject(currentProject()) },
             { label: 'Rename…', action: click('rename-project') },
             { label: 'Delete…', action: click('delete-project') },
             null,
