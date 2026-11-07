@@ -505,14 +505,15 @@
   <label class="secondary in-menu">Main file <select id="main"></select></label>
   <button id="run" class="secondary in-menu" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <button id="export-pdf" class="in-menu" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
-  <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <span id="engine-menu" class="secondary"></span>
+  <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <a id="no-jspi" class="secondary" href="manual.html#jspi" target="_blank" hidden
      title="This browser compiles the whole document at each change. Recent Chrome, Edge, Firefox and Safari compile only what follows an edit.">(JSPI not available)</a>
-  <span id="panes" role="group" aria-label="Panes"><button data-panes="edit" title="The editor only">Edit</button><button
-    data-panes="both" title="The editor and the preview">Both</button><button data-panes="pdf" title="The preview only">PDF</button></span>
   <span id="downloads" hidden></span>
   <span id="notice" aria-live="polite"></span>
+  <!-- (right of the notice, which takes the room left: at the right) -->
+  <span id="panes" role="group" aria-label="Panes"><button data-panes="edit" title="The editor only">Edit</button><button
+    data-panes="both" title="The editor and the preview">Both</button><button data-panes="pdf" title="The preview only">PDF</button></span>
   <button class="secondary" id="feedback-open" title="TeXpresso is in beta: tell us what works and what does not" hidden>Feedback</button>
   <button class="icon secondary in-menu" id="settings" title="Settings" aria-label="Settings">⚙</button>
   <a class="icon secondary in-menu" id="help" href="manual.html" target="_blank" title="Manual" aria-label="Manual">?</a>
