@@ -19,8 +19,9 @@ Structure of the repository:
   directory, files looked up by name) are made here, not in git.
 - [site/](site/)
   The site of the app's host: `public/` (the landing page, `_headers`,
-  `_redirects`), `functions/` (the waitlist), `schema.sql`. The app is
-  served in its folder `beta/`.
+  `_redirects`), `moved/` (the hand-off of the projects when the app
+  moves), `schema.sql`. The app is served in its folder `beta/`, or on
+  its own host, edit.texpresso.app.
 - [deploy/](deploy/)
   Deployment on Cloudflare: `deploy.sh` and its helpers, see
   [deploy/README.md](deploy/README.md).

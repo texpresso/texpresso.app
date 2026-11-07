@@ -6,7 +6,6 @@
 // messages of that uid (asked after the first one). uid is a random id the browser keeps: the messages of one
 // browser can be found, or deleted, together. website is a field people
 // do not see: a bot filling it is answered as if its message was saved.
-// (TURNSTILE_SECRET is the site's: the form has no Turnstile widget.)
 
 const LIMITS = { message: 10000, name: 200, email: 254, version: 100, bundle: 50 };
 const UID = /^[A-Za-z0-9_-]{8,64}$/;

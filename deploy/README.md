@@ -6,7 +6,6 @@ static files, served by a Cloudflare Worker. The TeX bundles (about
 a Worker. They go in an R2 bucket, served on its own domain:
 
     https://example.com/              the site (site/public/)
-      api/subscribe                     its functions (site/functions/)
       test/... -> beta/...              its redirects (site/public/_redirects)
     https://example.com/beta/         the app (APP_URL)
       signal/ROOM                       signalling for shared projects
@@ -534,8 +533,7 @@ of the report); a stack, pasted on stdin, with the places in the sources:
 
 (`NO_MINIFY=1` deploys the scripts as they are.)
 
-The addresses of the waitlist (`site/functions/api/subscribe.js`) are in
-the table `subscribers`:
+The addresses of the former waitlist are in the table `subscribers`:
 
     npx wrangler@4 d1 execute DATABASE_NAME --remote \
       --command "SELECT email, created_at FROM subscribers ORDER BY created_at"
@@ -544,10 +542,10 @@ Or in the dashboard: Storage & Databases > D1 > the database > Console.
 Locally, `server.py` appends the feedback to `build/feedback.jsonl` (it
 has no site functions).
 
-**Secrets.** The site's functions read theirs (the landing page's
-`TURNSTILE_SECRET`) as secrets of the Worker:
+**Secrets.** Site functions, if any, read theirs as secrets of the
+Worker serving the site:
 
-    npx wrangler@4 secret put TURNSTILE_SECRET --name WORKER_NAME
+    npx wrangler@4 secret put NAME --name WORKER_NAME
 
 ### From a Pages project
 
@@ -559,7 +557,7 @@ takes over the host:
    `DATABASE_NAME`, `DATABASE_ID` from the Pages project's
    `wrangler.toml`: the Worker uses the same database. Then
    `deploy/deploy.sh -n my.conf release` to look at what it would do.
-2. If the Pages project has secrets (`TURNSTILE_SECRET`), set them on the
+2. If the Pages project has secrets, set them on the
    Worker (above): they are not copied.
 3. In the dashboard, Workers & Pages > the Pages project > Custom
    domains: remove the host. The site is not served until the next step.
@@ -607,14 +605,9 @@ The move, once:
    rooms and the changes kept for the absent). Then
    `deploy/deploy.sh -n my.conf release`.
 2. `setup` again: the bucket must let the new origin read it (CORS).
-3. If the signups use Turnstile (`TURNSTILE_SITEKEY` in
-   `site/public/index.html`; off for now): its secret on the site's
-   Worker, `npx wrangler@4 secret put TURNSTILE_SECRET --name
-   SITE_WORKER_NAME` (wrangler offers to create the Worker before its
-   first deployment). Secrets are not copied from the app's Worker.
-4. Dropbox: add `APP_URL/dropbox.html` to the redirect URIs of the
+3. Dropbox: add `APP_URL/dropbox.html` to the redirect URIs of the
    Dropbox app (see Dropbox).
-5. `deploy/deploy.sh my.conf release` (or `app check`): the app's Worker
+4. `deploy/deploy.sh my.conf release` (or `app check`): the app's Worker
    first, on its new host, then the site's, which takes the site's host
    from the app's Worker: if wrangler asks to move that custom domain,
    yes. If it refuses, remove the site's host from the app's Worker
