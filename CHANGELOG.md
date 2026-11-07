@@ -15,8 +15,7 @@ wrong or new, and its consequences. Known problems are in
   The site's links to the app are written for `https://edit.texpresso.app`
   and made `APP_URL`'s by `app`. `prod.conf` makes the move: its next
   deployment is the release (deploy/README.md, "The app on a host of its
-  own": setup again for CORS, the site Worker's `TURNSTILE_SECRET`, the
-  Turnstile hostnames, Dropbox's redirect URI).
+  own": setup again for CORS, Dropbox's redirect URI).
 
 - **The projects follow the app.** Browsers keep them per origin, so the
   app at the new address would start empty. `MOVED_FROM=/beta/` leaves the
@@ -36,9 +35,11 @@ wrong or new, and its consequences. Known problems are in
 - **A landing page.** texpresso.app explains the product, with a large
   button to the editor, the features (instant preview, the page in sync
   with the source, XeLaTeX and LuaLaTeX, local-first, collaborative,
-  syncs, imports, free), the desktop apps announced (greyed, with the
-  e-mail signup, `/api/subscribe`, now for them), and a footer with the
-  copyright, the engine's MIT license, the manual and GitHub.
+  syncs, imports, free), the desktop apps announced (greyed), and a
+  footer with the copyright, the engine's MIT license, the manual and
+  GitHub. The e-mail signup of the former page is gone, with
+  `/api/subscribe` and Turnstile; the addresses collected stay in the
+  table `subscribers` (`deploy/db.sh CONF subscribers`).
 
 - **A welcome on the first visit** (no project, no `#join`, not
   `texpresso.welcomed`): what TeXpresso is, and three ways to start (the
