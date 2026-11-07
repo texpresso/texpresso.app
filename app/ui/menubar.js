@@ -5,13 +5,14 @@
 //   menus: [{ label, items: () => [item | null (a separator)] }]
 //   item: { label, action, shortcut, checked, disabled, hidden, submenu: [item] }
 //   bar.render()   // after compact() changed (one ☰ menu of all the menus)
+//   (f10: false, a menu that is not the main one)
 //
 // The items are made when a menu opens (their state is that of the moment).
 // A menu opens on a click, then the others on hover; the arrow keys move in
 // and between the menus, Enter runs an item, Esc closes. F10 goes to the bar.
 
 export class MenuBar {
-    constructor(nav, menus, { compact = () => false } = {}) {
+    constructor(nav, menus, { compact = () => false, f10 = true } = {}) {
         Object.assign(this, { nav, menus, compact });
         this.open = null; // { index, panel, trigger }
         nav.setAttribute('role', 'menubar');
@@ -19,7 +20,7 @@ export class MenuBar {
             if (this.open && !this.nav.contains(e.target) && !e.target.closest?.('.menu-panel')) this.close();
         }, true);
         document.addEventListener('keydown', e => {
-            if (e.key === 'F10' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (f10 && e.key === 'F10' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault();
                 this.triggers[0]?.focus();
             }
