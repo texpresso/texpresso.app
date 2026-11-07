@@ -63,6 +63,21 @@
   #project .caret { color: var(--muted); font-size: .8em; }
   /* The projects of this browser */
   #projects-dialog { width: min(38rem, calc(100vw - 3rem)); }
+  /* The welcome of a first visit */
+  #welcome-dialog { width: min(34rem, calc(100vw - 3rem)); padding: 1.4rem 1.6rem 1.1rem; }
+  #welcome-dialog .welcome-head { display: flex; align-items: center; gap: .8rem; margin-bottom: .9rem; }
+  #welcome-dialog .welcome-head img { width: 2.6rem; height: 2.6rem; }
+  #welcome-dialog .dlg-title { font-size: 1.25rem; margin: 0; }
+  #welcome-dialog .lead { margin: .1rem 0 0; color: var(--muted); }
+  #welcome-dialog ul { margin: 0 0 1rem; padding-left: 1.1rem; }
+  #welcome-dialog li { margin: .35rem 0; line-height: 1.4; }
+  #welcome-dialog .welcome-start { font-weight: 600; margin: 0 0 .5rem; }
+  #welcome-dialog .welcome-choices { display: grid; gap: .5rem; }
+  #welcome-dialog .welcome-choices button { display: flex; flex-direction: column; align-items: flex-start; gap: .1rem;
+    text-align: left; padding: .55rem .8rem; }
+  #welcome-dialog .welcome-choices button span { font-size: .85rem; color: var(--muted); }
+  #welcome-dialog .welcome-choices button.primary span { color: inherit; opacity: .85; }
+  #welcome-dialog .dlg-note { margin: 1rem 0 0; }
   #projects-dialog .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   #projects-list { list-style: none; margin: .6rem 0; padding: 0; max-height: min(26rem, 60vh); overflow-y: auto;
                    border: 1px solid var(--border); border-radius: 6px; }
@@ -634,6 +649,30 @@
     the reference.</small></p>
   <div class="buttons"><button id="keep-no">No, thanks</button><button class="primary" id="keep-yes">Keep the changes</button></div>
 </div>
+<dialog id="welcome-dialog" aria-labelledby="welcome-title">
+  <form method="dialog">
+    <div class="welcome-head"><img src="favicon.svg" alt="">
+      <div><p class="dlg-title" id="welcome-title">Welcome to TeXpresso</p>
+        <p class="lead">A LaTeX editor that compiles as you type, in your browser.</p></div></div>
+    <ul>
+      <li><b>The page follows your typing.</b> No compile button: each change shows at once,
+        and a click on the page takes you to its line.</li>
+      <li><b>Your documents stay with you.</b> They are kept in this browser and work offline;
+        they leave it only when you share or sync them.</li>
+      <li><b>Write together.</b> Share a link, and edit the same document with others, live.</li>
+    </ul>
+    <p class="welcome-start">How would you like to start?</p>
+    <div class="welcome-choices">
+      <button value="tour" class="primary" autofocus><b>Take the tour</b>
+        <span>An example document that shows what TeXpresso does</span></button>
+      <button value="blank"><b>A new document</b><span>An empty article, ready to write</span></button>
+      <button type="button" id="welcome-open"><b>Open my files</b>
+        <span>.tex files, a .zip, or the sources of an arXiv paper (.tar.gz); or drop them on the page</span></button>
+    </div>
+    <p class="dlg-note">TeXpresso is in beta: tell us what works and what does not with Send feedback.
+      The <a href="manual.html" target="_blank">manual</a> is behind the <b>?</b> at the top right.</p>
+  </form>
+</dialog>
 <dialog id="projects-dialog" aria-labelledby="projects-title">
   <form method="dialog">
     <div class="dlg-head"><p class="dlg-title" id="projects-title">Projects</p>
@@ -918,6 +957,7 @@
     // room, or a new one that gets its files from the other peers.
     const hashParams = () => new URLSearchParams(location.hash.slice(1));
     const join = parseJoin(hashParams().get('join'));
+    const WELCOMED = 'texpresso.welcomed';
     // A newer version of the app waits for the tabs of the former one to
     // close the database (see onBlocked in ui/project.js)
     onBlocked(() => {
@@ -926,6 +966,9 @@
         $('lock-claim').hidden = true;
         $('lock').hidden = false;
     });
+    // A first visit: no project yet, not by a link (see the welcome)
+    let firstVisit = false;
+    try { firstVisit = !join && !localStorage.getItem(WELCOMED) && !(await Project.list()).length; } catch {}
     const project = await Project.open(join
         ? (await Project.list()).find(p => p.share?.room === join.room)?.id
             ?? await Project.create('Shared project', [], { share: join })
@@ -979,7 +1022,8 @@
         $('feedback-box').hidden = $('feedback-open').hidden = false;
         // Open at first, as it was left since; not over the editor of a
         // small screen
-        feedback.restore({ open: matchMedia('(min-width: 600px)').matches });
+        // (not on a first visit: the welcome, then the panel at the next one)
+        feedback.restore({ open: matchMedia('(min-width: 600px)').matches && !firstVisit });
     }
 
     // Crash reports (see ui/crashes.js), unless turned off in the settings
@@ -1712,6 +1756,7 @@
     // Uploads, from the file input or drag and drop (with folders). For an
     // archive at the top (zip, tar, gzip), the user chooses where its files go.
     // into: the folder they go to ('' for the top)
+    let replaceExample = false; // see the welcome
     async function addFiles(entries, { into = '' } = {}) {
         const plain = [], expanded = [];
         for (const [path, data] of entries) {
@@ -1748,7 +1793,17 @@
             .map(([path, data]) => [normalizePath(inFolder(into, path)), data]).filter(([path]) => path);
         if (!entries.length) return;
         if (!confirmReplace(entries)) return;
+        // (the files of the welcome's "Open my files" replace the example,
+        // when untouched)
+        const replacing = replaceExample && example !== null && project.paths().join() === 'manual.tex'
+            && decodeText(project.files.get('manual.tex')) === example;
+        replaceExample = false;
+        if (replacing) project.remove('manual.tex');
         project.putAll(entries);
+        if (replacing) {
+            project.setMain(project.guessMain());
+            openFile(project.main ?? entries[0][0]);
+        }
         if (!openPath) openFile(project.main ?? entries[0][0]);
         notify(`Added ${entries.length} file(s)`);
     }
@@ -2487,11 +2542,12 @@
     });
 
     // A new project starts with the example document
+    let example = null; // the text of the example, as seeded
     async function seed() {
         if (project.files.size) return;
         const text = await (await fetch('manual.tex')).text();
         if (project.files.size) return;
-        project.put('manual.tex', text);
+        project.put('manual.tex', example = text);
         openFile('manual.tex');
     }
 
@@ -4517,12 +4573,45 @@
     }
 
     // -----------------------------------------------------------
+    // The welcome of a first visit: what TeXpresso is, and how to start: the
+    // example (already open, compiling behind), a new document, or one's
+    // own files. Once per browser.
+    // -----------------------------------------------------------
+    const BLANK = `\\documentclass{article}
+
+\\title{Untitled}
+\\author{}
+
+\\begin{document}
+\\maketitle
+
+\\end{document}
+`;
+    function welcome() {
+        try { localStorage.setItem(WELCOMED, '1'); } catch {}
+        if (!firstVisit) return;
+        const dialog = $('welcome-dialog');
+        dialog.addEventListener('close', async () => {
+            if (dialog.returnValue === 'blank')
+                openProject(await Project.create('Untitled', [['main.tex', encoder.encode(BLANK)]]));
+        }, { once: true });
+        dialog.showModal();
+    }
+    $('welcome-open').addEventListener('click', () => {
+        $('welcome-dialog').close('open');
+        replaceExample = true;
+        $('upload-input').click();
+    });
+    $('upload-input').addEventListener('cancel', () => replaceExample = false);
+
+    // -----------------------------------------------------------
     // Start
     // -----------------------------------------------------------
     // A shared project gets its files from its document, a new one from
     // the example
     if (project.share && releaseLock) await startShared();
     else if (!project.share) await seed();
+    welcome();
     renderShare();
     renderProjects();
     renderMainSelect();
