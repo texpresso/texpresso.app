@@ -434,7 +434,8 @@ address of the API; `null` there removes the button.
 ## The site and the feedback
 
 **The site** is `site/`, served at the root of the app's host by the
-same Worker:
+same Worker (or at the root of a host of its own, by a Worker of its own:
+see "The app on a host of its own"):
 - `site/public/`: static files, with `_headers` and `_redirects` (the
   syntax of Cloudflare Pages);
 - `site/functions/`: Pages Functions, `functions/A/B.js` answering `/A/B`
@@ -571,6 +572,58 @@ takes over the host:
 
 A `www.` host of the Pages project is not part of the Worker: redirect
 it (Rules > Redirect Rules), or keep it on the Pages project.
+
+### The app on a host of its own
+
+The app can have a host of its own, `APP_URL=https://edit.example.com/`,
+the site staying on its host: `SITE_URL=https://example.com/`. Two Workers
+then: `WORKER_NAME` serves the app (with signalling, the mailbox, feedback
+and crashes, as before), `SITE_WORKER_NAME` (default `WORKER_NAME-site`)
+the site and its functions. Both read the database. The site's links to
+the app are written for `https://edit.texpresso.app` in `site/public/`
+(and its `frame-src` in `_headers`): `app` makes them `APP_URL`'s.
+
+Browsers keep projects per origin: at the new address, the app has none
+of those made at the former one. With `MOVED_FROM=/beta/` (the app's
+former folder on the site's host), `app` puts there the page of
+`site/moved/`: on its first visit in a browser, it reads the projects
+kept there (with their syncs with Dropbox, their GitHub repositories, the
+accounts, the shared projects and the settings) and hands them to
+`APP_URL/import.html` in a hidden frame, which adds them to the app's
+storage, then goes on to the app, with the `#join=...` of a shared link.
+Both hosts are of one site, so the frame has the app's own storage.
+Nothing is replaced: a project of the same id at the new address
+(brought before) stays as it is, beside the projects made there; the
+copy at the former address stays too. Later visits go on to the app at
+once (`?again` brings the projects again). Not brought: the syncs with
+folders of the disk (the browser keeps their permission per origin), to
+link again; the page says so. On the app's host, `MOVED_FROM` and the
+site's addresses sent there (`/test`) redirect to the app.
+
+The move, once:
+
+1. In the configuration: `APP_URL`, `SITE_URL`, `MOVED_FROM`; keep
+   `WORKER_NAME`, so that the app's Worker keeps its Durable Objects (the
+   rooms and the changes kept for the absent). Then
+   `deploy/deploy.sh -n my.conf release`.
+2. `setup` again: the bucket must let the new origin read it (CORS).
+3. The secrets of the site's functions, on the site's Worker:
+   `npx wrangler@4 secret put TURNSTILE_SECRET --name SITE_WORKER_NAME`.
+   And the new host in the hostnames of the Turnstile widget (dashboard,
+   Turnstile).
+4. Dropbox: add `APP_URL/dropbox.html` to the redirect URIs of the
+   Dropbox app (see Dropbox).
+5. `deploy/deploy.sh my.conf release` (or `app check`): the app's Worker
+   first, on its new host, then the site's, which takes the site's host
+   from the app's Worker: if wrangler asks to move that custom domain,
+   yes. If it refuses, remove the site's host from the app's Worker
+   (Workers & Pages > the Worker > Settings > Domains & Routes) and run
+   `app` again.
+
+Tabs of the app still open at the former address lose their signalling
+and mailbox (now at the new host): reloading them brings the projects
+over. An app installed from the former address opens the page of the
+former address, then the app in the browser: install the new one.
 
 ## Costs
 

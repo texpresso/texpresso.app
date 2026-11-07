@@ -62,6 +62,10 @@ const config = {
     // access token of the user, kept in the browser: see ui/github.js): the
     // address of its API; null for none
     github: 'https://api.github.com',
+    // The origin of the app's former address, after a move to this one: the
+    // page left there brings the projects of its browser (import.html);
+    // null for none
+    movedFrom: null,
     version: 'dev',
 };
 
@@ -88,5 +92,6 @@ export const CRASH_URL = config.crashes ? resolve(config.crashes) : null;
 export const MAILBOX_URLS = config.mailbox ? [config.mailbox, ...config.mailboxDraining ?? []]
     .map(url => resolve(url.replace(/\/*$/, '/'))) : [];
 export const DROPBOX = config.dropbox;
+export const MOVED_FROM = config.movedFrom;
 export const GITHUB = config.github;
 export const VERSION = config.version;
