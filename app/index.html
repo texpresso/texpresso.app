@@ -504,7 +504,7 @@
   <nav id="menubar" aria-label="Main menu"></nav>
   <label class="secondary in-menu">Main file <select id="main"></select></label>
   <button id="run" class="secondary in-menu" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
-  <button id="export-pdf" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
+  <button id="export-pdf" class="in-menu" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <span id="engine-menu" class="secondary"></span>
   <a id="no-jspi" class="secondary" href="manual.html#jspi" target="_blank" hidden
@@ -4555,6 +4555,7 @@
             { label: 'New file…', action: click('new-file') },
             { label: 'Upload files…', action: click('upload') },
             { label: 'Upload a folder…', action: click('upload-folder') },
+            { label: 'Export PDF', action: click('export-pdf'), disabled: $('export-pdf').disabled },
             { label: 'Download as .zip', action: click('download') },
             null,
             { label: 'Sync with a folder…', action: click('link-folder'), hidden: !shown('link-folder'),
@@ -4621,7 +4622,6 @@
                 ({ label: b.title, checked: b.name === bundle.name, action: () => b.name !== bundle.name && changeBundle(b.name) })) },
             null,
             { label: 'Rebuild from scratch', action: click('run'), disabled: $('run').disabled },
-            { label: 'Export PDF', action: click('export-pdf'), disabled: $('export-pdf').disabled },
         ] },
         { label: 'Help', items: () => [
             { label: 'Manual', action: () => open('manual.html', '_blank') },
