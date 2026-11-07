@@ -29,8 +29,8 @@ Try removing the closing brace of \verb|\emph{this}| to see one.
 \label{sec:move}
 
 \begin{itemize}
-  \item Press \textbf{Alt+Enter} in the editor to show the current line
-    in the preview.
+  \item The preview shows your cursor, and follows it as you move and
+    type.
   \item \textbf{Click} the preview to put the cursor there, and
     \textbf{drag} to select; a double-click selects a word, a triple-click
     a line. A right click offers copy, cut and paste.
@@ -65,13 +65,21 @@ Aligned equations, with \verb|align|:
 \section{Your projects}
 \label{sec:projects}
 
-Projects are kept in your browser; the menu at the top switches between
-them and creates new ones. With the buttons of the file list, you can add
-files or a whole folder, open a \texttt{.zip}, and download the project as
-a \texttt{.zip} to keep a copy.
+Projects are kept in your browser: the name of the project, at the top,
+switches between them and creates new ones. The menus next to it,
+\textbf{Project}, \textbf{Edit}, \textbf{View} and \textbf{Document}, hold
+every action, with its keyboard shortcut. Drop files, a folder or a
+\texttt{.zip} on the window to add them, and download the project as a
+\texttt{.zip} (\textbf{Project}, \textbf{Download as .zip}) to keep a copy.
+\textbf{Share}, at the top, makes a link to edit the project with others.
 
 References and the table of contents are updated by compiling again
-when needed. If they ever look wrong, \textbf{Rebuild} starts afresh.
+when needed. If they ever look wrong, \textbf{Document},
+\textbf{Rebuild from scratch} starts afresh.
+
+Documents are compiled with Xe\LaTeX; \textbf{Document}, \textbf{Engine}
+switches a project to Lua\LaTeX, and the problems below the editor
+suggest it when a document needs it.
 
 For \texttt{beamer} presentations, the slides button of the preview
 shows one slide at a time, following the frame you are editing.
@@ -82,11 +90,12 @@ shows one slide at a time, following the frame you are editing.
 The \textbf{?} button at the top right of the window opens the manual of
 \TeX presso, in a tab of its own: keep it next to your document while you
 work. It describes every feature, from sharing a project with coauthors to
-presenting slides, and the limits (Xe\LaTeX{} only, no Bib\TeX).
+presenting slides, and the limits (no Biber, no shell escape).
 
 \bigskip
-\noindent To start your own document, create a new project, or open
-yours from a \texttt{.zip}; \textbf{Reset} brings this one back. \TeX presso is free software:
+\noindent To start your own document, create a new project
+(\textbf{Project}, \textbf{New project}), or drop yours on the window;
+\textbf{Reset}, below the files, brings this one back. \TeX presso is free software:
 \url{https://github.com/let-def/texpresso}.
 
 \end{document}

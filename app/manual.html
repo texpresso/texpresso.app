@@ -97,7 +97,7 @@
     <li><a href="#preview">The preview</a></li>
     <li><a href="#problems">Errors and output</a></li>
     <li><a href="#files">Files</a></li>
-    <li><a href="#projects">Projects</a></li>
+    <li><a href="#projects">Projects and engines</a></li>
     <li><a href="#slides">Slides (beamer)</a></li>
     <li><a href="#sharing">Editing together</a></li>
     <li><a href="#keeping">Changes kept for the absent</a></li>
@@ -116,22 +116,36 @@
 <p class="lead">TeXpresso is a LaTeX editor in the browser that typesets as you type: there is
 no compile button to press, and the pages follow your edits within moments.</p>
 
-<p>It runs XeLaTeX entirely in your browser, with the packages of TeX Live. Your documents stay
+<p>It runs XeLaTeX, or LuaLaTeX, entirely in your browser, with the packages of TeX Live. Your documents stay
 on your device: there is no account, and nothing to install.</p>
 
 <h2 id="start">Getting started</h2>
-<p>The first time, the app opens an example document, <code>manual.tex</code>: a short tour, written
-in LaTeX. Change a sentence, and watch the page on the right follow. The window has three
-parts:</p>
+<p>The first time, a welcome offers three ways to start: <span class="ui">Take the tour</span>, an
+example document (<code>manual.tex</code>, a short tour written in LaTeX), <span class="ui">A new
+document</span>, or <span class="ui">Open my files</span>.</p>
+<figure class="small"><a href="manual/welcome.webp" target="_blank"><img src="manual/welcome.webp" alt="The welcome: what TeXpresso is, and three ways to start: the tour, a new document, your files" width="581" height="594" loading="lazy"></a>
+  <figcaption>The welcome, at the first visit.</figcaption></figure>
+<p>In the tour, change a sentence, and watch
+the page on the right follow. The window has three parts:</p>
 <figure><a href="manual/example.webp" target="_blank"><img src="manual/example.webp" alt="The app: the file list on the left, the editor in the middle, the pages on the right" width="1280" height="800" loading="lazy"></a>
   <figcaption>The example project: files, editor (with its problems below), and the preview.</figcaption></figure>
 <ul>
-  <li><strong>Files</strong>, on the left: the files of the project.</li>
+  <li><strong>Files</strong>, on the left: the files of the project. The sidebar button, at the left
+    of the editor's bar, folds them away for more room, and brings them back.</li>
   <li><strong>The editor</strong>, in the middle, with the problems of the document below it.</li>
   <li><strong>The preview</strong>, on the right: the pages, as they will print.</li>
 </ul>
-<p>To write your own document, create a project with <span class="ui">+</span> next to the project
-menu at the top, or bring one you have: drop its folder or its <code>.zip</code> on the window.
+<p>Above them, from the left: the name of the project (a click lists your projects), the menus
+<span class="ui">Project</span>, <span class="ui">Edit</span>, <span class="ui">View</span> and
+<span class="ui">Document</span>, which hold every action with its keyboard shortcut
+(<kbd>F10</kbd> reaches them from the keyboard), <span class="ui">Share</span>, the engine
+(<span class="ui">XeLaTeX</span>), the status (✓), and at the right
+<span class="ui">Edit</span> · <span class="ui">Both</span> · <span class="ui">PDF</span> and
+<span class="ui">?</span>.</p>
+<figure><a href="manual/menu.webp" target="_blank"><img src="manual/menu.webp" alt="The Document menu open: main file, engine (XeLaTeX checked), TeX Live, rebuild from scratch" width="760" height="330" loading="lazy"></a>
+  <figcaption>The <span class="ui">Document</span> menu, and its engines.</figcaption></figure>
+<p>To write your own document, create a project (<span class="ui">Project ▸ New project…</span>),
+or bring one you have: drop its folder or its <code>.zip</code> on the window.
 <span class="ui">Reset…</span>, at the bottom of the file list, brings the example back.</p>
 <p>This manual opens from <span class="ui">?</span> at the top right of the app, in a tab of its
 own: keep it next to your document.</p>
@@ -145,12 +159,11 @@ project goes like this:</p>
 <ol class="steps">
   <li><strong>Start a project.</strong> Drop the folder or the <code>.zip</code> of a document you
     have on the window, and choose <span class="ui">Open it as a new project</span>; or create an
-    empty one with <span class="ui">+</span> at the top. The project and its files stay in your
+    empty one with <span class="ui">Project ▸ New project…</span>. The project and its files stay in your
     browser (<a href="#projects">Projects</a>).</li>
   <li><strong>Write, and watch.</strong> Type in the editor: the pages follow within moments. Keep
-    your eyes on the text; glance at the page when you want to see it.
-    <kbd>Alt</kbd>+<kbd>Enter</kbd> shows where you are in the pages, a double-click on the pages
-    brings you back to the source (<a href="#editor">Writing</a>).</li>
+    your eyes on the text; glance at the page when you want to see it. The pages show your
+    cursor, and a click on them puts it there (<a href="#editor">Writing</a>).</li>
   <li><strong>Fix mistakes as they come.</strong> An error shows below the editor as soon as you
     make it, with a link to its line; the pages keep the last good state of the rest
     (<a href="#problems">Errors and output</a>).</li>
@@ -160,7 +173,7 @@ project goes like this:</p>
     server when the others leave: whoever comes back gets them
     (<a href="#keeping">Changes kept for the absent</a>).</li>
   <li><strong>Keep a copy.</strong> Download the project as a <code>.zip</code>
-    (<span class="ui">⇩</span>) from time to time, and to send it to a journal or a colleague who
+    (<span class="ui">⇩</span>, or <span class="ui">Project ▸ Download as .zip</span>) from time to time, and to send it to a journal or a colleague who
     compiles elsewhere: it holds your sources, not the PDF. Or keep it in a folder of your disk,
     synced as you work (<a href="#folder">A folder on your disk</a>), or in your Dropbox
     (<a href="#dropbox">A folder of your Dropbox</a>), or commit it to a repository of GitHub
@@ -177,7 +190,8 @@ contents or citations, the app compiles again on its own until they settle.</p>
 <ul>
   <li><strong>Syntax highlighting</strong> for LaTeX, matching brackets, and brackets closed as you
     open them.</li>
-  <li><strong>Search and replace</strong>: <kbd>Ctrl</kbd>+<kbd>F</kbd> (<kbd>⌘</kbd>+<kbd>F</kbd> on a Mac).</li>
+  <li><strong>Search and replace</strong>: <kbd>Ctrl</kbd>+<kbd>F</kbd> (<kbd>⌘</kbd>+<kbd>F</kbd> on a Mac).
+    <span class="ui">Edit ▸ Go to line…</span> jumps to a line.</li>
   <li><strong>Undo</strong> keeps the history of each file while the page is open.</li>
   <li><strong>Vim keys</strong>, if you prefer: turn them on in the <a href="#settings">settings</a>.</li>
 </ul>
@@ -186,12 +200,18 @@ copy elsewhere, <a href="#files">download the project</a>.</p>
 
 <h3>From the source to the page, and back</h3>
 <ul>
-  <li><kbd>Alt</kbd>+<kbd>Enter</kbd> in the editor (or <span class="ui">⇥</span> in its bar) shows the
-    current line in the preview.</li>
-  <li><strong>Double-click</strong> the preview (on a touch screen, a long press) to jump to the
-    source of what you clicked.</li>
-  <li>With <span class="ui">Show the place of the cursor in the preview</span> in the settings, the
-    preview marks the line you are editing and keeps it on screen.</li>
+  <li>The preview shows <strong>your cursor</strong> (or your selection) in the pages, and scrolls
+    to keep it on screen as you move and type.</li>
+  <li><strong>Click</strong> the pages to put the cursor there; <strong>drag</strong> to select, a
+    double-click selects a word, a triple-click a line, and <kbd>Shift</kbd>+click extends the
+    selection. A right-click offers cut, copy, paste, undo and redo. On a touch screen, a long press
+    jumps to the source.</li>
+  <li>What you type shows in the pages at once, before TeX catches up (<span class="ui">Show typing
+    immediately</span>, in the <a href="#settings">settings</a>); TeX's own result replaces it within
+    moments.</li>
+  <li>With <span class="ui">Show the cursor in the preview</span> turned off, <kbd>Alt</kbd>+<kbd>Enter</kbd>
+    in the editor (or <span class="ui">⇥</span> in its bar) shows the current line in the preview,
+    and a double-click on the pages goes to the source.</li>
 </ul>
 <figure><a href="manual/sync.webp" target="_blank"><img src="manual/sync.webp" alt="The cursor in a theorem of the source, and the same theorem marked in the pages" width="1280" height="800" loading="lazy"></a>
   <figcaption>The cursor on line 13, in a theorem: the preview marks it.</figcaption></figure>
@@ -203,14 +223,14 @@ Links in the document work: a reference or an entry of the table of contents tak
 target, and web links open in a new tab.</p>
 <ul>
   <li><span class="ui">Edit</span> · <span class="ui">Both</span> · <span class="ui">PDF</span>, at the
-    top, shows the editor only, both, or the preview only, which then gets the whole width.
-    <kbd>Alt</kbd>+<kbd>Enter</kbd> brings the preview back, and a double-click on it the editor.
+    top right, shows the editor only, both, or the preview only, which then gets the whole width
+    (also in <span class="ui">View</span>). <kbd>Alt</kbd>+<kbd>Enter</kbd> in the editor brings the
+    preview back.
     (On phones and tablets, the same choice is at the bottom of the screen.)</li>
   <li>Drag the border between two panes to resize them; double-click it for the default size.
     Sizes are remembered.</li>
   <li>To have the preview on the left, see the <a href="#settings">settings</a>.</li>
-  <li><span class="ui">Export PDF</span>, at the top next to <span class="ui">Rebuild</span>, downloads
-    the PDF of the document, made as
+  <li><span class="ui">Project ▸ Export PDF</span> downloads the PDF of the document, made as
     <code>xelatex</code> would (with <code>xdvipdfmx</code>): fonts embedded, links and bookmarks
     working. It is made from what the preview shows, once the last edit is compiled.
     PostScript images (<code>.eps</code>, <code>.ps</code>) are left out, with a warning: convert
@@ -226,17 +246,21 @@ of TeX, as a terminal would. The ✓ at the top turns into ✕ when something go
 it for details. <span class="ui">▾</span> folds the panel away, to give the editor its height.</p>
 <figure><a href="manual/problems.webp" target="_blank"><img src="manual/problems.webp" alt="An unclosed \emph in the source; the Problems panel lists the error and the warnings it causes" width="1280" height="800" loading="lazy"></a>
   <figcaption>An <code>\emph{</code> left open: the error, and the undefined reference it causes.</figcaption></figure>
-<p><span class="ui">Rebuild</span> compiles the document again from scratch, with empty auxiliary
-files (<code>.aux</code>, <code>.toc</code>…). Use it if references or the table of contents ever
-look wrong.</p>
+<p><span class="ui">Document ▸ Rebuild from scratch</span> compiles the document again, with empty
+auxiliary files (<code>.aux</code>, <code>.toc</code>…). Use it if references or the table of
+contents ever look wrong.</p>
+<p>When the errors show that the document was written for the other engine (<code>\directlua</code>
+under XeLaTeX, say), or when its first lines ask for it (<code>% !TEX program = lualatex</code>),
+<span class="ui">Problems</span> says so, with a button to switch; the engine at the top is
+highlighted meanwhile (<a href="#engines">Engines</a>).</p>
 
 <h2 id="files">Files</h2>
 <p>A project is a folder of files: <code>.tex</code> sources, packages and classes of your own
 (<code>.sty</code>, <code>.cls</code>), bibliographies, pictures (PNG, JPEG, PDF).</p>
 <ul>
-  <li><span class="ui">+</span> creates a file; <span class="ui">⇪</span> uploads files, or a project as
-    <code>.zip</code>; <span class="ui">📁</span> uploads a folder. You can also drop files, folders or a
-    <code>.zip</code> anywhere on the window.</li>
+  <li><span class="ui">+</span> creates a file; <span class="ui">📁</span> uploads a folder;
+    <span class="ui">Project ▸ Upload files…</span> uploads files, or a project as <code>.zip</code>.
+    You can also drop files, folders or a <code>.zip</code> anywhere on the window.</li>
   <li><span class="ui">⇩</span> downloads the whole project as a <code>.zip</code>.</li>
   <li>A <code>.zip</code> you bring asks what to do with it: open it as a new project, add its files
     to this one, extract it into a folder of the project, or keep it as it is.</li>
@@ -247,11 +271,11 @@ look wrong.</p>
   <li>Pictures and PDF files show as such when you open them; the others are listed with their
     size.</li>
   <li>The <strong>main file</strong>, marked ★, is the one TeX compiles: <span class="ui">★</span>
-    next to another <code>.tex</code> file makes it the main one, as does the
-    <span class="ui">Main file</span> menu at the top.</li>
+    next to another <code>.tex</code> file makes it the main one, as does
+    <span class="ui">Document ▸ Main file</span>.</li>
   <li>Next to each file, <span class="ui">✎</span> renames it and <span class="ui">✕</span> deletes it.</li>
-  <li>A click on a <strong>folder</strong> closes it (<span class="ui">▸</span>, with the number of
-    files in it) or opens it (<span class="ui">▾</span>). Closed folders stay so in this browser; one
+  <li>A click on a <strong>folder</strong> closes it (its icon closes, with the number of files in it)
+    or opens it. Closed folders stay so in this browser; one
     opens again when a file in it is opened, or when you hold a dragged file over it.</li>
   <li>A <strong>right-click</strong> on a file opens, renames, downloads or deletes it, or makes it the
     main file; on a folder, it creates a file or a folder in it, renames or deletes it; below the
@@ -267,7 +291,8 @@ look wrong.</p>
 
 <h3 id="folder">A folder on your disk</h3>
 <p>In Chrome, Edge or Opera on a computer, <span class="ui">⇄</span> links the project to a folder
-on your disk, synced both ways while the project is open: an edit in TeXpresso is written to the
+on your disk (also <span class="ui">Project ▸ Sync with a folder…</span>), synced both ways while the
+project is open: an edit in TeXpresso is written to the
 folder within a few seconds, and a change in the folder (another editor, <code>git pull</code>)
 comes into the project. The first time, if both have files, you choose: open the folder's files
 (the project's are removed), or merge the two, keeping the folder's or the project's version of
@@ -365,9 +390,14 @@ not run it. Its <code>.bbl</code> and <code>.blg</code> (its log, with its warni
 <p>A project with a <code>.bbl</code> but not the <code>.bib</code> it was made from (as on arXiv)
 uses that <code>.bbl</code>: BibTeX runs only when all its databases are there.</p>
 
-<h2 id="projects">Projects</h2>
-<p>The menu at the top switches between your projects. Next to it, <span class="ui">+</span> creates
-one, <span class="ui">✎</span> renames the current one, and <span class="ui">🗑</span> deletes it.</p>
+<h2 id="projects">Projects and engines</h2>
+<p>The name of the project, at the top left, lists your projects, the current one first, then the
+last edited: a click opens one, and each has <span class="ui">Rename</span>,
+<span class="ui">Duplicate</span> and <span class="ui">Delete</span>; <span class="ui">New
+project</span> creates one. The same actions, for the current project, are in the
+<span class="ui">Project</span> menu.</p>
+<figure class="small"><a href="manual/projects.webp" target="_blank"><img src="manual/projects.webp" alt="The projects: talk (open), paper and My project, each with Rename, Duplicate and Delete" width="568" height="341" loading="lazy"></a>
+  <figcaption>The projects of this browser.</figcaption></figure>
 <div class="warn">
   <p><strong>Projects live in this browser only.</strong> Clearing the site's data, a private
     window, or another browser or device does not have them. Download a <code>.zip</code> of the
@@ -377,9 +407,22 @@ one, <span class="ui">✎</span> renames the current one, and <span class="ui">�
 <p>A project is edited in one tab at a time, to avoid conflicting changes. Opening it in another
 tab moves the editing there; the first tab says so, and <span class="ui">Edit here</span> brings
 it back; or it opens another project, or a new one, instead.</p>
-<p>Each project is compiled with a version of TeX Live, chosen in the
-<a href="#settings">settings</a>: the newest for new projects. A project keeps its version until
-you change it, so that its pages do not change under you.</p>
+<p>Each project is compiled with a version of TeX Live (<span class="ui">Document ▸ TeX Live</span>,
+or the <a href="#settings">settings</a>): the newest for new projects. A project keeps its version
+until you change it, so that its pages do not change under you.</p>
+
+<h3 id="engines">Engines: XeLaTeX and LuaLaTeX</h3>
+<p>A project is compiled with XeLaTeX unless it says otherwise. The engine shows at the top, next to
+<span class="ui">Share</span>: a click on it, or <span class="ui">Document ▸ Engine</span>, switches
+to LuaLaTeX, with the versions of TeX Live that have it. The switch is the project's: for a shared
+project, it changes for everyone.</p>
+<ul>
+  <li>Documents written for pdfLaTeX usually compile with XeLaTeX.</li>
+  <li>A document that needs LuaLaTeX (<code>\directlua</code>, or a package that requires LuaTeX)
+    gets a suggestion in <span class="ui">Problems</span>, with a button to switch.</li>
+  <li>A project opened from a <code>.zip</code> whose main file starts with
+    <code>% !TEX program = lualatex</code> is compiled with LuaLaTeX from the start.</li>
+</ul>
 
 <h2 id="slides">Slides (beamer)</h2>
 <p>For <code>beamer</code> presentations:</p>
@@ -396,7 +439,7 @@ you change it, so that its pages do not change under you.</p>
   <figcaption>The cursor in the frame “The idea”: the preview shows its slide.</figcaption></figure>
 
 <h2 id="sharing">Editing together</h2>
-<p><span class="ui">Share</span>, at the top, makes a link: anyone who opens it edits the project
+<p><span class="ui">Share</span>, at the top (or <span class="ui">Project ▸ Share…</span>), makes a link: anyone who opens it edits the project
 with you, at the same time, and sees your cursor. Send it as you would a document: whoever has
 the link can edit.</p>
 <ul>
@@ -441,13 +484,16 @@ server</strong> (you can also turn it on in the share dialog). Then:</p>
 </div>
 
 <h2 id="settings">Settings</h2>
-<p><span class="ui">⚙</span> at the top. Settings are kept in this browser, and apply at once.</p>
+<p><span class="ui">Project ▸ Settings…</span>. Settings are kept in this browser, and apply at
+once; most are also in the <span class="ui">View</span> menu.</p>
 <figure class="small"><a href="manual/settings.webp" target="_blank"><img src="manual/settings.webp" alt="The settings dialog" width="568" height="486" loading="lazy"></a>
   <figcaption>The settings.</figcaption></figure>
 <div class="table-wrap"><table>
   <tr><th>Setting</th><th>What it does</th></tr>
-  <tr><td>Show the place of the cursor in the preview</td><td>Marks the line you are editing in the
-    pages, and scrolls to keep it on screen.</td></tr>
+  <tr><td>Show the cursor in the preview</td><td>Shows your cursor (or selection) in the pages,
+    and scrolls to keep it on screen. On by default.</td></tr>
+  <tr><td>Show typing immediately</td><td>What you type shows in the pages at once, before TeX
+    catches up (without kerning, until it does). On by default, with the cursor shown.</td></tr>
   <tr><td>Preview on the left</td><td>Swaps the editor and the preview.</td></tr>
   <tr><td>Vim keys</td><td>Vim's modes and commands in the editor: <kbd>Esc</kbd> for normal mode,
     the mode shown below the text; <code>:w</code> saves at once.</td></tr>
@@ -459,15 +505,17 @@ server</strong> (you can also turn it on in the share dialog). Then:</p>
   <tr><td>Theme</td><td>Light, dark, or as your system.</td></tr>
   <tr><td>Compiled with</td><td>The version of TeX Live of this project. Another version may
     typeset it a little differently; for a shared project, it changes for everyone.</td></tr>
+  <tr><td>Engine</td><td>XeLaTeX or LuaLaTeX, for this project (<a href="#engines">Engines</a>).</td></tr>
 </table></div>
 <figure><a href="manual/dark.webp" target="_blank"><img src="manual/dark.webp" alt="The app in the dark theme" width="1280" height="800" loading="lazy"></a>
   <figcaption>The dark theme. The pages stay as they will print.</figcaption></figure>
 
 <h2 id="small">Phones and tablets</h2>
-<p>On a small screen, the file list moves into a drawer (<span class="ui">☰</span>), and buttons at
-the bottom choose what to show: <span class="ui">Files</span>, <span class="ui">Edit</span> or
-<span class="ui">PDF</span>, and on a tablet <span class="ui">Both</span>. Buttons of the top bar that
-do not fit, the settings and this manual among them, are under <span class="ui">⋯</span>.</p>
+<p>On a small screen, the menus gather under <span class="ui">☰</span>, the file list moves into a
+drawer (the sidebar button, at the top left), and buttons at the bottom choose what to show:
+<span class="ui">Files</span>, <span class="ui">Edit</span> or <span class="ui">PDF</span>, and on a
+tablet <span class="ui">Both</span>. Buttons of the top bar that do not fit, this manual among them,
+are under <span class="ui">⋯</span>.</p>
 <div class="phones">
   <figure><a href="manual/phone-edit.webp" target="_blank"><img src="manual/phone-edit.webp" alt="On a phone: the editor" width="585" height="1266" loading="lazy"></a><figcaption>Edit</figcaption></figure>
   <figure><a href="manual/phone-pdf.webp" target="_blank"><img src="manual/phone-pdf.webp" alt="On a phone: the pages" width="585" height="1266" loading="lazy"></a><figcaption>PDF</figcaption></figure>
@@ -499,8 +547,9 @@ are fetched, not your documents.</p>
 
 <h2 id="limits">Limits</h2>
 <ul>
-  <li><strong>XeLaTeX only.</strong> Documents written for pdfLaTeX usually work; those relying on
-    pdfLaTeX-only packages or primitives may not. LuaLaTeX documents do not.</li>
+  <li><strong>XeLaTeX and LuaLaTeX, no pdfLaTeX.</strong> Documents written for pdfLaTeX usually work
+    with XeLaTeX; those relying on pdfLaTeX-only packages or primitives (font expansion of
+    <code>microtype</code>, say) may not, or break their lines differently.</li>
   <li><strong>No Biber.</strong> BibTeX runs by itself (see <a href="#bibtex">Bibliographies</a>);
     <code>biblatex</code> with Biber does not: run Biber elsewhere and add the <code>.bbl</code> file
     to the project.</li>
@@ -528,8 +577,11 @@ another one, fixes it.</p>
 <p>On a Mac, <kbd>⌘</kbd> replaces <kbd>Ctrl</kbd>.</p>
 <div class="table-wrap"><table>
   <tr><th>Keys</th><th>Where</th><th>Does</th></tr>
+  <tr><td><kbd>F10</kbd></td><td>Anywhere</td><td>The menus: then the arrows, <kbd>Enter</kbd>, <kbd>Esc</kbd></td></tr>
   <tr><td><kbd>Alt</kbd>+<kbd>Enter</kbd></td><td>Editor</td><td>Show the current line in the preview</td></tr>
-  <tr><td>Double-click</td><td>Preview</td><td>Jump to the source</td></tr>
+  <tr><td>Click, drag</td><td>Preview</td><td>Put the cursor there, select</td></tr>
+  <tr><td>Long press</td><td>Preview, touch screens</td><td>Jump to the source</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd></td><td>Editor</td><td>Go to line</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Editor</td><td>Search and replace</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Editor</td><td>Undo, redo</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>/</kbd></td><td>Editor</td><td>Comment or uncomment the lines</td></tr>
