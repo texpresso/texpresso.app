@@ -2220,6 +2220,8 @@
     }
     function markCursor({ scroll = false } = {}) {
         markRequest++;
+        // (the preview follows the cursor: no need to show its line)
+        $('to-preview').hidden = showCursor();
         if (!showCursor() || !openPath || $('source').hidden) return preview.mark(null);
         // the edits shown before the engine has them: the caret in them
         if (overlay?.moveCaret()) return;
@@ -4593,7 +4595,7 @@
                 { label: 'Go to line…', shortcut: mod + altKey + 'G', disabled: off,
                   action: () => { editor.focus(); runKey('Mod-Alt-g'); } },
                 null,
-                { label: 'Show the line in the preview', shortcut: altKey + 'Enter', disabled: off,
+                { label: 'Show the line in the preview', shortcut: altKey + 'Enter', disabled: off, hidden: showCursor(),
                   action: () => showInPreview() },
             ];
         } },
