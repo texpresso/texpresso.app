@@ -428,6 +428,7 @@ export class XdvViewer {
     async renderPage(index, canvas, zoom = 1, pixels = null, source = null) {
         const { fonts, images } = this, { doc, bytes } = source ?? this;
         await fonts.prepareMetrics(doc);
+        const missing = doc.store.missing = new Set();
         const page = interpretPage(bytes, doc, index, def => fonts.metrics(def));
         if (typeof zoom === 'function') zoom = zoom(page.width);
 
@@ -461,7 +462,8 @@ export class XdvViewer {
         let region = null;
         const last = this.drawn.get(canvas);
         this.drawn.delete(canvas);
-        if (this.partialRedraw && last && last.width === width && last.height === height
+        // (drawn with objects then missing: all again)
+        if (this.partialRedraw && last && !last.missing.size && last.width === width && last.height === height
             && canvas.width === width && canvas.height === height) {
             const box = damage(last.items, page.items, fonts);
             if (box === NO_BOX) region = [0, 0, 0, 0];
@@ -481,7 +483,8 @@ export class XdvViewer {
             canvas.style.height = `${canvas.height / dpr}px`;
         }
         if (region && region[0] === region[2]) { // nothing changed
-            this.drawn.set(canvas, { items: page.items, width, height });
+            this.drawn.set(canvas, { items: page.items, width, height, missing });
+            page.missing = [...missing];
             return page;
         }
 
@@ -531,7 +534,9 @@ export class XdvViewer {
             ctx.globalCompositeOperation = 'source-over'; // (opaque: a copy)
             ctx.drawImage(patch, x0, y0, w, h, x0, y0, w, h);
         }
-        this.drawn.set(canvas, { items: page.items, width, height });
+        if (doc.store.missing === missing) doc.store.missing = null;
+        this.drawn.set(canvas, { items: page.items, width, height, missing });
+        page.missing = [...missing];
         return page;
     }
 }
