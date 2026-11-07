@@ -524,6 +524,15 @@ feedback panel says so. Reading them:
 
 Locally, `server.py` appends them to `build/crashes.jsonl`.
 
+The JavaScript is deployed minified (`deploy/minify.mjs`, names kept), so
+the stacks point into one-line files: `ui/collab.js:1:2345`. `app` keeps
+the source maps of each version in `OUT/maps/VERSION` (`VERSION` is that
+of the report); a stack, pasted on stdin, with the places in the sources:
+
+    node deploy/minify.mjs -stack build/deploy/maps/VERSION < stack.txt
+
+(`NO_MINIFY=1` deploys the scripts as they are.)
+
 The addresses of the waitlist (`site/functions/api/subscribe.js`) are in
 the table `subscribers`:
 

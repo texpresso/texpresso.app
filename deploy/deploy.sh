@@ -62,6 +62,12 @@
 #                   the engine with the tags, which the app needs for its
 #                   caret and clicks; build/engine/release has none)
 #   OUT             working directory (default: build/deploy)
+#   NO_MINIFY       set: app deploys the JavaScript as it is, not minified
+#                   (deploy/minify.mjs: the source maps of each version are
+#                   kept in OUT/maps/VERSION, to read the stacks of the crash
+#                   reports: node deploy/minify.mjs -stack OUT/maps/VERSION)
+#   ESBUILD         how to run esbuild, for the minification (default:
+#                   npx --yes esbuild@0.28.2)
 #   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
 #   RECHECK         set: bundle compares again every file of the bundles
 #                   with their compressed copy and with the bucket, instead
@@ -629,6 +635,11 @@ EOF
       dropbox="$([ -n "$DROPBOX_APP_KEY" ] && echo "{ appKey: '$DROPBOX_APP_KEY' }" || echo null)" \
       draining="$(if [ -n "$MAILBOX_URL" ] && [ -z "$MAILBOX_DRAINED" ]; then echo "[ 'mailbox/' ]"; else echo '[]'; fi)" \
     "$APP/config.js" > "$dir/config.js"
+
+  # The JavaScript minified, its maps kept out of the deployment
+  if [ -z "${NO_MINIFY:-}" ]; then
+    node "$DEPLOY/minify.mjs" "$dir" "$OUT/maps/$VERSION" || exit 1
+  fi
 
   # The site's headers, with the app's: SharedArrayBuffer and JSPI need a
   # cross-origin isolated page, and the app runs wasm and workers, and reads
