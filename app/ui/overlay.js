@@ -41,6 +41,10 @@ const encoder = new TextEncoder();
 // Characters with a meaning for TeX: not in the words edited
 const SPECIAL = /[\\{}$%&#^_~\n\r\t]/;
 const wordChar = c => c !== undefined && c !== ' ' && !SPECIAL.test(c);
+// The environments whose spaces TeX keeps (when the page does not tell)
+const VERBATIM = /\\(begin|end)\{(verbatim\*?|Verbatim\*?|BVerbatim|LVerbatim|lstlisting|minted|alltt)\}/g;
+const LOOKBACK = 20000; // characters of the text searched for them
+const MAX_LINES = 12;   // lines of the page searched for spaces kept or not
 const checkable = code => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 
 export class Overlay {
@@ -194,6 +198,42 @@ export class Overlay {
         return null;
     }
 
+    // Whether TeX keeps the spaces of the text at the line of glyph g0
+    // (verbatim, listings) rather than making one of each run, from the
+    // nearest lines of the page with glyphs of its font two spaces or more
+    // apart in the text (base, of the page rec): kept, they are as far
+    // apart as their columns. Else from the environment at offset at.
+    literalSpaces(rec, base, g0, at) {
+        const lines = new Map();
+        for (const g of rec.glyphs) {
+            if (g.off < 0 || g.dvi.font !== g0.dvi.font) continue;
+            const key = Math.round(g.baseline * 2);
+            if (!lines.has(key)) lines.set(key, []);
+            lines.get(key).push(g);
+        }
+        const order = [...lines.keys()].sort((a, b) => Math.abs(a - g0.baseline * 2) - Math.abs(b - g0.baseline * 2));
+        const bytes = base.bytes;
+        for (const key of order.slice(0, MAX_LINES)) {
+            const glyphs = lines.get(key).sort((u, v) => u.x0 - v.x0);
+            let kept = 0, made = 0;
+            for (let i = 0; i + 1 < glyphs.length; i++) {
+                const u = glyphs[i], v = glyphs[i + 1], k = v.off - u.off;
+                if (k < 3) continue;
+                let spaces = true;
+                for (let b = u.off + 1; b < v.off && spaces; b++) spaces = bytes[b] === 32;
+                if (!spaces) continue;
+                const w = u.x1 - u.x0;
+                if (Math.abs(v.x0 - u.x0 - k * w) < 0.15 * w) kept++;
+                else made++;
+            }
+            if (kept || made) return kept > 0 && made === 0;
+        }
+        const text = base.string.slice(Math.max(0, at - LOOKBACK), at);
+        let inside = false;
+        for (const m of text.matchAll(VERBATIM)) inside = m[1] === 'begin';
+        return inside;
+    }
+
     // The page rec (of the text base) with changes (to the text now): the
     // override, null if it cannot be shown, undefined if they are not on it
     edit(index, rec, baseDoc, changes, now) {
@@ -251,6 +291,21 @@ export class Overlay {
                 const code = font.code(cp);
                 if (!code) return null;
                 chars.push({ code, advance: Math.round(font.advance(code)), units: c.length });
+            }
+            // In text, TeX makes one space of a run of them, none at the
+            // start or the end of a line: the spaces after the first of a
+            // run take no room, nor those of a run next to a space kept
+            // outside the place (verbatim keeps them all)
+            if (!this.literalSpaces(rec, base, G[0], p.a)) {
+                const outside = c => c === undefined || c === ' ' || c === '\n' || c === '\r' || c === '\t';
+                for (let i = 0; i < chars.length; i++) {
+                    if (!chars[i].space) continue;
+                    let j = i;
+                    while (j < chars.length && chars[j].space) j++;
+                    const touches = (i === 0 && outside(str[p.a - 1])) || (j === chars.length && outside(str[p.b]));
+                    for (let k = touches ? i : i + 1; k < j; k++) chars[k].advance = 0;
+                    i = j;
+                }
             }
             Object.assign(p, { G, chars, word });
             // the moves between the glyphs replaced (glue, kerns): undone
