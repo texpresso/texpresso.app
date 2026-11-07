@@ -446,7 +446,8 @@
   #share-dialog:not(.on) .share-on, #share-dialog.on .share-off { display: none; }
   #share-users .user::before { content: '●'; color: var(--color); margin-right: .2rem; }
   #share-users .user + .user { margin-left: .6rem; }
-  #share.on { border-color: var(--info); color: var(--info); }
+  #share-menu .menu-trigger { border: 1px solid var(--border); padding: .1rem .5rem; }
+  #share-menu .menu-trigger.on { border-color: var(--info); color: var(--info); }
   #binary .zip-list { margin: .6rem 0 0; padding-left: 1.2rem; font-size: .85rem; columns: 2; }
 
   #drop { position: fixed; inset: 0; background: rgba(74,111,165,.25); border: 3px dashed var(--info); display: none;
@@ -499,7 +500,7 @@
     <button class="icon secondary in-menu" id="new-project" title="New project">+</button>
     <button class="icon secondary in-menu" id="rename-project" title="Rename this project">✎</button>
     <button class="icon secondary in-menu" id="delete-project" title="Delete this project">🗑</button>
-    <button id="share" title="Edit this project with others">Share</button></span>
+    <button id="share" hidden>Share</button><span id="share-menu"></span></span>
   <nav id="menubar" aria-label="Main menu"></nav>
   <label class="secondary in-menu">Main file <select id="main"></select></label>
   <button id="run" class="secondary in-menu" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
@@ -2377,15 +2378,50 @@
     $('source').addEventListener('scroll', hideAuthorTip, { capture: true, passive: true });
 
     const shareDialog = $('share-dialog');
+    // The Share menu: editing together, a copy (PDF, .zip), the syncs
+    const linkSync = (label, id) => ({ label, action: () => $(id).click(), hidden: $(id).hidden,
+                                       checked: $(id).getAttribute('aria-pressed') === 'true' });
+    new MenuBar($('share-menu'), [{ label: 'Share ▾', items: () => {
+        const locked = $('share').disabled, users = shared?.users().filter(u => !u.self) ?? [];
+        const syncs = [linkSync('With a folder…', 'link-folder'), linkSync('With Dropbox…', 'link-dropbox'),
+                       linkSync('With GitHub…', 'link-github')].filter(item => !item.hidden);
+        return [
+            { heading: 'Edit together' },
+            ...!shared ? [{ label: 'Invite others to edit…', action: openShareDialog, disabled: locked }] : [
+                { label: 'Copy the link', action: copyShareLink },
+                { label: users.length ? `Sharing settings (with ${users.map(u => u.name).join(', ')})…` : 'Sharing settings…',
+                  action: openShareDialog },
+                { label: 'Stop sharing…', action: confirmStopSharing },
+            ],
+            { heading: 'Send a copy' },
+            { label: 'Export PDF', action: () => $('export-pdf').click(), disabled: $('export-pdf').disabled },
+            { label: 'Download as .zip', action: () => $('download').click() },
+            ...syncs.length ? [{ heading: 'Keep in sync' }, ...syncs] : [],
+        ];
+    } }], { f10: false });
+    async function copyShareLink() {
+        try {
+            await navigator.clipboard.writeText(shareLink(project.share));
+            notify('Link copied');
+        } catch {
+            openShareDialog();
+        }
+    }
+    async function confirmStopSharing() {
+        if (confirm('Stop sharing this project? It stays in this browser as it is now, and the others keep their copy.'))
+            await stopSharing();
+    }
     function renderShare() {
-        const button = $('share'), users = shared?.users() ?? [], peers = shared?.peers ?? 0;
+        const button = $('share-menu').querySelector('.menu-trigger'), users = shared?.users() ?? [], peers = shared?.peers ?? 0;
         if (!shared) $('keep-offer').hidden = true;
         $('authors').hidden = !shared;
-        button.classList.toggle('on', !!shared);
-        button.textContent = !shared ? 'Share' : peers ? `Shared · ${peers + 1}` : 'Shared';
-        button.title = !shared ? 'Edit this project with others'
-            : peers ? `Editing with ${users.filter(u => !u.self).map(u => u.name).join(', ') || `${peers} other(s)`}`
-            : 'Shared: nobody else has it open';
+        if (button) {
+            button.classList.toggle('on', !!shared);
+            button.textContent = !shared ? 'Share ▾' : peers ? `Shared · ${peers + 1} ▾` : 'Shared ▾';
+            button.title = !shared ? 'Edit this project with others, send a copy, keep it in sync'
+                : peers ? `Editing with ${users.filter(u => !u.self).map(u => u.name).join(', ') || `${peers} other(s)`}`
+                : 'Shared: nobody else has it open';
+        }
         if (!shareDialog.open) return;
         shareDialog.classList.toggle('on', !!shared);
         if (!shared) return;
@@ -2459,9 +2495,7 @@
         if (shareDialog.returnValue === 'share') {
             await startSharing();
             openShareDialog();
-        } else if (shareDialog.returnValue === 'stop'
-                   && confirm('Stop sharing this project? It stays in this browser as it is now, and the others keep their copy.'))
-            await stopSharing();
+        } else if (shareDialog.returnValue === 'stop') await confirmStopSharing();
     });
     $('share-copy').addEventListener('click', async () => {
         $('share-link').select();
