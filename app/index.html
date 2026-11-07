@@ -366,7 +366,6 @@
   #drawer[aria-expanded=false] svg .fill { display: none; }
   /* The files folded away (wide layout) */
   body[data-layout=wide].files-hidden #sidebar { display: none; }
-  body[data-layout=single] #hide-files { display: none; }
   body[data-layout=single] #more { display: inline-block; }
   body[data-layout=single] header { flex-wrap: wrap; row-gap: .3rem; }
   body[data-layout=single] header:not(.more) .secondary { display: none; }
@@ -535,7 +534,6 @@
       <button class="icon" id="link-folder" title="Sync the project with a folder on disk, both ways" aria-pressed="false" hidden>⇄</button>
       <button class="icon" id="link-dropbox" title="Sync the project with a folder of your Dropbox, both ways" aria-pressed="false" hidden>☁</button>
       <button class="icon" id="link-github" title="Commit the project to a GitHub repository, and pull from it" aria-pressed="false" aria-label="GitHub" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4.5" cy="3.25" r="1.75"/><circle cx="4.5" cy="12.75" r="1.75"/><circle cx="11.5" cy="5.25" r="1.75"/><path d="M4.5 5v6M11.5 7c0 2.5-2.5 2.5-5.5 4.25"/></svg></button>
-      <button class="icon" id="hide-files" title="Hide the files (more room for the editor and the preview)" aria-label="Hide the files">«</button>
     </div>
     <ul id="files"></ul>
     <div id="folder-box" hidden><span id="folder-status"></span>
@@ -555,7 +553,7 @@
   <section id="editor">
     <div class="splitter cols" id="split-editor" role="separator" aria-orientation="vertical" tabindex="0"
          title="Drag to resize (double-click: default size)"></div>
-    <div class="bar"><span class="title" id="file-title"></span><span class="spacer"></span>
+    <div class="bar" id="editor-bar"><span class="title" id="file-title"></span><span class="spacer"></span>
       <select id="frames" aria-label="Frames" title="Frames of this file" hidden></select>
       <button class="icon" id="new-frame" title="New frame after this one" hidden>+ Frame</button>
       <button class="icon" id="authors" aria-pressed="true" hidden
@@ -577,7 +575,7 @@
     </div>
   </section>
   <section id="preview">
-    <div class="bar">
+    <div class="bar" id="preview-bar">
       <button class="icon" id="prev-page" title="Previous page">◀</button>
       <input id="page-input" value="0" aria-label="Page"> <span>/ <span id="page-count">0</span></span>
       <button class="icon" id="next-page" title="Next page">▶</button>
@@ -3013,6 +3011,7 @@
             b.setAttribute('aria-pressed', String(b.dataset.panes === layout.panes));
         const files = layoutMode === 'wide' && !layout.filesHidden;
         body.classList.toggle('files-hidden', !files);
+        placeDrawer(both, layoutMode === 'wide' ? layout.panes : view);
         $('drawer').setAttribute('aria-expanded', String(layoutMode === 'wide' ? files
             : layoutMode === 'compact' ? body.classList.contains('drawer') : view === 'files'));
         mainEl.style.gridTemplateColumns = layoutMode === 'wide'
@@ -3022,6 +3021,16 @@
         $('bottom').style.height = layout.bottom === null ? '' : `${limits.bottom(layout.bottom)}px`;
     }
 
+    // The button of the files: at the left of the pane at the left (the
+    // editor, or the preview when alone or swapped), in the header on the
+    // smallest screens (where the files are a view of their own)
+    const drawerHome = $('drawer').nextElementSibling;
+    function placeDrawer(both, panes) {
+        const bar = layoutMode === 'single' ? null
+            : (both ? settings.swap : panes === 'pdf') ? $('preview-bar') : $('editor-bar');
+        if (!bar) drawerHome.before($('drawer'));
+        else if (bar.firstElementChild !== $('drawer')) bar.prepend($('drawer'));
+    }
     function setView(v) {
         if (v === 'files' && layoutMode === 'compact') return toggleDrawer();
         view = v;
@@ -3069,7 +3078,6 @@
         else setView(show ?? view !== 'files' ? 'files' : layout.view ?? 'edit');
     }
     $('drawer').addEventListener('click', () => toggleFiles());
-    $('hide-files').addEventListener('click', () => toggleFiles(false));
     // Taps outside the drawer close it
     mainEl.addEventListener('pointerdown', e => {
         if (document.body.classList.contains('drawer') && !$('sidebar').contains(e.target)) toggleDrawer(false);
