@@ -117,6 +117,14 @@
   .menu-panel .menu-heading { padding: .35rem .8rem .15rem 1.6rem; font-size: .75rem; font-weight: 600; color: var(--muted);
                               text-transform: uppercase; letter-spacing: .04em; }
 
+  /* The engine of the project, a menu; suggest: the document seems to need
+     the other one */
+  #engine-menu .menu-trigger { font-size: .8rem; color: var(--muted); border: 1px solid var(--border); padding: .05rem .45rem; }
+  #engine-menu.suggest .menu-trigger { color: var(--warning); border-color: var(--warning); }
+  #problems li.engine-fix { align-items: center; background: var(--beta); border-bottom: 1px solid var(--beta-edge); }
+  #problems li.engine-fix .msg { flex: 1; }
+  #problems li.engine-fix button.icon { padding: 0 .3rem; }
+
   /* Files */
   #sidebar { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
   /* Seven buttons beside the title: kept tight, the title whole */
@@ -498,6 +506,7 @@
   <button id="run" class="secondary in-menu" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <button id="export-pdf" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
+  <span id="engine-menu" class="secondary"></span>
   <a id="no-jspi" class="secondary" href="manual.html#jspi" target="_blank" hidden
      title="This browser compiles the whole document at each change. Recent Chrome, Edge, Firefox and Safari compile only what follows an edit.">(JSPI not available)</a>
   <span id="panes" role="group" aria-label="Panes"><button data-panes="edit" title="The editor only">Edit</button><button
@@ -1722,7 +1731,11 @@
             if (!placed) continue;
             if (answer.choice === 'project') {
                 const files = placed.map(([path, data]) => [normalizePath(path), data]).filter(([path]) => path);
-                return openProject(await Project.create(archiveBase(path), files));
+                // (with the engine its main file asks for)
+                const asked = files.filter(([p]) => /\.tex$/i.test(p)).map(([, d]) => textOfData(d))
+                    .filter(t => /\\documentclass/.test(t)).map(magicEngine).find(Boolean);
+                const usable = asked === 'luatex' ? !!BUNDLES.get(DEFAULT_BUNDLE)?.luatexFormat : !!asked;
+                return openProject(await Project.create(archiveBase(path), files, usable ? { engine: asked } : {}));
             }
             expanded.push(...placed);
         }
@@ -2852,7 +2865,65 @@
             return li;
         }));
         if (!problems.length) problemsEl.innerHTML = '<li class="empty">No problems</li>';
+        showEngineFix();
     }
+
+    // -----------------------------------------------------------
+    // The engine: a menu in the header, and the other engine offered when
+    // the document seems to need it: its main file asks for it (a magic
+    // comment), or the errors of TeX are those of the other engine
+    // -----------------------------------------------------------
+    // The engine a document asks for: "% !TEX program = lualatex" (or
+    // TS-program, of TeXShop) in its first lines, else null
+    function magicEngine(text) {
+        const m = /^%\s*!TEX\s+(?:TS-)?program\s*=\s*(\w+)/im.exec(text.split('\n', 20).join('\n'));
+        const name = m?.[1].toLowerCase();
+        return ['lualatex', 'luatex'].includes(name) ? 'luatex' : ['xelatex', 'xetex'].includes(name) ? 'xetex' : null;
+    }
+    const textOfData = data => typeof data === 'string' ? data : data instanceof Uint8Array ? decoder.decode(data) : String(data ?? '');
+    // In the error messages of the log ("! ..." and the lines after it):
+    // the commands or the words of the packages that need an engine
+    const NEEDS = {
+        luatex: /\\(?:directlua|luaexec|luadirect|luaescapestring|latelua|luafunction)\b|LuaTeX is required|requires LuaTeX|(?:works|runs) only (?:with|under) LuaTeX|only (?:works|runs) (?:with|under) LuaTeX|with LuaLaTeX/i,
+        xetex: /\\XeTeX[a-zA-Z]+|XeTeX is required|requires XeTeX|(?:works|runs) only (?:with|under) XeTeX|only (?:works|runs) (?:with|under) XeTeX|with XeLaTeX/i,
+    };
+    let engineFixDismissed = false;
+    // { engine, why } or null
+    function engineSuggestion() {
+        const other = engine === 'xetex' ? 'luatex' : 'xetex';
+        if (engineFixDismissed || !engines.includes(other)) return null;
+        const main = project.main && project.files.get(project.main);
+        if (main !== undefined && magicEngine(textOfData(main)) === other)
+            return { engine: other, why: `${project.main} asks for it (% !TEX program)` };
+        for (const [block] of decoder.decode(log.shown()).matchAll(/^! .*(?:\n.+){0,8}/gm)) {
+            const m = NEEDS[other].exec(block);
+            if (m) return { engine: other, why: `${m[0].trim()} in an error, which ${ENGINES.get(engine)} does not know` };
+        }
+        return null;
+    }
+    function showEngineFix() {
+        const fix = engineSuggestion();
+        $('engine-menu').classList.toggle('suggest', !!fix);
+        $('engine-menu').title = fix ? `This document seems to need ${ENGINES.get(fix.engine)}` : '';
+        problemsEl.querySelector('.engine-fix')?.remove();
+        if (!fix) return;
+        problemsEl.querySelector('.empty')?.remove();
+        const li = document.createElement('li');
+        li.className = 'engine-fix info';
+        li.innerHTML = '<span class="sev">ⓘ</span><span class="msg"></span><button class="switch"></button><button class="icon" title="Not now">✕</button>';
+        li.querySelector('.msg').textContent = `This document seems to need ${ENGINES.get(fix.engine)}: ${fix.why}.`;
+        li.querySelector('.switch').textContent = `Switch to ${ENGINES.get(fix.engine)}`;
+        li.querySelector('.switch').addEventListener('click', () => changeEngine(fix.engine));
+        li.querySelector('.icon').addEventListener('click', () => { engineFixDismissed = true; showEngineFix(); });
+        problemsEl.prepend(li);
+    }
+    function engineItems() {
+        return [...ENGINES.keys()].map(name => ({
+            label: ENGINES.get(name), checked: name === engine, disabled: !engines.includes(name),
+            action: () => name !== engine && changeEngine(name) }));
+    }
+    new MenuBar($('engine-menu'), [{ label: ENGINES.get(engine), title: `${ENGINES.get(engine)}: the engine of this project`,
+                                     items: () => [{ heading: 'Engine' }, ...engineItems()] }], { f10: false });
 
     // File names as TeX opened them: "chapter" for "chapter.tex"
     function projectFile(name) {
@@ -4545,9 +4616,7 @@
                     $('main').value = o.value;
                     $('main').dispatchEvent(new Event('change', { bubbles: true }));
                 } })) },
-            { label: 'Engine', submenu: [...ENGINES.keys()].map(name =>
-                ({ label: ENGINES.get(name), checked: name === engine, disabled: !engines.includes(name),
-                   action: () => name !== engine && changeEngine(name) })) },
+            { label: 'Engine', submenu: engineItems() },
             { label: 'TeX Live', submenu: [...BUNDLES.values()].map(b =>
                 ({ label: b.title, checked: b.name === bundle.name, action: () => b.name !== bundle.name && changeBundle(b.name) })) },
             null,
