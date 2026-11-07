@@ -43,6 +43,23 @@ function lineStart(data, line) {
     return start;
 }
 
+// Whether the characters of line (from 1) of data between column and the
+// one shift characters away are spaces: those after it up to that one
+// (shift > 0, the end of the line counting as one), or after that one up
+// to it (shift < 0)
+function spacesOnly(data, line, column, shift) {
+    if (!data) return false;
+    const start = lineStart(data, line);
+    let end = start;
+    while (end < data.length && data[end] !== NL && data[end] !== 13) end++;
+    const chars = Array.from(decoder.decode(data.subarray(start, end)));
+    const [from, to] = shift > 0 ? [column, column + shift] : [column + shift + 1, column];
+    if (from < 0 || to > chars.length + 1) return false;
+    for (let i = from; i < to; i++)
+        if (i < chars.length && chars[i] !== ' ' && chars[i] !== '\t') return false;
+    return true;
+}
+
 function boxDistance(g, x, y) {
     const dx = x < g.x0 ? g.x0 - x : x > g.x1 ? x - g.x1 : 0;
     const dy = y < g.y0 ? g.y0 - y : y > g.y1 ? y - g.y1 : 0;
@@ -172,13 +189,16 @@ export class Tags {
                     // a glyph after the target is worth less than the one
                     // before it at the same distance: the caret follows text
                     const d = Math.abs(t - target) * 2 + (t > target ? 1 : 0);
-                    if (!best || d < best.d) best = { d, page: index, g, after: t < target };
+                    if (!best || d < best.d) best = { d, page: index, g, after: t < target, shift: t - target };
                 }
         if (!best) return null;
         // exact: at the glyph of the character, or just after the one
-        // before it (d 2: the end of a word)
+        // before it (d 2: the end of a word), or only spaces between them
+        // in the text (TeX makes one space of them, or none at the end of a
+        // line)
         const { g, after } = best, x = after ? g.x1 : g.x0;
-        return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact: best.d <= 2 };
+        const exact = best.d <= 2 || spacesOnly(textOf(file), line, column, best.shift);
+        return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact };
     }
 
     // The pages showing lines line0 to line1 of file: those with a tag of
