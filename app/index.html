@@ -450,6 +450,9 @@
   #share-users .user::before { content: '●'; color: var(--color); margin-right: .2rem; }
   #share-users .user + .user { margin-left: .6rem; }
   #share-menu .menu-trigger { border: 1px solid var(--border); padding: .1rem .5rem; }
+  /* The buttons of the header with a border: one height */
+  #share-menu .menu-trigger, #engine-menu .menu-trigger, #panes button, #install, #feedback-open {
+    box-sizing: border-box; height: 1.65rem; padding-top: 0; padding-bottom: 0; }
   #share-menu .menu-trigger.on { border-color: var(--info); color: var(--info); }
   #binary .zip-list { margin: .6rem 0 0; padding-left: 1.2rem; font-size: .85rem; columns: 2; }
 
