@@ -353,6 +353,17 @@ long retcon_io_ftell(FILE *f)
   return retcon_io_ftello(f);
 }
 
+// (the large-file names, which some builds of the compartment call)
+int retcon_io_fseeko64(FILE *f, off_t offset, int whence)
+{
+  return retcon_io_fseeko(f, offset, whence);
+}
+
+off_t retcon_io_ftello64(FILE *f)
+{
+  return retcon_io_ftello(f);
+}
+
 void retcon_io_rewind(FILE *f)
 {
   if (!lio(f))
@@ -612,6 +623,45 @@ int kpse_io_gzclose(gzFile gz)
       return r;
     }
   return gzclose(gz);
+}
+
+/* The readers of images outside the compartment, libpng and pplib (LuaTeX's
+   PDF mode, as for XDV), read the files through the handles: libpng by a read
+   function on the handle, pplib from a copy of the file in memory, which it
+   frees (the aliases of commode's luatex.trail) */
+typedef void (*lio_png_read_fn)(void *png, unsigned char *data, size_t len);
+void png_set_read_fn(void *png, void *io, lio_png_read_fn fn);
+void *png_get_io_ptr(const void *png);
+void png_error(const void *png, const char *message);
+
+static void lio_png_read(void *png, unsigned char *data, size_t len)
+{
+  if (retcon_io_fread(data, 1, len, png_get_io_ptr(png)) != len)
+    png_error(png, "Read Error");
+}
+
+void kpse_io_png_init_io(void *png, FILE *f)
+{
+  png_set_read_fn(png, f, lio_png_read);
+}
+
+void *kpse_io_ppdoc_load(const char *name)
+{
+  FILE *f = retcon_io_fopen(name, "rb");
+  if (!f)
+    return NULL;
+  size_t len = 0, cap = 65536;
+  unsigned char *data = malloc(cap);
+  for (size_t n; data && (n = retcon_io_fread(data + len, 1, cap - len, f)) > 0;)
+  {
+    len += n;
+    if (len == cap)
+      data = realloc(data, cap *= 2);
+  }
+  retcon_io_fclose(f);
+  if (!data)
+    lio_fatal("malloc", name);
+  return ppdoc_mem(data, len);
 }
 
 // zlib writes the output of a stream into the buffer of the compartment at

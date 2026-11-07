@@ -124,7 +124,7 @@ on the size of `size_t`: those of the app are made by the driver in wasm,
 `dluatex-node.js` (`-DRETCON_NODE`: the native driver, run by node on the
 files), the bundle being `../bundle` of the working directory:
 
-    node --stack-size=8000 dluatex-node.js texpresso.fmt     # texpresso-lualatex.ini
+    node --stack-size=8000 dluatex-node.js texpresso.fmt     # lualatex.ini
     TEXPRESSO_OUTPUTS=out node --stack-size=8000 dluatex-node.js texpresso.fmt doc.tex
 
 (`dluatex-bin.exe` the same, natively.) The second writes the database of
@@ -139,14 +139,19 @@ from the bundle (`luatexCache` in `app/config.js`). Each `.lua`
 of the bundle needs its `.luc`: otherwise luaotfload compiles it at every
 run, and the run writes it.
 
-The documents are in DVI, for xdvipdfmx (the PDF export of the app): the
-format is made from `texpresso-lualatex.ini`, a file of the driver (with
-`texpresso-dvipdfmx.tex`, in `rmain.c`), which inputs `lualatex.ini` and
-adds, before `\dump`, a hook of `class/before`: the class options get
-`dvipdfmx`, unless a document names a driver itself (`dvips`...). LaTeX's
-backend, graphics, color, xcolor and hyperref are then those of dvipdfmx,
-as with `\documentclass[dvipdfmx]{...}`, instead of dvips's (whose
-PostScript specials xdvipdfmx ignores).
+The documents are in XDV (`--output-format=xdv`, commode's
+`luatex-xdv.patch`): LuaTeX in its PDF mode, `\ifpdf` true, LaTeX's drivers
+those of LuaTeX (`luatex.def`, `l3backend-luatex`, hyperref's `hluatex`,
+pgf's `pgfsys-luatex`), `\pdfextension`, `pdf.print` and the box and image
+resources at work, but written as DVI: the literals, color stacks, objects,
+forms, images, annotations, links and destinations become the specials of
+dvipdfmx, which the renderer reads and xdvipdfmx (the PDF export of the
+app) as well. The fonts of luaotfload are named as its DVI mode names them
+(`[file]:index=..;extend=..;slant=..;embolden=..`, glyph ids). The objects
+and forms made since the last page are written at the start of the next
+one, and the end of a page (`eop`) is written with the next one, or at the
+end: pgf fills its resources (transparency, patterns) after the last page.
+The format is `lualatex.ini`, as is.
 
 ## Limits
 
@@ -157,3 +162,5 @@ PostScript specials xdvipdfmx ignores).
   LuaTeX's DVI has glyph ids, which xdvipdfmx maps back to text only in
   part. The same with TeX Live's `lualatex --output-format=dvi` and
   `dvipdfmx`.
+- XDV: the transforms of an image (`\useimageresource` with a transform)
+  are ignored, with a warning; no outlines (bookmarks) or document info.

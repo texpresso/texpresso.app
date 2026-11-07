@@ -2660,13 +2660,15 @@ enum { TEX_FAILED = 0, TEX_DONE = 1, TEX_RESTART = 2 };
 
 #ifdef RETCON_LUATEX
 // The command line of LuaTeX: the document with the format of the host, in
-// DVI (the tags are operations of the DVI), without stops on errors
+// XDV (the tags are operations of the DVI): LuaTeX's PDF mode, its drivers
+// and \pdfextension, written as DVI with the specials of dvipdfmx (the
+// renderer, and xdvipdfmx for the export); without stops on errors
 static char *luatex_argv[8];
 static int luatex_argc;
 
 static void luatex_args(const char *jobname)
 {
-  static char *args[] = {"luatex", "--fmt=" LUATEX_FORMAT, "--output-format=dvi",
+  static char *args[] = {"luatex", "--fmt=" LUATEX_FORMAT, "--output-format=xdv",
                          "--progname=lualatex", "--interaction=nonstopmode", NULL, NULL};
   free(args[5]);
   args[5] = strdup(jobname);
@@ -3045,64 +3047,15 @@ int main(int argc, char **argv)
 
 #ifdef RETCON_LUATEX
     // lualatex.ini, its jobname the name of the format: the format is
-    // written in the working directory. Through texpresso-lualatex.ini, files
-    // of the driver: the documents are in DVI for xdvipdfmx (the export of
-    // the app), so the drivers of LaTeX are dvipdfmx's, as with the class
-    // option dvipdfmx, unless a document names its own (dvips...). The option
-    // is added when the class is loaded, to the class options, as given; the
-    // code of the hook is put in the format just before \dump (latex.ltx
-    // ends with it), once LaTeX is loaded.
-    static const char ini[] =
-      "% TeXpresso's LuaLaTeX format (rmain.c)\n"
-      "\\catcode`\\{=1 \\catcode`\\}=2\n"
-      "\\let\\texpressodump\\dump\n"
-      "\\def\\dump{\\input texpresso-dvipdfmx.tex \\texpressodump}\n"
-      "% (latex.ltx checks that its catcodes are those of initex)\n"
-      "\\catcode`\\{=12 \\catcode`\\}=12\n"
-      "\\input lualatex.ini\n";
-    static const char dvipdfmx[] =
-      "% The drivers of dvipdfmx, unless the document names its own (rmain.c)\n"
-      "\\makeatletter\n"
-      "\\ExplSyntaxOn\n"
-      "\\bool_new:N \\g__texpresso_driver_bool\n"
-      "\\clist_const:Nn \\c__texpresso_drivers_clist\n"
-      "  { dvipdfm , dvipdfmx , dvips , dvisvgm , pdftex , xetex , luatex }\n"
-      "\\cs_new_protected:Npn \\__texpresso_add:N #1\n"
-      "  {\n"
-      "    \\bool_lazy_or:nnTF { \\cs_if_eq_p:NN #1 \\scan_stop: } { \\tl_if_empty_p:N #1 }\n"
-      "      { \\tl_gset:Nn #1 { dvipdfmx } }\n"
-      "      { \\tl_gput_right:Nn #1 { , dvipdfmx } }\n"
-      "  }\n"
-      "\\cs_new_protected:Npn \\__texpresso_dvipdfmx:\n"
-      "  {\n"
-      "    \\bool_if:NF \\g__texpresso_driver_bool\n"
-      "      {\n"
-      "        \\bool_gset_true:N \\g__texpresso_driver_bool\n"
-      "        \\bool_set_false:N \\l_tmpa_bool\n"
-      "        \\cs_if_eq:NNF \\@classoptionslist \\scan_stop:\n"
-      "          {\n"
-      "            \\clist_map_inline:Nn \\c__texpresso_drivers_clist\n"
-      "              { \\clist_if_in:NnT \\@classoptionslist {##1} { \\bool_set_true:N \\l_tmpa_bool } }\n"
-      "          }\n"
-      "        \\bool_if:NF \\l_tmpa_bool\n"
-      "          {\n"
-      "            \\__texpresso_add:N \\@classoptionslist\n"
-      "            \\__texpresso_add:N \\@raw@classoptionslist\n"
-      "          }\n"
-      "      }\n"
-      "  }\n"
-      "\\hook_gput_code:nnn { class/before } { texpresso } { \\__texpresso_dvipdfmx: }\n"
-      "\\ExplSyntaxOff\n"
-      "\\makeatother\n";
+    // written in the working directory. The documents are in XDV
+    // (luatex_args): LaTeX's drivers are those of LuaTeX's PDF mode.
     {
       const char *base = strrchr(format_file, '/');
       base = base ? base + 1 : format_file;
       char job[PATH_MAX];
       snprintf(job, sizeof job, "--jobname=%.*s", (int)(strcspn(base, ".")), base);
       char *args[] = {"luatex", "-ini", "--progname=lualatex", "--interaction=nonstopmode",
-                      job, "texpresso-lualatex.ini", NULL};
-      tex_set_file("texpresso-lualatex.ini", ini, sizeof ini - 1);
-      tex_set_file("texpresso-dvipdfmx.tex", dvipdfmx, sizeof dvipdfmx - 1);
+                      job, "lualatex.ini", NULL};
       retcon_trail_set_step_limit(0);
       state.document_time = DOCUMENT_TIME;
       printf("Running...\n");
