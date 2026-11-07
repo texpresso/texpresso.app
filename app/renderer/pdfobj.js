@@ -229,6 +229,9 @@ export class PdfStore {
         this.objects = new Map(); // object number → value
         this.count = 0;
         this.pageResources = new PdfDict();
+        // The objects referred to but not defined yet, while a page is drawn
+        // (render.js): LuaTeX's XDV defines pgf's resources at the end
+        this.missing = null;
         // Forms being recorded (pdf:bxobj ... pdf:exobj)
         this.forms = [];
     }
@@ -246,8 +249,11 @@ export class PdfStore {
     }
 
     resolve(value) {
-        for (let i = 0; i < 8 && value instanceof PdfRef; i++)
-            value = this.objects.get(value.num) ?? null;
+        for (let i = 0; i < 8 && value instanceof PdfRef; i++) {
+            const num = value.num;
+            value = this.objects.get(num) ?? null;
+            if (value === null) this.missing?.add(num);
+        }
         return value ?? null;
     }
 

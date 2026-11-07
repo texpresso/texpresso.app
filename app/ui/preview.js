@@ -402,7 +402,10 @@ export class Preview {
             }
             const pageBytes = o ? o.pageBytes : bytes.subarray(docPages[i].start, docPages[i].end);
             const pixels = this.pixelsOf(page);
-            if (page.drawn && samePixels(page.drawn.pixels, pixels) && sameBytes(page.drawn.bytes, pageBytes))
+            // (drawn again when objects it referred to are defined since:
+            // pgf's resources, at the end of a LuaTeX document)
+            if (page.drawn && samePixels(page.drawn.pixels, pixels) && sameBytes(page.drawn.bytes, pageBytes)
+                && !page.drawn.missing.some(num => this.viewer.doc.store.objects.has(num)))
                 continue;
             if (!page.canvas) {
                 page.canvas = document.createElement('canvas');
@@ -416,7 +419,7 @@ export class Preview {
                 page.links = [];
                 console.error(`renderer: page ${i + 1}:`, err);
             }
-            page.drawn = { bytes: pageBytes.slice(), pixels };
+            page.drawn = { bytes: pageBytes.slice(), pixels, missing: layout?.missing ?? [] };
             if (o) {
                 if (layout) o.onDrawn?.(layout);
                 if (this.again && this.override !== o) return;
