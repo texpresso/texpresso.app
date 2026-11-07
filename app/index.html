@@ -315,8 +315,12 @@
      side; compact, the files in a drawer, the editor and the preview side
      by side (data-orient=cols) or one above the other (rows); single, one
      pane at a time. data-view tells which panes are shown. */
-  #drawer, #more, #views, #keys { display: none; }
-  body:not([data-layout=wide]) #drawer { display: inline-block; }
+  #more, #views, #keys { display: none; }
+  #drawer svg { display: block; width: 1.05em; height: 1.05em; }
+  #drawer[aria-expanded=false] svg .fill { display: none; }
+  /* The files folded away (wide layout) */
+  body[data-layout=wide].files-hidden #sidebar { display: none; }
+  body[data-layout=single] #hide-files { display: none; }
   body[data-layout=single] #more { display: inline-block; }
   body[data-layout=single] header { flex-wrap: wrap; row-gap: .3rem; }
   body[data-layout=single] header:not(.more) .secondary { display: none; }
@@ -443,7 +447,7 @@
 <body>
 
 <header>
-  <button class="icon" id="drawer" title="Files" aria-label="Files" aria-expanded="false">☰</button>
+  <button class="icon" id="drawer" title="Show or hide the files" aria-label="Files" aria-expanded="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/><path class="fill" d="M2.2 3.2h3.1v9.6H2.2z" fill="currentColor" stroke="none"/></svg></button>
   <span class="brand secondary">TeXpresso</span>
   <span class="project"><select id="project" aria-label="Project" title="Projects in this browser"></select>
     <button class="icon secondary" id="new-project" title="New project">+</button>
@@ -481,6 +485,7 @@
       <button class="icon" id="link-folder" title="Sync the project with a folder on disk, both ways" aria-pressed="false" hidden>⇄</button>
       <button class="icon" id="link-dropbox" title="Sync the project with a folder of your Dropbox, both ways" aria-pressed="false" hidden>☁</button>
       <button class="icon" id="link-github" title="Commit the project to a GitHub repository, and pull from it" aria-pressed="false" aria-label="GitHub" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4.5" cy="3.25" r="1.75"/><circle cx="4.5" cy="12.75" r="1.75"/><circle cx="11.5" cy="5.25" r="1.75"/><path d="M4.5 5v6M11.5 7c0 2.5-2.5 2.5-5.5 4.25"/></svg></button>
+      <button class="icon" id="hide-files" title="Hide the files (more room for the editor and the preview)" aria-label="Hide the files">«</button>
     </div>
     <ul id="files"></ul>
     <div id="folder-box" hidden><span id="folder-status"></span>
@@ -2755,7 +2760,8 @@
     // browser.
     // -----------------------------------------------------------
     const LAYOUT_KEY = 'texpresso.layout';
-    const layoutDefaults = { sidebar: null, split: 0.5, splitRows: 0.5, bottom: null, view: null, panes: 'both' };
+    // (filesHidden: the files folded away in the wide layout)
+    const layoutDefaults = { sidebar: null, split: 0.5, splitRows: 0.5, bottom: null, view: null, panes: 'both', filesHidden: false };
     const layout = { ...layoutDefaults };
     try { Object.assign(layout, JSON.parse(localStorage.getItem(LAYOUT_KEY)) ?? {}); } catch {}
     // (saved before: the preview hidden or not)
@@ -2805,8 +2811,12 @@
         const both = layoutMode === 'wide' ? layout.panes === 'both' : view === 'both';
         for (const b of document.querySelectorAll('#panes button'))
             b.setAttribute('aria-pressed', String(b.dataset.panes === layout.panes));
+        const files = layoutMode === 'wide' && !layout.filesHidden;
+        body.classList.toggle('files-hidden', !files);
+        $('drawer').setAttribute('aria-expanded', String(layoutMode === 'wide' ? files
+            : layoutMode === 'compact' ? body.classList.contains('drawer') : view === 'files'));
         mainEl.style.gridTemplateColumns = layoutMode === 'wide'
-            ? `${sidebar} ${both ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)'}`
+            ? `${files ? sidebar + ' ' : ''}${both ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)'}`
             : both && orient === 'cols' ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)';
         mainEl.style.gridTemplateRows = both && orient === 'rows' ? fraction(limits.split(layout.splitRows)) : '';
         $('bottom').style.height = layout.bottom === null ? '' : `${limits.bottom(layout.bottom)}px`;
@@ -2824,7 +2834,6 @@
     }
     function toggleDrawer(open = !document.body.classList.contains('drawer')) {
         document.body.classList.toggle('drawer', open && layoutMode === 'compact');
-        $('drawer').setAttribute('aria-expanded', String(open));
         applyLayout();
     }
     // The panes of the wide layout: 'edit', 'both' or 'pdf'
@@ -2849,8 +2858,18 @@
     }
     for (const b of document.querySelectorAll('#views button'))
         b.addEventListener('click', () => setView(b.dataset.view));
-    $('drawer').addEventListener('click', () => layoutMode === 'single'
-        ? setView(view === 'files' ? layout.view ?? 'edit' : 'files') : toggleDrawer());
+    // The files: folded away or back (wide), the drawer, or their view
+    function toggleFiles(show) {
+        if (layoutMode === 'wide') {
+            layout.filesHidden = !(show ?? layout.filesHidden);
+            saveLayout();
+            applyLayout();
+            requestAnimationFrame(() => editor.requestMeasure());
+        } else if (layoutMode === 'compact') toggleDrawer(show);
+        else setView(show ?? view !== 'files' ? 'files' : layout.view ?? 'edit');
+    }
+    $('drawer').addEventListener('click', () => toggleFiles());
+    $('hide-files').addEventListener('click', () => toggleFiles(false));
     // Taps outside the drawer close it
     mainEl.addEventListener('pointerdown', e => {
         if (document.body.classList.contains('drawer') && !$('sidebar').contains(e.target)) toggleDrawer(false);
