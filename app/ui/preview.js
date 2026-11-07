@@ -124,20 +124,22 @@ export class Preview {
 
         container.addEventListener('scroll', () => this.trackPage(), { passive: true });
 
-        // Links: a pointer over them, followed on click (but not when the
-        // click is part of a double-click, which goes to the source)
-        let pendingLink = null;
+        // Links: a pointer over them, followed on a double-click (a click
+        // puts the caret there, as in the text around), or on a tap (touch
+        // screens: taps do not move the caret)
         container.addEventListener('mousemove', e => {
             const link = this.linkAt(e.clientX, e.clientY);
             container.style.cursor = link ? 'pointer' : '';
-            container.title = link?.action.uri ?? '';
+            container.title = !link ? '' : link.action.uri ? `${link.action.uri} (double-click to open)` : 'Double-click to follow';
         });
         container.addEventListener('click', e => {
-            clearTimeout(pendingLink);
-            const link = e.detail === 1 && this.linkAt(e.clientX, e.clientY);
-            if (link) pendingLink = setTimeout(() => this.onLink(link.action), 250);
+            const link = e.pointerType === 'touch' && e.detail === 1 && this.linkAt(e.clientX, e.clientY);
+            if (link) this.onLink(link.action);
         });
-        container.addEventListener('dblclick', () => clearTimeout(pendingLink));
+        container.addEventListener('dblclick', e => {
+            const link = this.linkAt(e.clientX, e.clientY);
+            if (link) this.onLink(link.action);
+        });
         // Ctrl + wheel (and pinch on touchpads) zooms. With a single page that
         // fits, the wheel moves between pages.
         container.addEventListener('wheel', e => {
