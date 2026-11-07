@@ -607,10 +607,11 @@ The move, once:
    rooms and the changes kept for the absent). Then
    `deploy/deploy.sh -n my.conf release`.
 2. `setup` again: the bucket must let the new origin read it (CORS).
-3. The secrets of the site's functions, on the site's Worker:
-   `npx wrangler@4 secret put TURNSTILE_SECRET --name SITE_WORKER_NAME`.
-   And the new host in the hostnames of the Turnstile widget (dashboard,
-   Turnstile).
+3. If the signups use Turnstile (`TURNSTILE_SITEKEY` in
+   `site/public/index.html`; off for now): its secret on the site's
+   Worker, `npx wrangler@4 secret put TURNSTILE_SECRET --name
+   SITE_WORKER_NAME` (wrangler offers to create the Worker before its
+   first deployment). Secrets are not copied from the app's Worker.
 4. Dropbox: add `APP_URL/dropbox.html` to the redirect URIs of the
    Dropbox app (see Dropbox).
 5. `deploy/deploy.sh my.conf release` (or `app check`): the app's Worker
