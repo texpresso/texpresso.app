@@ -138,8 +138,8 @@
   #files li.file.active { background: var(--active); }
   #files li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
   #files li.dir { color: var(--muted); font-size: .85rem; }
-  #files li.dir .kind { text-align: center; font-size: .7rem; }
-  #files li.dir .folder { width: 1rem; height: 1rem; flex: none; margin-right: .3rem; }
+  #files li.dir .kind { display: flex; }
+  #files li.dir .folder { width: 1rem; height: 1rem; }
   #files li.dir .count { margin-left: .4rem; font-size: .75rem; opacity: .8; }
   #files li .actions { display: none; }
   #files li.file:hover .actions { display: flex; }
@@ -1321,9 +1321,9 @@
                 const li = document.createElement('li');
                 li.className = 'dir' + (isOpen ? '' : ' closed');
                 li.style.paddingLeft = `${0.4 + d}rem`;
-                li.innerHTML = `<span class="kind"></span><svg class="folder" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                    stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">${FOLDER_ICONS[isOpen ? 'open' : 'closed']}</svg><span class="name"></span>`;
-                li.querySelector('.kind').textContent = isOpen ? '▾' : '▸';
+                // (the folder open or closed: no arrow)
+                li.innerHTML = `<span class="kind"><svg class="folder" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                    stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">${FOLDER_ICONS[isOpen ? 'open' : 'closed']}</svg></span><span class="name"></span>`;
                 li.querySelector('.name').textContent = parts[d];
                 if (!isOpen) {
                     const n = count(dir);
