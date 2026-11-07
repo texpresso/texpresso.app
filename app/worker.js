@@ -40,6 +40,9 @@ const userFiles = new Map();
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+// The version of the texts in userFiles (of the last 'files' or 'patch')
+let filesVersion = 0;
+
 function updateFiles({ put = {}, remove = [] }) {
     for (const [path, contents] of Object.entries(put))
         userFiles.set(path, typeof contents === 'string' ? encoder.encode(contents) : contents);
@@ -512,6 +515,9 @@ class Session {
         this.whole = false;       // the whole document wanted, low power or not
         this.changedSince = null; // first change given since the page shown was finished
         this.outputs = null;      // path → contents of the files TeX wrote, as last posted
+        // The version of the texts given to the engine (not those held):
+        // the output posted after it is made of them (rmain.c: post_output)
+        this.given = filesVersion;
     }
 
     // Files written by an earlier session (kept by the page): before tex_start
@@ -610,6 +616,7 @@ class Session {
         for (const path of files)
             if (this.setFile(path, userFiles.get(path))) invalidated = true;
         if (patch && this.patchFile(patch.path, patch.edits)) invalidated = true;
+        this.given = filesVersion;
         if (invalidated) this.changedSince ??= performance.now();
         if (!this.wake) return;
         if (invalidated) this.resume(0);
@@ -632,8 +639,10 @@ class Session {
         this.held = [];
         this.heldSince = 0;
         let invalidated = false;
-        for (const { path, edits } of held)
+        for (const { path, edits, version } of held) {
             if (!whole.has(path) && this.patchFile(path, edits, () => whole.add(path))) invalidated = true;
+            if (version !== undefined) this.given = version;
+        }
         const cursor = this.heldCursor;
         this.heldCursor = null;
         if (cursor) this.setCursor(cursor.path, cursor.offset);
@@ -829,7 +838,9 @@ async function run(Module, fmt, name) {
 // -----------------------------------------------------------------
 // Message handling from the UI thread
 //
-// - { cmd: 'files', put: { path: string | Uint8Array }, remove: [path] }
+// - { cmd: 'files', put: { path: string | Uint8Array }, remove: [path], version }
+// - { cmd: 'patch', path, edits, version }  (version: of the texts with it,
+//   in the output made of them: the 'output' messages of the engine)
 // - { cmd: 'cursor', path, offset }  (offset in bytes)
 // - { cmd: 'start', id, name, seeds: { path: Uint8Array } }  (seeds: files
 //   written by TeX in an earlier session, as if by a previous pass)
@@ -862,12 +873,14 @@ self.onmessage = e => {
     switch (data.cmd) {
         case 'files':
             updateFiles(data);
+            if (data.version !== undefined) filesVersion = data.version;
             if (data.put) prefetchPreambles(data.put);
             if (session?.live) session.update(data);
             break;
 
         case 'patch':
             patchFile(data.path, data.edits);
+            if (data.version !== undefined) filesVersion = data.version;
             if (session?.live) session.update({}, data);
             break;
 

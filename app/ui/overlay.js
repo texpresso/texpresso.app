@@ -1,81 +1,110 @@
 // The overlay of the edits: the text typed shown in the preview at once,
 // before the engine has typeset it.
 //
-// The page of the caret is drawn from its DVI edited: the characters typed
-// set after the glyph of the character before them, those deleted removed,
-// the rest of the line moving with them. In TFM fonts, and the OpenType
-// fonts of LuaTeX, a character is an operation set_char (its code, or its
-// glyph); in the native fonts of XeTeX, a word is an operation of glyphs,
-// rewritten with the glyphs of the characters (from the cmap of the font)
-// and the positions after them moved. It lasts
-// until the engine has the page with the edits: each version of the page
-// that the output gets (the engine lags behind the typing) is edited again,
-// with the edits it does not have yet.
+// Each page of the output is made of a version of the texts: those sent to
+// the engine are numbered (textVersion, index.html), and the engine says
+// which it has with its output (rmain.c: post_output). The page of the caret
+// is drawn with the edits made in the editor since its version (the change
+// log of the editor, composed): its DVI edited, word by word. Each version
+// of the page that the output gets (the engine lags behind the typing, and
+// holds edits in bursts) is edited again with the changes since its own
+// version, until it has the text of the editor.
 //
-// A page is edited when it was drawn with the tags of its glyphs (ui/tags.js,
-// renderer/xdv.js): their places in the text the engine read. That text is
-// one of the versions sent to the engine, the newest whose characters are
-// those of the glyphs around the edit. The edit is then the difference of
-// that version and the text of the editor, if it is simple: on one line,
-// plain text (no command, group, math shift or comment character, no
-// line break), at characters each set by a glyph of their own (not a
-// ligature), in a font whose glyphs the characters typed have. Otherwise,
-// nothing is shown before the engine.
+// A changed place is widened to the words around it; their glyphs are
+// replaced by the characters of the words in the editor (without ligatures
+// or kerns, for the moment the engine takes), and a move keeps the rest of
+// the line after them where the new words end. In TFM fonts, and the
+// OpenType fonts of LuaTeX, a character is an operation set_char (its code,
+// or its glyph); in the native fonts of XeTeX, the words are an operation of
+// glyphs. The glyphs of characters come from the cmap of the font.
 //
-//   const overlay = new Overlay(preview, viewer, { tags, path, doc });
-//   overlay.sent(path, doc)       // a version of a file sent to the engine
-//   overlay.seed(path, doc)       // the text of a file before its first edit
-//   overlay.drawn(index, page)    // a page of the output drawn (its layout)
-//   overlay.update()              // after an edit, or a page drawn
-//   overlay.clear()
+// The words are found by the tags of the glyphs (ui/tags.js,
+// renderer/xdv.js): their places in the text of the version. Words with a
+// command, a group, math or a comment, on two lines, or whose characters
+// the font does not have are not shown before the engine: nor are the other
+// edits of the page, then.
+//
+//   const overlay = new Overlay(preview, viewer, { tags, path, doc, head, versionOf, enabled });
+//   overlay.edited(path, changes, before, after)  // an edit of the editor
+//   overlay.sent(path, doc, version)  // a version of a file sent to the engine
+//   overlay.drawn(index, page)        // a page of the output drawn (its layout)
+//   overlay.update()                  // after an edit, or a page drawn
+//   overlay.moveCaret()               // the caret, if the overlay is shown
 
 import { unitInBp } from '../renderer/xdv.js';
 
 const SET1 = 128, RIGHT4 = 146, XDV_GLYPHS = 253, XDV_TEXT_GLYPHS = 254;
-const HISTORY = 16;     // the versions of a text kept
-const WINDOW = 400;     // bytes around an edit whose glyphs are checked
-const MAX_EDIT = 80;    // characters
+const VERSIONS = 32;    // the versions of a text kept
+const MAX_WORDS = 400;  // characters of the words of an edit
 const MIN_AGREEMENT = 0.85;
 const encoder = new TextEncoder();
-// Characters with a meaning for TeX, and line breaks: no overlay
+// Characters with a meaning for TeX: not in the words edited
 const SPECIAL = /[\\{}$%&#^_~\n\r\t]/;
-const isSpace = c => c === ' ';
+const wordChar = c => c !== undefined && c !== ' ' && !SPECIAL.test(c);
 const checkable = code => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 
 export class Overlay {
     // tags(): the tags (ui/tags.js) or null; path(): the file in the editor;
-    // doc(): its text (a CodeMirror Text)
-    constructor(preview, viewer, { tags, path, doc }) {
-        this.preview = preview;
-        this.viewer = viewer;
-        this.tags = tags;
-        this.path = path;
-        this.doc = doc;
-        this.history = new Map();   // path → [Text], oldest first
-        this.records = new Map();   // page index → { bytes, doc, glyphs, path }
-        this.texts = new WeakMap(); // Text → { string, bytes }
+    // doc(), head(): its text (a CodeMirror Text) and the place of the
+    // caret; versionOf(bytes): the version of the texts of an output;
+    // enabled(): whether to show the edits (the settings)
+    constructor(preview, viewer, { tags, path, doc, head, versionOf, enabled = () => true }) {
+        Object.assign(this, { preview, viewer, tags, path, doc, head, versionOf, enabled });
+        // path → { versions: [{ version, doc }], first: doc, log: [{ changes, doc }] }:
+        // the versions sent, and the edits since the text first (each one
+        // changes the text before it into its doc)
+        this.files = new Map();
+        this.records = new Map();   // page index → { bytes, doc, glyphs, path, version }
+        this.texts = new WeakMap(); // Text → { string, bytes, ascii }
         this.fonts = new Map();     // font definition → its info (see font)
+        this.shown = null;          // { override, layout }: the override shown, as drawn
     }
 
-    sent(path, doc) {
-        const list = this.history.get(path) ?? [];
-        if (list.at(-1) === doc) return;
-        list.push(doc);
-        if (list.length > HISTORY) list.shift();
-        this.history.set(path, list);
+    file(path, doc) {
+        let f = this.files.get(path);
+        if (!f) this.files.set(path, f = { versions: [], first: doc, log: [] });
+        return f;
     }
 
-    // The text of a file before its first edit (what the engine read, if
-    // no version was sent)
-    seed(path, doc) {
-        if (!this.history.get(path)?.length) this.sent(path, doc);
+    edited(path, changes, before, after) {
+        const f = this.file(path, before);
+        if (!f.log.length) f.first = before;
+        f.log.push({ changes, doc: after });
+    }
+
+    sent(path, doc, version) {
+        const f = this.file(path, doc);
+        f.versions.push({ version, doc });
+        if (f.versions.length > VERSIONS) f.versions.shift();
+        // the edits before the oldest version kept are no longer needed
+        const oldest = f.versions[0].doc, k = f.log.findIndex(e => e.doc === oldest);
+        if (k >= 0) {
+            f.first = oldest;
+            f.log.splice(0, k + 1);
+        }
+    }
+
+    // The text of path in a version (the last one sent before), or null
+    docAt(path, version) {
+        return this.files.get(path)?.versions.findLast(v => v.version <= version)?.doc ?? null;
+    }
+
+    // The changes of the editor from doc to its text now, or null
+    changesSince(path, doc) {
+        const f = this.files.get(path);
+        if (!f) return null;
+        const k = doc === f.first ? 0 : f.log.findIndex(e => e.doc === doc) + 1;
+        if (k === 0 && doc !== f.first) return null;
+        let changes = null;
+        for (const e of f.log.slice(k)) changes = changes ? changes.compose(e.changes) : e.changes;
+        return changes;
     }
 
     // The page index of the output drawn: its glyphs, with their places in
-    // the file of the editor (byte offsets in the text the engine read)
+    // the file of the editor (byte offsets in the text of its version)
     drawn(index, page, source = { bytes: this.viewer.bytes, doc: this.viewer.doc }) {
-        const tags = this.tags(), path = this.path();
-        if (!tags || tags.empty || !path) { this.records.delete(index); return; }
+        const tags = this.tags(), path = this.path(), version = this.versionOf(source.bytes);
+        if (!tags || tags.empty || !path || version === undefined) { this.records.delete(index); return; }
         const glyphs = [];
         for (const g of page.tagged ?? []) {
             if (!g.dvi) continue;
@@ -83,13 +112,23 @@ export class Overlay {
             const e = i >= 0 ? tags.log[i] : null;
             const off = e && tags.files[e.file] === path && g.tag < tags.entryEnd(i) ? e.offset + (g.tag - e.clock) : -1;
             const font = this.font(g.dvi.font);
-            glyphs.push({ ...g, off, ch: font ? font.char(g.dvi.code) : -1 });
+            glyphs.push({ ...g, n: glyphs.length, off, ch: font ? font.char(g.dvi.code) : -1 });
         }
-        this.records.set(index, { bytes: source.bytes, doc: source.doc, glyphs, path });
+        this.records.set(index, { bytes: source.bytes, doc: source.doc, glyphs, path, version });
     }
 
-    clear() {
-        this.preview.setOverride(null);
+    update() {
+        const override = this.make();
+        this.shown = override ? { override, layout: null } : null;
+        this.preview.setOverride(override);
+    }
+
+    // The caret placed in the overlay shown (true), or none is shown
+    moveCaret() {
+        const shown = this.shown;
+        if (!shown || this.preview.override !== shown.override) return false;
+        if (shown.layout) shown.override.placeCaret(shown.layout);
+        return true;
     }
 
     // What the overlay needs of a font: { code(codePoint) → the code of its
@@ -118,12 +157,6 @@ export class Overlay {
         return info;
     }
 
-    update() {
-        const override = this.make();
-        if (override) this.preview.setOverride(override);
-        else this.clear();
-    }
-
     text(doc) {
         let t = this.texts.get(doc);
         if (!t) {
@@ -139,167 +172,127 @@ export class Overlay {
         return t.ascii ? index : encoder.encode(t.string.slice(0, index)).length;
     }
 
-    // The override of the page of the caret, or null
+    // The override of the page of the caret (or of page only), or null
     make(only = null) {
         const path = this.path(), now = this.doc();
-        if (!path || !now) return null;
-        const versions = [now, ...(this.history.get(path) ?? []).slice().reverse()];
+        if (!path || !now || !this.enabled()) return null;
         const mark = this.preview.markIndex ?? this.preview.current;
         const pages = only !== null ? [only] : [mark, mark - 1, mark + 1];
-        const target = this.text(now);
         for (const index of pages) {
             const rec = this.records.get(index);
             if (!rec || rec.path !== path) continue;
-            // the version of the page: the one whose characters are most
-            // those of its glyphs around the edit (newest first)
-            let best = null;
-            for (const doc of versions) {
-                const base = this.text(doc);
-                const edit = diff(base.string, target.string);
-                const ba = this.byteOffset(base, edit.a), bb = ba + encoder.encode(edit.del).length;
-                const score = agreement(rec.glyphs, base.bytes, ba, bb);
-                if (score >= MIN_AGREEMENT && (!best || score > best.score)) best = { doc, base, edit, ba, bb, score };
-            }
-            if (!best) continue;
-            // The page has the text of the editor
-            if (best.doc === now || (!best.edit.del && !best.edit.ins)) return null;
-            return this.edit(index, rec, best.base, best.edit, best.ba, best.bb);
+            const base = this.docAt(path, rec.version);
+            if (!base) continue;
+            if (base === now) return null;
+            const changes = this.changesSince(path, base);
+            if (!changes || changes.length !== base.length) continue;
+            // (the version is that of the page)
+            if (agreement(rec.glyphs, this.text(base).bytes) < MIN_AGREEMENT) continue;
+            const edit = this.edit(index, rec, base, changes, now);
+            if (edit !== undefined) return edit;
         }
         return null;
     }
 
-    // The page rec edited: its DVI with edit (base: the text it was made of)
-    edit(index, rec, base, { a, del, ins }, ba, bb) {
-        if (del.length > MAX_EDIT || ins.length > MAX_EDIT || SPECIAL.test(del) || SPECIAL.test(ins)) return null;
-        // not in the name of a command
-        let k = a;
-        while (k > 0 && /[A-Za-z@]/.test(base.string[k - 1])) k--;
-        if (base.string[k - 1] === '\\') return null;
+    // The page rec (of the text base) with changes (to the text now): the
+    // override, null if it cannot be shown, undefined if they are not on it
+    edit(index, rec, baseDoc, changes, now) {
+        const base = this.text(baseDoc), str = base.string;
+        const offs = rec.glyphs.filter(g => g.off >= 0).map(g => g.off);
+        if (!offs.length) return undefined;
+        const lo = Math.min(...offs), hi = Math.max(...offs);
 
-        const glyphs = rec.glyphs, at = off => glyphs.findIndex(g => g.off === off);
-        // The glyphs of the characters deleted: one each (but the spaces)
-        const removed = [], spaces = [];
-        let o = ba;
-        for (const ch of del) {
-            const c = ch.codePointAt(0);
-            if (c === 32) spaces.push(o);
-            else {
-                const i = at(o);
-                if (i < 0 || glyphs[i].ch !== c) return null;
-                removed.push(i);
+        // The places changed, widened to their words, merged
+        const places = [];
+        changes.iterChangedRanges((fromA, toA) => {
+            let a = fromA, b = toA;
+            while (a > 0 && wordChar(str[a - 1])) a--;
+            while (b < str.length && wordChar(str[b])) b++;
+            // no word there (typed after a space): the word before too
+            if (!/[^ ]/.test(str.slice(a, b))) {
+                while (a > 0 && str[a - 1] === ' ') a--;
+                while (a > 0 && wordChar(str[a - 1])) a--;
             }
-            o += utf8Length(c);
+            const last = places.at(-1);
+            if (last && a <= last.b) last.b = Math.max(last.b, b);
+            else places.push({ a, b });
+        });
+        const s = unitInBp(rec.doc), cuts = [], edited = [];
+        for (const p of places) {
+            p.ba = this.byteOffset(base, p.a);
+            p.bb = this.byteOffset(base, p.b);
+            if (p.bb <= lo || p.ba > hi) continue;   // another page
+            p.na = changes.mapPos(p.a, -1);
+            p.nb = changes.mapPos(p.b, 1);
+            const old = str.slice(p.a, p.b), text = now.sliceString(p.na, p.nb);
+            if (old.length > MAX_WORDS || text.length > MAX_WORDS || SPECIAL.test(old) || SPECIAL.test(text)) return null;
+            if (str[p.a - 1] === '\\') return null;
+            // its glyphs: consecutive, on a line, from the first character;
+            // with the ligatures among and next to them (their tags are
+            // not those of their characters)
+            const all = rec.glyphs, inPlace = g => g.off >= p.ba && g.off < p.bb;
+            const ligature = g => !!g && !inPlace(g) && (g.ch < 33 || g.ch > 126);
+            const abut = (u, v) => Math.abs(v.x0 - u.x1) < 0.5 && Math.abs(v.baseline - u.baseline) < 0.5;
+            const tagged = all.filter(inPlace);
+            if (!tagged.length) return null;
+            let first = tagged[0].n, last = tagged.at(-1).n;
+            while (ligature(all[first - 1]) && abut(all[first - 1], all[first])) first--;
+            while (ligature(all[last + 1]) && abut(all[last], all[last + 1])) last++;
+            const G = all.slice(first, last + 1);
+            if (G[0].off !== p.ba && !ligature(G[0])) return null;
+            if (G.some(g => !inPlace(g) && !ligature(g) || Math.abs(g.baseline - G[0].baseline) > 0.5)) return null;
+            const font = this.font(G[0].dvi.font), word = !!G[0].dvi.word;
+            if (!font || G.some(g => g.dvi.font !== G[0].dvi.font || !!g.dvi.word !== word)) return null;
+            // the characters: their codes and advances, spaces as advances
+            const chars = [];
+            for (const c of text) {
+                const cp = c.codePointAt(0);
+                if (cp === 32) { chars.push({ space: true, advance: Math.round(font.space), units: 1 }); continue; }
+                const code = font.code(cp);
+                if (!code) return null;
+                chars.push({ code, advance: Math.round(font.advance(code)), units: c.length });
+            }
+            Object.assign(p, { G, chars, word });
+            // the moves between the glyphs replaced (glue, kerns): undone
+            const extent = (G.at(-1).x1 - G[0].x0) / s;
+            if (!word) {
+                const rest = Math.round(extent - G.reduce((w, g) => w + g.dvi.width, 0));
+                const ops = [];
+                p.starts = chars.map(ch => {
+                    const start = ops.length;
+                    ops.push(...(ch.space ? [RIGHT4, ...s32(ch.advance)] : setChar(ch.code)));
+                    return start;
+                });
+                if (rest) ops.push(RIGHT4, ...s32(-rest));
+                for (const g of G) cuts.push([g.dvi.pos, g.dvi.end, []]);
+                cuts.push([G[0].dvi.pos, G[0].dvi.pos, ops]);
+                p.ops = ops;
+            } else {
+                // the operations of the words: all their glyphs replaced
+                const words = [...new Set(G.map(g => g.dvi.pos))].map(pos => readGlyphs(rec.bytes, pos));
+                if (words.some(w => !w) || words.reduce((n, w) => n + w.ids.length, 0) !== G.length) return null;
+                const rest = Math.round(extent - words.reduce((w, op) => w + op.width, 0));
+                const out = { dx: [], dy: [], ids: [] };
+                let x = 0;
+                p.glyph = chars.map(ch => {
+                    const i = ch.space ? -1 : out.ids.length;
+                    if (!ch.space) { out.dx.push(x); out.dy.push(0); out.ids.push(ch.code); }
+                    x += ch.advance;
+                    return i;
+                });
+                const bytes = writeGlyphs(x, out);
+                if (rest) bytes.push(RIGHT4, ...s32(-rest));
+                words.forEach((w, i) => cuts.push([w.pos, w.end, i ? [] : bytes]));
+            }
+            edited.push(p);
         }
-        // The text typed goes after the glyph of the character before, or
-        // before that of the character after (at the start of a word)
-        const before = a > 0 ? base.string.codePointAt(a - (/[\udc00-\udfff]/.test(base.string[a - 1]) ? 2 : 1)) : 32;
-        const p = before !== 32 ? at(ba - utf8Length(before)) : -1;
-        const n = at(bb);
-        let anchor, after;
-        if (p >= 0 && glyphs[p].ch === before) { anchor = p; after = true; }
-        else if (n >= 0) { anchor = n; after = false; }
-        else return null;
-        const A = glyphs[anchor], font = this.font(A.dvi.font);
-        if (!font) return null;
-        const word = !!A.dvi.word;
-        // the glyphs removed are of the same kind (sets, or words)
-        if (removed.some(i => !!glyphs[i].dvi.word !== word)) return null;
+        if (!edited.length) return undefined;
 
-        // The characters typed: their glyphs, and spaces
-        const typed = [];
-        for (const c of ins) {
-            const cp = c.codePointAt(0);
-            if (cp === 32) { typed.push({ space: Math.round(font.space) }); continue; }
-            const code = font.code(cp);
-            if (!code) return null;
-            typed.push({ code, advance: Math.round(font.advance(code)) });
-        }
-        // The spaces deleted: the glue between the glyphs around them
-        const s = unitInBp(rec.doc);
-        let gap = 0;
-        for (const o of spaces) {
-            const u = at(o - 1), v = at(o + 1);
-            // (on a line: not a line break)
-            if (u < 0 || v < 0 || v !== u + 1 || Math.abs(glyphs[v].baseline - glyphs[u].baseline) > 0.5) return null;
-            gap += (glyphs[v].x0 - glyphs[u].x1) / s;
-        }
-
-        // The cuts of the page: [from, to, bytes], from its end
+        // The page edited
         const page = rec.doc.pages[index];
         if (!page) return null;
-        const cuts = [];
-        const right = v => [RIGHT4, ...s32(v)];
-        let caret;
-        if (!word) {
-            // sets: typed after (or before) the anchor, deleted removed
-            const ops = [];
-            let last = -1;
-            for (const t of typed) {
-                if (t.space) { ops.push(...right(t.space)); continue; }
-                last = ops.length;
-                ops.push(...setChar(t.code));
-            }
-            if (gap) ops.push(...right(-Math.round(gap)));
-            const pos = after ? A.dvi.end : A.dvi.pos;
-            for (const i of removed) cuts.push([glyphs[i].dvi.pos, glyphs[i].dvi.end, []]);
-            cuts.push([pos, pos, ops]);
-            sortCuts(cuts);
-            const start = moved(cuts, pos) - ops.length;
-            if (last >= 0 && !isSpace(ins.at(-1))) caret = { pos: start + last, index: 0, after: true };
-            else if (n >= 0) caret = { pos: moved(cuts, glyphs[n].dvi.pos), index: glyphs[n].dvi.index ?? 0, after: false };
-            else caret = { pos: moved(cuts, A.dvi.pos), index: 0, after: true };
-        } else {
-            // words: each one rewritten, without its glyphs deleted, with
-            // the glyphs typed at the anchor
-            const words = new Map(); // pos → { removed: Set, insert: { k, typed } }
-            const wordOf = g => {
-                if (!words.has(g.dvi.pos)) words.set(g.dvi.pos, { pos: g.dvi.pos, end: g.dvi.end, removed: new Set(), insert: null });
-                return words.get(g.dvi.pos);
-            };
-            for (const i of removed) wordOf(glyphs[i]).removed.add(glyphs[i].dvi.index);
-            wordOf(A).insert = { k: A.dvi.index + (after ? 1 : 0), typed };
-            let caretIndex = null;
-            for (const w of words.values()) {
-                const op = readGlyphs(rec.bytes, w.pos);
-                if (!op || op.end !== w.end) return null;
-                const out = { dx: [], dy: [], ids: [] };
-                let shift = 0;
-                const insert = j => {
-                    if (w.insert?.k !== j) return;
-                    const x = j < op.ids.length ? op.dx[j] : op.width, y = op.dy[Math.min(j, op.ids.length - 1)] ?? 0;
-                    for (const t of w.insert.typed) {
-                        if (t.space) { shift += t.space; continue; }
-                        out.dx.push(x + shift); out.dy.push(y); out.ids.push(t.code);
-                        shift += t.advance;
-                        caretIndex = out.ids.length - 1;
-                    }
-                    if (isSpace(ins.at(-1)) || caretIndex === null) caretIndex = -(out.ids.length + 1);
-                };
-                for (let j = 0; j < op.ids.length; j++) {
-                    insert(j);
-                    if (w.removed.has(j)) shift -= (j + 1 < op.ids.length ? op.dx[j + 1] : op.width) - op.dx[j];
-                    else { out.dx.push(op.dx[j] + shift); out.dy.push(op.dy[j]); out.ids.push(op.ids[j]); }
-                }
-                insert(op.ids.length);
-                w.bytes = writeGlyphs(op.width + shift, out);
-                w.count = out.ids.length;
-                cuts.push([w.pos, w.end, w.bytes]);
-            }
-            // the spaces deleted: before the word after them
-            if (gap) {
-                const v = at(spaces.at(-1) + 1);
-                cuts.push([glyphs[v].dvi.pos, glyphs[v].dvi.pos, right(-Math.round(gap))]);
-            }
-            sortCuts(cuts);
-            const w = words.get(A.dvi.pos), pos = moved(cuts, A.dvi.pos);
-            // after the last glyph typed, else before the glyph at the
-            // place typed (-(k + 1)), or after the last one of the word
-            if (caretIndex >= 0) caret = { pos, index: caretIndex, after: true };
-            else if (-caretIndex - 1 < w.count) caret = { pos, index: -caretIndex - 1, after: false };
-            else caret = { pos, index: w.count - 1, after: true };
-        }
-
-        let out = Array.from(rec.bytes.subarray(page.start, page.end));
+        sortCuts(cuts);
+        const out = Array.from(rec.bytes.subarray(page.start, page.end));
         for (const [from, to, add] of cuts) {
             if (from < page.start || to > page.end) return null;
             out.splice(from - page.start, to - from, ...add);
@@ -311,21 +304,70 @@ export class Overlay {
         const doc = { ...rec.doc, pages: rec.doc.pages.slice(0, index + 1) };
         doc.pages[index] = { ...page, end: page.start + pageBytes.length };
 
-        return {
+        // The caret at head (in the text now): { pos, index, after }, a
+        // glyph of the page edited and the side of it, or null
+        const inverse = changes.invert(baseDoc);
+        const glyphOf = (p, i, after) => {
+            if (p.chars[i].space) return null;
+            return p.word
+                ? { pos: moved(cuts, p.G[0].dvi.pos), index: p.glyph[i], after }
+                : { pos: moved(cuts, p.G[0].dvi.pos) - p.ops.length + p.starts[i], index: 0, after };
+        };
+        const removed = new Set(edited.flatMap(p => p.G));
+        const caretOf = head => {
+            for (const p of edited) {
+                if (head < p.na || head > p.nb) continue;
+                // k: the characters of the words before head
+                let k = 0;
+                for (let u = p.na; u < head && k < p.chars.length; k++) u += p.chars[k].units;
+                if (k < p.chars.length && !p.chars[k].space) return glyphOf(p, k, false);
+                if (k > 0 && !p.chars[k - 1].space) return glyphOf(p, k - 1, true);
+            }
+            // elsewhere (or between spaces): at the glyph of its place in
+            // the text of the page, after the one before, before the one after
+            const h = this.byteOffset(base, inverse.mapPos(head, 1));
+            const at = off => rec.glyphs.find(g => g.off === off && !removed.has(g));
+            for (const [g, after] of [[at(h), false], [at(h - 1), true], [at(h + 1), false]])
+                if (g) return { pos: moved(cuts, g.dvi.pos), index: g.dvi.index ?? 0, after };
+            return null;
+        };
+
+        const override = {
             index, bytes, doc, pageBytes,
             base: rec.bytes.subarray(page.start, page.end),
-            onDrawn: layout => {
-                const g = layout.tagged?.find(t => t.dvi?.pos === caret.pos && (t.dvi.index ?? 0) === caret.index);
+            placeCaret: layout => {
+                const caret = caretOf(this.head());
+                const g = caret && layout.tagged?.find(t => t.dvi?.pos === caret.pos && (t.dvi.index ?? 0) === caret.index);
                 if (!g) return;
                 const x = caret.after ? g.x1 : g.x0;
                 this.preview.mark(index, [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], { kind: 'caret' });
             },
+            onDrawn: layout => {
+                if (this.shown?.override === override) this.shown.layout = layout;
+                override.placeCaret(layout);
+            },
             rebase: (i, layout, source) => {
                 this.drawn(i, layout, source);
-                return this.make(i);
+                const next = this.make(i);
+                this.shown = next ? { override: next, layout: null } : null;
+                return next;
             },
         };
+        return override;
     }
+}
+
+// How much the glyphs of a page are the characters of the text at their
+// places (letters and digits): the fraction of them. Not all are (in math,
+// the tags are those of the characters around)
+function agreement(glyphs, bytes) {
+    let checked = 0, same = 0;
+    for (const g of glyphs) {
+        if (g.off < 0 || !checkable(g.ch)) continue;
+        checked++;
+        if (bytes[g.off] === g.ch) same++;
+    }
+    return checked >= 8 ? same / checked : 0;
 }
 
 // Cuts [from, to, bytes] in the order to apply them: from the end, a
@@ -345,7 +387,7 @@ function setChar(code) {
     return [SET1 + 1, code >> 8, code & 255];
 }
 
-// An operation of glyphs at pos: { width, dx, dy, ids, end }
+// An operation of glyphs at pos: { pos, end, width, dx, dy, ids }
 function readGlyphs(b, pos) {
     let r = pos;
     const u16 = () => { const v = b[r] << 8 | b[r + 1]; r += 2; return v; };
@@ -356,7 +398,7 @@ function readGlyphs(b, pos) {
     const width = i32(), n = u16(), dx = [], dy = [], ids = [];
     for (let i = 0; i < n; i++) { dx.push(i32()); dy.push(i32()); }
     for (let i = 0; i < n; i++) ids.push(u16());
-    return { width, dx, dy, ids, end: r };
+    return { pos, end: r, width, dx, dy, ids };
 }
 
 function writeGlyphs(width, { dx, dy, ids }) {
@@ -364,35 +406,6 @@ function writeGlyphs(width, { dx, dy, ids }) {
     for (let i = 0; i < ids.length; i++) out.push(...s32(dx[i]), ...s32(dy[i]));
     for (const id of ids) out.push(id >> 8, id & 255);
     return out;
-}
-
-function utf8Length(c) {
-    return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-}
-
-// The difference of two strings: a, the start of the change, del the text
-// replaced in a, ins the text in b
-function diff(a, b) {
-    let start = 0;
-    const max = Math.min(a.length, b.length);
-    while (start < max && a.charCodeAt(start) === b.charCodeAt(start)) start++;
-    let end = 0;
-    while (end < max - start && a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)) end++;
-    return { a: start, del: a.slice(start, a.length - end), ins: b.slice(start, b.length - end) };
-}
-
-// How much the glyphs of the page around the change [ba, bb) of text are
-// its characters (letters and digits): the fraction of them, 0 if too few.
-// Not all are (in math, the tags are those of the characters around)
-function agreement(glyphs, bytes, ba, bb) {
-    let checked = 0, same = 0;
-    for (const g of glyphs) {
-        if (g.off < 0 || g.off < ba - WINDOW || g.off >= bb + WINDOW || !checkable(g.ch)) continue;
-        if (g.off >= ba && g.off < bb) continue;
-        checked++;
-        if (bytes[g.off] === g.ch) same++;
-    }
-    return checked >= 8 ? same / checked : 0;
 }
 
 function s32(v) {
