@@ -713,9 +713,12 @@ EOF
       grep -v '^  !' "$OUT/app-headers"
       echo "  X-Content-Type-Options: nosniff"
       echo "  Referrer-Policy: strict-origin-when-cross-origin"
-      echo
-      echo "/import.html"
-      echo "  Content-Security-Policy: frame-ancestors $SITE_ORIGIN"
+      # (Cloudflare answers import.html with a redirect to /import)
+      for path in /import.html /import; do
+        echo
+        echo "$path"
+        echo "  Content-Security-Policy: frame-ancestors $SITE_ORIGIN"
+      done
     } > "$OUT/app/assets/_headers"
     [ ! -f "$SITE/public/_headers" ] || sed -e "s|$SITE_APP_LINK|$ORIGIN|g" "$SITE/public/_headers" > "$site/_headers"
     # The app's former folder on its new host, and the site's addresses
@@ -867,7 +870,7 @@ check() {
   if [ -n "$DROPBOX_APP_KEY" ]; then
     printf '%s\n' "$config" | grep -q "^    dropbox: { appKey: '$DROPBOX_APP_KEY' }," && ok "config.js: Dropbox sync on" ||
       ko "config.js: not the Dropbox app key: deploy app again"
-    code=$(curl -s -o /dev/null -w '%{http_code}' "${APP_URL}dropbox.html")
+    code=$(curl -s -L -o /dev/null -w '%{http_code}' "${APP_URL}dropbox.html")
     [ "$code" = 200 ] && ok "dropbox.html, the login's way back" || ko "dropbox.html: HTTP $code"
   fi
   # The mailbox: a room nobody made is not there (nothing saved); and the
@@ -890,7 +893,8 @@ check() {
   fi
   if [ -n "$SPLIT" ]; then
     # The frame the page of the former address brings the projects with
-    h=$(get "${APP_URL}import.html")
+    # (x.html is redirected to x: the headers of the page at the end)
+    h=$(get -L "${APP_URL}import.html")
     [ "$(printf '%s\n' "$h" | head -1 | tr -d '\r' | cut -d' ' -f2)" = 200 ] && ok "import.html" || ko "import.html: $(printf '%s\n' "$h" | head -1)"
     [ "$(printf '%s\n' "$h" | header content-security-policy)" = "frame-ancestors $SITE_ORIGIN" ] &&
       ok "import.html: shown in a frame by $SITE_ORIGIN only" || ko "import.html: not 'frame-ancestors $SITE_ORIGIN': check _headers"
