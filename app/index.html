@@ -288,6 +288,9 @@
   #settings-dialog legend { padding: 0; margin-bottom: .1rem; }
   #settings-dialog fieldset label { display: inline-flex; margin-right: .8rem; }
   #settings-dialog .hint { color: var(--muted); font-size: .8rem; margin: -.2rem 0 .3rem 1.6rem; }
+  /* an option of the one above it: grayed out while that one is off */
+  #settings-dialog .sub-option { margin-left: 1.6rem; }
+  #settings-dialog .sub-option:has(input:disabled) { opacity: .5; }
   .cm-author { text-decoration: underline 2px var(--author); text-underline-offset: 3px; text-decoration-skip-ink: none; }
   #author-tip { position: fixed; z-index: 30; pointer-events: none; padding: .15rem .45rem; border-radius: 4px;
                 background: var(--author); color: #111; font-size: .85rem; box-shadow: 0 1px 4px rgba(0,0,0,.3);
@@ -576,11 +579,12 @@
   <form method="dialog">
     <p class="dlg-title">Settings</p>
     <p class="dlg-note">Kept in this browser.</p>
-    <label><input type="checkbox" name="cursor"> Show the place of the cursor in the preview</label>
-    <p class="hint">The preview scrolls to keep it on screen as you move or type.</p>
-    <label><input type="checkbox" name="predict"> Show typing in the preview at once</label>
-    <p class="hint">The words edited are drawn before the engine has typeset them (without kerning or
-      ligatures), then replaced by its output.</p>
+    <label><input type="checkbox" name="cursor"> Show the cursor in the preview</label>
+    <p class="hint">The preview scrolls to keep it in view.</p>
+    <div class="sub-option">
+      <label><input type="checkbox" name="predict"> Show typing immediately</label>
+      <p class="hint">Before the engine catches up, without kerning.</p>
+    </div>
     <label><input type="checkbox" name="swap"> Preview on the left</label>
     <label><input type="checkbox" name="vim"> Vim keys</label>
     <p class="hint">In the editor: Esc for normal mode, <kbd>:w</kbd> saves.</p>
@@ -1991,6 +1995,7 @@
     $('settings').addEventListener('click', () => {
         settingsForm.cursor.checked = settings.cursor ?? true;
         settingsForm.predict.checked = settings.predict ?? true;
+        settingsForm.predict.disabled = !settingsForm.cursor.checked;
         settingsForm.swap.checked = settings.swap;
         settingsForm.vim.checked = settings.vim;
         settingsForm.crashes.checked = settings.crashes;
@@ -2039,6 +2044,8 @@
         if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
         if (e.target === settingsForm.engine) return changeEngine(e.target.value);
         if (e.target === settingsForm.cursor) settings.cursor = settingsForm.cursor.checked;
+        // (typing is shown at the cursor)
+        settingsForm.predict.disabled = !settingsForm.cursor.checked;
         if (e.target === settingsForm.predict) settings.predict = settingsForm.predict.checked;
         settings.swap = settingsForm.swap.checked;
         const vimChanged = settings.vim !== settingsForm.vim.checked;
