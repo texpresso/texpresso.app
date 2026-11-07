@@ -312,6 +312,34 @@ export class Project {
         await done(tx);
     }
 
+    // A project brought from the app at its former address (import.html):
+    // its record, meta and files ([path, bytes]), and its entries of the
+    // state store ([key, value], as 'folder:' + id). Not when a project of
+    // this id is here already (brought before): false
+    static async bring({ record, meta, files, state }) {
+        const tx = await transaction(['projects', 'files', 'meta', 'state'], 'readwrite');
+        if (!tx) throw new Error('this browser does not let the app keep files');
+        const projects = tx.objectStore('projects');
+        if (await request(projects.getKey(record.id)) !== undefined) return false;
+        projects.put(record, record.id);
+        if (meta) tx.objectStore('meta').put(meta, record.id);
+        for (const [path, data] of files) tx.objectStore('files').put(data, [record.id, path]);
+        for (const [key, value] of state) tx.objectStore('state').put(value, key);
+        await done(tx);
+        return true;
+    }
+
+    // Entries of the state store brought along (the accounts, the current
+    // project): those not set here
+    static async bringState(entries) {
+        const tx = await transaction('state', 'readwrite');
+        if (!tx) return;
+        const store = tx.objectStore('state');
+        for (const [key, value] of entries)
+            if (await request(store.getKey(key)) === undefined) store.put(value, key);
+        await done(tx);
+    }
+
     // Files written by TeX kept across sessions (the page's outputs pane),
     // in the state store: { keep: { path: bool }, files: { path: bytes } }
     static async outputs(id) {

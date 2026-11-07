@@ -180,7 +180,10 @@ The scripts, in `deploy/`:
   lifetime, then checks a few files through `URL`.
 - `app/cloudflare/worker.js`: the Worker. It serves the static files and, at
   `signal/ROOM`, relays the encrypted messages peers exchange to connect
-  to each other (a Durable Object per room).
+  to each other (a Durable Object per room). With the app on a host of
+  its own, `app/cloudflare/site-worker.js` serves the site on its host,
+  and `site/moved/` is the page left at the app's former address, which
+  brings each browser's projects to `app/import.html` at the new one.
 
 The bundles and the formats are cached as immutable: a changed bundle is
 a new bundle, with a new name (see

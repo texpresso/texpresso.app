@@ -10,7 +10,9 @@
 //   <app path>/mailbox/...     the changes of shared projects kept for those
 //                              who come back, a Durable Object per room
 //                              (see mailbox.js)
-//   the site's functions       Pages Functions of site/ (see site.js)
+//   the site's functions       Pages Functions of site/ (see site.js),
+//                              when the site is on the same host (else
+//                              site-worker.js serves it)
 //
 // The site's redirects (site/public/_redirects) are answered before it.
 //
@@ -24,6 +26,7 @@ import { feedback } from './feedback.js';
 import { crashes } from './crashes.js';
 import { mailbox, MailboxRoom } from './mailbox.js';
 import { SITE_ROUTES } from './site.js';
+import { pagesFunction } from './pages.js';
 
 export { MailboxRoom };
 
@@ -50,18 +53,6 @@ export default {
         return new Response('Not found', { status: 404 });
     },
 };
-
-// A Pages Function (functions/PATH.js): onRequestMethod, or onRequest
-function pagesFunction(module, request, env, ctx) {
-    const method = request.method[0] + request.method.slice(1).toLowerCase();
-    const handler = module[`onRequest${method}`] ?? module.onRequest;
-    if (!handler) return new Response('Method not allowed', { status: 405 });
-    return handler({
-        request, env, params: {}, data: {},
-        waitUntil: ctx.waitUntil.bind(ctx),
-        next: () => env.ASSETS.fetch(request),
-    });
-}
 
 export class Room extends DurableObject {
     constructor(ctx, env) {

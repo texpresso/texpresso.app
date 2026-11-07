@@ -5,6 +5,13 @@
 
 # Address of the app, in a folder of the host of the site (site/)
 APP_URL=https://example.com/beta/
+# Or on a host of its own, the site on another (a Worker each), and the
+# page bringing the projects of the browsers from the app's former folder
+# (deploy/README.md, "The app on a host of its own")
+#APP_URL=https://edit.example.com/
+#SITE_URL=https://example.com/
+#MOVED_FROM=/beta/
+#SITE_WORKER_NAME=texpresso-site
 # Public address of the bucket (its custom domain)
 DATA_URL=https://data.example.com
 BUCKET=texpresso-data
