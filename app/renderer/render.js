@@ -10,7 +10,7 @@
 // pixels: the size it is displayed at, so that it is not resampled.
 
 import { XdvScanner, interpretPage } from './xdv.js';
-import { FontManager } from './fonts.js';
+import { FontManager, transformBox } from './fonts.js';
 import { ImageManager } from './images.js';
 import { compose, invert, scale, preTranslate, warnOnce } from './pdfcode.js';
 import { cssColor } from './color.js';
@@ -73,6 +73,95 @@ function placeImage(xf, box) {
     if (xf.bbox) m = preTranslate(m, -ref[0], -ref[1]);
     return { matrix: compose(m, xf.ctm), clip: xf.clip && xf.bbox ? xf.bbox : null };
 }
+
+// Damage tracking: when a canvas is drawn again at the same size, only the
+// region where the items differ from those drawn last time is painted again
+// (the items over it drawn on another canvas, then copied).
+
+// Structural equality of two items or of their values
+function sameValue(a, b, depth = 0) {
+    if (a === b || (a !== a && b !== b)) return true; // (NaN too)
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || depth > 8) return false;
+    const list = Array.isArray(a) || ArrayBuffer.isView(a);
+    if (list !== (Array.isArray(b) || ArrayBuffer.isView(b))) return false;
+    if (list) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++)
+            if (!sameValue(a[i], b[i], depth + 1)) return false;
+        return true;
+    }
+    if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    for (const k of keys)
+        if (!sameValue(a[k], b[k], depth + 1)) return false;
+    return true;
+}
+
+// (glyphs, nearly all the items, compared quickly: see pdfcode.js)
+function sameItem(a, b) {
+    if (a.type !== 'glyph' || b.type !== 'glyph') return sameValue(a, b);
+    const m = a.ctm, n = b.ctm;
+    return a.glyph === b.glyph && m[4] === n[4] && m[5] === n[5] && m[0] === n[0] && m[1] === n[1]
+        && m[2] === n[2] && m[3] === n[3] && a.alpha === b.alpha && a.blend === b.blend
+        && (a.font === b.font || sameValue(a.font, b.font)) && sameValue(a.color, b.color);
+}
+
+const NO_BOX = null; // draws nothing
+
+// The bounds of the points of a path ([op, ...coordinates]) through m
+function pathBox(path, m) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const c of path)
+        for (let i = 1; i + 1 < c.length; i += 2) {
+            const x = m[0] * c[i] + m[2] * c[i + 1] + m[4], y = m[1] * c[i] + m[3] * c[i + 1] + m[5];
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        }
+    return x0 <= x1 ? [x0, y0, x1, y1] : NO_BOX;
+}
+
+// The bounds of an item on the page (in bp, y down), NO_BOX, or undefined
+// when unknown (it may draw anywhere)
+function itemBox(item, fonts) {
+    switch (item.type) {
+        case 'glyph': {
+            // (a face not loaded: unknown, it may have drawn before)
+            const box = fonts.glyphBox(item.font, item.glyph);
+            return box ? transformBox(box, item.ctm) : box;
+        }
+        case 'fill':
+            return pathBox(item.path, item.ctm);
+        case 'stroke': {
+            const box = pathBox(item.path, item.ctm);
+            if (!box) return box;
+            const m = item.ctm, k = Math.max(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3]));
+            const w = item.width * Math.max(item.miter ?? 10, 1) * k / 2;
+            return [box[0] - w, box[1] - w, box[2] + w, box[3] + w];
+        }
+    }
+    return undefined;
+}
+
+// The region where two lists of items differ: [x0, y0, x1, y1] in bp, NO_BOX
+// when they draw the same, or undefined when it is unknown
+function damage(before, after, fonts) {
+    const n = Math.min(before.length, after.length);
+    let start = 0, end = 0;
+    while (start < n && sameItem(before[start], after[start])) start++;
+    while (end < n - start && sameItem(before[before.length - 1 - end], after[after.length - 1 - end])) end++;
+    let box = NO_BOX;
+    for (const [items, to] of [[before, before.length - end], [after, after.length - end]])
+        for (let i = start; i < to; i++) {
+            const b = itemBox(items[i], fonts);
+            if (b === undefined) return undefined;
+            if (b) box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]),
+                                Math.max(box[2], b[2]), Math.max(box[3], b[3])] : b;
+        }
+    return box;
+}
+
+const meets = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 
 // Draws display lists (see pdfcode.js) on a canvas. device maps the page
 // (bp) to the pixels of the canvas.
@@ -305,6 +394,10 @@ export class XdvViewer {
         this.scanner = new XdvScanner();
         this.bytes = new Uint8Array(0);
         this.doc = this.scanner.update(this.bytes);
+        // Damage tracking (see damage): canvas → what was drawn on it last,
+        // { items, width, height }
+        this.partialRedraw = true;
+        this.drawn = new WeakMap();
     }
 
     // changedFrom: the offset of the first byte that may differ from the
@@ -329,7 +422,9 @@ export class XdvViewer {
         return this.doc.pages.findIndex(page => page.dests?.includes(name));
     }
 
-    // source: { bytes, doc } to draw in place of the output (ui/overlay.js)
+    // source: { bytes, doc } to draw in place of the output (ui/overlay.js).
+    // The page returned has damage: the region painted again, [x0, y0, x1,
+    // y1] in pixels, or null when all was
     async renderPage(index, canvas, zoom = 1, pixels = null, source = null) {
         const { fonts, images } = this, { doc, bytes } = source ?? this;
         await fonts.prepareMetrics(doc);
@@ -362,23 +457,81 @@ export class XdvViewer {
                 if (drawable) placed.set(item, { drawable, matrix, clip });
             }),
         ]);
-        canvas.width = width;
-        canvas.height = height;
-        canvas.style.width = `${canvas.width / dpr}px`;
-        canvas.style.height = `${canvas.height / dpr}px`;
+        // The region to paint again, in pixels (null: all)
+        let region = null;
+        const last = this.drawn.get(canvas);
+        this.drawn.delete(canvas);
+        if (this.partialRedraw && last && last.width === width && last.height === height
+            && canvas.width === width && canvas.height === height) {
+            const box = damage(last.items, page.items, fonts);
+            if (box === NO_BOX) region = [0, 0, 0, 0];
+            else if (box) {
+                // (a margin for the antialiasing)
+                const x0 = Math.max(0, Math.floor(box[0] * kx) - 2), y0 = Math.max(0, Math.floor(box[1] * ky) - 2);
+                const x1 = Math.min(width, Math.ceil(box[2] * kx) + 2), y1 = Math.min(height, Math.ceil(box[3] * ky) + 2);
+                if ((x1 - x0) * (y1 - y0) < width * height / 2)
+                    region = x0 < x1 && y0 < y1 ? [x0, y0, x1, y1] : [0, 0, 0, 0];
+            }
+        }
+        page.damage = region;
+        if (!region) {
+            canvas.width = width;
+            canvas.height = height;
+            canvas.style.width = `${canvas.width / dpr}px`;
+            canvas.style.height = `${canvas.height / dpr}px`;
+        }
+        if (region && region[0] === region[2]) { // nothing changed
+            this.drawn.set(canvas, { items: page.items, width, height });
+            return page;
+        }
 
-        const ctx = canvas.getContext('2d');
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalAlpha = 1;
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.fillStyle = 'white';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        const painter = new Painter(canvas, scale(kx, ky), { fonts, store: doc.store, images: placed });
-        ctx.save();
-        painter.draw(page.items);
-        painter.finish();
-        ctx.restore();
+        const env = { fonts, store: doc.store, images: placed };
+        if (!region) {
+            const ctx = canvas.getContext('2d');
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            const painter = new Painter(canvas, scale(kx, ky), env);
+            ctx.save();
+            painter.draw(page.items);
+            painter.finish();
+            ctx.restore();
+        } else {
+            // The region drawn on another canvas, at the same place (drawn
+            // elsewhere, the glyphs are not antialiased the same, nor cut by a
+            // clip), then copied
+            const [x0, y0, x1, y1] = region, w = x1 - x0, h = y1 - y0;
+            const patch = this.patch ??= document.createElement('canvas');
+            if (patch.width < width || patch.height < height) {
+                patch.width = Math.max(patch.width, width);
+                patch.height = Math.max(patch.height, height);
+            }
+            const pctx = patch.getContext('2d');
+            pctx.setTransform(1, 0, 0, 1, 0, 0);
+            pctx.globalAlpha = 1;
+            pctx.globalCompositeOperation = 'source-over';
+            pctx.fillStyle = 'white';
+            pctx.fillRect(x0, y0, w, h);
+            // the items that draw nowhere near it left out
+            const near = [x0 / kx, y0 / ky, x1 / kx, y1 / ky];
+            const items = page.items.filter(item => {
+                const b = itemBox(item, fonts);
+                return b === undefined || (b && meets(b, near));
+            });
+            const painter = new Painter(patch, scale(kx, ky), env);
+            pctx.save();
+            painter.draw(items);
+            painter.finish();
+            pctx.restore();
+            const ctx = canvas.getContext('2d');
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = 'source-over'; // (opaque: a copy)
+            ctx.drawImage(patch, x0, y0, w, h, x0, y0, w, h);
+        }
+        this.drawn.set(canvas, { items: page.items, width, height });
         return page;
     }
 }

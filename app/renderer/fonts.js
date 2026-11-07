@@ -57,6 +57,25 @@ function pathFromCommands(commands) {
     return p;
 }
 
+// The bounding box of the control points, [x0, y0, x1, y1], or null
+function boxOfCommands(commands) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const c of commands)
+        for (let i = 1; i + 1 < c.length; i += 2) {
+            x0 = Math.min(x0, c[i]); x1 = Math.max(x1, c[i]);
+            y0 = Math.min(y0, c[i + 1]); y1 = Math.max(y1, c[i + 1]);
+        }
+    return x0 <= x1 ? [x0, y0, x1, y1] : null;
+}
+
+// The bounds of box [x0, y0, x1, y1] transformed by m
+export function transformBox(b, m) {
+    const xa = m[0] * b[0], xb = m[0] * b[2], ya = m[1] * b[0], yb = m[1] * b[2];
+    const xc = m[2] * b[1], xd = m[2] * b[3], yc = m[3] * b[1], yd = m[3] * b[3];
+    return [Math.min(xa, xb) + Math.min(xc, xd) + m[4], Math.min(ya, yb) + Math.min(yc, yd) + m[5],
+            Math.max(xa, xb) + Math.max(xc, xd) + m[4], Math.max(ya, yb) + Math.max(yc, yd) + m[5]];
+}
+
 function openTypeCommands(glyph) {
     return glyph.path.commands.map(c =>
         c.type === 'C' ? ['C', c.x1, c.y1, c.x2, c.y2, c.x, c.y] :
@@ -211,18 +230,35 @@ export class FontManager {
         return cmap;
     }
 
-    // { path: Path2D in glyph units (y up), matrix: [a, b, c, d] to DVI units (y down), color }
+    // { path: Path2D in glyph units (y up), box: its bounds [x0, y0, x1, y1]
+    // (or null: empty), matrix: [a, b, c, d] to DVI units (y down), color }
     glyph(def, glyph) {
         const face = this.faces.get(def);
         if (!face) return null;
-        let path = face.paths.get(glyph);
-        if (path === undefined) {
+        let outline = face.paths.get(glyph);
+        if (outline === undefined) {
             const commands = face.commands(glyph);
-            path = commands ? pathFromCommands(commands) : null;
-            face.paths.set(glyph, path);
+            outline = commands ? { path: pathFromCommands(commands), box: boxOfCommands(commands) } : null;
+            face.paths.set(glyph, outline);
         }
-        if (!path) return null;
+        if (!outline) return null;
         const s = face.size / face.unitsPerEm;
-        return { path, matrix: [s * face.extend, 0, s * face.slant, -s], color: face.color };
+        return { path: outline.path, box: outline.box,
+                 matrix: [s * face.extend, 0, s * face.slant, -s], color: face.color };
+    }
+
+    // The bounds of a glyph in DVI units (y down) [x0, y0, x1, y1], null when
+    // it draws nothing, undefined when its face is not loaded
+    glyphBox(def, glyph) {
+        const face = this.faces.get(def);
+        if (!face) return face === null ? null : undefined;
+        face.boxes ??= new Map();
+        let box = face.boxes.get(glyph);
+        if (box === undefined) {
+            const g = this.glyph(def, glyph);
+            box = g?.box ? transformBox(g.box, [...g.matrix, 0, 0]) : null;
+            face.boxes.set(glyph, box);
+        }
+        return box;
     }
 }
