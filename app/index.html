@@ -449,11 +449,10 @@
   #share-dialog:not(.on) .share-on, #share-dialog.on .share-off { display: none; }
   #share-users .user::before { content: '●'; color: var(--color); margin-right: .2rem; }
   #share-users .user + .user { margin-left: .6rem; }
-  #share-menu .menu-trigger { border: 1px solid var(--border); padding: .1rem .5rem; }
   /* The buttons of the header with a border: one height */
-  #share-menu .menu-trigger, #engine-menu .menu-trigger, #panes button, #install, #feedback-open {
+  #share, #engine-menu .menu-trigger, #panes button, #install, #feedback-open {
     box-sizing: border-box; height: 1.65rem; padding-top: 0; padding-bottom: 0; }
-  #share-menu .menu-trigger.on { border-color: var(--info); color: var(--info); }
+  #share.on { border-color: var(--info); color: var(--info); }
   #binary .zip-list { margin: .6rem 0 0; padding-left: 1.2rem; font-size: .85rem; columns: 2; }
 
   #drop { position: fixed; inset: 0; background: rgba(74,111,165,.25); border: 3px dashed var(--info); display: none;
@@ -510,7 +509,7 @@
   <label class="secondary in-menu">Main file <select id="main"></select></label>
   <button id="run" class="secondary in-menu" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <button id="export-pdf" class="in-menu" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
-  <button id="share" hidden>Share</button><span id="share-menu"></span>
+  <button id="share" title="Edit this project with others">Share</button>
   <span id="engine-menu" class="secondary"></span>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <a id="no-jspi" class="secondary" href="manual.html#jspi" target="_blank" hidden
@@ -2384,50 +2383,19 @@
     $('source').addEventListener('scroll', hideAuthorTip, { capture: true, passive: true });
 
     const shareDialog = $('share-dialog');
-    // The Share menu: editing together, a copy (PDF, .zip), the syncs
-    const linkSync = (label, id) => ({ label, action: () => $(id).click(), hidden: $(id).hidden,
-                                       checked: $(id).getAttribute('aria-pressed') === 'true' });
-    new MenuBar($('share-menu'), [{ label: 'Share ▾', items: () => {
-        const locked = $('share').disabled, users = shared?.users().filter(u => !u.self) ?? [];
-        const syncs = [linkSync('With a folder…', 'link-folder'), linkSync('With Dropbox…', 'link-dropbox'),
-                       linkSync('With GitHub…', 'link-github')].filter(item => !item.hidden);
-        return [
-            { heading: 'Edit together' },
-            ...!shared ? [{ label: 'Invite others to edit…', action: openShareDialog, disabled: locked }] : [
-                { label: 'Copy the link', action: copyShareLink },
-                { label: users.length ? `Sharing settings (with ${users.map(u => u.name).join(', ')})…` : 'Sharing settings…',
-                  action: openShareDialog },
-                { label: 'Stop sharing…', action: confirmStopSharing },
-            ],
-            { heading: 'Send a copy' },
-            { label: 'Export PDF', action: () => $('export-pdf').click(), disabled: $('export-pdf').disabled },
-            { label: 'Download as .zip', action: () => $('download').click() },
-            ...syncs.length ? [{ heading: 'Keep in sync' }, ...syncs] : [],
-        ];
-    } }], { f10: false });
-    async function copyShareLink() {
-        try {
-            await navigator.clipboard.writeText(shareLink(project.share));
-            notify('Link copied');
-        } catch {
-            openShareDialog();
-        }
-    }
     async function confirmStopSharing() {
         if (confirm('Stop sharing this project? It stays in this browser as it is now, and the others keep their copy.'))
             await stopSharing();
     }
     function renderShare() {
-        const button = $('share-menu').querySelector('.menu-trigger'), users = shared?.users() ?? [], peers = shared?.peers ?? 0;
+        const button = $('share'), users = shared?.users() ?? [], peers = shared?.peers ?? 0;
         if (!shared) $('keep-offer').hidden = true;
         $('authors').hidden = !shared;
-        if (button) {
-            button.classList.toggle('on', !!shared);
-            button.textContent = !shared ? 'Share ▾' : peers ? `Shared · ${peers + 1} ▾` : 'Shared ▾';
-            button.title = !shared ? 'Edit this project with others, send a copy, keep it in sync'
-                : peers ? `Editing with ${users.filter(u => !u.self).map(u => u.name).join(', ') || `${peers} other(s)`}`
-                : 'Shared: nobody else has it open';
-        }
+        button.classList.toggle('on', !!shared);
+        button.textContent = !shared ? 'Share' : peers ? `Shared · ${peers + 1}` : 'Shared';
+        button.title = !shared ? 'Edit this project with others'
+            : peers ? `Editing with ${users.filter(u => !u.self).map(u => u.name).join(', ') || `${peers} other(s)`}`
+            : 'Shared: nobody else has it open';
         if (!shareDialog.open) return;
         shareDialog.classList.toggle('on', !!shared);
         if (!shared) return;
@@ -4674,16 +4642,9 @@
             null,
             { label: 'Rebuild from scratch', action: click('run'), disabled: $('run').disabled },
         ] },
-        { label: 'Help', items: () => [
-            { label: 'Manual', action: () => open('manual.html', '_blank') },
-            { label: 'Keyboard shortcuts', action: () => open('manual.html#keys', '_blank') },
-            null,
-            { label: 'Send feedback…', action: click('feedback-open'), hidden: !shown('feedback-box') },
-            { label: 'Install as an app', action: click('install'), hidden: !shown('install') },
-            null,
-            { label: `TeXpresso ${VERSION ?? ''}`.trim(), disabled: true },
-        ] },
     ];
+    // (the manual: the ? at the right, with the version)
+    if (VERSION) $('help').title = `Manual (TeXpresso ${VERSION})`;
     const menuBar = new MenuBar($('menubar'), menus, { compact: () => layoutMode !== 'wide' });
     let menuCompact = layoutMode !== 'wide';
     window.addEventListener('resize', () => {
