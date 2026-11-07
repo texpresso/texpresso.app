@@ -79,6 +79,25 @@
   .bar { display: flex; align-items: center; gap: .3rem; padding: .25rem .5rem; background: var(--bar); border-bottom: 1px solid var(--border); min-height: 1.8rem; box-sizing: border-box; }
   .bar .title { flex: 1; font-weight: 600; font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  /* The main menu (ui/menubar.js); the buttons of the header it has are
+     hidden */
+  header .in-menu { display: none !important; }
+  #menubar { display: flex; align-items: center; }
+  .menu-trigger { border: none; background: none; padding: .2rem .55rem; border-radius: 4px; }
+  .menu-trigger.open, .menu-trigger:focus-visible { background: var(--hover); outline: none; }
+  .menu-panel { position: fixed; z-index: 1000; min-width: 14rem; padding: 4px 0; background: var(--bg); color: var(--fg);
+                border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.18);
+                max-height: calc(100% - 8px); overflow-y: auto; box-sizing: border-box; }
+  .menu-panel button { display: grid; grid-template-columns: 1.2rem 1fr auto; align-items: center; gap: .3rem; width: 100%;
+                       padding: .3rem .8rem .3rem .4rem; border: none; border-radius: 0; background: none; text-align: left; }
+  .menu-panel button:hover:not(:disabled), .menu-panel button:focus-visible, .menu-panel button.open { background: var(--hover); outline: none; }
+  .menu-panel button:disabled { color: var(--muted); cursor: default; }
+  .menu-panel .menu-check { text-align: center; color: var(--info); }
+  .menu-panel kbd { color: var(--muted); font: inherit; font-size: .85em; padding-left: 1.5rem; }
+  .menu-panel hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+  .menu-panel .menu-heading { padding: .35rem .8rem .15rem 1.6rem; font-size: .75rem; font-weight: 600; color: var(--muted);
+                              text-transform: uppercase; letter-spacing: .04em; }
+
   /* Files */
   #sidebar { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
   /* Seven buttons beside the title: kept tight, the title whole */
@@ -450,12 +469,13 @@
   <button class="icon" id="drawer" title="Show or hide the files" aria-label="Files" aria-expanded="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/><path class="fill" d="M2.2 3.2h3.1v9.6H2.2z" fill="currentColor" stroke="none"/></svg></button>
   <span class="brand secondary">TeXpresso</span>
   <span class="project"><select id="project" aria-label="Project" title="Projects in this browser"></select>
-    <button class="icon secondary" id="new-project" title="New project">+</button>
-    <button class="icon secondary" id="rename-project" title="Rename this project">✎</button>
-    <button class="icon secondary" id="delete-project" title="Delete this project">🗑</button>
+    <button class="icon secondary in-menu" id="new-project" title="New project">+</button>
+    <button class="icon secondary in-menu" id="rename-project" title="Rename this project">✎</button>
+    <button class="icon secondary in-menu" id="delete-project" title="Delete this project">🗑</button>
     <button id="share" title="Edit this project with others">Share</button></span>
-  <label class="secondary">Main file <select id="main"></select></label>
-  <button id="run" class="secondary" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
+  <nav id="menubar" aria-label="Main menu"></nav>
+  <label class="secondary in-menu">Main file <select id="main"></select></label>
+  <button id="run" class="secondary in-menu" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <button id="export-pdf" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <a id="no-jspi" class="secondary" href="manual.html#jspi" target="_blank" hidden
@@ -465,8 +485,8 @@
   <span id="downloads" hidden></span>
   <span id="notice" aria-live="polite"></span>
   <button class="secondary" id="feedback-open" title="TeXpresso is in beta: tell us what works and what does not" hidden>Feedback</button>
-  <button class="icon secondary" id="settings" title="Settings" aria-label="Settings">⚙</button>
-  <a class="icon secondary" id="help" href="manual.html" target="_blank" title="Manual" aria-label="Manual">?</a>
+  <button class="icon secondary in-menu" id="settings" title="Settings" aria-label="Settings">⚙</button>
+  <a class="icon secondary in-menu" id="help" href="manual.html" target="_blank" title="Manual" aria-label="Manual">?</a>
   <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
   <button class="icon" id="more" title="More" aria-label="More" aria-expanded="false">⋯</button>
 </header>
@@ -780,6 +800,7 @@
     import { setupCrashes } from './ui/crashes.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
+    import { MenuBar } from './ui/menubar.js';
     import { EditorView, EditorState, EditorSelection, Compartment, Prec, basicSetup, collabSetup, yCollab, keymap,
         indentWithTab, StreamLanguage, stex, oneDark } from './vendor/codemirror/codemirror.js';
 
@@ -1997,7 +2018,8 @@
     if (settings.vim) setKeys();
 
     const settingsForm = $('settings-dialog').querySelector('form');
-    $('settings').addEventListener('click', () => {
+    // The form shows the settings (it applies them all at a change)
+    function fillSettingsForm() {
         settingsForm.cursor.checked = settings.cursor ?? true;
         settingsForm.predict.checked = settings.predict ?? true;
         settingsForm.predict.disabled = !settingsForm.cursor.checked;
@@ -2008,8 +2030,21 @@
         settingsForm.crashes.closest('label').hidden = $('crashes-hint').hidden = !CRASH_URL;
         settingsForm.theme.value = settings.theme;
         renderBundles();
+    }
+    $('settings').addEventListener('click', () => {
+        fillSettingsForm();
         $('settings-dialog').showModal();
     });
+    // A setting changed elsewhere (the main menu): as from the form
+    function changeSetting(name, value) {
+        fillSettingsForm();
+        const field = settingsForm[name];
+        const input = field instanceof RadioNodeList ? [...field].find(r => r.value === value) : field;
+        if (input.type === 'checkbox') input.checked = value;
+        else if (input.type === 'radio') input.checked = true;
+        else input.value = value;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     // The bundle of the project: compiling with another one may change the
     // document, so it is asked first, and can be undone the same way
     function renderBundles() {
@@ -4335,6 +4370,110 @@
         installPrompt = null;
     });
     window.addEventListener('appinstalled', () => $('install').hidden = true);
+
+    // -----------------------------------------------------------
+    // The main menu (ui/menubar.js): the actions of the app, readable,
+    // with their keys. Its items run the buttons' actions.
+    // -----------------------------------------------------------
+    const click = id => () => $(id).click();
+    const shown = id => !$(id).hidden;
+    const altKey = platform === 'mac' ? '⌥' : 'Alt+';
+    const menus = [
+        { label: 'Project', items: () => [
+            { label: 'New project…', action: click('new-project') },
+            { label: 'Rename…', action: click('rename-project') },
+            { label: 'Delete…', action: click('delete-project') },
+            null,
+            { label: 'Share…', action: click('share') },
+            null,
+            { label: 'New file…', action: click('new-file') },
+            { label: 'Upload files…', action: click('upload') },
+            { label: 'Upload a folder…', action: click('upload-folder') },
+            { label: 'Download as .zip', action: click('download') },
+            null,
+            { label: 'Sync with a folder…', action: click('link-folder'), hidden: !shown('link-folder'),
+              checked: $('link-folder').getAttribute('aria-pressed') === 'true' },
+            { label: 'Sync with Dropbox…', action: click('link-dropbox'), hidden: !shown('link-dropbox'),
+              checked: $('link-dropbox').getAttribute('aria-pressed') === 'true' },
+            { label: 'GitHub…', action: click('link-github'), hidden: !shown('link-github'),
+              checked: $('link-github').getAttribute('aria-pressed') === 'true' },
+            null,
+            { label: 'Settings…', action: click('settings') },
+        ] },
+        { label: 'Edit', items: () => {
+            const off = !editable(), readOnly = off || editor.state.readOnly, text = !off && !!selectedText();
+            const run = action => () => { editor.focus(); editing[action](); };
+            return [
+                { label: 'Undo', shortcut: mod + 'Z', action: run('undo'), disabled: readOnly },
+                { label: 'Redo', shortcut: mod + (platform === 'mac' ? '⇧Z' : 'Y'), action: run('redo'), disabled: readOnly },
+                null,
+                { label: 'Cut', shortcut: mod + 'X', action: run('cut'), disabled: readOnly || !text },
+                { label: 'Copy', shortcut: mod + 'C', action: run('copy'), disabled: !text },
+                { label: 'Paste', shortcut: mod + 'V', action: run('paste'), disabled: readOnly },
+                { label: 'Select all', shortcut: mod + 'A', action: run('selectAll'), disabled: off },
+                null,
+                { label: 'Find and replace', shortcut: mod + 'F', disabled: off,
+                  action: () => { editor.focus(); runKey('Mod-f'); } },
+                { label: 'Go to line…', shortcut: mod + altKey + 'G', disabled: off,
+                  action: () => { editor.focus(); runKey('Mod-Alt-g'); } },
+                null,
+                { label: 'Show the line in the preview', shortcut: altKey + 'Enter', disabled: off,
+                  action: () => showInPreview() },
+            ];
+        } },
+        { label: 'View', items: () => {
+            const wide = layoutMode === 'wide';
+            return [
+                { label: 'Files', checked: wide ? !layout.filesHidden : document.body.classList.contains('drawer'),
+                  action: () => toggleFiles() },
+                { label: 'Editor only', checked: layout.panes === 'edit', hidden: !wide, action: () => setPanes('edit') },
+                { label: 'Editor and preview', checked: layout.panes === 'both', hidden: !wide, action: () => setPanes('both') },
+                { label: 'Preview only', checked: layout.panes === 'pdf', hidden: !wide, action: () => setPanes('pdf') },
+                { label: 'Preview on the left', checked: !!settings.swap, action: () => changeSetting('swap', !settings.swap) },
+                { label: 'Problems and output', checked: !$('bottom').classList.contains('collapsed'), action: click('toggle-bottom') },
+                null,
+                { label: 'Zoom in', action: click('zoom-in') },
+                { label: 'Zoom out', action: click('zoom-out') },
+                { label: 'Fit width', action: () => { preview.setZoom('fit-width'); project.setMeta({ zoom: 'fit-width' }); } },
+                { label: 'Fit page', action: () => { preview.setZoom('fit-page'); project.setMeta({ zoom: 'fit-page' }); } },
+                { label: 'Slides (one at a time)', checked: $('slides').getAttribute('aria-pressed') === 'true', action: click('slides') },
+                null,
+                { label: 'The cursor in the preview', checked: settings.cursor ?? true,
+                  action: () => changeSetting('cursor', !(settings.cursor ?? true)) },
+                { label: 'Theme', submenu: [['auto', 'Auto (as the system)'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) =>
+                    ({ label, checked: (settings.theme ?? 'auto') === value, action: () => changeSetting('theme', value) })) },
+            ];
+        } },
+        { label: 'Document', items: () => [
+            { label: 'Main file', disabled: !$('main').options.length, submenu: [...$('main').options].map(o =>
+                ({ label: o.textContent, checked: o.value === $('main').value, action: () => {
+                    $('main').value = o.value;
+                    $('main').dispatchEvent(new Event('change', { bubbles: true }));
+                } })) },
+            { label: 'Engine', submenu: [...ENGINES.keys()].map(name =>
+                ({ label: ENGINES.get(name), checked: name === engine, disabled: !engines.includes(name),
+                   action: () => name !== engine && changeEngine(name) })) },
+            { label: 'TeX Live', submenu: [...BUNDLES.values()].map(b =>
+                ({ label: b.title, checked: b.name === bundle.name, action: () => b.name !== bundle.name && changeBundle(b.name) })) },
+            null,
+            { label: 'Rebuild from scratch', action: click('run'), disabled: $('run').disabled },
+            { label: 'Export PDF', action: click('export-pdf'), disabled: $('export-pdf').disabled },
+        ] },
+        { label: 'Help', items: () => [
+            { label: 'Manual', action: () => open('manual.html', '_blank') },
+            { label: 'Keyboard shortcuts', action: () => open('manual.html#keys', '_blank') },
+            null,
+            { label: 'Send feedback…', action: click('feedback-open'), hidden: !shown('feedback-box') },
+            { label: 'Install as an app', action: click('install'), hidden: !shown('install') },
+            null,
+            { label: `TeXpresso ${VERSION ?? ''}`.trim(), disabled: true },
+        ] },
+    ];
+    const menuBar = new MenuBar($('menubar'), menus, { compact: () => layoutMode !== 'wide' });
+    let menuCompact = layoutMode !== 'wide';
+    window.addEventListener('resize', () => {
+        if ((layoutMode !== 'wide') !== menuCompact) { menuCompact = layoutMode !== 'wide'; menuBar.render(); }
+    });
     // Installed: the projects are kept even when the device is short of space
     if (matchMedia('(display-mode: standalone)').matches) navigator.storage?.persist?.();
 
