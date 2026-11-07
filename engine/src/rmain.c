@@ -511,7 +511,9 @@ EM_JS(void, post_output, (enum output_channel channel, size_t offset,
   const out = new Uint8Array(lenA + lenB);
   out.set(Module.HEAPU8.subarray(ptrA, ptrA + lenA), 0);
   out.set(Module.HEAPU8.subarray(ptrB, ptrB + lenB), lenA);
-  self.postMessage({'command': 'output', 'offset': offset, 'channel': channel, 'data': out.buffer}, [out.buffer]);
+  // version: that of the texts the engine has (Session.given, worker.js)
+  self.postMessage({'command': 'output', 'offset': offset, 'channel': channel, 'data': out.buffer,
+                    'version': Module.session ? Module.session.given : 0}, [out.buffer]);
 })
 
 // The message of a fatal error, for the failure reported by the host

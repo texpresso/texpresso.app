@@ -578,6 +578,9 @@
     <p class="dlg-note">Kept in this browser.</p>
     <label><input type="checkbox" name="cursor"> Show the place of the cursor in the preview</label>
     <p class="hint">The preview scrolls to keep it on screen as you move or type.</p>
+    <label><input type="checkbox" name="predict"> Show typing in the preview at once</label>
+    <p class="hint">The words edited are drawn before the engine has typeset them (without kerning or
+      ligatures), then replaced by its output.</p>
     <label><input type="checkbox" name="swap"> Preview on the left</label>
     <label><input type="checkbox" name="vim"> Vim keys</label>
     <p class="hint">In the editor: Esc for normal mode, <kbd>:w</kbd> saves.</p>
@@ -918,8 +921,10 @@
     // -----------------------------------------------------------
     const states = new Map(); // path → EditorState
     let openPath = null;
-    // The edits shown before the engine has them (ui/overlay.js)
-    let overlay = null;
+    // The edits shown before the engine has them (ui/overlay.js), and the
+    // version of the texts sent to the worker (the output says which it
+    // is made of)
+    let overlay = null, textVersion = 0;
     const edited = new Set(); // paths edited, not yet saved in the project
 
     const editorTheme = new Compartment(); // see setTheme
@@ -932,7 +937,7 @@
         EditorView.lineWrapping,
         EditorView.updateListener.of(update => {
             if (update.docChanged) {
-                if (openPath) overlay?.seed(openPath, update.startState.doc);
+                if (openPath) overlay?.edited(openPath, update.changes, update.startState.doc, update.state.doc);
                 onEdit(update.changes);
             }
             else if (update.selectionSet)
@@ -1031,7 +1036,7 @@
             project.put(path, state.doc.toString(), { silent: true });
             pendingPut.add(path);
             sentTexts.set(path, { doc: state.doc, ascii: isAscii(project.files.get(path)), changes: null });
-            overlay?.sent(path, state.doc);
+            overlay?.sent(path, state.doc, ++textVersion);
         }
         edited.clear();
     }
@@ -1047,7 +1052,7 @@
                 project.put(path, state.doc.toString(), { silent: true });
                 pendingPut.add(path);
                 sentTexts.set(path, { doc: state.doc, ascii: isAscii(project.files.get(path)), changes: null });
-                overlay?.sent(path, state.doc);
+                overlay?.sent(path, state.doc, ++textVersion);
                 continue;
             }
             if (!sentText.changes) continue;
@@ -1056,10 +1061,11 @@
                 ranges.push([fromA, toA, encoder.encode(inserted.toString())]));
             const offsets = byteOffsets(sentText.doc, ranges.flatMap(([from, to]) => [from, to]), sentText.ascii);
             const edits = ranges.map(([, , text], i) => [offsets[2 * i], offsets[2 * i + 1], text]);
-            worker.postMessage({ cmd: 'patch', path, edits }, edits.map(([, , text]) => text.buffer));
+            const version = ++textVersion;
+            worker.postMessage({ cmd: 'patch', path, edits, version }, edits.map(([, , text]) => text.buffer));
             sentText.doc = state.doc;
             sentText.changes = null;
-            overlay?.sent(path, state.doc);
+            overlay?.sent(path, state.doc, version);
             unsaved.add(path);
             sent = true;
         }
@@ -1984,6 +1990,7 @@
     const settingsForm = $('settings-dialog').querySelector('form');
     $('settings').addEventListener('click', () => {
         settingsForm.cursor.checked = settings.cursor ?? true;
+        settingsForm.predict.checked = settings.predict ?? true;
         settingsForm.swap.checked = settings.swap;
         settingsForm.vim.checked = settings.vim;
         settingsForm.crashes.checked = settings.crashes;
@@ -2032,6 +2039,7 @@
         if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
         if (e.target === settingsForm.engine) return changeEngine(e.target.value);
         if (e.target === settingsForm.cursor) settings.cursor = settingsForm.cursor.checked;
+        if (e.target === settingsForm.predict) settings.predict = settingsForm.predict.checked;
         settings.swap = settingsForm.swap.checked;
         const vimChanged = settings.vim !== settingsForm.vim.checked;
         settings.vim = settingsForm.vim.checked;
@@ -2045,6 +2053,7 @@
         setTheme();
         if (vimChanged) setKeys();
         if (powerChanged) sendPower();
+        overlay?.update();
         markCursor({ scroll: true });
     });
 
@@ -2060,6 +2069,8 @@
     function markCursor({ scroll = false } = {}) {
         markRequest++;
         if (!showCursor() || !openPath || $('source').hidden) return preview.mark(null);
+        // the edits shown before the engine has them: the caret in them
+        if (overlay?.moveCaret()) return;
         return markTags(scroll, markRequest);
     }
 
@@ -3043,6 +3054,9 @@
         tags: () => showCursor() ? tagIndex() : null,
         path: () => openPath,
         doc: () => openPath && !$('source').hidden ? editor.state.doc : null,
+        head: () => editor.state.selection.main.head,
+        versionOf: bytes => textVersionOf.get(bytes),
+        enabled: () => settings.predict ?? true,
     });
 
     // Links of the document (hyperref): web addresses open in a new tab,
@@ -3671,10 +3685,15 @@
     // (TRIM_QUIET ms), the engine idle: while typing, the page count and the
     // scroll do not move, even if a run ends short of the pages shown.
     let renderRequest = null, finished = -1, drawnVersion = -1;  // the version drawn
+    // The version of the texts the output is made of (see textVersion), and
+    // of the bytes drawn
+    let dviVersion = 0;
+    const textVersionOf = new WeakMap();
     function scheduleRender(delay = 16) {
         renderRequest ??= new Promise(resolve => setTimeout(() => {
             renderRequest = null;
             const version = dvi.version, bytes = dvi.data.slice();
+            textVersionOf.set(bytes, dviVersion);
             resolve(preview.update(bytes, dvi.takeChanged()).then(() => {
                 // ... and not when a later update overtook this one
                 if (preview.bytes === bytes) drawnVersion = version;
@@ -3748,7 +3767,7 @@
             if (!isText(path, put[path])) pictures = true;
         }
         for (const path of pendingRemove) viewer.images.forget(path);
-        worker.postMessage({ cmd: 'files', put, remove: [...pendingRemove] });
+        worker.postMessage({ cmd: 'files', put, remove: [...pendingRemove], version: textVersion });
         pendingPut.clear();
         pendingRemove.clear();
         // Pages may show a changed picture with the same XDV
@@ -4067,6 +4086,7 @@
             output.write(data.offset, chunk);
             // The engine rolled back: it has the changes
             if (output === clockOut && !chunk.byteLength) changesUntaken = false;
+            if (output === dvi && data.version !== undefined) dviVersion = data.version;
             if (output === dvi && busy) scheduleRender();
             if (output === log || output === diag || output === terminal) scheduleOutputs();
             return;
@@ -4220,8 +4240,10 @@
         pendingPut.clear();
         pendingRemove.clear();
         sentTexts.clear();
+        const openState = openPath && editorState(openPath);
+        if (openState) overlay?.sent(openPath, openState.doc, ++textVersion);
         if (project.files.size)
-            worker.postMessage({ cmd: 'files', put: Object.fromEntries(project.files) });
+            worker.postMessage({ cmd: 'files', put: Object.fromEntries(project.files), version: textVersion });
     }
 
     // The engine could not load (over an unstable connection, after its own
