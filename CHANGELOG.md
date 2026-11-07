@@ -5,6 +5,100 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## 2026-11-07: luatex-beta6
+
+- **The app moves to a host of its own, edit.texpresso.app; the site
+  stays on texpresso.app.** `deploy.sh`: with `APP_URL` at the root of a
+  host and `SITE_URL`, the site gets a Worker of its own
+  (`app/cloudflare/site-worker.js`, `WORKER_NAME-site`); the app's Worker
+  keeps its name, so the rooms and the changes kept for the absent stay.
+  The site's links to the app are written for `https://edit.texpresso.app`
+  and made `APP_URL`'s by `app`. `prod.conf` makes the move: its next
+  deployment is the release (deploy/README.md, "The app on a host of its
+  own": setup again for CORS, the site Worker's `TURNSTILE_SECRET`, the
+  Turnstile hostnames, Dropbox's redirect URI).
+
+- **The projects follow the app.** Browsers keep them per origin, so the
+  app at the new address would start empty. `MOVED_FROM=/beta/` leaves the
+  page of `site/moved/` at the former address: on its first visit in a
+  browser it reads what was kept there (projects, their Dropbox and GitHub
+  links, the accounts, the shared projects' databases, the settings) and
+  hands it to `import.html` of the app in a hidden frame, which has the
+  app's own storage (same site) and adds what is not there yet
+  (`Project.bring`, `bringState`): nothing at the new address is replaced,
+  and the copy at the former one stays. Then on to the app, with the
+  `#join=...` of a shared link; later visits go there at once (`?again`
+  brings them again). Syncs with folders of the disk are not brought (the
+  browser keeps their handles per origin): the page says to link them
+  again. The app's former service worker and cache are removed. On the
+  app's host, `/beta` and `/test` redirect to `/`.
+
+- **A landing page.** texpresso.app explains the product, with a large
+  button to the editor, the features (instant preview, the page in sync
+  with the source, XeLaTeX and LuaLaTeX, local-first, collaborative,
+  syncs, imports, free), the desktop apps announced (greyed, with the
+  e-mail signup, `/api/subscribe`, now for them), and a footer with the
+  copyright, the engine's MIT license, the manual and GitHub.
+
+- **A welcome on the first visit** (no project, no `#join`, not
+  `texpresso.welcomed`): what TeXpresso is, and three ways to start (the
+  tour of `manual.tex`, a blank document, one's own files, which then
+  replace the untouched example). The feedback panel waits for the next
+  visit.
+
+- **Links of the preview: a double-click follows them**, a click puts the
+  caret there as anywhere on the page; a tap follows them on touch
+  screens. The tooltip shows the address.
+
+- **The manual and the tour describe the new interface** (menus, the
+  engines, the projects dialog, links), with new screenshots
+  (`tests/manual/shots.sh`).
+
+- **The JavaScript is deployed minified** (`deploy/minify.mjs`, esbuild,
+  whitespace and syntax only, names kept): 1.61 MB → 1.08 MB for 38
+  scripts, about 107 KB less once compressed. The source maps of each
+  version stay in `OUT/maps/VERSION`, out of the deployment;
+  `node deploy/minify.mjs -stack MAPS < stack` gives the places in the
+  sources of a crash report's stack. `NO_MINIFY=1` deploys them as they
+  are.
+
+## 2026-11-07: luatex-beta5
+
+- **A menu bar: Project · Edit · View · Document** (`app/ui/menubar.js`,
+  data-driven). The actions are read in menus with their keys rather than
+  guessed from icons: the projects and their files, editing, the panes
+  and the zoom, the main file, the engine and TeX Live. Rebuild, the main
+  file, Export PDF, the settings and the projects' icons leave the header
+  for it. On small screens one ☰ menu holds them all; F10 goes to the menu
+  bar, the arrows move in it.
+
+- **The projects in a dialog.** The header shows the project's name,
+  which opens the projects of the browser, the last edited first, with
+  their engine and when they were edited: open, rename, duplicate
+  (`Project.copy`: files and settings, not the sharing) or delete. Also
+  Project ▸ Open a project….
+
+- **The engine in the header**, a menu of the engines (as Document ▸
+  Engine). When the document seems to need the other one, the Problems
+  pane says why and offers to switch: its main file asks for it
+  (`% !TEX program = lualatex`), or TeX's errors are those of the other
+  engine (`\directlua` undefined under XeLaTeX...). An archive opened as
+  a new project takes the engine its main file asks for.
+
+- **The files can be folded away**, for room on a laptop: the side panel
+  button, at the left of the editor (or of the preview when it is alone
+  or on the left; in the header on the smallest screens), folds the files
+  pane, kept with the layout.
+
+- **A tidier header.** Share left of the engine, opening its dialog;
+  Edit · Both · PDF at the right; the manual (?) at the top right, so no
+  Help menu; the bordered buttons of one height. Folders in the files
+  pane show their icon, without an arrow; the Files bar loses its upload
+  button (the folder one does it).
+
+- **No "Show this line in the preview"** while the preview follows the
+  cursor: it already shows it.
+
 ## 2026-11-06
 
 - **Folders in the files pane: an icon, and a click opens or closes
