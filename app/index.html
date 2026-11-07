@@ -50,6 +50,9 @@
   button.icon:hover { color: var(--strong); }
   a.icon { padding: .1rem .35rem; color: var(--muted); text-decoration: none; font-weight: 600; }
   a.icon:hover { color: var(--strong); }
+  #help { display: inline-flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; padding: 0;
+          border: 1px solid var(--border); border-radius: 50%; font-size: .8rem; }
+  #help:hover { border-color: var(--muted); }
 
   header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
   header .brand { font-weight: 600; }
@@ -368,7 +371,7 @@
   body[data-layout=wide].files-hidden #sidebar { display: none; }
   body[data-layout=single] #more { display: inline-block; }
   body[data-layout=single] header { flex-wrap: wrap; row-gap: .3rem; }
-  body[data-layout=single] header:not(.more) .secondary { display: none; }
+  body[data-layout=single] header:not(.more) .secondary, body[data-layout=single] header:not(.more) #help { display: none; }
   body[data-layout=single] header.more .secondary { order: 1; }
   body[data-layout=single] #notice { display: none; }
   body[data-layout=single] #downloads { max-width: 7rem; }
@@ -499,12 +502,12 @@
     aria-haspopup="dialog"><span id="project-name"></span> <span class="caret" aria-hidden="true">▾</span></button>
     <button class="icon secondary in-menu" id="new-project" title="New project">+</button>
     <button class="icon secondary in-menu" id="rename-project" title="Rename this project">✎</button>
-    <button class="icon secondary in-menu" id="delete-project" title="Delete this project">🗑</button>
-    <button id="share" hidden>Share</button><span id="share-menu"></span></span>
+    <button class="icon secondary in-menu" id="delete-project" title="Delete this project">🗑</button></span>
   <nav id="menubar" aria-label="Main menu"></nav>
   <label class="secondary in-menu">Main file <select id="main"></select></label>
   <button id="run" class="secondary in-menu" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
   <button id="export-pdf" class="in-menu" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
+  <button id="share" hidden>Share</button><span id="share-menu"></span>
   <span id="engine-menu" class="secondary"></span>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <a id="no-jspi" class="secondary" href="manual.html#jspi" target="_blank" hidden
@@ -516,8 +519,8 @@
     data-panes="both" title="The editor and the preview">Both</button><button data-panes="pdf" title="The preview only">PDF</button></span>
   <button class="secondary" id="feedback-open" title="TeXpresso is in beta: tell us what works and what does not" hidden>Feedback</button>
   <button class="icon secondary in-menu" id="settings" title="Settings" aria-label="Settings">⚙</button>
-  <a class="icon secondary in-menu" id="help" href="manual.html" target="_blank" title="Manual" aria-label="Manual">?</a>
   <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
+  <a class="icon secondary" id="help" href="manual.html" target="_blank" title="Manual" aria-label="Manual">?</a>
   <button class="icon" id="more" title="More" aria-label="More" aria-expanded="false">⋯</button>
 </header>
 <main>
