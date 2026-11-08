@@ -1290,6 +1290,9 @@ struct shadow_run
   struct vfs_entry *source;
   uint64_t offset;  // offset there, in its version of then
   uint32_t version;
+  // not a copy: placed there all the same (minted's \PYGZob{} at {, see
+  // shadow_compose)
+  bool loose;
 };
 
 // The serial of [e] in the clock now: [serial] if it is still that file,
@@ -1329,7 +1332,7 @@ static void shadow_byte(struct vfs_output *o, uint32_t tag, unsigned char c)
   struct shadow_run *r = n ? &runs[n - 1] : NULL;
   uint32_t version = input_version(&src->input);
   if (r && r->at + r->len == at && r->file == o->shadow_file && r->offset + r->len == b &&
-      r->version == version)
+      r->version == version && !r->loose)
   {
     r->len++;
     return;
@@ -1388,6 +1391,17 @@ const uint64_t *ttstub_input_shadow(ttbc_input_handle_t *handle, uint64_t offset
     uint64_t base = r->offset + (from - r->at);
     if (!input_translate(&src->input, r->version, &base, to - from))
       continue;
+    if (r->loose)
+    {
+      if (base + (to - from) <= source_length(src))
+      {
+        uint64_t q[4] = {from - offset, to - from, (uint64_t)serial, base};
+        xbuffer_ensure(&shadow_answer, shadow_answer.len + sizeof q);
+        memcpy(shadow_answer.data + shadow_answer.len, q, sizeof q);
+        shadow_answer.len += sizeof q;
+      }
+      continue;
+    }
     // (the bytes that are still those of the file copied)
     for (uint64_t a = from; a < to;)
     {
@@ -1411,6 +1425,125 @@ const uint64_t *ttstub_input_shadow(ttbc_input_handle_t *handle, uint64_t offset
   xbuffer_ensure(&shadow_answer, shadow_answer.len + sizeof zero);
   memcpy(shadow_answer.data + shadow_answer.len, zero, sizeof zero);
   return (const uint64_t *)shadow_answer.data;
+}
+
+// The run of the shadow of [o] with byte [at], or NULL
+static struct shadow_run *shadow_find(struct vfs_output *o, uint64_t at)
+{
+  struct shadow_run *runs = (void *)o->shadow.data;
+  size_t lo = 0, hi = o->shadow.len / sizeof *runs;
+  while (lo < hi)
+  {
+    size_t mid = (lo + hi) / 2;
+    if (runs[mid].at + runs[mid].len <= at)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo < o->shadow.len / sizeof *runs && runs[lo].at <= at ? &runs[lo] : NULL;
+}
+
+// [len] bytes from [at] of [o] placed at [offset] of the file copied of [r]
+static void shadow_append(struct vfs_output *o, uint64_t at, uint32_t len, const struct shadow_run *r,
+                          uint64_t offset, bool loose)
+{
+  struct shadow_run *runs = (void *)o->shadow.data;
+  size_t n = o->shadow.len / sizeof *runs;
+  struct shadow_run *last = n ? &runs[n - 1] : NULL;
+  if (last && last->at + last->len > at)
+    return;
+  if (last && !loose && !last->loose && last->at + last->len == at && last->source == r->source &&
+      last->file == r->file && last->version == r->version && last->offset + last->len == offset)
+  {
+    last->len += len;
+    return;
+  }
+  xbuffer_ensure(&o->shadow, o->shadow.len + sizeof *runs);
+  last = (void *)(o->shadow.data + o->shadow.len);
+  *last = (struct shadow_run){at, len, r->file, r->source, offset, r->version, loose};
+  o->shadow.len += sizeof *runs;
+}
+
+static uint32_t le32(const unsigned char *p)
+{
+  return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+// The shadow of a highlight of minted [o] (latexminted), from its places
+// (app/minted.js, places): its bytes at those of the code, the code at the
+// bytes of the data file, whose shadow has them in the files of the project
+// (minted wrote the code there by \write). An escape of the data file (\"
+// for ") is placed between its neighbours, when they are copies of the same
+// file at the same distance as in the code.
+struct code_place
+{
+  bool known;
+  struct shadow_run run; // (file, source, version)
+  uint64_t offset;
+};
+
+static void shadow_compose(struct vfs_output *o, struct vfs_output *data, const unsigned char *p, size_t len)
+{
+  if (!o || !data || !data->shadow.len || len < 8)
+    return;
+  uint32_t ncode = le32(p);
+  if (ncode > (len - 8) / 12)
+    return;
+  const unsigned char *code = p + 4, *text = code + 12 * (size_t)ncode + 4;
+  uint32_t ntext = le32(text - 4);
+  if (ntext > (size_t)(p + len - text) / 16)
+    return;
+  size_t n = 0;
+  for (uint32_t i = 0; i < ncode; i++)
+  {
+    size_t end = (size_t)le32(code + 12 * i) + le32(code + 12 * i + 4);
+    if (end > n)
+      n = end;
+  }
+  if (n == 0 || n > (1 << 26))
+    return;
+  struct code_place *pl = calloc(n, sizeof *pl);
+  if (!pl)
+    abort();
+  for (uint32_t i = 0; i < ncode; i++)
+  {
+    uint32_t c = le32(code + 12 * i), l = le32(code + 12 * i + 4), d = le32(code + 12 * i + 8);
+    for (uint32_t k = 0; k < l; k++)
+    {
+      struct shadow_run *r = shadow_find(data, (uint64_t)d + k);
+      if (r && !r->loose)
+        pl[c + k] = (struct code_place){true, *r, r->offset + (d + k - r->at)};
+    }
+  }
+  // (the escapes, between two places of the same file)
+  size_t prev = SIZE_MAX;
+  for (size_t i = 0; i < n; i++)
+  {
+    if (!pl[i].known)
+      continue;
+    struct code_place *a = prev != SIZE_MAX ? &pl[prev] : NULL;
+    if (a && i > prev + 1 && a->run.source == pl[i].run.source && a->run.file == pl[i].run.file &&
+        a->run.version == pl[i].run.version && pl[i].offset > a->offset && pl[i].offset - a->offset == i - prev)
+      for (size_t j = prev + 1; j < i; j++)
+        pl[j] = (struct code_place){true, a->run, a->offset + (j - prev)};
+    prev = i;
+  }
+  for (uint32_t i = 0; i < ntext; i++)
+  {
+    const unsigned char *t = text + 16 * i;
+    uint32_t at = le32(t), l = le32(t + 4), c = le32(t + 8);
+    bool exact = le32(t + 12) != 0;
+    if (!exact)
+    {
+      if (c < n && pl[c].known)
+        shadow_append(o, at, 1, &pl[c].run, pl[c].offset, true);
+      continue;
+    }
+    for (uint32_t k = 0; k < l && c + k < n; k++)
+      if (pl[c + k].known && at + k < o->contents.len)
+        shadow_append(o, at + k, 1, &pl[c + k].run, pl[c + k].offset, false);
+  }
+  free(pl);
 }
 
 ttbc_output_handle_t *ttstub_output_open(char const *path, int is_gz)
@@ -1524,9 +1657,138 @@ int ttstub_fprintf(ttbc_output_handle_t *handle, const char *format, ...)
   return ttstub_output_write(handle, scratch_buf, len);
 }
 
+// latexminted, the Python executable of minted 3, answered by the host
+// (app/minted.js): minted writes its request in _MD5.data.minted and inputs
+// the files latexminted writes, which are written here as outputs of TeX,
+// with the places of the code they show (shadow_compose). The shell escape
+// gives the command, its arguments quoted by kpathsea for LuaTeX (restricted:
+// lio_system): latexminted 'COMMAND' '--timestamp' 'TIME' 'MD5'. Returns
+// the status, as system().
+static int latexminted(const char *cmd)
+{
+  // The arguments, unquoted, one per line
+  char args[1024], *a = args, *end = args + sizeof args - 2;
+  int argc = 0;
+  const char *p = cmd + strlen("latexminted");
+  char md5[64] = "";
+  while (*p)
+  {
+    while (*p == ' ')
+      p++;
+    if (!*p)
+      break;
+    char *start = a;
+    while (*p && *p != ' ' && a < end)
+    {
+      if (*p == '\'')
+      {
+        for (p++; *p && *p != '\'' && a < end; p++)
+          *a++ = *p;
+        if (*p)
+          p++;
+      }
+      else
+        *a++ = *p++;
+    }
+    snprintf(md5, sizeof md5, "%.*s", (int)(a - start), start);
+    *a++ = '\n';
+    argc++;
+  }
+  if (argc < 2 || a >= end)
+    return 127 << 8;
+  a[-1] = 0;
+
+  // The request
+  char name[PATH_MAX];
+  snprintf(name, sizeof name, "_%s.data.minted", md5);
+  struct vfs_output *request = NULL;
+  char *data = NULL;
+  size_t len = 0;
+  handle_t *f = input_open(name, (ttbc_file_format)-1, true);
+  if (f)
+  {
+    request = f->entry->output;
+    size_t cap = 4096;
+    data = malloc(cap);
+    for (ssize_t n; data && (n = ttstub_input_read((void *)f, data + len, cap - len)) > 0;)
+    {
+      len += n;
+      if (len == cap)
+        data = realloc(data, cap *= 2);
+    }
+    ttstub_input_close((void *)f);
+    if (!data)
+      abort();
+  }
+
+  // The answer: the status, the number of files, and for each its name, its
+  // contents and its places (lengths in 4 bytes, little-endian)
+  size_t sz = host_minted(args, data, len);
+  free(data);
+  if (sz < 8)
+    return 127 << 8;
+  unsigned char *answer = malloc(sz);
+  if (!answer)
+    abort();
+  host_minted_fetch(answer, sz);
+  int status = (int)le32(answer);
+  uint32_t count = le32(answer + 4);
+  size_t at = 8;
+  for (uint32_t i = 0; i < count && at + 4 <= sz; i++)
+  {
+    uint32_t nlen = le32(answer + at);
+    if (at + 4 + nlen + 4 > sz || nlen >= sizeof name)
+      break;
+    memcpy(name, answer + at + 4, nlen);
+    name[nlen] = 0;
+    at += 4 + nlen;
+    uint32_t clen = le32(answer + at);
+    at += 4;
+    if (at + clen + 4 > sz)
+      break;
+    const unsigned char *contents = answer + at;
+    at += clen;
+    uint32_t plen = le32(answer + at);
+    at += 4;
+    if (at + plen > sz)
+      break;
+    handle_t *o = open_output(name);
+    if (o)
+    {
+      ttstub_output_write((void *)o, (const char *)contents, clen);
+      shadow_compose(o->output, request, answer + at, plen);
+      ttstub_output_close((void *)o);
+      // minted looked it up, missing, just before asking for it: not a
+      // stale read for converge, which would run another pass for it
+      struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(name))->value;
+      if (e)
+        e->generated = true;
+    }
+    at += plen;
+  }
+  free(answer);
+  return status << 8;
+}
+
+// \write18 of XeTeX (shell_escape_enabled): latexminted only
 int ttstub_shell_escape(const unsigned short *cmd, size_t len)
 {
-  return 0;
+  char line[2048];
+  size_t n = 0;
+  for (size_t i = 0; i < len && n + 4 < sizeof line; i++)
+  {
+    unsigned c = cmd[i];
+    if (c < 0x80)
+      line[n++] = c;
+    else if (c < 0x800)
+      line[n++] = 0xC0 | c >> 6, line[n++] = 0x80 | (c & 0x3F);
+    else
+      line[n++] = 0xE0 | c >> 12, line[n++] = 0x80 | (c >> 6 & 0x3F), line[n++] = 0x80 | (c & 0x3F);
+  }
+  line[n] = 0;
+  if (strncmp(line, "latexminted ", strlen("latexminted ")) == 0)
+    return latexminted(line) >> 8;
+  return 127;
 }
 
 int ttstub_pic_get_cached_bounds(const char *name, int type, int page, float bounds[4])
@@ -3729,6 +3991,8 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
 #else
   // No SyncTeX: the tags of the input clock place the glyphs exactly
   compartment_set_synctex_enabled(false);
+  // \write18: latexminted (ttstub_shell_escape)
+  compartment_set_shell_escape_enabled(true);
 #endif
 
   mark_set(MARK_BEGIN_DOCUMENT, jobname);
