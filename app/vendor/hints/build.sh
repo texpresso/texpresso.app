@@ -22,7 +22,9 @@
 #   first ({ "mathbb": ["amssymb", "amsfonts"] }), suggested where it is
 #   undefined: made by asking the engine what each package of the sample of
 #   ../usage adds to an article, for the commands that sample uses or
-#   that are described here.
+#   that are described here;
+# - symbols.json, the character of each math symbol (\\alpha: α), from
+#   unicode-math's table in the bundle.
 #
 #   build.sh [BUNDLE]   (default tt2026)
 set -e
@@ -46,5 +48,33 @@ with open('packages.json', 'w') as f:
     f.write('\n')
 print(len(packages), 'packages')
 PY
-ls -- *.json | grep -v -x -e packages.json -e local.json -e packages.desc.json -e providers.json | sed 's/\.json$//' > hints.lst
+# The symbols of the math commands, from unicode-math's table
+table=../../../bundles/$bundle/unicode-math-table.tex
+[ -f "$table" ] || { echo "$0: no $table" >&2; exit 1; }
+python3 - "$table" <<'PY'
+import json, re, sys
+symbols = {}
+for m in re.finditer(r'\\UnicodeMathSymbol\{"([0-9A-F]+)\}\{\\(\w+)\s*\}\{\\(\w+)\}\{([^}]*)\}', open(sys.argv[1]).read()):
+    char, name, kind, comment = chr(int(m[1], 16)), m[2], m[3], m[4]
+    if kind.endswith('accent') or kind.endswith('accentwide'):
+        continue
+    names = [name] + re.findall(r'/(\w+)', comment)
+    # Greek: \mupalpha is \alpha (upright: the letter itself)
+    if name.startswith('mup') and re.fullmatch(r'(var)?[a-zA-Z]+', name[3:]) and 0x370 <= ord(char) < 0x400:
+        names = [name[3:]]
+    elif re.match(r'(mup|mit|mbf|msans|mtt|mscr|mfrak|Bbb|mbb)', name):
+        continue
+    for n in names:
+        symbols.setdefault(n, char)
+# LaTeX's names that the table has under others
+for n, c in {'emptyset': '∅', 'ldots': '…', 'dots': '…', 'cdots': '⋯', 'vdots': '⋮', 'ddots': '⋱', 'hbar': 'ℏ',
+             'circ': '∘', 'square': '□', 'Box': '□', 'lbrace': '{', 'rbrace': '}', 'colon': ':', 'iff': '⟺',
+             'implies': '⟹', 'impliedby': '⟸', 'gets': '←', 'land': '∧', 'lor': '∨'}.items():
+    symbols.setdefault(n, c)
+with open('symbols.json', 'w') as f:
+    json.dump(dict(sorted(symbols.items())), f, ensure_ascii=False, separators=(',', ':'))
+    f.write('\n')
+print(len(symbols), 'symbols')
+PY
+ls -- *.json | grep -v -x -e packages.json -e local.json -e packages.desc.json -e providers.json -e symbols.json | sed 's/\.json$//' > hints.lst
 echo "$(wc -l < hints.lst) files described"

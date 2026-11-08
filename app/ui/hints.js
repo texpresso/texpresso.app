@@ -18,7 +18,9 @@
 //     loaded }: loaded(package), a promise of whether the document loads
 //     it) gets the packages defining it (providers.json, the most used
 //     first) that the document does not load: { ..., suggest: [names] }.
+//     The hint of a math symbol has its character (symbols.json): symbol.
 //   providersOf(name): a promise of the packages defining the command
+//   symbols(): a promise of the characters of the math symbols, by name
 //   packageHint(name, kind): the hint of the package (or class) name
 //   hintElement(hint): the hint shown, an element
 //   hoverHints(hintAt, delay): the hint of the control sequence or
@@ -92,10 +94,14 @@ export async function hintFor(name, where, kind = 'commands') {
     if (!file && found === local && local) file = local;
     const pkg = file ? await packageFor(file) : found === 'latex.ltx' && where?.kind !== 'primitive' ? LATEX : null;
     if (!entry && !pkg) return null;
-    if (!entry && !pkg) return null;
+    const symbol = kind === 'commands' ? (await symbols())[bare] : undefined;
+    if (!entry && !pkg && !symbol) return null;
     const [args, text] = Array.isArray(entry) ? entry : ['', entry ?? ''];
-    return { name: kind === 'commands' ? `\\${bare}` : `\\begin{${bare}}`, args, text, file, package: pkg };
+    return { name: kind === 'commands' ? `\\${bare}` : `\\begin{${bare}}`, args, text, file, package: pkg, symbol };
 }
+
+let symbolTable = null;
+export const symbols = () => symbolTable ??= get('symbols.json', 'json').then(t => t ?? {});
 
 let providers = null;
 export async function providersOf(name) {
@@ -113,7 +119,7 @@ async function suggestion(bare, where) {
         if (t && (entry = (await table(t))?.commands?.[bare])) break;
     const [args, text] = Array.isArray(entry) ? entry : ['', entry ?? ''];
     const pkg = { ...await packageFor(`${names[0]}.sty`), name: names[0] };
-    return { name: `\\${bare}`, args, text, file: null, package: pkg, suggest: names };
+    return { name: `\\${bare}`, args, text, file: null, package: pkg, suggest: names, symbol: (await symbols())[bare] };
 }
 
 let descriptions = null;
@@ -126,9 +132,15 @@ export async function packageHint(name, kind = 'package') {
 export function hintElement(hint) {
     const box = document.createElement('div');
     box.className = 'tex-hint';
-    if (hint.name && (hint.text || hint.args))
-        box.appendChild(document.createElement('code')).textContent = hint.name + (/^\w/.test(hint.args) ? ' ' : '') + hint.args;
-    if (hint.text) box.appendChild(document.createElement('p')).textContent = hint.text;
+    if (hint.name && (hint.text || hint.args || hint.symbol)) {
+        const head = box.appendChild(document.createElement('div'));
+        head.className = 'tex-hint-head';
+        if (hint.symbol)
+            Object.assign(head.appendChild(document.createElement('span')), { className: 'tex-hint-symbol', textContent: hint.symbol });
+        head.appendChild(document.createElement('code')).textContent = hint.name + (/^\w/.test(hint.args) ? ' ' : '') + hint.args;
+    }
+    // (the description of a symbol that is only the symbol: shown once)
+    if (hint.text && hint.text !== hint.symbol) box.appendChild(document.createElement('p')).textContent = hint.text;
     if (hint.suggest) {
         const p = box.appendChild(document.createElement('p'));
         const code = document.createElement('code');
