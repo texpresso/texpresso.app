@@ -1,0 +1,38 @@
+{
+"commands": {
+"addlegendentry": [
+"{text}",
+"The legend of the last plot."
+],
+"addplot": [
+"[options] coordinates/table/expression;",
+"A plot in the axis: \\addplot {x^2};"
+],
+"addplot3": [
+"[options] …;",
+"A 3D plot."
+],
+"legend": [
+"{a,b,…}",
+"The legends of the plots."
+]
+},
+"environments": {
+"axis": [
+"[options]",
+"Axes of a plot: xlabel, ylabel, xmin…; \\addplot inside."
+],
+"groupplot": [
+"[options]",
+"Several plots in a grid (groupplots library)."
+],
+"loglogaxis": [
+"[options]",
+"Logarithmic axes."
+],
+"semilogyaxis": [
+"[options]",
+"Axes with a logarithmic y."
+]
+}
+}

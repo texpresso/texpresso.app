@@ -1,0 +1,8 @@
+{
+"commands": {
+"affil": [
+"[marks]{affiliation}",
+"An affiliation of the authors."
+]
+}
+}

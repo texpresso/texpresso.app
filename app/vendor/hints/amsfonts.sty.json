@@ -1,0 +1,27 @@
+{
+"commands": {
+"Box": "□",
+"Diamond": "◇",
+"checkmark": "✓",
+"dashleftarrow": "⇠",
+"dashrightarrow": "⇢",
+"leadsto": "⇝",
+"lhd": "◁",
+"llcorner": "⌞",
+"lrcorner": "⌟",
+"maltese": "✠",
+"mathbb": [
+"{R}",
+"Blackboard bold: ℝ, ℕ, ℤ (capitals)."
+],
+"mathfrak": [
+"{g}",
+"Fraktur letters: 𝔤."
+],
+"mho": "℧",
+"ulcorner": "⌜",
+"unlhd": "⊴",
+"urcorner": "⌝",
+"yen": "¥"
+}
+}

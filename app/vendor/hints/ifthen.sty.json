@@ -1,0 +1,28 @@
+{
+"commands": {
+"boolean": [
+"{name}",
+"In \\ifthenelse: the value of a boolean."
+],
+"equal": [
+"{a}{b}",
+"In \\ifthenelse: whether the texts are equal."
+],
+"ifthenelse": [
+"{test}{then}{else}",
+"A test: \\equal{a}{b}, \\isodd{n}, \\lengthtest…, \\AND, \\OR, \\NOT."
+],
+"newboolean": [
+"{name}",
+"A new boolean."
+],
+"setboolean": [
+"{name}{true|false}",
+"Sets a boolean."
+],
+"whiledo": [
+"{test}{body}",
+"A loop while the test holds."
+]
+}
+}

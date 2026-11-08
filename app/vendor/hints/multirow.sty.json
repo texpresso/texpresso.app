@@ -1,0 +1,8 @@
+{
+"commands": {
+"multirow": [
+"{rows}[bigstrut]{width}{text}",
+"A cell over several rows (* for the natural width)."
+]
+}
+}

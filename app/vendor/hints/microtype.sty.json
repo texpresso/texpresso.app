@@ -1,0 +1,12 @@
+{
+"commands": {
+"microtypesetup": [
+"{options}",
+"The settings of microtype: protrusion, expansion…"
+],
+"textls": [
+"[amount]{text}",
+"Letterspaced text."
+]
+}
+}

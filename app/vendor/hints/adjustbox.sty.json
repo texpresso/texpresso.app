@@ -1,0 +1,8 @@
+{
+"commands": {
+"adjustbox": [
+"{options}{content}",
+"A box, scaled, trimmed, framed: max width=\\linewidth…"
+]
+}
+}

@@ -1,0 +1,12 @@
+{
+"commands": {
+"tnote": [
+"{mark}",
+"A note mark in a threeparttable."
+]
+},
+"environments": {
+"tablenotes": "The notes of a threeparttable: \\item[a] text.",
+"threeparttable": "A table with its caption and notes, as wide as it."
+}
+}

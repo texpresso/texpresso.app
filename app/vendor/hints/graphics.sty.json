@@ -1,0 +1,28 @@
+{
+"commands": {
+"DeclareGraphicsExtensions": [
+"{.pdf,.png,…}",
+"The extensions tried by \\includegraphics."
+],
+"graphicspath": [
+"{{dir1/}{dir2/}}",
+"Where \\includegraphics looks for the images."
+],
+"includegraphics": [
+"[width=…, height=…, scale=…, angle=…, trim=…, clip, page=…]{file}",
+"An image: PDF, PNG or JPEG (the extension may be omitted)."
+],
+"reflectbox": [
+"{text}",
+"The text mirrored."
+],
+"resizebox": [
+"{width}{height}{text}",
+"The text resized (! keeps the ratio): \\resizebox{\\linewidth}{!}{…}."
+],
+"scalebox": [
+"{h}[v]{text}",
+"The text scaled."
+]
+}
+}

@@ -1,0 +1,56 @@
+{
+"commands": {
+"DontPrintSemicolon": "Does not print the ; ending the lines.",
+"For": [
+"{range}{body}",
+"A loop."
+],
+"ForEach": [
+"{range}{body}",
+"A loop over each."
+],
+"KwData": [
+"{text}",
+"The data."
+],
+"KwIn": [
+"{text}",
+"The input."
+],
+"KwOut": [
+"{text}",
+"The output."
+],
+"KwResult": [
+"{text}",
+"The result."
+],
+"KwRet": [
+"{value}",
+"Returns."
+],
+"SetAlgoLined": "Lines of the blocks, ended by end.",
+"SetKwInOut": [
+"{\\cmd}{text}",
+"A new input/output keyword."
+],
+"While": [
+"{cond}{body}",
+"A loop."
+],
+"eIf": [
+"{cond}{then}{else}",
+"If then else."
+],
+"tcp": [
+"{comment}",
+"A comment."
+]
+},
+"environments": {
+"algorithm": [
+"[placement]",
+"An algorithm: lines ended by \\;"
+]
+}
+}

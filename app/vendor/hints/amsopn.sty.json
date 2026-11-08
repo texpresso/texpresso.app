@@ -1,0 +1,12 @@
+{
+"commands": {
+"DeclareMathOperator": [
+"*{\\cmd}{name}",
+"Defines an operator: \\DeclareMathOperator{\\tr}{tr} (the star: limits below)."
+],
+"operatorname": [
+"*{name}",
+"A function name in roman (the star: limits below)."
+]
+}
+}

@@ -1,0 +1,9 @@
+{
+"commands": {
+"institute": [
+"{text}",
+"The institute of the authors."
+],
+"titlepage": "The title page, in a frame."
+}
+}

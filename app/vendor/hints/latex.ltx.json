@@ -1,0 +1,1224 @@
+{
+"commands": {
+"AddToHook": [
+"{hook}[label]{code}",
+"Adds code to a hook (begindocument, env/NAME/begin, shipout…)."
+],
+"Alph": [
+"{counter}",
+"The counter as a letter: A, B, C."
+],
+"AtBeginDocument": [
+"{code}",
+"Runs code at \\begin{document}."
+],
+"AtEndDocument": [
+"{code}",
+"Runs code at \\end{document}."
+],
+"Big": [
+"delim",
+"A larger delimiter."
+],
+"Bigg": [
+"delim",
+"The largest delimiter."
+],
+"Biggl": [
+"delim",
+"The largest opening delimiter."
+],
+"Biggr": [
+"delim",
+"The largest closing delimiter."
+],
+"Bigl": [
+"delim",
+"A larger opening delimiter."
+],
+"Bigr": [
+"delim",
+"A larger closing delimiter."
+],
+"Box": "□ (amssymb)",
+"DeclareMathAlphabet": [
+"{\\cmd}{encoding}{family}{series}{shape}",
+"A new math alphabet, as \\mathbf."
+],
+"DeclareOption": [
+"{option}{code}",
+"Declares an option of the class or package; \\DeclareOption* for the others."
+],
+"DeclareRobustCommand": [
+"{\\cmd}[args][default]{definition}",
+"Defines a robust command (safe in moving arguments: titles, captions)."
+],
+"Delta": "Δ",
+"Gamma": "Γ",
+"Huge": "The largest size.",
+"IfFileExists": [
+"{file}{then}{else}",
+"Whether TeX finds the file."
+],
+"IfPackageLoadedTF": [
+"{package}{true}{false}",
+"Whether the package is loaded."
+],
+"Im": "ℑ",
+"InputIfFileExists": [
+"{file}{then}{else}",
+"Reads the file if it exists."
+],
+"LARGE": "A very large size.",
+"LaTeX": "The LaTeX logo.",
+"Lambda": "Λ",
+"Large": "A larger size.",
+"Leftarrow": "⇐",
+"Leftrightarrow": "Equivalent: ⇔",
+"LoadClass": [
+"[options]{class}",
+"Loads a class from a class, the base of the new one."
+],
+"Longleftrightarrow": "⟺",
+"Longrightarrow": "⟹",
+"MakeLowercase": [
+"{text}",
+"The text in lowercase."
+],
+"MakeTitlecase": [
+"{text}",
+"The text with capital initials."
+],
+"MakeUppercase": [
+"{text}",
+"The text in uppercase."
+],
+"NeedsTeXFormat": [
+"{LaTeX2e}[date]",
+"Says the format (and its least date) a class or package needs."
+],
+"NewCommandCopy": [
+"{\\new}{\\old}",
+"A copy of a command, robust ones too."
+],
+"NewDocumentCommand": [
+"{\\cmd}{arguments}{definition}",
+"Defines a command with xparse arguments: m (mandatory), o (optional), s (star), O{default}…"
+],
+"NewDocumentEnvironment": [
+"{name}{arguments}{begin}{end}",
+"Defines an environment with xparse arguments."
+],
+"Omega": "Ω",
+"P": "¶",
+"PassOptionsToClass": [
+"{options}{class}",
+"Options for a class loaded later."
+],
+"PassOptionsToPackage": [
+"{options}{package}",
+"Options for a package loaded later."
+],
+"Phi": "Φ",
+"Pi": "Π",
+"Pr": "Pr, with limits below.",
+"ProcessOptions": "Runs the code of the options given, in a class or package.",
+"ProvidesClass": [
+"{name}[date version info]",
+"Names the class of this file."
+],
+"ProvidesPackage": [
+"{name}[date version info]",
+"Names the package of this file."
+],
+"Psi": "Ψ",
+"Re": "ℜ",
+"RenewDocumentCommand": [
+"{\\cmd}{arguments}{definition}",
+"Redefines a command with xparse arguments."
+],
+"RequirePackage": [
+"[options]{packages}",
+"Loads packages, from a class or a package (or before \\documentclass)."
+],
+"Rightarrow": "Implies: ⇒",
+"Roman": [
+"{counter}",
+"The counter in roman numerals: I, II, III."
+],
+"S": "§",
+"SetMathAlphabet": [
+"{\\cmd}{version}{encoding}{family}{series}{shape}",
+"A math alphabet in a math version."
+],
+"Sigma": "Σ",
+"TeX": "The TeX logo.",
+"Theta": "Θ",
+"Upsilon": "Υ",
+"Vert": "‖",
+"Xi": "Ξ",
+"abovedisplayskip": "The space above a display.",
+"acute": [
+"{x}",
+"An acute accent."
+],
+"addcontentsline": [
+"{toc}{section}{text}",
+"Adds a line to the contents (toc), the figures (lof) or the tables (lot)."
+],
+"address": [
+"{text}",
+"The address of an author (amsart: after \\author)."
+],
+"addtocontents": [
+"{toc}{text}",
+"Writes text in the contents (toc, lof or lot)."
+],
+"addtocounter": [
+"{counter}{value}",
+"Adds to the counter."
+],
+"addtolength": [
+"{\\length}{value}",
+"Adds to a length."
+],
+"affiliation": [
+"{text}",
+"The affiliation of an author (revtex, acmart, aastex)."
+],
+"aleph": "ℵ",
+"allowbreak": "A line break allowed here, without a hyphen.",
+"alph": [
+"{counter}",
+"The counter as a letter: a, b, c."
+],
+"alpha": "α",
+"and": "Separates the authors in \\author.",
+"angle": "∠",
+"appendix": "The sections or chapters after it are appendices, numbered A, B…",
+"approx": "Approximately: ≈",
+"arabic": [
+"{counter}",
+"The counter in arabic numerals: 1, 2, 3."
+],
+"arccos": "arccos.",
+"arcsin": "arcsin.",
+"arctan": "arctan.",
+"arg": "arg.",
+"arraystretch": "The factor of the height of the rows: \\renewcommand{\\arraystretch}{1.2}.",
+"ast": "Asterisk: ∗",
+"asymp": "≍",
+"author": [
+"{names}",
+"The authors, typeset by \\maketitle; several separated by \\and."
+],
+"backmatter": "Book: the end pages, chapters unnumbered.",
+"backslash": "\\",
+"bar": [
+"{x}",
+"A bar accent: x̄."
+],
+"baselineskip": "The distance between the lines.",
+"baselinestretch": "The factor of the distance between lines (\\renewcommand{\\baselinestretch}{1.5}).",
+"begin": [
+"{environment}",
+"Starts an environment, ended by \\end of the same name."
+],
+"belowdisplayskip": "The space below a display.",
+"beta": "β",
+"bf": "Old: bold (use \\textbf or \\bfseries).",
+"bfseries": "Bold, up to the end of the group.",
+"bibitem": [
+"[label]{key}",
+"An entry of thebibliography."
+],
+"bibliography": [
+"{files}",
+"The bibliography, from the .bib files (with BibTeX)."
+],
+"bibliographystyle": [
+"{style}",
+"The style of the bibliography: plain, alpha, abbrv, unsrt…"
+],
+"big": [
+"delim",
+"A delimiter a bit larger."
+],
+"bigcap": "Large intersection: ⋂",
+"bigcup": "Large union: ⋃",
+"bigg": [
+"delim",
+"A still larger delimiter."
+],
+"biggl": [
+"delim",
+"A larger opening delimiter."
+],
+"biggr": [
+"delim",
+"A larger closing delimiter."
+],
+"bigl": [
+"delim",
+"A larger opening delimiter."
+],
+"bigoplus": "Direct sum: ⨁",
+"bigotimes": "Tensor product: ⨂",
+"bigr": [
+"delim",
+"A larger closing delimiter."
+],
+"bigskip": "A large vertical space.",
+"bigsqcup": "⨆",
+"bigvee": "⋁",
+"bigwedge": "⋀",
+"bmod": "The binary mod: a \\bmod b.",
+"boldmath": "All the math in bold, up to the end of the group (outside math).",
+"bot": "⊥",
+"bottomfraction": "The most part of a page for floats at the bottom.",
+"boxed": [
+"{formula}",
+"A formula in a frame (amsmath)."
+],
+"breve": [
+"{x}",
+"A breve accent."
+],
+"bullet": "Bullet: •",
+"cap": "Intersection: ∩",
+"caption": [
+"[short]{text}",
+"The caption of a figure or a table, numbered (short: for the list of figures)."
+],
+"cdot": "A centered dot: ·",
+"cdots": "Centered dots: ⋯",
+"centering": "Centers the lines, up to the end of the group (in a figure…).",
+"centerline": [
+"{text}",
+"Old: a centered line (use center or \\centering)."
+],
+"chapter": [
+"*[short]{title}",
+"A chapter (report, book). The star: not numbered, not in the contents."
+],
+"check": [
+"{x}",
+"A check accent."
+],
+"chi": "χ",
+"choose": "Binomial: {n \\choose k} (amsmath: \\binom).",
+"circ": "Composition: ∘",
+"cite": [
+"[note]{keys}",
+"Cites the entries of the bibliography (comma-separated keys)."
+],
+"cleardoublepage": "Ends the page, places the floats, and starts on a right page.",
+"clearpage": "Ends the page, and places the figures and tables waiting.",
+"cline": [
+"{i-j}",
+"A horizontal line across columns i to j."
+],
+"clubpenalty": "The penalty of a page break after the first line of a paragraph (10000: never).",
+"colon": "A colon as punctuation: f\\colon A\\to B.",
+"columnwidth": "The width of a column.",
+"cong": "Congruent, isomorphic: ≅",
+"coprod": "The coproduct symbol ∐.",
+"copyright": "©",
+"cos": "cos.",
+"cosh": "cosh.",
+"cot": "cot.",
+"coth": "coth.",
+"counterwithin": [
+"{counter}{within}",
+"Numbers the counter within another, reset by it."
+],
+"cr": "Ends a row of an alignment (\\\\ in LaTeX).",
+"csc": "csc.",
+"cup": "Union: ∪",
+"dag": "†",
+"dagger": "Dagger: †",
+"date": [
+"{text}",
+"The date of \\maketitle (\\today by default; \\date{} for none)."
+],
+"ddagger": "Double dagger: ‡",
+"ddot": [
+"{x}",
+"A double dot: ẍ."
+],
+"ddots": "Diagonal dots: ⋱",
+"deg": "deg.",
+"delta": "δ",
+"det": "det, with limits below.",
+"dim": "dim.",
+"displaystyle": "Math as displayed (large operators, fractions), up to the end of the group.",
+"div": "Divided by: ÷",
+"documentclass": [
+"[options]{class}",
+"Starts the document with its class: article, report, book, amsart, beamer…"
+],
+"dot": [
+"{x}",
+"A dot accent: ẋ."
+],
+"doteq": "≐",
+"dots": "An ellipsis, … (in math, amsmath picks low or centered).",
+"downarrow": "↓",
+"ell": "ℓ",
+"em": "Emphasis, up to the end of the group.",
+"email": [
+"{address}",
+"The email of an author (amsart, revtex, elsarticle… each class its own)."
+],
+"emph": [
+"{text}",
+"Emphasized text: italic, upright within italic."
+],
+"emptyset": "Empty set: ∅",
+"end": [
+"{environment}",
+"Ends the environment."
+],
+"enspace": "A space of half an em.",
+"ensuremath": [
+"{math}",
+"Math, in text or math mode alike."
+],
+"epsilon": "ϵ",
+"eqref": [
+"{label}",
+"The number of the equation, in parentheses (amsmath)."
+],
+"equiv": "Equivalent: ≡",
+"eta": "η",
+"evensidemargin": "The left margin of the left pages, beyond 1in.",
+"exists": "There exists: ∃",
+"exp": "exp.",
+"extracolsep": [
+"{space}",
+"Space between the columns after it, in the spec of a tabular."
+],
+"familydefault": "The family of the text: \\renewcommand{\\familydefault}{\\sfdefault} for sans serif.",
+"fbox": [
+"{text}",
+"Text in a framed box."
+],
+"fboxrule": "The thickness of the frame of a \\fbox.",
+"fboxsep": "The space between a \\fbox and its frame.",
+"fill": "An infinite stretch, in a length (\\hspace{\\fill}).",
+"flat": "♭",
+"floatpagefraction": "The least part of a page of floats filled by them.",
+"flushbottom": "Pages stretched to the same bottom.",
+"fnsymbol": [
+"{counter}",
+"The counter as a footnote symbol: *, †, ‡."
+],
+"fontsize": [
+"{size}{baselineskip}",
+"Sets the size (taking effect with \\selectfont)."
+],
+"footnote": [
+"[number]{text}",
+"A footnote."
+],
+"footnotemark": [
+"[number]",
+"The mark of a footnote, its text given by \\footnotetext."
+],
+"footnotesize": "The size of footnotes.",
+"footnotetext": [
+"[number]{text}",
+"The text of the footnote of \\footnotemark."
+],
+"footskip": "The distance from the text to the baseline of the footer.",
+"forall": "For all: ∀",
+"frac": [
+"{num}{den}",
+"A fraction."
+],
+"framebox": [
+"[width][position]{text}",
+"Text in a framed box of the width."
+],
+"frontmatter": "Book: the front pages, numbered in roman, chapters unnumbered.",
+"gamma": "γ",
+"gcd": "gcd, with limits below.",
+"ge": "Greater or equal: ≥",
+"geq": "Greater or equal: ≥",
+"gets": "←",
+"gg": "Much greater: ≫",
+"grave": [
+"{x}",
+"A grave accent."
+],
+"hat": [
+"{x}",
+"A hat accent: x̂."
+],
+"hbar": "ℏ",
+"headheight": "The height of the header.",
+"headsep": "The space between the header and the text.",
+"hfill": "Stretching horizontal space, filling the line.",
+"hline": "A horizontal line across the table.",
+"hom": "hom.",
+"hookrightarrow": "Injection: ↪",
+"hphantom": [
+"{x}",
+"Space as wide as x."
+],
+"hspace": [
+"*{length}",
+"Horizontal space (the star: also at the start of a line)."
+],
+"huge": "A huge size.",
+"iff": "If and only if: ⟺, spaced",
+"ifthenelse": [
+"{test}{then}{else}",
+"A test (ifthen)."
+],
+"ignorespacesafterend": "Ignores the spaces after the end of the environment.",
+"imath": "Dotless i",
+"implies": "Implies: ⟹, spaced (amsmath)",
+"in": "Element of: ∈",
+"include": [
+"{file}",
+"Reads file.tex on a new page, with its own .aux (see \\includeonly)."
+],
+"includegraphics": [
+"[width=…, height=…, scale=…, angle=…]{file}",
+"An image (PDF, PNG, JPEG): graphicx."
+],
+"includeonly": [
+"{files}",
+"In the preamble: \\include only these files, keeping the numbers of the others."
+],
+"indent": "Starts a paragraph with its indentation.",
+"inf": "inf, with limits below.",
+"infty": "Infinity: ∞",
+"input": [
+"{file}",
+"Reads the file here, as if its text was there."
+],
+"int": "The integral sign ∫.",
+"iota": "ι",
+"it": "Old: italic (use \\textit or \\itshape).",
+"item": [
+"[label]",
+"An item of itemize, enumerate or description."
+],
+"itemsep": "The space between the items of a list.",
+"itshape": "Italic, up to the end of the group.",
+"jmath": "Dotless j",
+"kappa": "κ",
+"ker": "ker.",
+"keywords": [
+"{words}",
+"The keywords of the paper (amsart, revtex, sn-jnl…)."
+],
+"label": [
+"{name}",
+"Names the place: \\ref gives its number (of the section, equation, figure… before it)."
+],
+"lambda": "λ",
+"langle": "Left angle: ⟨",
+"large": "A large size.",
+"lbrace": "{",
+"lceil": "⌈",
+"ldots": "An ellipsis: …",
+"le": "Less or equal: ≤",
+"leavevmode": "Starts a paragraph if between paragraphs.",
+"left": [
+"delim",
+"A delimiter sized to the formula up to \\right: \\left( … \\right)."
+],
+"leftarrow": "←",
+"leftrightarrow": "↔",
+"leftrightarrows": "⇆",
+"leq": "Less or equal: ≤",
+"lfloor": "⌊",
+"lim": "lim, with limits below: \\lim_{x\\to 0}.",
+"liminf": "lim inf.",
+"limits": "After an operator: its limits below and above.",
+"limsup": "lim sup.",
+"linebreak": [
+"[0-4]",
+"A line break here (the number: how much it is wanted)."
+],
+"linespread": [
+"{factor}",
+"The factor of the distance between lines."
+],
+"linewidth": "The width of the lines here (in a minipage, a list…).",
+"listfiles": "Lists the files read, with their versions, at the end of the log.",
+"listoffigures": "The list of the figures and their captions.",
+"listoftables": "The list of the tables and their captions.",
+"ll": "Much less: ≪",
+"ln": "ln.",
+"lnot": "Not: ¬",
+"log": "log.",
+"longmapsto": "⟼",
+"longrightarrow": "⟶",
+"mainmatter": "Book: the main pages, numbered in arabic from 1.",
+"makeatletter": "Makes @ a letter, for the commands of packages (\\@...) in the document.",
+"makeatother": "Makes @ back an other character.",
+"makebox": [
+"[width][position]{text}",
+"Text in a box of the width, aligned l, c, r or s."
+],
+"maketitle": "Typesets the title, the authors and the date.",
+"mapsto": "Maps to: ↦",
+"marginpar": [
+"[left]{text}",
+"A note in the margin."
+],
+"marginparwidth": "The width of the margin notes.",
+"markboth": [
+"{left}{right}",
+"The texts of the headers."
+],
+"mathbf": [
+"{x}",
+"Bold letters in math (upright)."
+],
+"mathbin": [
+"{x}",
+"x as a binary operator."
+],
+"mathcal": [
+"{X}",
+"Calligraphic capitals: 𝒜, ℬ…"
+],
+"mathchoice": [
+"{display}{text}{script}{scriptscript}",
+"Math for each style."
+],
+"mathit": [
+"{x}",
+"Italic letters in math, as a word."
+],
+"mathnormal": [
+"{x}",
+"The normal math letters."
+],
+"mathop": [
+"{x}",
+"x as a large operator."
+],
+"mathrel": [
+"{x}",
+"x as a relation."
+],
+"mathrm": [
+"{x}",
+"Roman (upright) letters in math."
+],
+"mathsf": [
+"{x}",
+"Sans serif letters in math."
+],
+"mathstrut": "An invisible strut as high as a parenthesis.",
+"mathtt": [
+"{x}",
+"Typewriter letters in math."
+],
+"max": "max, with limits below.",
+"mbox": [
+"{text}",
+"Text in a box, not broken across lines."
+],
+"mdseries": "Medium weight, up to the end of the group.",
+"medskip": "A medium vertical space.",
+"mid": "Divides, such that: ∣",
+"middle": [
+"delim",
+"A delimiter between \\left and \\right, sized as them."
+],
+"min": "min, with limits below.",
+"models": "⊨",
+"mp": "Minus or plus: ∓",
+"mu": "μ",
+"multicolumn": [
+"{n}{columns}{text}",
+"A cell over n columns, with its own column spec (c, l, r, p{…}, |)."
+],
+"nabla": "Nabla: ∇",
+"natural": "♮",
+"ne": "Not equal: ≠",
+"nearrow": "↗",
+"neg": "Not: ¬",
+"negthinspace": "A negative thin space, as \\!.",
+"neq": "Not equal: ≠",
+"newblock": "Separates the parts of a \\bibitem (open bibliography styles).",
+"newcommand": [
+"{\\cmd}[args][default]{definition}",
+"Defines a command, with up to 9 arguments #1…#9 (the first optional with a default). Error if it exists."
+],
+"newcounter": [
+"{counter}[within]",
+"A new counter, reset by the counter within."
+],
+"newenvironment": [
+"{name}[args][default]{begin}{end}",
+"Defines an environment: the code at its begin and its end."
+],
+"newif": [
+"\\ifname",
+"A new conditional, with \\nametrue and \\namefalse."
+],
+"newlength": [
+"{\\length}",
+"A new length."
+],
+"newline": "Ends the line.",
+"newpage": "Ends the page.",
+"newsavebox": [
+"{\\box}",
+"A new box register."
+],
+"newtheorem": [
+"{name}[numbered like]{Title}[within]",
+"Defines a theorem environment: \\newtheorem{theorem}{Theorem}[section]."
+],
+"ni": "Contains: ∋",
+"nobreakspace": "A space without line break, as ~.",
+"nocite": [
+"{keys}",
+"Puts the entries in the bibliography without citing them; \\nocite{*} for all."
+],
+"noindent": "Starts the paragraph without its indentation.",
+"nolimits": "After an operator: its limits as subscripts.",
+"nolinebreak": [
+"[0-4]",
+"No line break here."
+],
+"nonumber": "No number for this line (eqnarray, align).",
+"nopagebreak": [
+"[0-4]",
+"No page break here."
+],
+"normalfont": "The normal font of the document.",
+"normalsize": "The normal size of the document.",
+"not": "Negates the next relation: \\not=.",
+"notag": "No number for this line (amsmath).",
+"notin": "Not an element of: ∉",
+"nu": "ν",
+"numberwithin": [
+"{counter}{within}",
+"Numbers the counter within another (equation within section: 2.1)."
+],
+"oddsidemargin": "The left margin of the right pages, beyond 1in.",
+"odot": "⊙",
+"oint": "The contour integral ∮.",
+"omega": "ω",
+"ominus": "⊖",
+"onecolumn": "Starts a new page in one column.",
+"operatorname": [
+"*{name}",
+"A function name in roman (the star: limits below): amsmath."
+],
+"oplus": "⊕",
+"otimes": "⊗",
+"over": "Fraction: {a \\over b} (LaTeX: \\frac).",
+"overbrace": [
+"{x}",
+"A brace over x; ^{text} above it."
+],
+"overline": [
+"{x}",
+"A line over x."
+],
+"overrightarrow": [
+"{x}",
+"An arrow over x, as wide."
+],
+"pagebreak": [
+"[0-4]",
+"A page break here."
+],
+"pagenumbering": [
+"{style}",
+"Numbers the pages: arabic, roman, Roman, alph, Alph (from 1 again)."
+],
+"pageref": [
+"{label}",
+"The page of the label."
+],
+"pagestyle": [
+"{style}",
+"The headers and footers of the pages: plain, empty, headings, myheadings."
+],
+"paperheight": "The height of the paper.",
+"paperwidth": "The width of the paper.",
+"par": "Ends the paragraph (as a blank line).",
+"paragraph": [
+"*[short]{title}",
+"A paragraph heading, run in the text."
+],
+"parallel": "Parallel: ∥",
+"parbox": [
+"[position][height][inner]{width}{text}",
+"A paragraph of the width, in a box."
+],
+"parindent": "The indentation of the paragraphs.",
+"parsep": "The space between paragraphs in an item.",
+"parskip": "The space between the paragraphs.",
+"part": [
+"*[short]{title}",
+"A part, above the chapters or the sections."
+],
+"partial": "Partial derivative: ∂",
+"perp": "Perpendicular: ⊥",
+"phantom": [
+"{x}",
+"Space as large as x, invisible."
+],
+"phi": "ϕ",
+"pi": "π",
+"pm": "Plus or minus: ±",
+"pmod": [
+"{m}",
+"A congruence modulus: (mod m)."
+],
+"prec": "≺",
+"preceq": "⪯",
+"prime": "Prime: ′",
+"prod": "The product symbol ∏.",
+"propto": "Proportional: ∝",
+"protect": "Keeps the next fragile command as it is in a moving argument.",
+"providecommand": [
+"{\\cmd}[args][default]{definition}",
+"Defines a command if it does not exist."
+],
+"psi": "ψ",
+"qquad": "A space of 2em.",
+"quad": "A space of 1em.",
+"raggedbottom": "Pages of their natural height, not stretched to the bottom.",
+"raggedleft": "Lines aligned right.",
+"raggedright": "Lines aligned left, not justified.",
+"raisebox": [
+"{lift}[height][depth]{text}",
+"Raises (or lowers) the text."
+],
+"rangle": "Right angle: ⟩",
+"rbrace": "}",
+"rceil": "⌉",
+"ref": [
+"{label}",
+"The number of the label."
+],
+"refstepcounter": [
+"{counter}",
+"Adds one to the counter and makes it what \\label refers to."
+],
+"renewcommand": [
+"{\\cmd}[args][default]{definition}",
+"Redefines a command that exists."
+],
+"renewenvironment": [
+"{name}[args][default]{begin}{end}",
+"Redefines an environment."
+],
+"rfloor": "⌋",
+"rho": "ρ",
+"right": [
+"delim",
+"Closes \\left; \\right. for none."
+],
+"rightarrow": "→",
+"rightharpoonup": "⇀",
+"rm": "Old: roman (use \\textrm or \\rmfamily).",
+"rmdefault": "The family of \\rmfamily.",
+"rmfamily": "Roman, up to the end of the group.",
+"roman": [
+"{counter}",
+"The counter in roman numerals: i, ii, iii."
+],
+"rule": [
+"[lift]{width}{height}",
+"A black rectangle."
+],
+"savebox": [
+"{\\box}[width][position]{text}",
+"Saves text in a box of the width."
+],
+"sbox": [
+"{\\box}{text}",
+"Saves text in a box."
+],
+"sc": "Old: small capitals (use \\textsc or \\scshape).",
+"scriptscriptstyle": "Math as in superscripts of superscripts.",
+"scriptsize": "A very small size (that of superscripts).",
+"scriptstyle": "Math as in superscripts.",
+"scshape": "Small capitals, up to the end of the group.",
+"searrow": "↘",
+"sec": "sec.",
+"section": [
+"*[short]{title}",
+"A section. The star: not numbered, not in the contents; [short] for the contents and headers."
+],
+"selectfont": "Selects the font set by \\fontsize, \\fontfamily…",
+"setcounter": [
+"{counter}{value}",
+"Sets the counter (page, section, equation, secnumdepth, tocdepth…)."
+],
+"setlength": [
+"{\\length}{value}",
+"Sets a length: \\setlength{\\parindent}{0pt}."
+],
+"setminus": "Set difference: ∖",
+"settowidth": [
+"{\\length}{text}",
+"Sets the length to the width of the text."
+],
+"sf": "Old: sans serif (use \\textsf or \\sffamily).",
+"sfdefault": "The family of \\sffamily (\\renewcommand).",
+"sffamily": "Sans serif, up to the end of the group.",
+"sharp": "♯",
+"shortstack": [
+"[l|c|r]{a\\\\b}",
+"Lines stacked in a box."
+],
+"sigma": "σ",
+"sim": "Similar: ∼",
+"simeq": "≃",
+"sin": "sin.",
+"sinh": "sinh.",
+"slshape": "Slanted, up to the end of the group.",
+"small": "A small size.",
+"smallskip": "A small vertical space.",
+"smash": [
+"{x}",
+"x, of no height and depth."
+],
+"space": "A space.",
+"sqcup": "⊔",
+"sqrt": [
+"[n]{x}",
+"The square root (or n-th root) of x."
+],
+"ss": "ß",
+"stackrel": [
+"{over}{relation}",
+"A relation with something over it."
+],
+"star": "Star: ⋆",
+"stepcounter": [
+"{counter}",
+"Adds one to the counter, resetting those within it."
+],
+"stretch": [
+"{factor}",
+"A stretch in proportion to the others."
+],
+"strut": "An invisible strut of the height of a line.",
+"subjclass": [
+"[year]{codes}",
+"The Mathematics Subject Classification codes (amsart)."
+],
+"subparagraph": [
+"*[short]{title}",
+"A subparagraph heading, run in the text."
+],
+"subsection": [
+"*[short]{title}",
+"A subsection."
+],
+"subset": "Subset: ⊂",
+"subseteq": "Subset or equal: ⊆",
+"subsubsection": [
+"*[short]{title}",
+"A subsubsection."
+],
+"succ": "≻",
+"succeq": "⪰",
+"sum": "The sum symbol ∑, with limits: \\sum_{i=1}^n.",
+"sup": "sup, with limits below.",
+"supset": "⊃",
+"supseteq": "⊇",
+"surd": "√",
+"tabcolsep": "Half the space between the columns of a tabular.",
+"tableofcontents": "The table of contents (from the .aux of the previous run).",
+"tabularnewline": "Ends the row of the table (as \\\\).",
+"tag": [
+"*{text}",
+"The tag of this equation, instead of its number (amsmath)."
+],
+"tan": "tan.",
+"tanh": "tanh.",
+"tau": "τ",
+"text": [
+"{text}",
+"Text in math, in the font around (amstext)."
+],
+"textasciicircum": "^",
+"textasciitilde": "~",
+"textbackslash": "A backslash: \\",
+"textbar": "|",
+"textbf": [
+"{text}",
+"Bold text."
+],
+"textbullet": "•",
+"textdegree": "°",
+"textemdash": "—",
+"textendash": "–",
+"textfraction": "The least part of a page left to text, with floats (\\renewcommand).",
+"textgreater": ">",
+"textheight": "The height of the text on a page.",
+"textit": [
+"{text}",
+"Italic text."
+],
+"textless": "<",
+"textmd": [
+"{text}",
+"Medium (not bold) text."
+],
+"textnormal": [
+"{text}",
+"Text in the normal font of the document."
+],
+"textperiodcentered": "·",
+"textquotedbl": "\"",
+"textregistered": "®",
+"textrm": [
+"{text}",
+"Roman (serif) text."
+],
+"textsc": [
+"{text}",
+"Small capitals."
+],
+"textsf": [
+"{text}",
+"Sans serif text."
+],
+"textsl": [
+"{text}",
+"Slanted text."
+],
+"textstyle": "Math as in text, up to the end of the group.",
+"textsubscript": [
+"{text}",
+"Text lowered as a subscript."
+],
+"textsuperscript": [
+"{text}",
+"Text raised as a superscript: 1\\textsuperscript{st}."
+],
+"texttrademark": "™",
+"texttt": [
+"{text}",
+"Typewriter (monospace) text."
+],
+"textunderscore": "_",
+"textup": [
+"{text}",
+"Upright text."
+],
+"textwidth": "The width of the text.",
+"thanks": [
+"{text}",
+"A footnote to the title or an author."
+],
+"theequation": "How the number of the equation is printed.",
+"thefigure": "How the number of the figure is printed.",
+"thefootnote": "How the mark of the footnote is printed.",
+"thepage": "The number of the page, as printed.",
+"thesection": "How the number of the section is printed (\\renewcommand to change it).",
+"theta": "θ",
+"thetable": "How the number of the table is printed.",
+"thinspace": "A thin space, as \\,.",
+"thispagestyle": [
+"{style}",
+"The style of this page alone."
+],
+"tilde": [
+"{x}",
+"A tilde accent: x̃."
+],
+"times": "Times: ×",
+"tiny": "The smallest size, up to the end of the group.",
+"title": [
+"[short]{text}",
+"The title of the document, typeset by \\maketitle."
+],
+"to": "Arrow to: →",
+"today": "The date of today.",
+"top": "⊤",
+"topfraction": "The most part of a page for floats at the top.",
+"topmargin": "The space above the header, beyond 1in.",
+"topsep": "The space above and below a list.",
+"triangle": "△",
+"tt": "Old: typewriter (use \\texttt or \\ttfamily).",
+"ttdefault": "The family of \\ttfamily.",
+"ttfamily": "Typewriter, up to the end of the group.",
+"twocolumn": [
+"[text]",
+"Starts a new page in two columns."
+],
+"underbrace": [
+"{x}",
+"A brace under x; _{text} below it."
+],
+"underline": [
+"{text}",
+"Underlined text."
+],
+"unitlength": "The unit of the picture environment.",
+"uparrow": "↑",
+"upshape": "Upright, up to the end of the group.",
+"upsilon": "υ",
+"url": [
+"{address}",
+"An address, in typewriter, broken at its punctuation (url, hyperref)."
+],
+"usebox": [
+"{\\box}",
+"The saved box."
+],
+"usepackage": [
+"[options]{packages}",
+"Loads packages (a comma-separated list), in the preamble."
+],
+"value": [
+"{counter}",
+"The value of the counter, as a number (in \\setcounter…)."
+],
+"varepsilon": "ε",
+"varnothing": "Empty set: ⌀ (amssymb)",
+"varphi": "φ",
+"varpi": "ϖ",
+"varrho": "ϱ",
+"varsigma": "ς",
+"vartheta": "ϑ",
+"vdash": "⊢",
+"vdots": "Vertical dots: ⋮",
+"vec": [
+"{x}",
+"A vector arrow: x⃗."
+],
+"vee": "Or: ∨",
+"verb": [
+"|text|",
+"Text as it is, in typewriter, between two equal characters."
+],
+"vert": "|",
+"vfill": "Stretching vertical space, filling the page.",
+"vphantom": [
+"{x}",
+"Space as tall as x, without width."
+],
+"vspace": [
+"*{length}",
+"Vertical space (the star: also at the top of a page)."
+],
+"wedge": "And, wedge: ∧",
+"widehat": [
+"{xy}",
+"A wide hat over several letters."
+],
+"widetilde": [
+"{xy}",
+"A wide tilde over several letters."
+],
+"widowpenalty": "The penalty of a page break before the last line of a paragraph (10000: never).",
+"wp": "℘",
+"wr": "≀",
+"xi": "ξ",
+"zeta": "ζ"
+},
+"environments": {
+"abstract": "The abstract (article, report).",
+"acknowledgements": "The acknowledgements.",
+"acknowledgments": "The acknowledgments (revtex, acmart…).",
+"appendix": "Appendices (appendix package).",
+"array": [
+"[position]{columns}",
+"A table in math: & between cells, \\\\ ends the rows."
+],
+"assumption": "An assumption, as defined by \\newtheorem.",
+"center": "Centered lines.",
+"claim": "A claim, as defined by \\newtheorem.",
+"conjecture": "A conjecture, as defined by \\newtheorem.",
+"corollary": "A corollary, as defined by \\newtheorem.",
+"definition": "A definition, as defined by \\newtheorem.",
+"description": "A list of terms and their descriptions: \\item[term].",
+"displaymath": "An unnumbered displayed formula, as \\[ … \\].",
+"document": "The text of the document, after the preamble.",
+"enumerate": "A numbered list: \\item for each.",
+"eqnarray": "Old: aligned equations (use align of amsmath).",
+"eqnarray*": "Old: aligned equations, unnumbered (use align*).",
+"equation": "A numbered equation.",
+"equation*": "An unnumbered displayed equation (amsmath).",
+"example": "An example, as defined by \\newtheorem.",
+"figure": [
+"[placement]",
+"A floating figure, with its \\caption; placement: h (here), t (top), b (bottom), p (page), ! (force)."
+],
+"figure*": [
+"[placement]",
+"A figure over the two columns."
+],
+"filecontents": [
+"[options]{file}",
+"Writes its text to the file (when it does not exist), in the preamble."
+],
+"flushleft": "Lines aligned left.",
+"flushright": "Lines aligned right.",
+"frame": [
+"[options]{title}",
+"A slide (beamer)."
+],
+"itemize": "A list with bullets: \\item for each.",
+"keywords": "The keywords (elsarticle, sn-jnl…).",
+"lemma": "A lemma, as defined by \\newtheorem.",
+"list": [
+"{label}{settings}",
+"A list, its labels and spacing set."
+],
+"math": "A formula in the text, as \\( … \\).",
+"minipage": [
+"[position][height][inner]{width}",
+"A page of the width in a box: side by side figures…"
+],
+"picture": [
+"(width,height)(x,y)",
+"A drawing in units of \\unitlength."
+],
+"proof": [
+"[name]",
+"A proof, ended by a square (amsthm)."
+],
+"proposition": "A proposition, as defined by \\newtheorem.",
+"quotation": "A long quotation, with indented paragraphs.",
+"quote": "A short quotation, indented on both sides.",
+"remark": "A remark, as defined by \\newtheorem.",
+"table": [
+"[placement]",
+"A floating table, with its \\caption: the tabular inside."
+],
+"table*": [
+"[placement]",
+"A table over the two columns."
+],
+"tabular": [
+"[position]{columns}",
+"A table: columns l, c, r, p{width}, | for lines; & between cells, \\\\ ends the rows."
+],
+"tabular*": [
+"{width}[position]{columns}",
+"A table of the width."
+],
+"thebibliography": [
+"{widest label}",
+"The bibliography, written by hand: a \\bibitem for each entry."
+],
+"theorem": "A theorem, as defined by \\newtheorem (amsthm…).",
+"titlepage": "A title page, without number.",
+"trivlist": "A list without items: the spacing of a list.",
+"verbatim": "Text as it is, in typewriter, without commands.",
+"verbatim*": "Text as it is, the spaces shown.",
+"verse": "Poetry: \\\\ ends the lines."
+}
+}

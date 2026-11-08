@@ -1,0 +1,28 @@
+{
+"commands": {
+"Braket": [
+"{a|b}",
+"⟨a|b⟩, sized."
+],
+"Set": [
+"{x|p}",
+"A set, sized."
+],
+"bra": [
+"{ψ}",
+"A bra ⟨ψ|."
+],
+"braket": [
+"{a|b}",
+"⟨a|b⟩."
+],
+"ket": [
+"{ψ}",
+"A ket |ψ⟩."
+],
+"set": [
+"{x|p}",
+"{x | p}, a set."
+]
+}
+}

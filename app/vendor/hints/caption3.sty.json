@@ -1,0 +1,22 @@
+{
+"commands": {
+"DeclareCaptionFormat": [
+"{name}{code}",
+"A format of captions."
+],
+"captionsetup": [
+"[type]{options}",
+"The style of the captions: font=small, labelfont=bf, skip=…"
+]
+},
+"environments": {
+"subfigure": [
+"[position]{width}",
+"A figure within a figure, with its \\caption: (a), (b)…"
+],
+"subtable": [
+"[position]{width}",
+"A table within a table, with its \\caption."
+]
+}
+}

@@ -1,0 +1,327 @@
+{
+"commands": {
+"Uchar": "The character of a Unicode code (XeTeX, LuaTeX).",
+"XeTeXglyph": "A glyph of the font, by number (XeTeX).",
+"accent": "An accent over the next character.",
+"advance": [
+"\\register by n",
+"Adds to a register."
+],
+"afterassignment": "The next token, after the next assignment.",
+"aftergroup": "The next token, after the end of the group.",
+"begingroup": "Starts a group, ended by \\endgroup.",
+"bgroup": "Starts a group, as {.",
+"botmark": "The last mark of the page.",
+"box": "The box register, emptied.",
+"catcode": [
+"`c=n",
+"The category of the character: 0 escape, 1 {, 2 }, 11 letter, 12 other, 13 active…"
+],
+"char": [
+"n",
+"The character of code n."
+],
+"chardef": [
+"\\cmd=n",
+"Defines \\cmd as the character n."
+],
+"closein": "Closes a file.",
+"closeout": "Closes a file of \\write.",
+"copy": "The box register, kept.",
+"count": "A count register: \\count255.",
+"countdef": [
+"\\cmd=n",
+"\\cmd as the count register n."
+],
+"csname": "The control sequence named by the text up to \\endcsname.",
+"day": "The day.",
+"def": [
+"\\cmd#1#2{text}",
+"Defines a macro, with its parameters (TeX)."
+],
+"delimiter": "A delimiter.",
+"detokenize": [
+"{text}",
+"The text as characters (e-TeX)."
+],
+"dimen": "A dimension register.",
+"dimexpr": "A dimension expression (e-TeX).",
+"directlua": [
+"{code}",
+"Runs Lua code (LuaTeX)."
+],
+"discretionary": [
+"{pre}{post}{no}",
+"A place to hyphenate."
+],
+"divide": [
+"\\register by n",
+"Divides a register."
+],
+"dp": "The depth of a box register.",
+"dump": "Writes the format and stops.",
+"edef": [
+"\\cmd{text}",
+"Defines a macro, its text expanded now."
+],
+"egroup": "Ends a group, as }.",
+"else": "The other case of a conditional.",
+"emergencystretch": "Extra stretch for paragraphs too tight.",
+"end": "Ends the job (TeX). In LaTeX: \\end{environment}.",
+"endcsname": "Ends \\csname.",
+"endgroup": "Ends the group of \\begingroup.",
+"endinput": "Stops reading this file at the end of the line.",
+"errmessage": [
+"{text}",
+"An error, with the text."
+],
+"everydisplay": "Tokens at the start of every display.",
+"everyhbox": "Tokens at the start of every hbox.",
+"everymath": "Tokens at the start of every formula.",
+"everypar": "Tokens at the start of every paragraph.",
+"expandafter": "Expands the token after the next one first.",
+"fi": "Ends a conditional.",
+"firstmark": "The first mark of the page.",
+"font": [
+"\\cmd=name at size",
+"Loads a font."
+],
+"fontname": "The name of a font.",
+"futurelet": [
+"\\cmd\\a\\b",
+"Lets \\cmd be \\b, then reads \\a\\b."
+],
+"gdef": [
+"\\cmd{text}",
+"Defines a macro, global."
+],
+"global": "Makes the next assignment global.",
+"glueexpr": "A glue expression (e-TeX).",
+"halign": [
+"{template\\cr rows}",
+"A horizontal alignment."
+],
+"hangindent": "The indentation of the hanging lines.",
+"hbadness": "The badness of a box reported.",
+"hbox": [
+"to width{text}",
+"A horizontal box."
+],
+"hfil": "Horizontal glue, stretching.",
+"hfill": "Horizontal glue, stretching more than \\hfil.",
+"hfuzz": "The overflow of a box allowed.",
+"hoffset": "The horizontal offset of the page.",
+"hrule": "A horizontal rule, in a vertical list.",
+"hsize": "The width of the lines.",
+"hskip": [
+"glue",
+"Horizontal glue."
+],
+"hss": "Glue stretching and shrinking.",
+"ht": "The height of a box register.",
+"hyphenation": [
+"{words}",
+"How to hyphenate words: hy-phen-ation."
+],
+"if": "Whether the next two characters are the same.",
+"ifcase": [
+"n … \\or … \\else … \\fi",
+"The n-th case."
+],
+"ifcat": "Whether two tokens have the same catcode.",
+"ifcsname": "Whether the control sequence up to \\endcsname is defined (e-TeX).",
+"ifdefined": "Whether the next control sequence is defined (e-TeX).",
+"ifdim": [
+"a<b",
+"Compares two dimensions."
+],
+"iffalse": "Always false.",
+"ifhmode": "Whether in a paragraph or an hbox.",
+"ifmmode": "Whether in math.",
+"ifnum": [
+"a<b",
+"Compares two numbers (<, = or >)."
+],
+"ifodd": "Whether the number is odd.",
+"iftrue": "Always true.",
+"ifvmode": "Whether between paragraphs.",
+"ifx": "Whether the next two tokens mean the same.",
+"ignorespaces": "Ignores the spaces after it.",
+"immediate": "The next \\write, \\openout or \\closeout, now.",
+"insert": "An insertion (footnotes, floats).",
+"jobname": "The name of the job: that of the main file.",
+"kern": [
+"dim",
+"A space that does not stretch."
+],
+"lastskip": "The last glue.",
+"lccode": "The lowercase of a character.",
+"leaders": "Repeats a box or a rule in a glue.",
+"leftskip": "The glue at the left of the lines.",
+"let": [
+"\\cmd=\\other",
+"Makes \\cmd mean what \\other means now."
+],
+"lineskip": "The space between lines that touch.",
+"long": "The next \\def may have \\par in its arguments.",
+"looseness": "Lines more (+) or fewer (−) than optimal for a paragraph.",
+"lower": [
+"dim\\hbox{…}",
+"Lowers a box."
+],
+"lowercase": [
+"{text}",
+"The text in lowercase."
+],
+"luaescapestring": "The text as a Lua string (LuaTeX).",
+"mark": [
+"{text}",
+"A mark, for the headers."
+],
+"mathaccent": "A math accent.",
+"mathchar": "A math character.",
+"mathchardef": [
+"\\cmd=\"xyzz",
+"Defines \\cmd as a math character."
+],
+"meaning": "The meaning of the next token, as characters.",
+"message": [
+"{text}",
+"Writes text to the terminal and the log."
+],
+"mkern": [
+"mu",
+"A math kern."
+],
+"month": "The month.",
+"moveleft": "Moves a box left, in a vertical list.",
+"moveright": "Moves a box right, in a vertical list.",
+"mskip": [
+"muglue",
+"Math glue."
+],
+"multiply": [
+"\\register by n",
+"Multiplies a register."
+],
+"noalign": [
+"{…}",
+"Material between the rows of an alignment."
+],
+"noexpand": "The next token is not expanded.",
+"number": "The number, as digits.",
+"numexpr": "An integer expression, up to \\relax: \\numexpr 2*\\x+1\\relax (e-TeX).",
+"omit": "Omits the template of this cell.",
+"openin": [
+"n=file",
+"Opens a file for \\read."
+],
+"openout": [
+"n=file",
+"Opens a file for \\write."
+],
+"or": "The next case of \\ifcase.",
+"outer": "The next \\def may not be in arguments.",
+"output": "The output routine.",
+"parfillskip": "The glue at the end of the paragraphs.",
+"pdfstrcmp": [
+"{a}{b}",
+"Compares strings: −1, 0 or 1."
+],
+"penalty": [
+"n",
+"A penalty: the cost of breaking here (10000: never, −10000: always)."
+],
+"pretolerance": "The badness allowed without hyphenation.",
+"protected": "The next macro is not expanded in \\edef and \\write (e-TeX).",
+"radical": "A radical.",
+"raise": [
+"dim\\hbox{…}",
+"Raises a box."
+],
+"read": [
+"n to \\cmd",
+"Reads a line of a file."
+],
+"relax": "Does nothing (ends a number or a glue).",
+"rightskip": "The glue at the right of the lines.",
+"romannumeral": "The number in roman numerals (lowercase).",
+"scantokens": [
+"{text}",
+"Reads the text as a file (e-TeX)."
+],
+"setbox": [
+"n=\\hbox{…}",
+"Sets a box register."
+],
+"shipout": "Outputs a box as a page.",
+"show": "Shows the meaning of the next token in the log.",
+"showbox": "Shows a box in the log.",
+"showlists": "Shows the lists being built.",
+"showthe": "Shows the value in the log.",
+"showtokens": "Shows tokens in the log (e-TeX).",
+"skip": "A glue register.",
+"span": "Joins cells of an alignment.",
+"special": [
+"{text}",
+"Text for the driver (DVI)."
+],
+"string": "The next token as characters.",
+"the": "The value of a register or parameter, as characters.",
+"time": "The minutes since midnight.",
+"toks": "A token register.",
+"tolerance": "The badness allowed for the lines of a paragraph.",
+"topmark": "The mark at the top of the page.",
+"tracingmacros": "1: show the expansion of macros in the log.",
+"tracingonline": "1: show the traces on the terminal.",
+"uccode": "The uppercase of a character.",
+"unexpanded": [
+"{text}",
+"The text, not expanded in \\edef (e-TeX)."
+],
+"unkern": "Removes the last kern.",
+"unless": "Negates the next conditional (e-TeX).",
+"unpenalty": "Removes the last penalty.",
+"unskip": "Removes the last glue.",
+"uppercase": [
+"{text}",
+"The text in uppercase."
+],
+"vadjust": [
+"{…}",
+"Material after the line."
+],
+"valign": "A vertical alignment.",
+"vbox": [
+"to height{text}",
+"A vertical box, aligned on its last line."
+],
+"vcenter": [
+"{text}",
+"A vertical box centered on the math axis."
+],
+"vfil": "Vertical glue, stretching.",
+"voffset": "The vertical offset of the page.",
+"vrule": "A vertical rule, in a paragraph.",
+"vsize": "The height of the page.",
+"vskip": [
+"glue",
+"Vertical glue."
+],
+"vss": "Vertical glue stretching and shrinking.",
+"vtop": [
+"{text}",
+"A vertical box, aligned on its first line."
+],
+"wd": "The width of a box register.",
+"write": [
+"n{text}",
+"Writes text to the file n (expanded at shipout); 16+: the terminal."
+],
+"xdef": [
+"\\cmd{text}",
+"Defines a macro, global, its text expanded now."
+],
+"year": "The year."
+}
+}

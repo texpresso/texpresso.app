@@ -1,0 +1,17 @@
+{
+"commands": {
+"doublespacing": "Lines double spaced.",
+"onehalfspacing": "Lines 1.5 apart.",
+"setstretch": [
+"{factor}",
+"The distance between the lines."
+],
+"singlespacing": "Lines single spaced."
+},
+"environments": {
+"spacing": [
+"{factor}",
+"The lines spaced by the factor."
+]
+}
+}

@@ -1,0 +1,16 @@
+{
+"commands": {
+"cellcolor": [
+"{color}",
+"The color of this cell (option table)."
+],
+"rowcolor": [
+"{color}",
+"The color of this row of the table (option table)."
+],
+"rowcolors": [
+"{first row}{odd}{even}",
+"Alternating colors of the rows of the tables (option table)."
+]
+}
+}

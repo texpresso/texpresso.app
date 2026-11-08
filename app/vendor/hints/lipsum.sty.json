@@ -1,0 +1,8 @@
+{
+"commands": {
+"lipsum": [
+"[paragraphs]",
+"Lorem ipsum paragraphs: \\lipsum[1-3]."
+]
+}
+}

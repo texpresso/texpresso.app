@@ -1,0 +1,8 @@
+{
+"environments": {
+"tabularx": [
+"{width}{columns}",
+"A table of the width: its X columns share the space left."
+]
+}
+}

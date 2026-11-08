@@ -1,0 +1,8 @@
+{
+"commands": {
+"rotatebox": [
+"[origin=c]{angle}{text}",
+"The text rotated (degrees, counterclockwise)."
+]
+}
+}

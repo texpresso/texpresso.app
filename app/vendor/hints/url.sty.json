@@ -1,0 +1,16 @@
+{
+"commands": {
+"path": [
+"{path}",
+"A path, as \\url."
+],
+"url": [
+"{address}",
+"An address, in typewriter, broken at its punctuation."
+],
+"urlstyle": [
+"{tt|rm|sf|same}",
+"The font of the addresses."
+]
+}
+}

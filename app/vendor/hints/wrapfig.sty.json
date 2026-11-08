@@ -1,0 +1,12 @@
+{
+"environments": {
+"wrapfigure": [
+"[lines]{l|r}[overhang]{width}",
+"A figure the text flows around."
+],
+"wraptable": [
+"{l|r}{width}",
+"A table the text flows around."
+]
+}
+}

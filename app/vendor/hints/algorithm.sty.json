@@ -1,0 +1,11 @@
+{
+"commands": {
+"listofalgorithms": "The list of the algorithms."
+},
+"environments": {
+"algorithm": [
+"[placement]",
+"A floating algorithm, with its \\caption: algorithmic inside."
+]
+}
+}

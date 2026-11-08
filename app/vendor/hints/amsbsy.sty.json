@@ -1,0 +1,12 @@
+{
+"commands": {
+"boldsymbol": [
+"{x}",
+"Bold math symbols, also Greek (amsbsy; bm is better)."
+],
+"pmb": [
+"{x}",
+"Poor man's bold: x overprinted."
+]
+}
+}

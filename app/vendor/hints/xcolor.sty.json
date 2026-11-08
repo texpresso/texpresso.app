@@ -1,0 +1,32 @@
+{
+"commands": {
+"color": [
+"[model]{color}",
+"The color of the text after it, up to the end of the group."
+],
+"colorbox": [
+"[model]{color}{text}",
+"Text on a colored background."
+],
+"colorlet": [
+"{name}{color}",
+"Names a color expression: \\colorlet{light}{blue!20}."
+],
+"definecolor": [
+"{name}{model}{values}",
+"Defines a color: \\definecolor{dark}{RGB}{20,40,80} (rgb, RGB, HTML, cmyk, gray)."
+],
+"fcolorbox": [
+"{frame}{background}{text}",
+"Text in a framed colored box."
+],
+"pagecolor": [
+"{color}",
+"The color of the pages."
+],
+"textcolor": [
+"[model]{color}{text}",
+"Colored text: \\textcolor{red}{text}, \\textcolor{blue!50}{…}."
+]
+}
+}

@@ -1,0 +1,30 @@
+{
+"commands": {
+"newlist": [
+"{name}{type}{depth}",
+"A new list environment."
+],
+"setlist": [
+"[list type]{options}",
+"The settings of the lists: \\setlist{nosep}, \\setlist[enumerate]{label=(\\alph*)}."
+],
+"setlistdepth": [
+"{n}",
+"How deep lists may nest."
+]
+},
+"environments": {
+"description": [
+"[style=…, nosep]",
+"A list of terms, with enumitem's options."
+],
+"enumerate": [
+"[label=…, start=…, nosep, leftmargin=…]",
+"A numbered list, with enumitem's options: label=(\\roman*)."
+],
+"itemize": [
+"[label=…, nosep, leftmargin=…]",
+"A list with bullets, with enumitem's options."
+]
+}
+}

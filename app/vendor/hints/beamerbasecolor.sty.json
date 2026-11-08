@@ -1,0 +1,8 @@
+{
+"commands": {
+"setbeamercolor": [
+"{element}{fg=…, bg=…}",
+"The colors of an element."
+]
+}
+}

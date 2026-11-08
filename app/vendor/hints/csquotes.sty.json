@@ -1,0 +1,18 @@
+{
+"commands": {
+"enquote": [
+"{text}",
+"Text in quotation marks, as the language wants them."
+],
+"textquote": [
+"[citation]{text}",
+"A quotation."
+]
+},
+"environments": {
+"displayquote": [
+"[citation]",
+"A displayed quotation."
+]
+}
+}

@@ -1,0 +1,11 @@
+{
+"commands": {
+"insertframenumber": "The number of the slide."
+},
+"environments": {
+"frame": [
+"[options]{title}",
+"A slide: options fragile (verbatim), plain, allowframebreaks."
+]
+}
+}

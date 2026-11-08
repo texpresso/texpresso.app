@@ -1,0 +1,18 @@
+{
+"commands": {
+"ar": [
+"[options]{direction}",
+"An arrow of the diagram."
+],
+"arrow": [
+"[options]{direction}",
+"An arrow of the diagram: \\arrow[r, \"f\"]."
+]
+},
+"environments": {
+"tikzcd": [
+"[options]",
+"A commutative diagram: cells & and \\\\, arrows \\arrow[r, \"f\"]."
+]
+}
+}

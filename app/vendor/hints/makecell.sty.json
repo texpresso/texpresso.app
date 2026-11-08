@@ -1,0 +1,12 @@
+{
+"commands": {
+"makecell": [
+"[alignment]{a\\\\b}",
+"A cell of several lines."
+],
+"thead": [
+"{text}",
+"A head cell of several lines."
+]
+}
+}

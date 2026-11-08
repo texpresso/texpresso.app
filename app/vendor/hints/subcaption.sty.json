@@ -1,0 +1,16 @@
+{
+"commands": {
+"subcaption": [
+"{text}",
+"The caption of a subfigure: (a) text."
+],
+"subcaptionbox": [
+"{caption}{content}",
+"A subfigure with its caption."
+],
+"subref": [
+"{label}",
+"The letter of a subfigure: (a)."
+]
+}
+}

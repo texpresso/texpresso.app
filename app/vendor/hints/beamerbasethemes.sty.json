@@ -1,0 +1,12 @@
+{
+"commands": {
+"usecolortheme": [
+"{theme}",
+"The colors of the slides."
+],
+"usetheme": [
+"{theme}",
+"The theme of the slides: Madrid, metropolis…"
+]
+}
+}

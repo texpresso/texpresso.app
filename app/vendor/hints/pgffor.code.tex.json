@@ -1,0 +1,8 @@
+{
+"commands": {
+"foreach": [
+"\\x in {1,...,5} {…}",
+"Repeats for each value."
+]
+}
+}

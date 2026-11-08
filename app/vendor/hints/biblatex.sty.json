@@ -1,0 +1,28 @@
+{
+"commands": {
+"AtEveryBibitem": [
+"{code}",
+"Code for every entry of the bibliography (\\clearfield{url}…)."
+],
+"DeclareFieldFormat": [
+"[types]{field}{format}",
+"How a field is printed."
+],
+"addbibresource": [
+"{file.bib}",
+"A .bib file of the bibliography (in the preamble)."
+],
+"autocite": [
+"[pre][post]{keys}",
+"A citation as the style wants it."
+],
+"printbibliography": [
+"[options]",
+"The bibliography: heading=…, title=…, type=…, keyword=…."
+]
+},
+"environments": {
+"refsection": "A section with its own bibliography.",
+"refsegment": "A segment of citations."
+}
+}

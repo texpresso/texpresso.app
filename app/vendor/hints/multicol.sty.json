@@ -1,0 +1,12 @@
+{
+"environments": {
+"multicols": [
+"{n}[heading]",
+"Text in n balanced columns."
+],
+"multicols*": [
+"{n}",
+"Text in n columns, not balanced."
+]
+}
+}

@@ -1,0 +1,41 @@
+{
+"commands": {
+"autoref": [
+"{label}",
+"The reference with its name: “Section 2”, “Figure 3”."
+],
+"href": [
+"{address}{text}",
+"A link to an address: \\href{https://…}{text}."
+],
+"hyperlink": [
+"{name}{text}",
+"A link to a \\hypertarget."
+],
+"hyperref": [
+"[label]{text}",
+"A link to the label, with the text."
+],
+"hypersetup": [
+"{options}",
+"Sets the options: colorlinks, linkcolor, urlcolor, pdftitle, pdfauthor…"
+],
+"hypertarget": [
+"{name}{text}",
+"A target of \\hyperlink."
+],
+"nolinkurl": [
+"{address}",
+"An address shown as \\url, not a link."
+],
+"phantomsection": "A target for \\addcontentsline or \\label where there is no section.",
+"texorpdfstring": [
+"{TeX}{PDF}",
+"Text for the document, and other for the bookmarks of the PDF."
+],
+"url": [
+"{address}",
+"An address, as a link."
+]
+}
+}

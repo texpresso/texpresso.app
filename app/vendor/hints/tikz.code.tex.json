@@ -1,0 +1,70 @@
+{
+"commands": {
+"clip": [
+"path;",
+"Clips the rest of the scope to the path."
+],
+"coordinate": [
+"(name) at (x,y);",
+"A named point."
+],
+"draw": [
+"[options] path;",
+"Draws a path: \\draw[->] (0,0) -- (1,1);"
+],
+"fill": [
+"[options] path;",
+"Fills a path."
+],
+"filldraw": [
+"[options] path;",
+"Fills and draws a path."
+],
+"matrix": [
+"[options] {cells \\\\};",
+"A matrix of nodes."
+],
+"node": [
+"[options] (name) at (x,y) {text};",
+"A node: text at a place, named for later."
+],
+"path": [
+"[options] path;",
+"A path, drawn or filled by its options."
+],
+"pic": [
+"{name}",
+"A pic: a small picture defined with pics."
+],
+"shade": [
+"[options] path;",
+"Shades a path."
+],
+"tikz": [
+"[options]{commands;}",
+"A small picture in the text."
+],
+"tikzset": [
+"{styles}",
+"Defines styles: \\tikzset{my/.style={draw, thick}}."
+],
+"tikzstyle": [
+"{name}=[options]",
+"Old: defines a style (use \\tikzset)."
+],
+"usetikzlibrary": [
+"{libraries}",
+"Loads TikZ libraries: arrows.meta, positioning, calc, decorations…"
+]
+},
+"environments": {
+"scope": [
+"[options]",
+"Options for the commands inside."
+],
+"tikzpicture": [
+"[options]",
+"A TikZ picture: \\draw, \\node… each ended by ;"
+]
+}
+}

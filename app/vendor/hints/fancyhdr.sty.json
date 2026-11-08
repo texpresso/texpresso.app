@@ -1,0 +1,45 @@
+{
+"commands": {
+"cfoot": [
+"{text}",
+"The center footer."
+],
+"chead": [
+"{text}",
+"The center header."
+],
+"fancyfoot": [
+"[LCR, EO]{text}",
+"A footer: \\fancyfoot[C]{\\thepage}."
+],
+"fancyhead": [
+"[LCR, EO]{text}",
+"A header: \\fancyhead[R]{\\thepage}."
+],
+"fancyhf": [
+"{}",
+"Clears the headers and footers."
+],
+"fancypagestyle": [
+"{style}{settings}",
+"Defines a page style."
+],
+"headrulewidth": "The thickness of the rule under the header (\\renewcommand, 0pt for none).",
+"lfoot": [
+"{text}",
+"The left footer."
+],
+"lhead": [
+"{text}",
+"The left header."
+],
+"rfoot": [
+"{text}",
+"The right footer."
+],
+"rhead": [
+"{text}",
+"The right header."
+]
+}
+}

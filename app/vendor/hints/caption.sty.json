@@ -1,0 +1,12 @@
+{
+"commands": {
+"caption": [
+"[short]{text}",
+"The caption of the figure or table."
+],
+"captionof": [
+"{type}{text}",
+"A caption out of a float: \\captionof{figure}{…}."
+]
+}
+}

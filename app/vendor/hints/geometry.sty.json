@@ -1,0 +1,13 @@
+{
+"commands": {
+"geometry": [
+"{options}",
+"The page layout: margin=2cm, top=…, left=…, a4paper, landscape…"
+],
+"newgeometry": [
+"{options}",
+"A new page layout from the next page."
+],
+"restoregeometry": "Back to the page layout of the preamble."
+}
+}

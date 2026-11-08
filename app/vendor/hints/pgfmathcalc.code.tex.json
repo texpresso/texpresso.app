@@ -1,0 +1,8 @@
+{
+"commands": {
+"pgfmathsetmacro": [
+"{\\cmd}{expression}",
+"A macro, the value of the expression."
+]
+}
+}
