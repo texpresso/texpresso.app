@@ -346,6 +346,15 @@
   #problems .fix { margin-left: .6rem; color: var(--muted); white-space: nowrap; }
   #problems .fix button { font-size: .8rem; padding: 0 .4rem; }
   #problems .empty { color: var(--muted); }
+  #problems .trace-link { margin-left: .6rem; font-size: .75rem; padding: 0 .4rem; color: var(--muted); }
+  #problems li.trace { display: block; padding: 0 .6rem .3rem 2.1rem; color: var(--muted); }
+  #problems li.trace ol { margin: 0; padding-left: 1.2rem; }
+  #problems li.trace li { display: list-item; padding: .05rem .3rem; }
+  #problems li.trace li.link { cursor: pointer; }
+  #problems li.trace li.link:hover { background: var(--hover); }
+  #problems li.trace .loc { margin-right: .6rem; }
+  #problems li.trace code { font-size: .8rem; white-space: pre; }
+  #problems li.trace mark { background: none; color: var(--error); font-weight: 700; }
   #problem-count .e { color: var(--error); }
   #problem-count .w { color: var(--warning); }
   #stdout { margin: 0; padding: .5rem; overflow: auto; flex: 1; background: var(--output); font-size: 12px; }
@@ -1463,8 +1472,8 @@
             basicSetup, StreamLanguage.define(stex), EditorState.readOnly.of(true), EditorView.lineWrapping,
             isDark() ? oneDark : [],
         ] }) });
-        $('definition-title').textContent = `${def.name} in ${name}, line ${def.line}`;
-        hintFor(def.name, def).then(hint => {
+        $('definition-title').textContent = `${def.name ? `${def.name} in ` : ''}${name}, line ${def.line}`;
+        if (def.name) hintFor(def.name, def).then(hint => {
             if (!hint?.package || !$('definition-dialog').open) return;
             const a = Object.assign(document.createElement('a'), { href: hint.package.docs, target: '_blank', rel: 'noopener',
                                                                   textContent: `documentation of ${hint.package.name}` });
@@ -3411,7 +3420,7 @@
         // The rows that stay are kept as they are
         const rows = new Map([...problemsEl.children].map(li => [li.dataset.key, li]));
         problemsEl.replaceChildren(...problems.map(p => {
-            const key = `${p.severity}\n${p.file}\n${p.line}\n${p.column}\n${p.message}`;
+            const key = `${p.severity}\n${p.file}\n${p.line}\n${p.column}\n${p.message}\n${p.error}`;
             const row = rows.get(key);
             if (row) {
                 rows.delete(key);
@@ -3425,6 +3434,7 @@
             li.querySelector('.loc').textContent = p.file ? `${p.file}${p.line ? ':' + p.line : ''}${p.column ? ':' + p.column : ''}` : '';
             li.querySelector('.msg').textContent = p.message;
             suggestPackages(li, p);
+            if (p.error !== null && p.error !== undefined) traceLink(li, p);
             if (p.file && project.files.has(p.file)) {
                 li.classList.add('link');
                 li.title = 'Show in the editor';
@@ -3437,6 +3447,53 @@
         }));
         if (!problems.length) problemsEl.innerHTML = '<li class="empty">No problems</li>';
         showEngineFix();
+    }
+
+    // The trace of an error, asked of the engine when shown: the token at
+    // fault, the macro calls it was in, innermost first, and the place TeX
+    // was reading, each opening its place (a file of the distribution: read
+    // only)
+    function traceLink(li, p) {
+        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'trace-link', textContent: 'trace' });
+        button.title = 'The token at fault, and the macro calls it was in';
+        li.querySelector('.msg').append(button);
+        button.addEventListener('click', async e => {
+            e.stopPropagation();
+            const shown = li.nextElementSibling?.classList.contains('trace') ? li.nextElementSibling : null;
+            if (shown) return shown.remove();
+            const fields = await askEngine({ kind: QUERY.trace, path: p.file ?? '', line: 0, column: 0, flag: p.error });
+            const box = document.createElement('li');
+            box.className = 'trace';
+            const list = box.appendChild(document.createElement('ol'));
+            let last = null;
+            for (let i = 0; i + 4 <= (fields ?? []).length; i += 4) {
+                const [path, line, column, text] = [fields[i], +fields[i + 1], +fields[i + 2], fields[i + 3]];
+                if (`${path}:${line}:${column}` === last) continue;
+                last = `${path}:${line}:${column}`;
+                const bundle = path.startsWith('bundle://');
+                const at = fromBytes(text, column - 1);
+                const name = /^\\(?:[A-Za-z@]+|.)/.exec(text.slice(at))?.[0] ?? '';
+                const item = list.appendChild(document.createElement('li'));
+                const loc = item.appendChild(document.createElement('span'));
+                loc.className = 'loc';
+                loc.textContent = `${bundle ? path.slice('bundle://'.length) : path}:${line}:${column}`;
+                const code = item.appendChild(document.createElement('code'));
+                code.append(text.slice(0, at).trimStart().slice(-60));
+                code.appendChild(document.createElement('mark')).textContent = name || text.slice(at, at + 1);
+                code.append(text.slice(at + (name.length || 1)).slice(0, 60));
+                if (bundle || project.files.has(path)) {
+                    item.classList.add('link');
+                    item.title = bundle ? 'Show in the distribution' : 'Show in the editor';
+                    item.addEventListener('click', () => {
+                        if (bundle) return showBundleFile({ name, path, line, column: column - 1 });
+                        openFile(path, line, column);
+                        reveal('edit');
+                    });
+                }
+            }
+            if (!list.children.length) box.textContent = 'The engine does not have this error any more: compile again.';
+            li.after(box);
+        });
     }
 
     // An undefined command: the package defining it (ui/hints.js), with a

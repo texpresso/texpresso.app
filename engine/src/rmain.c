@@ -1406,6 +1406,8 @@ static int clock_entry(uint32_t tag)
   return lo - 1;
 }
 
+static void byte_place(struct vfs_entry *e, size_t b, int *line, int *column);
+
 // The file and line of [tag], in a file of the user, and its column (in
 // bytes, from 1) when column is not NULL
 static struct vfs_entry *tag_line(uint32_t tag, int *line, int *column)
@@ -1430,7 +1432,15 @@ static struct vfs_entry *tag_line(uint32_t tag, int *line, int *column)
   }
   if (!e)
     return NULL;
-  size_t b = ce->offset + (tag - ce->clock), len = e->input.prefix + e->input.suffix;
+  byte_place(e, ce->offset + (tag - ce->clock), line, column);
+  return e;
+}
+
+// The line (from 1) of the byte b of [e], and its column (in bytes, from
+// 1) when column is not NULL
+static void byte_place(struct vfs_entry *e, size_t b, int *line, int *column)
+{
+  size_t len = e->input.prefix + e->input.suffix;
   if (b > len)
     b = len;
   *line = 1;
@@ -1462,7 +1472,6 @@ static struct vfs_entry *tag_line(uint32_t tag, int *line, int *column)
       b = b - 1; // a control symbol
     *column = (int)(b - start) + 1;
   }
-  return e;
 }
 
 /* Queries of the editor (tex_query, see worker.js): the control sequences
@@ -1992,11 +2001,68 @@ none:
   answer_str("no control sequence here");
 }
 
+// The trace of the error [i]: the token at fault, the macro calls it was
+// in, innermost first, and the place being read. Each frame: the path of
+// its file (of the project or bundle://), the line, the column (in bytes
+// from 1) and the text of the line; none if the error is not known (any
+// more). (The macros of the format have no places: not there.)
+static void query_trace(int i)
+{
+  if (i < 0 || i >= input_clock_error_count)
+    return;
+  input_clock_error *err = &input_clock_errors[i];
+  uint32_t tags[66], c = err->ctx;
+  int n = 0;
+  tags[n++] = err->guilty;
+  for (; c > 0 && c < (uint32_t)input_clock_call_count && n < 65; )
+  {
+    tags[n++] = input_clock_calls[c].tag;
+    uint32_t parent = input_clock_calls[c].parent;
+    c = parent < c ? parent : 0;
+  }
+  tags[n++] = err->raised;
+  for (int j = 0; j < n; j++)
+  {
+    uint32_t tag = tags[j];
+    bool seen = false;
+    for (int l = 0; l < j && !seen; l++)
+      seen = tags[l] == tag;
+    int k = tag && !seen ? clock_entry(tag) : -1;
+    struct vfs_entry *e = k >= 0 ? clock_source(input_clock_log[k].file) : NULL;
+    if (e)
+    {
+      int line, column;
+      byte_place(e, input_clock_log[k].offset + (tag - input_clock_log[k].clock), &line, &column);
+      // (the line, from the start of the column's line)
+      struct vfs_input *in = &e->input;
+      size_t len = in->prefix + in->suffix, b = 0;
+      for (int l = 1; l < line && b < len; b++)
+        if (input_at(in, b) == '\n')
+          l++;
+      char text[201];
+      int n = 0;
+      for (; n < 200 && b + n < len; n++)
+      {
+        char ch = input_at(in, b + n);
+        if (ch == '\n' || ch == '\r')
+          break;
+        text[n] = ch;
+      }
+      text[n] = 0;
+      answer_str(e->path);
+      answer_int(line);
+      answer_int(column);
+      answer_str(text);
+    }
+  }
+}
+
 enum query_kind {
   QUERY_COMPLETE,     // arg: the line before the cursor
   QUERY_PREFIX,       // arg: a prefix (any characters); flag: with the texts
   QUERY_ENVIRONMENTS, // arg: a prefix
   QUERY_DEFINITION,   // arg: the line, column: the cursor in it (characters)
+  QUERY_TRACE,        // flag: an error (its index, #N# in its diagnostic)
 };
 
 // A query at line (from 1), column of [path] (its meanings and catcodes are
@@ -2011,7 +2077,7 @@ const unsigned char *tex_query(int kind, const char *path, int line, int column,
   answer.len = 4;
   if (input_clock_log_len > 0)
   {
-    int first = kind == QUERY_DEFINITION ? 0 : first_change_after(place_clock(path, line, column));
+    int first = kind >= QUERY_DEFINITION ? 0 : first_change_after(place_clock(path, line, column));
     int32_t prefix[256];
     switch (kind)
     {
@@ -2026,6 +2092,9 @@ const unsigned char *tex_query(int kind, const char *path, int line, int column,
       break;
     case QUERY_DEFINITION:
       query_definition(arg, column);
+      break;
+    case QUERY_TRACE:
+      query_trace(flag);
       break;
     }
   }
@@ -2046,9 +2115,11 @@ static void post_errors(void)
     outbuf_putc(&state.bdiag, CHAN_DIAG, 'E');
     int line, column;
     struct vfs_entry *e = tag_line(err->raised, &line, &column);
+    int n = snprintf(scratch_buf, sizeof scratch_buf, "#%d#", state.errors);
+    outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n);
     if (e)
     {
-      int n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d:%d: ", e->path, line, column);
+      n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d:%d: ", e->path, line, column);
       outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n < (int)sizeof scratch_buf ? n : 0);
     }
     outbuf_write(&state.bdiag, CHAN_DIAG, input_clock_error_texts + err->text, err->text_len);
@@ -2060,8 +2131,9 @@ static void post_errors(void)
 // An error waits for the clock to record it (TeX's error routine does,
 // after the diagnostic): it is then placed where it was raised, in a file
 // of the user, before TeX's place (an error in a package, at the line of
-// the document reading it). It is posted at the next diagnostic, the end
-// of the run of the engine, or a snapshot.
+// the document reading it), with its index (#N#, for QUERY_TRACE). It is
+// posted at the next diagnostic, the end of the run of the engine, or a
+// snapshot.
 static char pending_buf[sizeof diag_buf];
 static size_t pending_len;
 static bool pending;
@@ -2079,6 +2151,8 @@ static void post_pending_error(void)
     state.errors = input_clock_error_count;
     int line, column;
     struct vfs_entry *e = tag_line(input_clock_errors[state.errors - 1].raised, &line, &column);
+    int k = snprintf(scratch_buf, sizeof scratch_buf, "#%d#", state.errors - 1);
+    outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, k);
     if (e)
     {
       int n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d:%d: ", e->path, line, column);

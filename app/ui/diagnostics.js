@@ -1,9 +1,12 @@
 // Problems of a compilation: { severity: 'error' | 'warning' | 'info', file,
-// line, column, message }, file, line and column being null when unknown
-// (column: in bytes from 1, where the engine places an error).
+// line, column, message, error }, file, line and column being null when
+// unknown (column: in bytes from 1, where the engine places an error), error
+// the index of an error in the clock of the engine (its trace: QUERY.trace),
+// or null.
 //
 // - errors and some warnings come from the diagnostics channel of the engine
-//   (CHAN_DIAG in dmain.c): records 'E' or 'W', "file:line: message", '\0';
+//   (CHAN_DIAG in rmain.c): records 'E' or 'W', "#N#" (an error the clock
+//   recorded), "file:line:column: message", '\0';
 // - LaTeX, package and class warnings, and bad boxes, are found in the log.
 //   Their file is the innermost one open at that point: TeX prints "(name"
 //   when it opens a file and ")" when it closes it.
@@ -19,7 +22,12 @@ export function parseDiagnostics(bytes) {
         if (!record) continue;
         const severity = record[0] === 'E' ? 'error' : 'warning';
         let text = record.slice(1);
-        let file = null, line = null, column = null;
+        let file = null, line = null, column = null, error = null;
+        const n = /^#(\d+)#/.exec(text);
+        if (n) {
+            error = +n[1];
+            text = text.slice(n[0].length);
+        }
         const m = /^(.*?):(\d+)(?::(\d+))?: /s.exec(text);
         if (m) {
             file = cleanFile(m[1]);
@@ -35,7 +43,7 @@ export function parseDiagnostics(bytes) {
             last.message += ' ' + text;
             continue;
         }
-        if (text) problems.push({ severity, file, line, column, message: text });
+        if (text) problems.push({ severity, file, line, column, message: text, error });
     }
     return problems;
 }
