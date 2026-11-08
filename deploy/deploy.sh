@@ -19,6 +19,8 @@
 #   app     build the app and deploy it                           per change of the app
 #           (format and app build the engine first: nothing to do, and
 #           instant, when it is up to date)
+#   site    build the site alone and deploy it, when it has a Worker of
+#           its own (SITE_URL): the app stays as it is      per change of the site
 #   check   fetch what a browser would and check the headers
 #
 # CONF is a shell file setting (see deploy.conf.example), in which $CONF_DIR
@@ -617,6 +619,71 @@ site_functions() {
   printf 'export const SITE_ROUTES = {\n%s};\n' "$routes"
 }
 
+# The D1 database as a binding of wrangler.jsonc (empty without one)
+database_binding() {
+  [ -z "$DATABASE_ID" ] || printf '\n  "d1_databases": [ { "binding": "DB", "database_name": "%s", "database_id": "%s" } ],' \
+    "$DATABASE_NAME" "$DATABASE_ID"
+}
+
+# The site in $SITE_OUT/assets: in the app's (app adds its headers then),
+# or for a Worker of its own (SPLIT), with its headers, functions and
+# wrangler.jsonc
+build_site() {
+  site=$SITE_OUT/assets
+  mkdir -p "$site"
+  rsync -a --exclude _headers "$SITE/public/" "$site/"
+  [ ! -d "$SITE/functions" ] || rsync -a "$SITE/functions/" "$SITE_OUT/functions/"
+  # The page left at the app's former address
+  if [ -n "$MOVED_PATH" ]; then
+    mkdir -p "$site/$MOVED_PATH"
+    cp "$SITE/moved/index.html" "$site/$MOVED_PATH/index.html"
+    # (its manual, at the app's)
+    printf '/%s/manual.html %smanual.html 301\n' "$MOVED_PATH" "$APP_URL" >> "$site/_redirects"
+  fi
+  # The site's links to the app, and the policy letting it show the app in
+  # a frame (the page of the former address), are written for
+  # SITE_APP_LINK: made those of APP_URL
+  find "$site" -name '*.html' -exec sed -i -e "s|$SITE_APP_LINK/|$APP_URL|g" -e "s|$SITE_APP_LINK|${APP_URL%/}|g" {} +
+  [ -n "$SPLIT" ] || return 0
+
+  [ ! -f "$SITE/public/_headers" ] || sed -e "s|$SITE_APP_LINK|$ORIGIN|g" "$SITE/public/_headers" > "$site/_headers"
+  cp "$APP/cloudflare/site-worker.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$SITE_OUT/"
+  if [ -d "$SITE/functions" ]; then
+    site_functions > "$SITE_OUT/site.js" || exit 1
+  fi
+  cat > "$SITE_OUT/wrangler.jsonc" <<EOF
+{
+  "name": "$SITE_WORKER_NAME",
+  "main": "site-worker.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "assets": { "directory": "assets", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },$(database_binding)
+  "routes": [
+    { "pattern": "$SITE_HOST", "custom_domain": true }
+  ]
+}
+EOF
+  echo "site: $(find "$site" -type f | wc -l) files, $(du -sh "$site" | cut -f1)"
+}
+
+# The site alone: its Worker deployed, the app's left as it is
+site() {
+  [ -z "$NO_SITE" ] || die "no site in $CONF (SITE_URL none)"
+  [ -n "$SPLIT" ] || die "the site is served by the app's Worker, with the app: deploy.sh CONF app"
+  say "building $SITE_OUT"
+  rm -rf "${SITE_OUT:?}"
+  build_site
+  [ -z "${BUILD_ONLY:-}" ] || return 0
+  if [ -n "$DATABASE_ID" ] && [ -f "$SITE/schema.sql" ]; then
+    say "database $DATABASE_NAME: the tables of the site"
+    (cd "$SITE_OUT" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$SITE/schema.sql")
+  fi
+  say "deploying $SITE_WORKER_NAME: the site on $SITE_ORIGIN/${MOVED_PATH:+, the page of the former address on /$MOVED_PATH/}"
+  (cd "$SITE_OUT" && $WRANGLER deploy)
+  DONE="${DONE}site    deployed on $SITE_ORIGIN/
+"
+}
+
 app() {
   build_engine
   say "building $OUT/app${SPLIT:+ and $SITE_OUT}${NO_SITE:+ (no site)}"
@@ -624,18 +691,8 @@ app() {
   site=$SITE_OUT/assets
   dir=$OUT/app/assets${APP_PATH:+/$APP_PATH}
   rm -rf "$OUT/app" "$OUT/site"
-  mkdir -p "$dir" "$site"
-  if [ -z "$NO_SITE" ]; then
-    rsync -a --exclude _headers "$SITE/public/" "$site/"
-    [ ! -d "$SITE/functions" ] || rsync -a "$SITE/functions/" "$SITE_OUT/functions/"
-  fi
-  # The page left at the app's former address
-  if [ -n "$MOVED_PATH" ] && [ -z "$NO_SITE" ]; then
-    mkdir -p "$site/$MOVED_PATH"
-    cp "$SITE/moved/index.html" "$site/$MOVED_PATH/index.html"
-    # (its manual, at the app's)
-    printf '/%s/manual.html %smanual.html 301\n' "$MOVED_PATH" "$APP_URL" >> "$site/_redirects"
-  fi
+  mkdir -p "$dir"
+  [ -n "$NO_SITE" ] || build_site
   # The dictionaries of the spell checker are made, not in git
   [ -f "$APP/vendor/dictionaries/index.json" ] ||
     echo "warning: no dictionaries for the spell checker: run app/vendor/dictionaries/build.sh" >&2
@@ -707,11 +764,6 @@ EOF
     node "$DEPLOY/minify.mjs" "$dir" "$OUT/maps/$VERSION" || exit 1
   fi
 
-  # The site's links to the app, and the policy letting it show the app in
-  # a frame (the page of the former address), are written for
-  # SITE_APP_LINK: made those of APP_URL
-  find "$site" -name '*.html' -exec sed -i -e "s|$SITE_APP_LINK/|$APP_URL|g" -e "s|$SITE_APP_LINK|${APP_URL%/}|g" {} +
-
   # The headers: SharedArrayBuffer and JSPI need a cross-origin isolated
   # page, and the app runs wasm and workers, and reads the bucket, which a
   # policy of the site (for its own pages) would forbid
@@ -751,7 +803,6 @@ EOF
         echo "  Content-Security-Policy: frame-ancestors $SITE_ORIGIN"
       done
     } > "$OUT/app/assets/_headers"
-    [ ! -f "$SITE/public/_headers" ] || sed -e "s|$SITE_APP_LINK|$ORIGIN|g" "$SITE/public/_headers" > "$site/_headers"
     # The app's former folder on its new host, and the site's addresses
     # sent there (/test...), lead to the app
     if [ -n "$MOVED_PATH" ]; then
@@ -777,15 +828,13 @@ EOF
   # feedback and the site's functions (with the site, if on its own host)
   cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/crashes.js" \
     "$APP/cloudflare/mailbox.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$OUT/app/"
-  [ -z "$SPLIT" ] || cp "$APP/cloudflare/site-worker.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$SITE_OUT/"
-  if [ -d "$SITE/functions" ] && [ -z "$NO_SITE" ]; then
-    site_functions > "$SITE_OUT/site.js" || exit 1
+  # (the site's functions: with the app's Worker when the site is on its host)
+  if [ -d "$SITE/functions" ] && [ -z "$NO_SITE" ] && [ -z "$SPLIT" ]; then
+    site_functions > "$OUT/app/site.js" || exit 1
   fi
   vars=
   [ -z "$MAILBOX_URL" ] || vars=', "MAILBOX_DRAIN": "1"'
-  database=
-  [ -z "$DATABASE_ID" ] || database="
-  \"d1_databases\": [ { \"binding\": \"DB\", \"database_name\": \"$DATABASE_NAME\", \"database_id\": \"$DATABASE_ID\" } ],"
+  database=$(database_binding)
   cat > "$OUT/app/wrangler.jsonc" <<EOF
 {
   "name": "$WORKER_NAME",
@@ -803,20 +852,7 @@ EOF
   ]
 }
 EOF
-  [ -z "$SPLIT" ] || cat > "$SITE_OUT/wrangler.jsonc" <<EOF
-{
-  "name": "$SITE_WORKER_NAME",
-  "main": "site-worker.js",
-  "compatibility_date": "2026-10-01",
-  "workers_dev": false,
-  "assets": { "directory": "assets", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },$database
-  "routes": [
-    { "pattern": "$SITE_HOST", "custom_domain": true }
-  ]
-}
-EOF
   echo "$(find "$OUT/app/assets" -type f | wc -l) files, $(du -sh "$OUT/app/assets" | cut -f1)"
-  [ -z "$SPLIT" ] || echo "site: $(find "$site" -type f | wc -l) files, $(du -sh "$site" | cut -f1)"
   lua=$(for name in $BUNDLES; do use "$name"; ! use_luatex || printf '%s ' "$B"; done)
   echo "LuaLaTeX with: ${lua:-no bundle}"
   [ -z "${BUILD_ONLY:-}" ] || return 0
@@ -1237,7 +1273,7 @@ EOF
 DONE= BUILT=
 for command; do
   case $command in
-    setup|bundle|format|app|check|release) $command ;;
+    setup|bundle|format|app|site|check|release) $command ;;
     *) usage ;;
   esac
 done

@@ -242,6 +242,11 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
     of it, the site and the app.
   - `BUILD_ONLY=1` stops before changing anything: to look at
     `build/deploy/app`, or to try it with `wrangler dev` there.
+- `site` builds the site alone in `build/deploy/site` and deploys its
+  Worker, the app left as it is: for a change of `site/` only. With
+  `SITE_URL` only (a site on a host of its own, see The app on a host of
+  its own); otherwise the site goes with the app's Worker, by `app`.
+  `BUILD_ONLY=1` works as for `app`.
 - `check` fetches what a browser would and reports `ok` or `FAIL` for each
   item:
   - the page and its COOP/COEP headers;
