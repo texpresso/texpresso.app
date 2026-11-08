@@ -117,6 +117,18 @@ function labelDetail(kind, text) {
 const TYPES = { macro: 'function', primitive: 'keyword' };
 const MAX = 2000; // (as the engine: more were left out)
 
+// How often documents use each package, class, environment and command
+// (vendor/usage/usage.json, from a sample of arXiv): the options are ranked
+// by it, more used first among the matches as good (a boost of 0 to 25:
+// CodeMirror's scores are apart by 100 between kinds of matches, by 1 per
+// character of length within)
+let usage = null;
+const loadUsage = () => usage ??= fetch(new URL('../vendor/usage/usage.json', import.meta.url))
+    .then(r => r.ok ? r.json() : null).catch(() => null);
+
+const share = (table, kind, name) => (table?.[kind]?.[name] ?? 0) / (table?.documents || 1);
+const boost = (table, kind, name) => Math.round(12.5 * Math.log10(1 + 99 * share(table, kind, name)));
+
 export function texCompletion({ ask, path, labels, files }) {
     return async context => {
         const { state, pos } = context;
@@ -125,6 +137,7 @@ export function texCompletion({ ask, path, labels, files }) {
         if (!where.path) return null;
 
         const arg = argumentContext(line.text, col);
+        const table = await loadUsage();
         if (arg) {
             const prefix = line.text.slice(arg.start, col);
             let to = col;
@@ -140,7 +153,7 @@ export function texCompletion({ ask, path, labels, files }) {
                     return result(items(fields).map(it => ({
                         label: it.name, type: 'class',
                         detail: it.name === open ? 'open environment' : `environment, ${place(it)}`,
-                        boost: it.name === open ? 99 : 0,
+                        boost: it.name === open ? 99 : boost(table, 'environments', it.name),
                     })));
                 }
                 case 'label':
@@ -172,8 +185,10 @@ export function texCompletion({ ask, path, labels, files }) {
                     const names = new Set();
                     for (const name of await files().catch(() => []))
                         if (name.endsWith(suffix) && name.startsWith(prefix)) names.add(name.slice(0, -suffix.length));
-                    return result([...names].sort().slice(0, MAX).map(name =>
-                        ({ label: name, type: 'namespace', detail: arg.kind })));
+                    const kind = arg.kind === 'package' ? 'packages' : 'classes';
+                    const ranked = [...names].sort((a, b) => share(table, kind, b) - share(table, kind, a) || (a < b ? -1 : a > b));
+                    return result(ranked.slice(0, MAX).map(name =>
+                        ({ label: name, type: 'namespace', detail: arg.kind, boost: boost(table, kind, name) })));
                 }
             }
             return null;
@@ -189,7 +204,8 @@ export function texCompletion({ ask, path, labels, files }) {
         return {
             from: pos - prefix.length,
             options: found.map(it => ({ label: it.name, type: TYPES[it.kind] ?? 'keyword',
-                                        detail: [it.kind, place(it)].filter(Boolean).join(', ') })),
+                                        detail: [it.kind, place(it)].filter(Boolean).join(', '),
+                                        boost: boost(table, 'commands', it.name) })),
             // (the whole list: filtered as the name is typed; more, asked again)
             validFor: found.length < MAX ? /^[\p{L}@_:]*$/u : undefined,
         };
