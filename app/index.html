@@ -368,7 +368,11 @@
   /* an option of the one above it: grayed out while that one is off */
   #settings-dialog .sub-option { margin-left: 1.6rem; }
   #settings-dialog .sub-option:has(input:disabled) { opacity: .5; }
-  #spell-dicts { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+  #spell-dicts { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); column-gap: 1rem; }
+  #spell-dicts .dict { display: flex; align-items: baseline; gap: .4rem; }
+  #spell-dicts .dict label { flex: none; }
+  #spell-dicts .dict small { color: var(--muted); font-size: .72rem; min-width: 0; overflow-wrap: anywhere; }
+  #spell-dicts .dict a { color: inherit; }
   #spell-dicts:empty::before { content: 'No dictionaries in this version.'; color: var(--muted); font-size: .8rem; }
   .cm-author { text-decoration: underline 2px var(--author); text-underline-offset: 3px; text-decoration-skip-ink: none; }
   #author-tip { position: fixed; z-index: 30; pointer-events: none; padding: .15rem .45rem; border-radius: 4px;
@@ -2432,6 +2436,8 @@
 
     const settingsForm = $('settings-dialog').querySelector('form');
     // The form shows the settings (it applies them all at a change)
+    // Licenses whose works come with their sources
+    const COPYLEFT = /GPL|MPL|EPL|EUPL|CC-BY-SA|OFL/;
     function spellLangsEnabled() {
         for (const input of $('spell-langs').querySelectorAll('input')) input.disabled = spellMode() !== 'custom';
     }
@@ -2445,12 +2451,22 @@
         settingsForm.spellAuto.checked = settings.spellAuto ?? true;
         dictionaryList().then(dicts => {
             $('spell-dicts').replaceChildren(...dicts.map(d => {
-                const label = document.createElement('label');
-                label.innerHTML = '<input type="checkbox" name="spellLang"> ';
-                label.firstChild.value = d.file;
-                label.firstChild.checked = (settings.spellLangs ?? []).includes(d.file);
-                label.append(d.name);
-                return label;
+                const row = document.createElement('div');
+                row.className = 'dict';
+                row.innerHTML = '<label><input type="checkbox" name="spellLang"> </label><small></small>';
+                const input = row.querySelector('input');
+                input.value = d.file;
+                input.checked = (settings.spellLangs ?? []).includes(d.file);
+                row.querySelector('label').append(d.name);
+                // Its license, and its sources when the license asks for them
+                const link = (text, href, title) => Object.assign(document.createElement('a'),
+                    { textContent: text, href, title, target: '_blank', rel: 'noopener' });
+                const small = row.querySelector('small');
+                small.append(link(d.license || 'license', `vendor/dictionaries/${d.file}.license.txt`,
+                    `The license of the dictionary${d.homepage ? ` (${d.homepage})` : ''}`));
+                if (d.source && COPYLEFT.test(d.license ?? ''))
+                    small.append(' · ', link('sources', d.source, 'The sources of the dictionary'));
+                return row;
             }));
             spellLangsEnabled();
         });
