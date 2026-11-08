@@ -1258,9 +1258,7 @@ static int32_t clock_serial(struct vfs_entry *e, int32_t serial)
 // The length of the text of [e]
 static size_t source_length(struct vfs_entry *e) { return e->input.prefix + e->input.suffix; }
 
-#ifndef RETCON_LUATEX
-// A byte [c] of a \write ending [o], printed for the token of [tag] (the
-// tags of LuaTeX's \write: to do)
+// A byte [c] of a \write ending [o], printed for the token of [tag]
 static void shadow_byte(struct vfs_output *o, uint32_t tag, unsigned char c)
 {
   uint64_t at = o->contents.len - 1, b;
@@ -1290,7 +1288,6 @@ static void shadow_byte(struct vfs_output *o, uint32_t tag, unsigned char c)
   *r = (struct shadow_run){at, 1, o->shadow_file, src, b};
   o->shadow.len += sizeof *runs;
 }
-#endif
 
 // After a backtrack: the runs of the bytes left
 static void shadow_truncate(struct vfs_output *o)
@@ -1411,7 +1408,11 @@ size_t ttstub_output_write(ttbc_output_handle_t *handle, const char *data, size_
       xbuffer_ensure(b, b->len + len);
       memcpy(b->data + b->len, data, len);
       b->len += len;
-      h->output->shadow_tag = 0;
+      // (a byte of a \write: the place of the token printed)
+      if (len == 1 && input_clock_print_tag)
+        shadow_byte(h->output, input_clock_print_tag, (unsigned char)data[0]);
+      else
+        h->output->shadow_tag = 0;
       return len;
     }
     default:
@@ -1422,22 +1423,7 @@ size_t ttstub_output_write(ttbc_output_handle_t *handle, const char *data, size_
 int ttstub_output_putc(ttbc_output_handle_t *handle, int c)
 {
   char ch = c;
-  handle_t *h = (void *)handle;
-  if (h->kind != H_OUTPUT)
-  {
-    ttstub_output_write(handle, &ch, 1);
-    return c;
-  }
-  struct xbuffer *b = &h->output->contents;
-  xbuffer_ensure(b, b->len + 1);
-  b->data[b->len++] = ch;
-  // (a byte of a \write: the place of the token printed)
-#ifndef RETCON_LUATEX
-  if (input_clock_print_tag)
-    shadow_byte(h->output, input_clock_print_tag, (unsigned char)ch);
-  else
-#endif
-    h->output->shadow_tag = 0;
+  ttstub_output_write(handle, &ch, 1);
   return c;
 }
 

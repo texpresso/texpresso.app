@@ -47,6 +47,14 @@ static bool lio_reading(handle_t *h)
   return h->kind == H_INPUT || h->kind == H_FORMAT || h->kind == H_DATA;
 }
 
+// The copies of other files in [bytes] from [offset] of the file read by
+// [f], for the input clock of LuaTeX (see ttstub_input_shadow)
+const unsigned long long *luatex_input_shadow(FILE *f, unsigned long long offset, unsigned long long bytes)
+{
+  handle_t *h = lio(f);
+  return h ? (const unsigned long long *)ttstub_input_shadow((void *)h, offset, bytes) : NULL;
+}
+
 // A lookup without extensions (LuaTeX gives the names kpathsea found)
 #define LIO_PLAIN ((ttbc_file_format)-1)
 
