@@ -3828,8 +3828,14 @@
         if (page !== preview.current) preview.goto(page);
     }
 
-    // Arrows, PageUp/PageDown, Space, Home and End move between slides
-    $('pages').addEventListener('click', () => { if (slides) $('pages').focus({ preventScroll: true }); });
+    // Arrows, PageUp/PageDown, Space, Home and End move between slides,
+    // after a click on the preview (not after a selection there: the
+    // editor keeps the keys, to type over it)
+    let selectedInPreview = false;
+    $('pages').addEventListener('click', () => {
+        if (slides && !selectedInPreview) $('pages').focus({ preventScroll: true });
+        selectedInPreview = false;
+    });
     $('pages').addEventListener('keydown', e => { if (slides) slideKey(e); });
     function slideKey(e) {
         if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -4071,6 +4077,7 @@
     let drag = null;
     $('pages').addEventListener('pointerdown', e => {
         drag = null;
+        selectedInPreview = false;
         if (e.button !== 0 || e.pointerType === 'touch' || e.ctrlKey || e.metaKey || e.altKey) return;
         if (!tagIndex()) return;
         const point = preview.pointAt(e.clientX, e.clientY);
@@ -4126,7 +4133,9 @@
         if (!d || e.pointerId !== d.id) return;
         drag = null;
         cancelAnimationFrame(d.frame);
-        if (!$('source').hidden) editor.focus();
+        if ($('source').hidden) return;
+        editor.focus();
+        selectedInPreview = d.moved || d.unit > 1;
     };
     $('pages').addEventListener('pointerup', endDrag);
     $('pages').addEventListener('pointercancel', endDrag);
