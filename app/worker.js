@@ -642,6 +642,13 @@ class Session {
         withString(this.M, path, ptr => this.M._tex_set_cursor(ptr, offset));
     }
 
+    // The version of the texts the engine has now: that of the places of
+    // the clock it reads in them (tex_set_version, ui/edits.js)
+    give(version) {
+        this.given = version;
+        this.M._tex_set_version?.(version);
+    }
+
     // Changes from the page. The engine rolls back when it next polls; a
     // waiting engine is woken up only if the change affects the run. In a
     // burst, edits are held (see HOLD_IN_BURSTS).
@@ -658,7 +665,7 @@ class Session {
         for (const path of files)
             if (this.setFile(path, userFiles.get(path))) invalidated = true;
         if (patch && this.patchFile(patch.path, patch.edits)) invalidated = true;
-        this.given = filesVersion;
+        this.give(filesVersion);
         if (invalidated) this.changedSince ??= performance.now();
         if (!this.wake) return;
         if (invalidated) this.resume(0);
@@ -683,7 +690,7 @@ class Session {
         let invalidated = false;
         for (const { path, edits, version } of held) {
             if (!whole.has(path) && this.patchFile(path, edits, () => whole.add(path))) invalidated = true;
-            if (version !== undefined) this.given = version;
+            if (version !== undefined) this.give(version);
         }
         const cursor = this.heldCursor;
         this.heldCursor = null;
@@ -858,6 +865,8 @@ async function run(Module, fmt, name) {
     const name_ptr = Module._alloc_buffer(name_bytes.length + 1);
     Module.HEAPU8.set(name_bytes, name_ptr);
     Module.HEAPU8[name_ptr + name_bytes.length] = 0;
+    // (the engine reads the texts as they are now)
+    session.give(filesVersion);
     let call = () => Module._tex_start(fmt_ptr, fmt.length, name_ptr, time);
     let result;
     while (true) {

@@ -25,7 +25,10 @@ What changes:
 - **Tags.** Each character read gets a position of the input clock; the
   XDV carries the tags of the glyphs (operation 250, see
   `app/renderer/xdv.js`), and the driver posts the log of the clock on three
-  more channels (`CHAN_CLOCK`, `CHAN_FILES`, `CHAN_CALLS`). The app places
+  more channels (`CHAN_CLOCK`, `CHAN_FILES`, `CHAN_CALLS`). Each entry of
+  the log has the version of the texts it was read in, as the app numbers
+  them (`tex_set_version`); the app moves its offsets with the edits made
+  since (`app/ui/edits.js`). The app places
   the caret and the selection of the editor in the preview, and a click on
   a glyph at its character (`app/ui/tags.js`); the pages of a line come
   from the tags of each page (the XDV scanner, `app/renderer/xdv.js`). The
@@ -43,11 +46,11 @@ What changes:
   source, and the clock logs them there: the glyphs of a fragile frame are
   tagged in `main.tex`. The base version a pass leaves for the next keeps
   its shadow (`converge`). The edits of a text are logged
-  (`input_translate`): a run is read at its offset now, and the places the
-  clock got from shadows are posted at theirs after each edit
-  (`post_clock`), or nowhere if the edit changed their text. The table of
-  contents read before an edit keeps up with the sections it names,
-  without being read again.
+  (`input_translate`): a run is read at its offset now, or not if the edit
+  changed its text. The places the clock got from shadows move with the
+  edits in the app, as all of its entries: the table of contents read
+  before an edit keeps up with the sections it names, without being read
+  again.
 - **BibTeX.** As in `dmain.c`, the driver runs Tectonic's BibTeX before
   each pass of the convergence, on the `.aux` files the pass wrote, and
   invalidates the run from the first read of a `.bbl` that changed. The
