@@ -1,5 +1,6 @@
 // Problems of a compilation: { severity: 'error' | 'warning' | 'info', file,
-// line, message }, file and line being null when unknown.
+// line, column, message }, file, line and column being null when unknown
+// (column: in bytes from 1, where the engine places an error).
 //
 // - errors and some warnings come from the diagnostics channel of the engine
 //   (CHAN_DIAG in dmain.c): records 'E' or 'W', "file:line: message", '\0';
@@ -18,11 +19,12 @@ export function parseDiagnostics(bytes) {
         if (!record) continue;
         const severity = record[0] === 'E' ? 'error' : 'warning';
         let text = record.slice(1);
-        let file = null, line = null;
-        const m = /^(.*?):(\d+): /s.exec(text);
+        let file = null, line = null, column = null;
+        const m = /^(.*?):(\d+)(?::(\d+))?: /s.exec(text);
         if (m) {
             file = cleanFile(m[1]);
             line = +m[2];
+            column = m[3] ? +m[3] : null;
             text = text.slice(m[0].length);
         }
         // The "! " of the terminal, should a message start with it
@@ -33,7 +35,7 @@ export function parseDiagnostics(bytes) {
             last.message += ' ' + text;
             continue;
         }
-        if (text) problems.push({ severity, file, line, message: text });
+        if (text) problems.push({ severity, file, line, column, message: text });
     }
     return problems;
 }
@@ -102,7 +104,7 @@ export function collectProblems(diag, log, fatal = null) {
     const seen = new Set();
     return problems
         .filter(p => {
-            const key = `${p.severity}\n${p.file}\n${p.line}\n${p.message}`;
+            const key = `${p.severity}\n${p.file}\n${p.line}\n${p.column}\n${p.message}`;
             if (seen.has(key)) return false;
             seen.add(key);
             return true;
