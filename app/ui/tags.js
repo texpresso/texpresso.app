@@ -180,6 +180,8 @@ export class Tags {
     // pages: [{ index, glyphs }], the page wanted first. { page, rects } or null
     caret(pages, file, line, column, textOf) {
         const stretches = this.stretches(file, line, column, line, column, textOf);
+        const atCall = this.callCaret(pages, stretches, textOf(file), line, column);
+        if (atCall) return atCall;
         let best = null;
         for (const { lo, hi, from: target } of stretches)
             for (const { index, glyphs } of pages)
@@ -199,6 +201,80 @@ export class Tags {
         const { g, after } = best, x = after ? g.x1 : g.x0;
         const exact = best.d <= 2 || spacesOnly(textOf(file), line, column, best.shift);
         return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact };
+    }
+
+    // The caret on the name of a macro called there (\testmacro{alpha}):
+    // before all that the call made, its arguments too, which the glyphs
+    // made by its definition would otherwise come before (they are placed
+    // at the call); just after a name with no arguments, after all it
+    // made. { page, rects, exact } or null
+    callCaret(pages, stretches, data, line, column) {
+        if (!data) return null;
+        const start = lineStart(data, line);
+        let end = start;
+        while (end < data.length && data[end] !== NL && data[end] !== 13) end++;
+        const chars = Array.from(decoder.decode(data.subarray(start, end)));
+        // The control sequence around column, [from, to) in columns: on its
+        // backslash, in its name, or just after it
+        const letter = c => /\p{L}|@/u.test(c ?? '');
+        let from = column;
+        while (from > 0 && letter(chars[from - 1])) from--;
+        if (chars[from - 1] === '\\') from--;
+        else if (chars[column] === '\\') from = column;
+        else return null;
+        let to = from + 1;
+        while (to < chars.length && /\p{L}|@/u.test(chars[to])) to++;
+        if (to === from + 1 && to < chars.length) to++; // \, \\ ...
+        if (column > to) return null;
+        // just after the name: arguments follow, or the caret goes after
+        const after = column === to && !/[{[]/.test(chars[to] ?? '');
+        // The end of its arguments on the line ({...} and [...] after it)
+        let args = to;
+        for (;;) {
+            let k = args;
+            while (chars[k] === ' ') k++;
+            const close = { '{': '}', '[': ']' }[chars[k]];
+            if (!close) break;
+            let depth = 0, j = k;
+            for (; j < chars.length; j++) {
+                if (chars[j] === '\\') j++;
+                else if (chars[j] === chars[k]) depth++;
+                else if (chars[j] === close && --depth === 0) break;
+            }
+            if (j >= chars.length) break;
+            args = j + 1;
+        }
+        for (const { lo, hi, from: target } of stretches) {
+            const call = target - (column - from);
+            if (call < lo || call >= hi) continue;
+            for (const { index, glyphs } of pages) {
+                let first = null, last = null;
+                for (const g of glyphs) {
+                    // (the text before the call is not made by it, though
+                    // TeX may have it with the call: the characters before
+                    // a command become glyphs when the command is read)
+                    if (g.tag >= lo && g.tag < call) continue;
+                    let made = false;
+                    for (let c = g.context; !made && c > 0 && c < this.calls.length; c = this.calls[c].parent)
+                        made = this.calls[c].tag === call;
+                    if (!made) continue;
+                    first ??= g;
+                    last = g;
+                }
+                if (!first && after) continue;
+                // No glyph has the call (LuaTeX: only the macros of the
+                // distribution have their calls): the first glyph of its
+                // arguments, if it shows them
+                if (!first)
+                    for (const g of glyphs)
+                        if (g.tag >= call && g.tag < call + (args - from) && g.tag < hi
+                            && (!first || g.tag < first.tag)) first = g;
+                if (!first) continue;
+                const g = after ? last : first, x = after ? g.x1 : g.x0;
+                return { page: index, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact: true };
+            }
+        }
+        return null;
     }
 
     // The pages showing lines line0 to line1 of file: those with a tag of
