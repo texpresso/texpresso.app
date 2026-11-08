@@ -278,7 +278,7 @@ function makeHost(M, set, fetchBundleFile, session) {
             found = null;
             const candidates = getCandidates(path, exts);
             for (let i = 0; i < candidates.length; i++) {
-                const data = userFiles.get(candidates[i]);
+                const data = session.textOf(candidates[i]);
                 if (data) {
                     found = data;
                     return i;
@@ -333,7 +333,7 @@ function makeHost(M, set, fetchBundleFile, session) {
         minted(args, data) {
             const decoder = new TextDecoder();
             const { status, files } = runMinted(args, data, name => {
-                const d = userFiles.get(name.replace(/^\.\//, ''));
+                const d = session.textOf(name.replace(/^\.\//, ''));
                 return d ? decoder.decode(d) : null;
             });
             const encoder = new TextEncoder();
@@ -536,6 +536,7 @@ class Session {
         this.loop = { cycle: -1, since: 0 };
         this.fatal = null;        // message of the last fatal error
         this.held = [];           // patches not given to the engine yet (bursts)
+        this.heldBase = new Map(); // path → its text before them: the engine's
         this.heldSince = 0;
         this.heldCursor = null;   // the cursor in the text with them
         this.lastEdit = 0;        // when the last change came
@@ -642,6 +643,13 @@ class Session {
         withString(this.M, path, ptr => this.M._tex_set_cursor(ptr, offset));
     }
 
+    // The text of a file of the project as the engine has it: before the
+    // edits held (a file it opens while they are held is patched with them
+    // when they are given; its places are read in the version given)
+    textOf(path) {
+        return this.heldBase.has(path) ? this.heldBase.get(path) : userFiles.get(path);
+    }
+
     // The version of the texts the engine has now: that of the places of
     // the clock it reads in them (tex_set_version, ui/edits.js)
     give(version) {
@@ -652,10 +660,12 @@ class Session {
     // Changes from the page. The engine rolls back when it next polls; a
     // waiting engine is woken up only if the change affects the run. In a
     // burst, edits are held (see HOLD_IN_BURSTS).
-    update({ put = {} }, patch = null) {
+    // before: the text of the file patched before the patch
+    update({ put = {} }, patch = null, before = undefined) {
         this.lastEdit = performance.now();
         const files = Object.keys(put);
         if (patch && !files.length && this.holding()) {
+            if (!this.heldBase.has(patch.path)) this.heldBase.set(patch.path, before);
             this.held.push(patch);
             this.heldSince ||= performance.now();
             return;
@@ -686,6 +696,7 @@ class Session {
     release() {
         const held = this.held, whole = new Set();
         this.held = [];
+        this.heldBase.clear();
         this.heldSince = 0;
         let invalidated = false;
         for (const { path, edits, version } of held) {
@@ -929,11 +940,13 @@ self.onmessage = e => {
             if (session?.live) session.update(data);
             break;
 
-        case 'patch':
+        case 'patch': {
+            const before = userFiles.get(data.path);
             patchFile(data.path, data.edits);
             if (data.version !== undefined) filesVersion = data.version;
-            if (session?.live) session.update({}, data);
+            if (session?.live) session.update({}, data, before);
             break;
+        }
 
         // The page shown, and the end of its display after a 'page' message
         case 'view':
