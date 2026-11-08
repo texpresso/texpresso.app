@@ -41,7 +41,13 @@ What changes:
   `.vrb`, the `.aux`), `ttstub_input_shadow` (`luatex_input_shadow` in
   `lio.c` for LuaTeX) gives the runs of each line still equal to their
   source, and the clock logs them there: the glyphs of a fragile frame are
-  tagged in `main.tex`.
+  tagged in `main.tex`. The base version a pass leaves for the next keeps
+  its shadow (`converge`). The edits of a text are logged
+  (`input_translate`): a run is read at its offset now, and the places the
+  clock got from shadows are posted at theirs after each edit
+  (`post_clock`), or nowhere if the edit changed their text. The table of
+  contents read before an edit keeps up with the sections it names,
+  without being read again.
 - **BibTeX.** As in `dmain.c`, the driver runs Tectonic's BibTeX before
   each pass of the convergence, on the `.aux` files the pass wrote, and
   invalidates the run from the first read of a `.bbl` that changed. The
