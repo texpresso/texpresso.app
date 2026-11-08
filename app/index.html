@@ -1552,7 +1552,8 @@
         });
     }
 
-    function openFile(path, line = null) {
+    // (column: in bytes from 1, as the engine has it)
+    function openFile(path, line = null, column = null) {
         if (path && !project.files.has(path)) path = null;
         if (path && path !== openPath) openDirsOf(path);
         const switched = path !== openPath;
@@ -1572,7 +1573,8 @@
                                         editorKeys.reconfigure(keys), editorSpell.reconfigure(spellFor(path))] });
             if (line) {
                 const doc = editor.state.doc;
-                const pos = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
+                const at = doc.line(Math.max(1, Math.min(line, doc.lines)));
+                const pos = at.from + (column ? Math.min(fromBytes(at.text, column - 1), at.length) : 0);
                 editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
             } else if (switched || fresh)
                 restoreView(path, fresh);
@@ -3409,7 +3411,7 @@
         // The rows that stay are kept as they are
         const rows = new Map([...problemsEl.children].map(li => [li.dataset.key, li]));
         problemsEl.replaceChildren(...problems.map(p => {
-            const key = `${p.severity}\n${p.file}\n${p.line}\n${p.message}`;
+            const key = `${p.severity}\n${p.file}\n${p.line}\n${p.column}\n${p.message}`;
             const row = rows.get(key);
             if (row) {
                 rows.delete(key);
@@ -3420,14 +3422,14 @@
             li.className = p.severity;
             li.innerHTML = '<span class="sev"></span><span class="loc"></span><span class="msg"></span>';
             li.querySelector('.sev').textContent = icons[p.severity];
-            li.querySelector('.loc').textContent = p.file ? `${p.file}${p.line ? ':' + p.line : ''}` : '';
+            li.querySelector('.loc').textContent = p.file ? `${p.file}${p.line ? ':' + p.line : ''}${p.column ? ':' + p.column : ''}` : '';
             li.querySelector('.msg').textContent = p.message;
             suggestPackages(li, p);
             if (p.file && project.files.has(p.file)) {
                 li.classList.add('link');
                 li.title = 'Show in the editor';
                 li.addEventListener('click', () => {
-                    openFile(p.file, p.line);
+                    openFile(p.file, p.line, p.column);
                     reveal('edit');
                 });
             }
@@ -3444,7 +3446,10 @@
         const bytes = textOf(p.file);
         const text = bytes ? decoder.decode(bytes).split('\n')[p.line - 1] ?? '' : '';
         const seen = new Set();
+        // (the command at the column of the error, else those of its line)
+        const at = p.column ? fromBytes(text, p.column - 1) : null;
         for (const m of text.matchAll(/\\([A-Za-z@]+)/g)) {
+            if (at !== null && m.index !== at) continue;
             const names = await providersOf(m[1]);
             if (!names.length || seen.has(m[1])) continue;
             seen.add(m[1]);
