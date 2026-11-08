@@ -19,6 +19,8 @@
 //     it) gets the packages defining it (providers.json, the most used
 //     first) that the document does not load: { ..., suggest: [names] }.
 //     The hint of a math symbol has its character (symbols.json): symbol.
+//     (Later: the math commands without a character, \frac, \sqrt, could
+//     show an example in MathML, which the browsers render themselves.)
 //   providersOf(name): a promise of the packages defining the command
 //   symbols(): a promise of the characters of the math symbols, by name
 //   packageHint(name, kind): the hint of the package (or class) name
