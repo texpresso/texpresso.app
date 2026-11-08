@@ -134,6 +134,10 @@ struct vfs_entry {
   // 1 + the step at which the engine first looked this entry up, 0 if never
   unsigned int first_use;
 
+  // Written by latexminted (lio_system) when minted found it missing: its
+  // lookup is not a stale read (converge)
+  bool generated;
+
   // Output contents (produced by TeX)
   struct vfs_output {
     unsigned int cycle;
@@ -522,7 +526,31 @@ EM_JS(void, host_fatal, (const char *message),
   if (Module.session) Module.session.fatal = message ? UTF8ToString(message) : null;
 })
 
+// latexminted, answered by the host (app/minted.js; see lio_system): the
+// arguments, one per line, and the data file of minted (NULL if missing).
+// Returns the size of the answer, which host_minted_fetch copies.
+EM_JS(size_t, host_minted, (const char *cargs, const char *data, size_t len),
+{
+  const args = UTF8ToString(cargs).split("\n");
+  const text = data ? new TextDecoder().decode(Module.HEAPU8.subarray(data, data + len)) : null;
+  return Module.host.minted(args, text);
+})
+
+EM_JS(void, host_minted_fetch, (void *data, size_t sz),
+{
+  Module.host.mintedFetch(data, sz);
+})
+
 #else
+
+// No latexminted outside the browser
+static size_t host_minted(const char *cargs, const char *data, size_t len)
+{
+  (void)cargs; (void)data; (void)len;
+  return 0;
+}
+
+static void host_minted_fetch(void *data, size_t sz) { (void)data; (void)sz; }
 
 static size_t last_lookup_size = 0;
 
@@ -2616,7 +2644,7 @@ static bool converge(void)
     {
       // Missing when looked up? Looked up during the step that opened it
       // for writing counts: \tableofcontents reads the .toc, then opens it.
-      if (!e->first_use || e->first_use - 1 > base->cycle)
+      if (!e->first_use || e->first_use - 1 > base->cycle || e->generated)
         continue;
       read = e->first_use - 1;
       base = calloc(1, sizeof(struct vfs_output));

@@ -900,8 +900,8 @@ char *lio_mkdtemp(char *template) { (void)template; errno = EPERM; return NULL; 
 
 char *lio_getenv(const char *name) { (void)name; return NULL; }
 
-// The commands of the restricted shell escape (lkpse.c): only extractbb,
-// answered by extractbb.c. The figure is read as a binary file: any change
+// The commands of the restricted shell escape (lkpse.c) read through a
+// pipe: only extractbb, answered by extractbb.c. The figure is read as a binary file: any change
 // invalidates from its first use.
 FILE *lio_popen(const char *cmd, const char *mode)
 {
@@ -943,7 +943,121 @@ int lio_pclose(FILE *f)
 {
   return lio(f) ? retcon_io_fclose(f) : -1;
 }
-int lio_system(const char *cmd) { (void)cmd; return -1; }
+
+// latexminted, the Python executable of minted 3, answered by the host
+// (app/minted.js): minted writes its request in _MD5.data.minted and inputs
+// the files latexminted writes, which are written here as outputs of TeX.
+// The restricted shell escape gives the command quoted by kpathsea:
+// latexminted 'COMMAND' '--timestamp' 'TIME' 'MD5'.
+
+static uint32_t lio_u32(const unsigned char *p)
+{
+  return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static int lio_latexminted(const char *cmd)
+{
+  // The arguments, unquoted, one per line
+  char args[1024], *a = args, *end = args + sizeof args - 2;
+  int argc = 0;
+  const char *p = cmd + strlen("latexminted");
+  char md5[64] = "";
+  while (*p)
+  {
+    while (*p == ' ')
+      p++;
+    if (!*p)
+      break;
+    char *start = a;
+    while (*p && *p != ' ' && a < end)
+    {
+      if (*p == '\'')
+      {
+        for (p++; *p && *p != '\'' && a < end; p++)
+          *a++ = *p;
+        if (*p)
+          p++;
+      }
+      else
+        *a++ = *p++;
+    }
+    snprintf(md5, sizeof md5, "%.*s", (int)(a - start), start);
+    *a++ = '\n';
+    argc++;
+  }
+  if (argc < 2 || a >= end)
+    return 127 << 8;
+  a[-1] = 0;
+
+  // The request
+  char name[PATH_MAX];
+  snprintf(name, sizeof name, "_%s.data.minted", md5);
+  char *data = NULL;
+  size_t len = 0;
+  FILE *f = retcon_io_fopen(name, "rb");
+  if (f)
+  {
+    size_t cap = 4096;
+    data = malloc(cap);
+    for (size_t n; data && (n = retcon_io_fread(data + len, 1, cap - len, f)) > 0;)
+    {
+      len += n;
+      if (len == cap)
+        data = realloc(data, cap *= 2);
+    }
+    retcon_io_fclose(f);
+    if (!data)
+      abort();
+  }
+
+  // The answer: the status, the number of files, and for each its name and
+  // its contents (lengths in 4 bytes, little-endian)
+  size_t sz = host_minted(args, data, len);
+  free(data);
+  if (sz < 8)
+    return 127 << 8;
+  unsigned char *answer = malloc(sz);
+  if (!answer)
+    abort();
+  host_minted_fetch(answer, sz);
+  int status = (int)lio_u32(answer);
+  uint32_t count = lio_u32(answer + 4);
+  size_t at = 8;
+  for (uint32_t i = 0; i < count && at + 4 <= sz; i++)
+  {
+    uint32_t nlen = lio_u32(answer + at);
+    if (at + 4 + nlen + 4 > sz || nlen >= sizeof name)
+      break;
+    memcpy(name, answer + at + 4, nlen);
+    name[nlen] = 0;
+    at += 4 + nlen;
+    uint32_t clen = lio_u32(answer + at);
+    at += 4;
+    if (at + clen > sz)
+      break;
+    FILE *o = retcon_io_fopen(name, "wb");
+    if (o)
+    {
+      retcon_io_fwrite(answer + at, 1, clen, o);
+      retcon_io_fclose(o);
+      // minted looked it up, missing, just before asking for it: not a
+      // stale read for converge, which would run another pass for it
+      struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(name))->value;
+      if (e)
+        e->generated = true;
+    }
+    at += clen;
+  }
+  free(answer);
+  return status << 8;
+}
+
+int lio_system(const char *cmd)
+{
+  if (strncmp(cmd, "latexminted ", strlen("latexminted ")) == 0)
+    return lio_latexminted(cmd);
+  return -1;
+}
 int lio_execv(const char *path, char *const *argv) { (void)path; (void)argv; errno = EPERM; return -1; }
 int lio_execve(const char *path, char *const *argv, char *const *envp)
 {
