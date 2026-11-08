@@ -118,7 +118,7 @@ function labelDetail(kind, text) {
 }
 
 const TYPES = { macro: 'function', primitive: 'keyword' };
-const MAX = 2000; // (as the engine: more were left out)
+const MAX = 5000; // (as the engine: more were left out)
 
 // How often documents use each package, class, environment and command
 // (vendor/usage/usage.json, from a sample of arXiv; commands and
