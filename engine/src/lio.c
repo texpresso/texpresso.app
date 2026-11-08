@@ -690,9 +690,14 @@ static bool lio_dir(const char *path)
   while (path[0] == '.' && path[1] == '/')
     path += 2;
   // In the cache, what is not a file (luaotfload looks for its files with
-  // lfs.isfile: they would never be found)
+  // lfs.isfile: they would never be found), but for names with an extension:
+  // those of the files, which lualibs's file.is_readable would take for
+  // readable directories (luatexja's cache, opened at once)
   if (strncmp(path, "luatex-cache", 12) == 0 && (path[12] == 0 || path[12] == '/'))
-    return !open_reader(path, LIO_PLAIN);
+  {
+    const char *base = strrchr(path, '/');
+    return !strchr(base ? base + 1 : path, '.') && !open_reader(path, LIO_PLAIN);
+  }
   return path[0] == 0 || strcmp(path, ".") == 0 || strcmp(path, "/") == 0 ||
          strcmp(path, LIO_FONTS) == 0;
 }

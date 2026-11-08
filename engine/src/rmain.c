@@ -3049,13 +3049,59 @@ int main(int argc, char **argv)
     // lualatex.ini, its jobname the name of the format: the format is
     // written in the working directory. The documents are in XDV
     // (luatex_args): LaTeX's drivers are those of LuaTeX's PDF mode.
+    // Through texpresso-lualatex.ini, texpresso-xdv.tex is put in the format
+    // just before \dump (latex.ltx ends with it), once LaTeX is loaded: pgf's
+    // resources in the page resources, so that each page ends at once (an
+    // end of page waits while an object has no data yet; pgf fills its
+    // objects at the end of the document otherwise).
+    static const char ini[] =
+      "% TeXpresso's LuaLaTeX format (rmain.c)\n"
+      "\\catcode`\\{=1 \\catcode`\\}=2\n"
+      "\\let\\texpressodump\\dump\n"
+      "\\def\\dump{\\input texpresso-xdv.tex \\texpressodump}\n"
+      "% (latex.ltx checks that its catcodes are those of initex)\n"
+      "\\catcode`\\{=12 \\catcode`\\}=12\n"
+      "\\input lualatex.ini\n";
+    static const char xdv[] =
+      "% pgf's resources in LuaTeX's XDV mode: in the page resources, inline,\n"
+      "% instead of objects reserved and filled at the end of the document, so that\n"
+      "% the end of a page is written at once (see commode's doc/luatex-xdv.md).\n"
+      "% Not with l3pdfmanagement, which has its own (pdfmanagement-firstaid).\n"
+      "\\makeatletter\n"
+      "\\AddToHook{file/pgfrcs.sty/after}{%\n"
+      "  \\IfPDFManagementActiveTF{}{%\n"
+      "    \\def\\pgfutil@setuppdfresources{%\n"
+      "      \\let\\pgf@sys@pgf@resource@list@extgs\\pgfutil@empty\n"
+      "      \\let\\pgf@sys@pgf@resource@list@patterns\\pgfutil@empty\n"
+      "      \\let\\pgf@sys@pgf@resource@list@colorspaces\\pgfutil@empty\n"
+      "      \\def\\pgf@sys@pdf@possible@resources{%\n"
+      "        /ColorSpace <<\\pgf@sys@pgf@resource@list@colorspaces>>\n"
+      "        /Pattern <<\\pgf@sys@pgf@resource@list@patterns>>\n"
+      "        /ExtGState <<\\pgf@sys@pgf@resource@list@extgs>>}%\n"
+      "      \\let\\pgf@sys@pdf@check@resources\\relax\n"
+      "      \\def\\pgf@sys@pdf@install@pageresources{%\n"
+      "        {\\edef\\temp{\\pgf@sys@pdf@possible@resources}%\n"
+      "         \\expandafter\\global\\expandafter\\pdfvariable pageresources\\expandafter{\\temp}}}%\n"
+      "      \\pgf@sys@pdf@install@pageresources\n"
+      "      \\def\\pgf@sys@addpdfresource@extgs@plain##1{%\n"
+      "        \\xdef\\pgf@sys@pgf@resource@list@extgs{\\pgf@sys@pgf@resource@list@extgs\\space##1}%\n"
+      "        \\pgf@sys@pdf@install@pageresources}%\n"
+      "      \\def\\pgf@sys@addpdfresource@patterns@plain##1{%\n"
+      "        \\xdef\\pgf@sys@pgf@resource@list@patterns{\\pgf@sys@pgf@resource@list@patterns\\space##1}%\n"
+      "        \\pgf@sys@pdf@install@pageresources}%\n"
+      "      \\def\\pgf@sys@addpdfresource@colorspaces@plain##1{%\n"
+      "        \\xdef\\pgf@sys@pgf@resource@list@colorspaces{\\pgf@sys@pgf@resource@list@colorspaces\\space##1}%\n"
+      "        \\pgf@sys@pdf@install@pageresources}}}}\n"
+      "\\makeatother\n";
     {
       const char *base = strrchr(format_file, '/');
       base = base ? base + 1 : format_file;
       char job[PATH_MAX];
       snprintf(job, sizeof job, "--jobname=%.*s", (int)(strcspn(base, ".")), base);
       char *args[] = {"luatex", "-ini", "--progname=lualatex", "--interaction=nonstopmode",
-                      job, "lualatex.ini", NULL};
+                      job, "texpresso-lualatex.ini", NULL};
+      tex_set_file("texpresso-lualatex.ini", ini, sizeof ini - 1);
+      tex_set_file("texpresso-xdv.tex", xdv, sizeof xdv - 1);
       retcon_trail_set_step_limit(0);
       state.document_time = DOCUMENT_TIME;
       printf("Running...\n");
