@@ -165,7 +165,8 @@ const BIG = 1e4;
 
 // Paint a shading on ctx, whose transform maps the shading space. The area
 // to paint is limited by the current clip (and the BBox of the shading).
-export function paintShading(ctx, store, shading) {
+// recolor maps its colors (CSS), for dark pages.
+export function paintShading(ctx, store, shading, recolor = css => css) {
     shading = store.resolve(shading);
     if (!(shading instanceof PdfDict)) return;
     const get = key => store.resolve(shading.get(key));
@@ -179,7 +180,7 @@ export function paintShading(ctx, store, shading) {
     const [t0, t1] = (get('Domain') ?? [0, 1]).map(v => num(v));
     const extend = get('Extend') ?? [false, false];
     const fn = get('Function');
-    const color = t => cssColor(cs.toRgb(evalFunction(store, fn, [t])));
+    const color = t => recolor(cssColor(cs.toRgb(evalFunction(store, fn, [t]))));
 
     ctx.save();
     const bbox = get('BBox');

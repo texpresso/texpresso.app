@@ -170,7 +170,9 @@ class Painter {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
         this.device = device;
-        this.env = env; // { fonts, store, images: Map(item → { drawable, matrix, clip }) }
+        this.env = env; // { fonts, store, images: Map(item → { drawable, matrix, clip }), recolor }
+        // the colors of the dark pages (darkPalette), of all but the images
+        this.recolor = env.recolor ?? (css => css);
         this.stack = [];
     }
 
@@ -228,7 +230,8 @@ class Painter {
     // A soft mask, as the alpha channel of a canvas
     renderMask({ items, luminosity, backdrop }) {
         const canvas = this.layer();
-        const painter = new Painter(canvas, this.device, this.env);
+        // (the alpha from the colors as they are)
+        const painter = new Painter(canvas, this.device, { ...this.env, recolor: null });
         if (luminosity) {
             painter.ctx.fillStyle = cssColor(backdrop);
             painter.ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -253,7 +256,7 @@ class Painter {
     style(paint, m, key) {
         const ctx = this.ctx;
         const pattern = paint.pattern && this.pattern(paint.pattern, m);
-        ctx[key] = pattern ?? paint.color;
+        ctx[key] = pattern ?? this.recolor(paint.color);
     }
 
     // A canvas pattern, mapped to the current transformation m
@@ -266,7 +269,7 @@ class Painter {
             const ctx = canvas.getContext('2d');
             const t = compose(p.ptm, this.device);
             ctx.setTransform(t[0], t[1], t[2], t[3], t[4], t[5]);
-            paintShading(ctx, this.env.store, p.shading);
+            paintShading(ctx, this.env.store, p.shading, this.recolor);
             const pattern = this.ctx.createPattern(canvas, 'no-repeat');
             pattern.setTransform(new DOMMatrix(inv));
             return pattern;
@@ -336,7 +339,7 @@ class Painter {
                 const [a, b, c, d] = g.matrix;
                 this.transform(compose([a, b, c, d, 0, 0], item.ctm));
                 this.composite(item.alpha, item.blend);
-                ctx.fillStyle = g.color ?? cssColor(item.color);
+                ctx.fillStyle = this.recolor(g.color ?? cssColor(item.color));
                 ctx.fill(g.path);
                 break;
             }
@@ -362,7 +365,7 @@ class Painter {
                 ctx.save();
                 this.transform(item.ctm);
                 this.composite(item.alpha, item.blend);
-                paintShading(ctx, this.env.store, item.shading);
+                paintShading(ctx, this.env.store, item.shading, this.recolor);
                 ctx.restore();
                 break;
             case 'clip':
@@ -424,8 +427,9 @@ export class XdvViewer {
 
     // source: { bytes, doc } to draw in place of the output (ui/overlay.js).
     // The page returned has damage: the region painted again, [x0, y0, x1,
-    // y1] in pixels, or null when all was
-    async renderPage(index, canvas, zoom = 1, pixels = null, source = null) {
+    // y1] in pixels, or null when all was. recolor: the colors of dark
+    // pages (darkPalette in color.js), null for those of the document.
+    async renderPage(index, canvas, zoom = 1, pixels = null, source = null, recolor = null) {
         const { fonts, images } = this, { doc, bytes } = source ?? this;
         await fonts.prepareMetrics(doc);
         const missing = doc.store.missing = new Set();
@@ -464,6 +468,7 @@ export class XdvViewer {
         this.drawn.delete(canvas);
         // (drawn with objects then missing: all again)
         if (this.partialRedraw && last && !last.missing.size && last.width === width && last.height === height
+            && last.colors === (recolor?.key ?? null)
             && canvas.width === width && canvas.height === height) {
             const box = damage(last.items, page.items, fonts);
             if (box === NO_BOX) region = [0, 0, 0, 0];
@@ -483,18 +488,19 @@ export class XdvViewer {
             canvas.style.height = `${canvas.height / dpr}px`;
         }
         if (region && region[0] === region[2]) { // nothing changed
-            this.drawn.set(canvas, { items: page.items, width, height, missing });
+            this.drawn.set(canvas, { items: page.items, width, height, missing, colors: recolor?.key ?? null });
             page.missing = [...missing];
             return page;
         }
 
-        const env = { fonts, store: doc.store, images: placed };
+        const env = { fonts, store: doc.store, images: placed, recolor };
+        const paper = recolor ? recolor('rgb(255,255,255)') : 'white';
         if (!region) {
             const ctx = canvas.getContext('2d');
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.globalAlpha = 1;
             ctx.globalCompositeOperation = 'source-over';
-            ctx.fillStyle = 'white';
+            ctx.fillStyle = paper;
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             const painter = new Painter(canvas, scale(kx, ky), env);
             ctx.save();
@@ -515,7 +521,7 @@ export class XdvViewer {
             pctx.setTransform(1, 0, 0, 1, 0, 0);
             pctx.globalAlpha = 1;
             pctx.globalCompositeOperation = 'source-over';
-            pctx.fillStyle = 'white';
+            pctx.fillStyle = paper;
             pctx.fillRect(x0, y0, w, h);
             // the items that draw nowhere near it left out
             const near = [x0 / kx, y0 / ky, x1 / kx, y1 / ky];
@@ -535,7 +541,7 @@ export class XdvViewer {
             ctx.drawImage(patch, x0, y0, w, h, x0, y0, w, h);
         }
         if (doc.store.missing === missing) doc.store.missing = null;
-        this.drawn.set(canvas, { items: page.items, width, height, missing });
+        this.drawn.set(canvas, { items: page.items, width, height, missing, colors: recolor?.key ?? null });
         page.missing = [...missing];
         return page;
     }

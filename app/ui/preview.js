@@ -54,6 +54,7 @@ export class Preview {
         this.rendering = null;
         this.again = false;
         this.single = false;     // only the current page is shown
+        this.recolor = null;     // the colors of dark pages (darkPalette), null: as printed
         this.wheelTime = 0;
         // A page drawn from other bytes than the output's (the overlay of
         // the edits): { index, bytes, doc, pageBytes, onDrawn(layout) },
@@ -405,6 +406,7 @@ export class Preview {
             // (drawn again when objects it referred to are defined since:
             // pgf's resources, at the end of a LuaTeX document)
             if (page.drawn && samePixels(page.drawn.pixels, pixels) && sameBytes(page.drawn.bytes, pageBytes)
+                && page.drawn.colors === (this.recolor?.key ?? null)
                 && !page.drawn.missing.some(num => this.viewer.doc.store.objects.has(num)))
                 continue;
             if (!page.canvas) {
@@ -413,13 +415,14 @@ export class Preview {
             }
             let layout = null;
             try {
-                layout = await this.viewer.renderPage(i, page.canvas, this.scale, pixels, o);
+                layout = await this.viewer.renderPage(i, page.canvas, this.scale, pixels, o, this.recolor);
                 page.links = layout.links ?? [];
             } catch (err) {
                 page.links = [];
                 console.error(`renderer: page ${i + 1}:`, err);
             }
-            page.drawn = { bytes: pageBytes.slice(), pixels, missing: layout?.missing ?? [] };
+            page.drawn = { bytes: pageBytes.slice(), pixels, missing: layout?.missing ?? [],
+                           colors: this.recolor?.key ?? null };
             if (o) {
                 if (layout) o.onDrawn?.(layout);
                 if (this.again && this.override !== o) return;
@@ -543,6 +546,15 @@ export class Preview {
     setOverride(override) {
         if (!override && !this.override) return;
         this.override = override;
+        return this.schedule();
+    }
+
+    // The colors of the pages (see renderer/color.js darkPalette), drawn
+    // again with them
+    setColors(recolor) {
+        if ((recolor?.key ?? null) === (this.recolor?.key ?? null)) return;
+        this.recolor = recolor;
+        this.container.classList.toggle('dark-pages', !!recolor);
         return this.schedule();
     }
 
