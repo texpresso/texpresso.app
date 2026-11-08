@@ -871,7 +871,8 @@ class Interpreter {
     special(st, text, start, end) {
         const dc = this.dc;
         if (this.colors.special(text)) {
-            setStackColor(st.gs, this.colors.current);
+            if (this.colors.code) runPdfCode(dc, st, this.colors.code);
+            else setStackColor(st.gs, this.colors.current);
             return;
         }
         let m;
@@ -1068,6 +1069,7 @@ export function interpretPage(bytes, doc, pageIndex, metrics) {
     const base = [1, 0, 0, -1, 0, height];
     const st = Interpreter.dviState(newState(preTranslate(base, 72, height - 72), base, null));
     setStackColor(st.gs, colors.pageColor());
+    for (const code of colors.pageCode()) runPdfCode(interp.dc, st, code);
     interp.run(st, page.start + 45);
     // Go back to the page if forms are not terminated; unbalanced clips are
     // closed by the renderer.
