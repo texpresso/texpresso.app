@@ -30,6 +30,7 @@ const NL = 10, CR = 13;
 export class Outline {
     constructor() {
         this.calls = null;   // the calls scanned
+        this.log = null;     // the log of the clock then
         this.scanned = 0;    // how many
         this.found = [];     // [{ call, shown, kind }]: shown, the call at which it is shown
         this.lines = new WeakMap(); // bytes → the offsets of their lines
@@ -68,11 +69,26 @@ export class Outline {
         return m[1] in LEVELS && m[1] !== 'frame' ? m[1] : null;
     }
 
+    // The first position of the clock whose text may have changed since the
+    // last scan: that of the first entry of the log that differs (read
+    // again after a backtrack), or Infinity
+    changedFrom(log) {
+        const old = this.log;
+        if (!old || old === log) return Infinity;
+        const same = (a, b) => a.clock === b.clock && a.file === b.file && a.offset === b.offset && a.version === b.version;
+        let k = 0;
+        while (k < log.length && k < old.length && same(log[k], old[k])) k++;
+        return Math.min(log[k]?.clock ?? Infinity, old[k]?.clock ?? Infinity);
+    }
+
     // The calls new since the last scan (all of them, after a backtrack)
     scan(tags, textOf) {
         const calls = tags.calls, old = this.calls;
         // After a backtrack: the calls before it are the same (a prefix),
-        // the scan goes on from the first that changed
+        // the scan goes on from the first that changed. A position of the
+        // clock read again names other text: a call there is another one
+        // (\par of a line inserted before \section has its tag)
+        const changed = this.changedFrom(tags.log);
         const same = i => calls[i].parent === old[i].parent && calls[i].tag === old[i].tag;
         let n = old ? Math.min(this.scanned, calls.length) : 0;
         if (n > 1 && !same(n - 1)) {
@@ -84,11 +100,15 @@ export class Outline {
             }
             n = lo;
         }
+        if (changed !== Infinity)
+            for (let i = 1; i < n; i++)
+                if (calls[i].tag >= changed) { n = i; break; }
         if (n < this.scanned) {
             this.scanned = n;
             this.found = this.found.filter(f => f.call < n);
         }
         this.calls = calls;
+        this.log = tags.log;
         for (let i = Math.max(1, this.scanned); i < calls.length; i++) {
             const kind = this.nameAt(tags, calls[i].tag, textOf);
             if (!kind) continue;
