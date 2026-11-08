@@ -1612,7 +1612,7 @@ static int32_t catcode_at(catcodes_at *cc, int32_t c)
   return input_clock_catcode(c);
 }
 
-enum { CAT_ESCAPE = 0, CAT_LETTER = 11, MAX_COMPLETIONS = 2000 };
+enum { CAT_ESCAPE = 0, CAT_LETTER = 11, MAX_COMPLETIONS = 5000 };
 
 static int compare_int32(const void *a, const void *b)
 {
