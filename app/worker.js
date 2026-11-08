@@ -257,6 +257,8 @@ let bundleNocase = null;
 
 function makeHost(M, set, fetchBundleFile, session) {
     let found = null, mintedAnswer = null;
+    // (the export of the PDF has no session)
+    const textOf = path => session ? session.textOf(path) : userFiles.get(path);
 
     function tryBundle(candidates, i) {
         while (i < candidates.length && !set.has(candidates[i]))
@@ -278,7 +280,7 @@ function makeHost(M, set, fetchBundleFile, session) {
             found = null;
             const candidates = getCandidates(path, exts);
             for (let i = 0; i < candidates.length; i++) {
-                const data = session.textOf(candidates[i]);
+                const data = textOf(candidates[i]);
                 if (data) {
                     found = data;
                     return i;
@@ -333,7 +335,7 @@ function makeHost(M, set, fetchBundleFile, session) {
         minted(args, data) {
             const decoder = new TextDecoder();
             const { status, files } = runMinted(args, data, name => {
-                const d = session.textOf(name.replace(/^\.\//, ''));
+                const d = textOf(name.replace(/^\.\//, ''));
                 return d ? decoder.decode(d) : null;
             });
             const encoder = new TextEncoder();
