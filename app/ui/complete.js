@@ -121,12 +121,11 @@ const TYPES = { macro: 'function', primitive: 'keyword' };
 const MAX = 5000; // (as the engine: more were left out)
 
 // How often documents use each package, class, environment and command
-// (vendor/usage/usage.json, from a sample of arXiv; commands and
-// environments in text and in math apart): the options are ranked by it,
-// as used where the cursor is, more used first among the matches as good
-// (a boost of 0 to 25:
-// CodeMirror's scores are apart by 100 between kinds of matches, by 1 per
-// character of length within)
+// (vendor/usage/usage.json, from a sample of arXiv): the options are ranked
+// by it, more used first among the matches as good, as used where the
+// cursor is (see rank). CodeMirror's scores are apart by 100 between kinds
+// of matches, by 1 per character of length within: a boost below 99 only
+// orders the matches as good.
 let usage = null;
 const loadUsage = () => usage ??= fetch(new URL('../vendor/usage/usage.json', import.meta.url))
     .then(r => r.ok ? r.json() : null).catch(() => null);
@@ -180,6 +179,71 @@ export function inMath(text, pos) {
     return stack.at(-1).mode === 'math';
 }
 
+// The command before offset end of text at its level of braces, in the
+// same math or text (as vendor/usage/build.sh reads it): a name,
+// begin{ENV}, end{ENV} or null
+export function previousCommand(text, end) {
+    const re = /%[^\n]*|\\(?:(begin|end)\s*\{([^{}\s]*)\}|([A-Za-z]+)|([()[\]])|[^])|([{}])|\$/g;
+    re.lastIndex = Math.max(0, end - 4000);
+    let depth = 0;
+    const last = new Map([[0, null]]);
+    for (let m; (m = re.exec(text)) && m.index < end;) {
+        if (m.index + m[0].length > end) break;
+        if (m[5] === '{') last.set(++depth, null);
+        else if (m[5] === '}') {
+            last.delete(depth--);
+            if (!last.has(depth)) last.set(depth, null);
+        }
+        else if (m[1]) last.set(depth, `${m[1]}{${m[2]}}`);
+        else if (m[3]) last.set(depth, m[3]);
+        else if (m[4] || m[0] === '$') last.set(depth, null); // (into or out of math)
+    }
+    return last.get(depth) ?? null;
+}
+
+// Where the cursor is, for the ranking: in math, in the preamble (or a
+// package), the innermost environment, the command before
+function contextAt(state, end, path) {
+    const head = state.doc.sliceString(0, end);
+    const environment = openEnvironment(head, end);
+    return {
+        // (in math: a paragraph back at most)
+        math: inMath(head.slice(-20000), Math.min(end, 20000)),
+        preamble: /\.(sty|cls)$/i.test(path) || (head.includes('\\documentclass') && !head.includes('\\begin{document}')),
+        environment: environment === 'document' ? null : environment,
+        previous: previousCommand(head, end),
+    };
+}
+
+// How many times the document uses each command (\name) and environment
+// (begin{name}): counted again every 2 s at most as it is edited
+let ownUses = { doc: null, time: 0, counts: new Map() };
+function usesOf(doc) {
+    if (ownUses.doc === doc || (ownUses.doc && Date.now() - ownUses.time < 2000)) return ownUses.counts;
+    const counts = new Map(), text = doc.toString();
+    for (const m of text.matchAll(/\\(?:begin\s*\{([^{}\s]+)\}|([A-Za-z@]+))/g)) {
+        const key = m[1] ? `begin{${m[1]}}` : m[2];
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    ownUses = { doc, time: Date.now(), counts };
+    return counts;
+}
+
+// The boost of a command or environment (kind) where the cursor is: its
+// share of the documents using it there (in math, the preamble, the body:
+// 0 to 25), how much more it is used in the environment or after the
+// command before (its lift: up to 70), how many times this document uses
+// it (up to 20)
+function rank(table, ctx, uses, kind, name) {
+    const base = kind === 'commands' ? (ctx.math ? 'math' : ctx.preamble ? 'preamble' : 'commands')
+        : ctx.math ? 'mathEnvironments' : 'environments';
+    let lift = table?.inEnvironment?.[ctx.environment]?.[kind]?.[name] ?? 1;
+    if (kind === 'commands') lift = Math.max(lift, table?.after?.[ctx.previous]?.[name] ?? 1);
+    const own = uses.get(kind === 'commands' ? name : `begin{${name}}`) ?? 0;
+    return Math.min(98, boost(table, base, name) + Math.min(70, Math.round(8 * Math.log2(lift)))
+                        + Math.min(20, Math.round(5 * Math.log2(1 + own))));
+}
+
 const share = (table, kind, name) => (table?.[kind]?.[name] ?? 0) / (table?.documents || 1);
 const boost = (table, kind, name) => Math.round(12.5 * Math.log10(1 + 99 * share(table, kind, name)));
 
@@ -192,8 +256,7 @@ export function texCompletion({ ask, path, labels, files }) {
 
         const arg = argumentContext(line.text, col);
         const table = await loadUsage();
-        // (in math: a paragraph back at most)
-        const math = inMath(state.doc.sliceString(Math.max(0, pos - 20000), pos), Math.min(pos, 20000));
+        const uses = usesOf(state.doc);
         if (arg) {
             const prefix = line.text.slice(arg.start, col);
             let to = col;
@@ -206,10 +269,11 @@ export function texCompletion({ ask, path, labels, files }) {
                     const fields = await ask({ ...where, kind: QUERY.environments, arg: prefix });
                     if (!fields) return null;
                     const open = arg.command === 'end' ? openEnvironment(state.doc.sliceString(0, pos), pos) : null;
+                    const ctx = contextAt(state, line.from + arg.start, where.path);
                     return result(items(fields).map(it => ({
                         label: it.name, type: 'class',
                         detail: it.name === open ? 'open environment' : `environment, ${place(it)}`,
-                        boost: it.name === open ? 99 : boost(table, math ? 'mathEnvironments' : 'environments', it.name),
+                        boost: it.name === open ? 99 : rank(table, ctx, uses, 'environments', it.name),
                         info: () => hintFor(it.name, it, 'environments').then(h => h && hintElement(h)),
                     })));
                 }
@@ -260,11 +324,13 @@ export function texCompletion({ ask, path, labels, files }) {
         const prefix = fields[0], found = items(fields, 1);
         if (!found.length) return null;
         const symbol = await symbols();
+        // (the context before the backslash)
+        const ctx = contextAt(state, Math.max(0, pos - prefix.length - 1), where.path);
         return {
             from: pos - prefix.length,
             options: found.map(it => ({ label: it.name, type: TYPES[it.kind] ?? 'keyword',
                                         detail: [symbol[it.name], [it.kind, place(it)].filter(Boolean).join(', ')].filter(Boolean).join('  '),
-                                        boost: boost(table, math ? 'math' : 'commands', it.name),
+                                        boost: rank(table, ctx, uses, 'commands', it.name),
                                         info: () => hintFor(it.name, it).then(h => h && hintElement(h)) })),
             // (the whole list: filtered as the name is typed; more, asked again)
             validFor: found.length < MAX ? /^[\p{L}@_:]*$/u : undefined,
