@@ -1168,8 +1168,9 @@
         EditorView.updateListener.of(update => {
             if (update.docChanged) {
                 if (openPath) overlay?.edited(openPath, update.changes, update.startState.doc, update.state.doc);
-                if (openPath) outlineEdited(openPath, update.changes, update.startState.doc, update.state.doc);
                 onEdit(update.changes);
+                // (after onEdit: the outline waits from this edit)
+                if (openPath) outlineEdited(openPath, update.changes, update.startState.doc);
             }
             else if (update.selectionSet)
                 onCursor(update.transactions.some(t => t.isUserEvent('select.preview')));
@@ -3425,12 +3426,35 @@
     // after an edit, the entries it has not reached yet stay, from its last
     // run (moved by the edits), dimmed.
     // -----------------------------------------------------------
+    // Background analyses wait for the typing to pause: whenIdle(key, fn)
+    // runs fn IDLE_MS after the last edit (at once if it is that old), once
+    // for the tasks of a key asked meanwhile
+    const IDLE_MS = 500;
+    const idleTasks = new Map(); // key → its timer
+    function whenIdle(key, fn) {
+        if (idleTasks.has(key)) return;
+        const wait = () => {
+            const left = lastEdit + IDLE_MS - performance.now();
+            if (left > 0) return idleTasks.set(key, setTimeout(wait, left));
+            idleTasks.delete(key);
+            fn();
+        };
+        wait();
+    }
+
     const outline = new Outline();
     let outlineShown = [], outlineDone = []; // the entries shown; those of the last whole run
     let outlineKey = '';
     const outlineVisible = () => !$('outline').hidden;
+    let outlineDonePending = false;
     function updateOutline(done = false) {
         if (!outlineVisible()) return;
+        outlineDonePending ||= done;
+        if (performance.now() - lastEdit < IDLE_MS || idleTasks.has('outline'))
+            return whenIdle('outline', () => updateOutline());
+        done = outlineDonePending;
+        outlineDonePending = false;
+        flushOutlineEdits();
         // (the tags of the text before the changes the engine has not
         // taken yet: the entries stay, moved by the edits)
         if (!busy) changesUntaken = false;
@@ -3497,16 +3521,34 @@
             }
         }
     }
-    // The entries of the last run in a file edited: moved with its text
-    function outlineEdited(path, changes, before, after) {
-        const move = e => {
-            if (e.file !== path || e.line > before.lines) return e;
-            const pos = changes.mapPos(before.line(e.line).from, 1);
-            return { ...e, line: after.lineAt(pos).number };
-        };
-        outlineDone = outlineDone.map(move);
-        outlineShown = outlineShown.map(move);
-        if (outlineVisible()) renderOutline();
+    // The entries in a file edited: moved with its text, once the typing
+    // pauses (the changes are kept until then)
+    const outlineEdits = new Map(); // path → { changes, before }
+    function outlineEdited(path, changes, before) {
+        // (hidden: computed again when shown)
+        if (!outlineVisible()) {
+            outlineEdits.clear();
+            outlineDone = [];
+            return;
+        }
+        const pending = outlineEdits.get(path);
+        outlineEdits.set(path, pending ? { changes: pending.changes.compose(changes), before: pending.before }
+                                       : { changes, before });
+        whenIdle('outline', () => updateOutline());
+    }
+    function flushOutlineEdits() {
+        for (const [path, { changes, before }] of outlineEdits) {
+            const after = path === openPath ? editor.state.doc : states.get(path)?.doc;
+            if (!after) continue;
+            const move = e => {
+                if (e.file !== path || e.line > before.lines) return e;
+                const pos = changes.mapPos(before.line(e.line).from, 1);
+                return { ...e, line: after.lineAt(pos).number };
+            };
+            outlineDone = outlineDone.map(move);
+            outlineShown = outlineShown.map(move);
+        }
+        outlineEdits.clear();
     }
     function showSide(side) {
         for (const tab of document.querySelectorAll('.side-tab')) tab.setAttribute('aria-selected', String(tab.dataset.side === side));
@@ -5190,7 +5232,7 @@
     // fromPreview: placed by a click or a drag on the preview, which shows
     // it already (the preview does not scroll under the pointer)
     function onCursor(fromPreview = false) {
-        markOutline();
+        whenIdle('outline-mark', markOutline);
         // The caret follows at once, kept on screen
         if (!fromPreview) cursorMoved = true;
         if (showCursor() && tagIndex()) markCursor();
