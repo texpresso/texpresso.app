@@ -121,13 +121,64 @@ const TYPES = { macro: 'function', primitive: 'keyword' };
 const MAX = 2000; // (as the engine: more were left out)
 
 // How often documents use each package, class, environment and command
-// (vendor/usage/usage.json, from a sample of arXiv): the options are ranked
-// by it, more used first among the matches as good (a boost of 0 to 25:
+// (vendor/usage/usage.json, from a sample of arXiv; commands and
+// environments in text and in math apart): the options are ranked by it,
+// as used where the cursor is, more used first among the matches as good
+// (a boost of 0 to 25:
 // CodeMirror's scores are apart by 100 between kinds of matches, by 1 per
 // character of length within)
 let usage = null;
 const loadUsage = () => usage ??= fetch(new URL('../vendor/usage/usage.json', import.meta.url))
     .then(r => r.ok ? r.json() : null).catch(() => null);
+
+// Whether offset pos of text is in math: in $…$, \[…\], \(…\), a math
+// environment, out of \text{…} and the like (as vendor/usage/build.sh
+// counts them), read from the start of the paragraph (math has no blank
+// line)
+const MATH_ENVIRONMENTS = new Set(['equation', 'align', 'gather', 'multline', 'flalign', 'alignat', 'eqnarray', 'math',
+    'displaymath', 'dmath', 'IEEEeqnarray'].flatMap(e => [e, e + '*']));
+const TEXT_ARGUMENT = new Set(['text', 'textrm', 'textbf', 'textit', 'textsf', 'texttt', 'textup', 'textnormal', 'mbox',
+    'hbox', 'intertext', 'shortintertext', 'tag']);
+export function inMath(text, pos) {
+    let blank = 0;
+    for (const m of text.slice(0, pos).matchAll(/\n[ \t]*\n/g)) blank = m.index;
+    const stack = [{ mode: 'text', depth: -1, delimiter: null }];
+    let depth = 0, pending = null;
+    const re = /%[^\n]*|\\(?:(begin|end)\s*\{([^{}\s]*)\}|([A-Za-z]+)|([^]))|(\$\$?)|([{}])/g;
+    re.lastIndex = blank;
+    for (let m; (m = re.exec(text)) && m.index + m[0].length <= pos;) {
+        const top = stack.at(-1), mode = top.mode;
+        const [, name, env, cs, symbol, dollar, brace] = m;
+        if (brace === '{') {
+            depth++;
+            if (pending) stack.push({ mode: pending, depth, delimiter: null });
+        }
+        else if (brace === '}') {
+            if (stack.length > 1 && top.depth === depth) stack.pop();
+            depth--;
+        }
+        pending = null;
+        if (name === 'begin') {
+            if (MATH_ENVIRONMENTS.has(env) && mode === 'text') stack.push({ mode: 'math', depth: -1, delimiter: `env:${env}` });
+        }
+        else if (name === 'end') {
+            if (top.delimiter === `env:${env}`) stack.pop();
+        }
+        else if (cs) {
+            if (TEXT_ARGUMENT.has(cs) && mode === 'math') pending = 'text';
+            else if (cs === 'ensuremath' && mode === 'text') pending = 'math';
+        }
+        else if (symbol === '(' || symbol === '[') stack.push({ mode: 'math', depth: -1, delimiter: symbol });
+        else if (symbol === ')' || symbol === ']') {
+            if (top.delimiter === (symbol === ')' ? '(' : '[')) stack.pop();
+        }
+        else if (dollar) {
+            if (top.delimiter === dollar) stack.pop();
+            else if (mode === 'text') stack.push({ mode: 'math', depth: -1, delimiter: dollar });
+        }
+    }
+    return stack.at(-1).mode === 'math';
+}
 
 const share = (table, kind, name) => (table?.[kind]?.[name] ?? 0) / (table?.documents || 1);
 const boost = (table, kind, name) => Math.round(12.5 * Math.log10(1 + 99 * share(table, kind, name)));
@@ -141,6 +192,8 @@ export function texCompletion({ ask, path, labels, files }) {
 
         const arg = argumentContext(line.text, col);
         const table = await loadUsage();
+        // (in math: a paragraph back at most)
+        const math = inMath(state.doc.sliceString(Math.max(0, pos - 20000), pos), Math.min(pos, 20000));
         if (arg) {
             const prefix = line.text.slice(arg.start, col);
             let to = col;
@@ -156,7 +209,7 @@ export function texCompletion({ ask, path, labels, files }) {
                     return result(items(fields).map(it => ({
                         label: it.name, type: 'class',
                         detail: it.name === open ? 'open environment' : `environment, ${place(it)}`,
-                        boost: it.name === open ? 99 : boost(table, 'environments', it.name),
+                        boost: it.name === open ? 99 : boost(table, math ? 'mathEnvironments' : 'environments', it.name),
                         info: () => hintFor(it.name, it, 'environments').then(h => h && hintElement(h)),
                     })));
                 }
@@ -210,7 +263,7 @@ export function texCompletion({ ask, path, labels, files }) {
             from: pos - prefix.length,
             options: found.map(it => ({ label: it.name, type: TYPES[it.kind] ?? 'keyword',
                                         detail: [it.kind, place(it)].filter(Boolean).join(', '),
-                                        boost: boost(table, 'commands', it.name),
+                                        boost: boost(table, math ? 'math' : 'commands', it.name),
                                         info: () => hintFor(it.name, it).then(h => h && hintElement(h)) })),
             // (the whole list: filtered as the name is typed; more, asked again)
             validFor: found.length < MAX ? /^[\p{L}@_:]*$/u : undefined,
