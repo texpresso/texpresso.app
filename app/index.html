@@ -184,6 +184,23 @@
   #files li .update { color: var(--warning); }
   #files li .kind { width: 1.8rem; color: var(--muted); font-size: .75rem; flex: none; }
   #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
+  /* Files or the outline of the document (ui/outline.js) */
+  #sidebar > .bar .side-tabs { display: flex; gap: .1rem; }
+  #sidebar > .bar .side-tab { font: inherit; font-weight: 600; font-size: .85rem; background: none; border: none; padding: .1rem .3rem;
+    border-radius: 4px; color: var(--muted); cursor: pointer; }
+  #sidebar > .bar .side-tab[aria-selected=true] { color: inherit; background: var(--active); }
+  #sidebar.outline-mode > :not(.bar):not(.splitter):not(#outline),
+  #sidebar.outline-mode > .bar > :not(.title) { display: none !important; }
+  #outline { list-style: none; margin: 0; padding: .25rem 0; overflow: auto; flex: 1; font-size: .85rem; }
+  #outline li { padding: .1rem .4rem; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #outline li:hover { background: var(--hover); }
+  #outline li.current { background: var(--active); }
+  #outline li.stale { opacity: .6; }
+  #outline li.l0, #outline li.l1 { font-weight: 600; }
+  #outline li.frame { color: var(--muted); }
+  #outline li .untitled { font-style: italic; }
+  #outline .empty { color: var(--muted); cursor: default; white-space: normal; padding: .4rem .6rem; }
+  #outline .empty:hover { background: none; }
   /* Feedback, while in beta: below the files, which seldom fill the sidebar */
   #feedback-box { flex: none; margin: .5rem; }
   /* The folder on disk the project is synced with (ui/folder.js) */
@@ -596,7 +613,9 @@
     <div class="splitter cols" id="split-sidebar" role="separator" aria-orientation="vertical" tabindex="0"
          title="Drag to resize (double-click: default size)"></div>
     <div class="bar">
-      <span class="title">Files</span>
+      <span class="title side-tabs" role="tablist">
+        <button class="side-tab" role="tab" data-side="files" aria-selected="true">Files</button>
+        <button class="side-tab" role="tab" data-side="outline" aria-selected="false" title="The parts, chapters, sections and frames of the document, as TeX ran them">Outline</button></span>
       <button class="icon" id="new-file" title="New file">+</button>
       <button class="icon" id="upload" hidden title="Upload files, or a project as .zip or .tar.gz">⇪</button>
       <button class="icon" id="upload-folder" title="Upload a folder"><span>📁</span></button>
@@ -608,6 +627,7 @@
       <button class="icon" id="link-github" title="Commit the project to a GitHub repository, and pull from it" aria-pressed="false" aria-label="GitHub" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4.5" cy="3.25" r="1.75"/><circle cx="4.5" cy="12.75" r="1.75"/><circle cx="11.5" cy="5.25" r="1.75"/><path d="M4.5 5v6M11.5 7c0 2.5-2.5 2.5-5.5 4.25"/></svg></button>
     </div>
     <ul id="files"></ul>
+    <ul id="outline" hidden></ul>
     <div id="folder-box" hidden><span id="folder-status"></span>
       <button id="folder-reconnect" hidden>Reconnect</button></div>
     <div id="github-box" hidden><span id="github-status"></span>
@@ -952,6 +972,7 @@
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
     import { Tags } from './ui/tags.js';
+    import { Outline } from './ui/outline.js';
     import { Overlay } from './ui/overlay.js';
     import { makeZip, archiveKind, readArchive, archiveBase } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
@@ -1147,6 +1168,7 @@
         EditorView.updateListener.of(update => {
             if (update.docChanged) {
                 if (openPath) overlay?.edited(openPath, update.changes, update.startState.doc, update.state.doc);
+                if (openPath) outlineEdited(openPath, update.changes, update.startState.doc, update.state.doc);
                 onEdit(update.changes);
             }
             else if (update.selectionSet)
@@ -3377,6 +3399,7 @@
             shownVersions = versions;
             updateProblems();
         }
+        updateOutline();
         const text = decoder.decode(terminal.shown());
         if (stdout.textContent !== text) {
             const atEnd = stdout.scrollTop + stdout.clientHeight >= stdout.scrollHeight - 4;
@@ -3395,6 +3418,108 @@
     const clockOut = new Output(), filesOut = new Output(), callsOut = new Output();
     const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag,
                        [CHAN_CLOCK]: clockOut, [CHAN_FILES]: filesOut, [CHAN_CALLS]: callsOut };
+
+    // -----------------------------------------------------------
+    // The outline (ui/outline.js), beside the files: the sectioning
+    // commands as TeX ran them, from the clock. While the engine runs again
+    // after an edit, the entries it has not reached yet stay, from its last
+    // run (moved by the edits), dimmed.
+    // -----------------------------------------------------------
+    const outline = new Outline();
+    let outlineShown = [], outlineDone = []; // the entries shown; those of the last whole run
+    let outlineKey = '';
+    const outlineVisible = () => !$('outline').hidden;
+    function updateOutline(done = false) {
+        if (!outlineVisible()) return;
+        // (the tags of the text before the changes the engine has not
+        // taken yet: the entries stay, moved by the edits)
+        if (!busy) changesUntaken = false;
+        if (!done && (debounce || dirty || edited.size || changesUntaken)) return renderOutline();
+        const t = tagIndex();
+        const fresh = t ? outline.entries(t, textOf) : [];
+        if (done) outlineDone = fresh;
+        let entries = fresh;
+        if (!done && busy) {
+            // (the entries of the last run after the last one found again)
+            const last = fresh.at(-1);
+            const same = e => e.file === last.file && e.kind === last.kind && e.title === last.title;
+            const k = last ? outlineDone.findLastIndex(same) : -1;
+            const rest = last && k < 0 ? [] : outlineDone.slice(k + 1);
+            entries = [...fresh, ...rest.map(e => ({ ...e, stale: true }))];
+        }
+        outlineShown = entries;
+        renderOutline(t);
+    }
+    function renderOutline(t = tagIndex()) {
+        const entries = outlineShown;
+        const key = JSON.stringify(entries) + !!t;
+        if (key === outlineKey) return markOutline();
+        outlineKey = key;
+        const el = $('outline');
+        if (!entries.length) {
+            el.innerHTML = '<li class="empty"></li>';
+            el.firstChild.textContent = !t ? 'The outline comes from the engine, once it has run.'
+                : 'No \\part, \\chapter, \\section… or frame in the document yet.';
+            return;
+        }
+        const top = Math.min(...entries.map(e => e.level));
+        el.replaceChildren(...entries.map((e, i) => {
+            const li = document.createElement('li');
+            li.className = `l${e.level}${e.kind === 'frame' ? ' frame' : ''}${e.stale ? ' stale' : ''}`;
+            li.style.paddingLeft = `${0.4 + 0.9 * Math.min(e.level - top, 5)}rem`;
+            li.dataset.i = i;
+            if (e.title) li.textContent = e.title;
+            else li.appendChild(Object.assign(document.createElement('span'), { className: 'untitled', textContent: e.kind === 'frame' ? 'frame' : e.kind }));
+            li.title = `${e.file}:${e.line}`;
+            li.addEventListener('click', () => {
+                openFile(e.file, e.line, null);
+                const line = editor.state.doc.line(Math.max(1, Math.min(e.line, editor.state.doc.lines)));
+                const at = line.from + Math.min([...line.text].slice(0, e.column).join('').length, line.length);
+                editor.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: 40 }) });
+                reveal('edit');
+                editor.focus();
+            });
+            return li;
+        }));
+        markOutline();
+    }
+    // The entry the cursor is in (the last one before it in its file)
+    function markOutline() {
+        if (!outlineVisible() || !openPath) return;
+        const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+        let current = -1;
+        outlineShown.forEach((e, i) => { if (e.file === openPath && e.line <= line) current = i; });
+        for (const li of $('outline').children) {
+            const on = +li.dataset.i === current;
+            if (li.classList.contains('current') !== on) {
+                li.classList.toggle('current', on);
+                if (on) li.scrollIntoView({ block: 'nearest' });
+            }
+        }
+    }
+    // The entries of the last run in a file edited: moved with its text
+    function outlineEdited(path, changes, before, after) {
+        const move = e => {
+            if (e.file !== path || e.line > before.lines) return e;
+            const pos = changes.mapPos(before.line(e.line).from, 1);
+            return { ...e, line: after.lineAt(pos).number };
+        };
+        outlineDone = outlineDone.map(move);
+        outlineShown = outlineShown.map(move);
+        if (outlineVisible()) renderOutline();
+    }
+    function showSide(side) {
+        for (const tab of document.querySelectorAll('.side-tab')) tab.setAttribute('aria-selected', String(tab.dataset.side === side));
+        $('sidebar').classList.toggle('outline-mode', side === 'outline');
+        $('outline').hidden = side !== 'outline';
+        layout.side = side;
+        saveLayout();
+        if (side === 'outline') {
+            outlineKey = '';
+            updateOutline(!busy);
+        }
+    }
+    for (const tab of document.querySelectorAll('.side-tab')) tab.addEventListener('click', () => showSide(tab.dataset.side));
 
     // -----------------------------------------------------------
     // Problems
@@ -4769,6 +4894,8 @@
     // The times reported are from the change, without the waits of the
     // engine for the typing to pause (idleMs, see TYPING_IDLE_MS in worker.js)
     let changeStart = 0, idleMs = 0, lastDuration = 0, lastStatus = ['ok', 'Ready'];
+    // (the side shown last: the outline needs the state above)
+    if (layout.side === 'outline') showSide('outline');
     const elapsed = () => Math.round(performance.now() - changeStart - idleMs);
     let idleWaiters = [];
 
@@ -4910,6 +5037,7 @@
         busy = false;
         fatalMessage = null;
         finishOutputs();
+        updateOutline(true);
         // A document with errors may have lost pages by mistake: keep them
         finished = firstError() ? -1 : dvi.version;
         await scheduleRender();
@@ -5062,6 +5190,7 @@
     // fromPreview: placed by a click or a drag on the preview, which shows
     // it already (the preview does not scroll under the pointer)
     function onCursor(fromPreview = false) {
+        markOutline();
         // The caret follows at once, kept on screen
         if (!fromPreview) cursorMoved = true;
         if (showCursor() && tagIndex()) markCursor();
@@ -5094,7 +5223,7 @@
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         previewAt, pagesShowing, showInPreview, askEngine, goToDefinition, goBack,
-        tags: () => tagIndex(), pageGlyphs, goToSource, overlay: () => overlay,
+        tags: () => tagIndex(), textOf, outline: () => outlineShown, pageGlyphs, goToSource, overlay: () => overlay,
         problems: () => problems,
         worker: () => worker,
         folderSync: () => folderSync,
@@ -5120,7 +5249,7 @@
             if (output === clockOut && !chunk.byteLength) changesUntaken = false;
             if (output === dvi && data.version !== undefined) dviVersion = data.version;
             if (output === dvi && busy) scheduleRender();
-            if (output === log || output === diag || output === terminal) scheduleOutputs();
+            if (output === log || output === diag || output === terminal || output === callsOut) scheduleOutputs();
             return;
         }
 
