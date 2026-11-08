@@ -1,0 +1,8 @@
+{
+"commands": {
+"bm": [
+"{x}",
+"Bold math, also symbols and Greek: \\bm{\\alpha}."
+]
+}
+}

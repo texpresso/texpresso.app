@@ -1,0 +1,54 @@
+{
+"commands": {
+"Tr": "Trace.",
+"abs": [
+"{x}",
+"Absolute value |x|, sized."
+],
+"bra": [
+"{ψ}",
+"A bra ⟨ψ|."
+],
+"braket": [
+"{a}{b}",
+"⟨a|b⟩."
+],
+"comm": [
+"{A}{B}",
+"Commutator [A,B]."
+],
+"curl": "Curl ∇×.",
+"dd": "The differential d (upright).",
+"div": "Divergence ∇·.",
+"dv": [
+"[n]{f}{x}",
+"The derivative df/dx."
+],
+"expval": [
+"{A}",
+"⟨A⟩."
+],
+"grad": "Gradient ∇.",
+"ket": [
+"{ψ}",
+"A ket |ψ⟩."
+],
+"norm": [
+"{x}",
+"Norm ‖x‖, sized."
+],
+"order": [
+"{x}",
+"O(x)."
+],
+"pdv": [
+"[n]{f}{x}",
+"The partial derivative ∂f/∂x."
+],
+"qty": [
+"(x)",
+"Delimiters sized to their contents."
+],
+"tr": "Trace."
+}
+}

@@ -1,0 +1,30 @@
+{
+"commands": {
+"newtcbtheorem": [
+"{name}{Title}{options}{prefix}",
+"A theorem in a colored box."
+],
+"newtcolorbox": [
+"{name}[args]{options}",
+"An environment of a colored box."
+],
+"tcbox": [
+"[options]{text}",
+"A colored box around the text."
+],
+"tcbset": [
+"{options}",
+"The settings of the boxes."
+],
+"tcbuselibrary": [
+"{libraries}",
+"Loads tcolorbox libraries: skins, breakable, theorems…"
+]
+},
+"environments": {
+"tcolorbox": [
+"[options]",
+"A colored box: colback, colframe, title…"
+]
+}
+}

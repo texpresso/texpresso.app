@@ -1,0 +1,50 @@
+{
+"commands": {
+"Citep": [
+"{keys}",
+"As \\citep, capitalized."
+],
+"Citet": [
+"{keys}",
+"As \\citet, capitalized."
+],
+"bibhang": "The indentation of the lines of an entry.",
+"bibpunct": [
+"{(}{)}{;}{a}{,}{,}",
+"The punctuation of the citations."
+],
+"bibsep": "The space between the entries of the bibliography.",
+"citealp": [
+"{keys}",
+"As \\citep, without parentheses."
+],
+"citealt": [
+"{keys}",
+"As \\citet, without parentheses."
+],
+"citeauthor": [
+"{key}",
+"The authors alone: Knuth."
+],
+"citep": [
+"[pre][post]{keys}",
+"A parenthetical citation: (Knuth, 1984)."
+],
+"citet": [
+"[post]{keys}",
+"A textual citation: Knuth (1984)."
+],
+"citeyear": [
+"{key}",
+"The year alone: 1984."
+],
+"citeyearpar": [
+"{key}",
+"The year in parentheses: (1984)."
+],
+"setcitestyle": [
+"{options}",
+"The style of citations: numbers, square, authoryear…"
+]
+}
+}

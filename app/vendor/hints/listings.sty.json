@@ -1,0 +1,22 @@
+{
+"commands": {
+"lstinline": [
+"|code|",
+"Code in the text."
+],
+"lstinputlisting": [
+"[options]{file}",
+"A listing of the file."
+],
+"lstset": [
+"{options}",
+"The settings of the listings: language=Python, basicstyle=\\ttfamily…"
+]
+},
+"environments": {
+"lstlisting": [
+"[options]",
+"Code, highlighted: language=…, caption=…"
+]
+}
+}

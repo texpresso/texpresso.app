@@ -9,10 +9,13 @@
 //     path(): the path of the file edited
 //     labels(): the \label{NAME} of the sources, [{ name, path, line }]
 //     files(): a promise of the names of the files of the bundle
+// Their options show the hint of the command or package (ui/hints.js).
 //   definitionAt(state, pos, ask, path): a promise of the definition of the
 //     control sequence at pos: { name, path, line, column } (column in bytes,
 //     see fromBytes; path bundle://NAME for a file of the bundle), or
 //     { name, reason }
+
+import { hintFor, packageHint, hintElement } from './hints.js';
 
 export const QUERY = { complete: 0, prefix: 1, environments: 2, definition: 3 };
 
@@ -154,6 +157,7 @@ export function texCompletion({ ask, path, labels, files }) {
                         label: it.name, type: 'class',
                         detail: it.name === open ? 'open environment' : `environment, ${place(it)}`,
                         boost: it.name === open ? 99 : boost(table, 'environments', it.name),
+                        info: () => hintFor(it.name, it, 'environments').then(h => h && hintElement(h)),
                     })));
                 }
                 case 'label':
@@ -188,7 +192,8 @@ export function texCompletion({ ask, path, labels, files }) {
                     const kind = arg.kind === 'package' ? 'packages' : 'classes';
                     const ranked = [...names].sort((a, b) => share(table, kind, b) - share(table, kind, a) || (a < b ? -1 : a > b));
                     return result(ranked.slice(0, MAX).map(name =>
-                        ({ label: name, type: 'namespace', detail: arg.kind, boost: boost(table, kind, name) })));
+                        ({ label: name, type: 'namespace', detail: arg.kind, boost: boost(table, kind, name),
+                           info: () => packageHint(name, arg.kind).then(hintElement) })));
                 }
             }
             return null;
@@ -205,7 +210,8 @@ export function texCompletion({ ask, path, labels, files }) {
             from: pos - prefix.length,
             options: found.map(it => ({ label: it.name, type: TYPES[it.kind] ?? 'keyword',
                                         detail: [it.kind, place(it)].filter(Boolean).join(', '),
-                                        boost: boost(table, 'commands', it.name) })),
+                                        boost: boost(table, 'commands', it.name),
+                                        info: () => hintFor(it.name, it).then(h => h && hintElement(h)) })),
             // (the whole list: filtered as the name is typed; more, asked again)
             validFor: found.length < MAX ? /^[\p{L}@_:]*$/u : undefined,
         };

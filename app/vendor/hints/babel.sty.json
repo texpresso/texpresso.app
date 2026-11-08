@@ -1,0 +1,26 @@
+{
+"commands": {
+"babelprovide": [
+"[options]{language}",
+"Sets a language up."
+],
+"foreignlanguage": [
+"{language}{text}",
+"Text in another language."
+],
+"selectlanguage": [
+"{language}",
+"The language of the text after it."
+]
+},
+"environments": {
+"otherlanguage": [
+"{language}",
+"Text in another language."
+],
+"otherlanguage*": [
+"{language}",
+"Text in another language, keeping the names (Chapter…)."
+]
+}
+}

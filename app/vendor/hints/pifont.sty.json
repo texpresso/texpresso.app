@@ -1,0 +1,18 @@
+{
+"commands": {
+"ding": [
+"{number}",
+"A dingbat of Zapf Dingbats: \\ding{51} ✓, \\ding{55} ✗."
+],
+"dingline": [
+"{number}",
+"A line of the dingbat."
+]
+},
+"environments": {
+"dingautolist": [
+"{number}",
+"A list numbered with dingbats."
+]
+}
+}

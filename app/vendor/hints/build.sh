@@ -1,0 +1,45 @@
+#!/bin/sh
+# Write the tables of the hints of the editor (ui/hints.js):
+#
+# - packages.json, the TeX Live package of the files of a bundle that are
+#   not named after it ({ "pgf": ["tikz.code.tex", ...] }), from
+#   bundles/NAME.dirs (bundles/build.py): the documentation of a command
+#   is that of the package of the file defining it;
+# - hints.lst, the files whose commands and environments are described:
+#   FILE.json, { "commands": { "frac": ["{num}{den}", "A fraction."] },
+#   "environments": { ... } } (a description, or its arguments and its
+#   description), for the file the engine says defines them (\frac in
+#   latex.ltx.json, \text in amstext.sty.json, not amsmath.sty.json). The
+#   commands of LaTeX and its classes are in latex.ltx.json, the primitives
+#   of the engines in primitives.json. Written by hand, as are:
+# - local.json, the file describing the commands the engine does not have
+#   at the place of the hint, defined only within an environment (\draw
+#   in a tikzpicture: in tikz.code.tex.json);
+# - packages.desc.json, what the packages and classes are, for the
+#   completion of \usepackage and \documentclass:
+#   { "packages": { "amsmath": "..." }, "classes": { ... } }.
+#
+#   build.sh [BUNDLE]   (default tt2026)
+set -e
+cd -- "$(dirname "$0")"
+bundle=${1:-tt2026}
+dirs=../../../bundles/$bundle.dirs
+[ -f "$dirs" ] || { echo "$0: no $dirs: run bundles/build.py $bundle" >&2; exit 1; }
+python3 - "$dirs" <<'PY'
+import collections, json, re, sys
+packages = collections.defaultdict(list)
+for line in open(sys.argv[1]):
+    name, folder = line.rstrip('\n').split('\t')
+    parts = folder.split('/')
+    # texlive/tex/FORMAT/PACKAGE/...: the files of macros
+    if len(parts) < 4 or parts[1] != 'tex' or not re.search(r'\.(sty|cls|code\.tex|ltx|def)$', name):
+        continue
+    if parts[3] != name.rsplit('.', 1)[0]:
+        packages[parts[3]].append(name)
+with open('packages.json', 'w') as f:
+    json.dump({p: sorted(set(n)) for p, n in sorted(packages.items())}, f, separators=(',', ':'))
+    f.write('\n')
+print(len(packages), 'packages')
+PY
+ls -- *.json | grep -v -x -e packages.json -e local.json -e packages.desc.json | sed 's/\.json$//' > hints.lst
+echo "$(wc -l < hints.lst) files described"

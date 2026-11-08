@@ -1,0 +1,27 @@
+{
+"commands": {
+"newtheorem": [
+"*{name}[numbered like]{Title}[within]",
+"Defines a theorem environment (the star: unnumbered)."
+],
+"newtheoremstyle": [
+"{name}{above}{below}{body font}{indent}{head font}{punctuation}{space}{head}",
+"Defines a style of theorems."
+],
+"proofname": "The word starting the proofs.",
+"qed": "The end-of-proof square.",
+"qedhere": "Puts the end-of-proof square here (in a display ending the proof).",
+"qedsymbol": "The symbol ending the proofs: \\renewcommand{\\qedsymbol}{$\\blacksquare$}.",
+"swapnumbers": "The numbers of the theorems before their names.",
+"theoremstyle": [
+"{plain|definition|remark}",
+"The style of the theorems defined after it."
+]
+},
+"environments": {
+"proof": [
+"[name]",
+"A proof, ended by a square (\\qedhere to place it)."
+]
+}
+}

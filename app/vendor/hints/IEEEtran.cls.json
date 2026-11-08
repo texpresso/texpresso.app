@@ -1,0 +1,37 @@
+{
+"commands": {
+"IEEEPARstart": [
+"{F}{irst}",
+"The large initial of the first paragraph."
+],
+"IEEEauthorblockA": [
+"{affiliation}",
+"The affiliation of the authors before it (in \\author)."
+],
+"IEEEauthorblockN": [
+"{names}",
+"The names of authors (in \\author)."
+],
+"IEEEmembership": [
+"{text}",
+"The IEEE membership of an author."
+],
+"IEEEoverridecommandlockouts": "Allows \\thanks in the authors of IEEE conference papers.",
+"IEEEpeerreviewmaketitle": "The title of the peer review version.",
+"IEEEraisesectionheading": [
+"{\\section{…}}",
+"A section heading raised (compsoc)."
+]
+},
+"environments": {
+"IEEEbiography": [
+"[photo]{name}",
+"A biography of an author."
+],
+"IEEEeqnarray": [
+"{columns}",
+"Aligned equations, IEEE's own."
+],
+"IEEEkeywords": "The keywords of the paper."
+}
+}

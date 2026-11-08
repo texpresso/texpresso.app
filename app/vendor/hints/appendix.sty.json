@@ -1,0 +1,9 @@
+{
+"commands": {
+"appendixpage": "A page announcing the appendices."
+},
+"environments": {
+"appendices": "The appendices.",
+"subappendices": "Appendices of a chapter or section."
+}
+}

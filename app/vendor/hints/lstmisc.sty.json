@@ -1,0 +1,12 @@
+{
+"commands": {
+"lstdefinelanguage": [
+"{name}{options}",
+"A language for the listings."
+],
+"lstdefinestyle": [
+"{name}{options}",
+"A style of listings."
+]
+}
+}

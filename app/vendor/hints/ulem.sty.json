@@ -1,0 +1,21 @@
+{
+"commands": {
+"normalem": "Back to italic for \\emph (ulem underlines it).",
+"sout": [
+"{text}",
+"Struck out text."
+],
+"uline": [
+"{text}",
+"Underlined text."
+],
+"uwave": [
+"{text}",
+"Wavy underlined text."
+],
+"xout": [
+"{text}",
+"Crossed out text."
+]
+}
+}

@@ -1,0 +1,88 @@
+{
+"commands": {
+"AfterEndPreamble": [
+"{code}",
+"Code after \\begin{document}."
+],
+"AtEndPreamble": [
+"{code}",
+"Code at the end of the preamble."
+],
+"apptocmd": [
+"{\\cmd}{code}{success}{failure}",
+"Appends code to a command."
+],
+"citeauthor": [
+"{key}",
+"The authors of the entry."
+],
+"citetitle": [
+"{key}",
+"The title of the entry."
+],
+"citeyear": [
+"{key}",
+"The year of the entry."
+],
+"csdef": [
+"{name}{code}",
+"Defines \\name."
+],
+"csuse": [
+"{name}",
+"Uses \\name."
+],
+"footcite": [
+"[pre][post]{keys}",
+"A citation in a footnote."
+],
+"fullcite": [
+"{key}",
+"The whole entry, cited."
+],
+"ifblank": [
+"{text}{true}{false}",
+"Whether the text is blank."
+],
+"ifdef": [
+"{\\cmd}{true}{false}",
+"Whether the command is defined."
+],
+"ifstrequal": [
+"{a}{b}{true}{false}",
+"Whether the strings are the same."
+],
+"iftoggle": [
+"{name}{true}{false}",
+"Whether the toggle is set."
+],
+"newtoggle": [
+"{name}",
+"A boolean toggle."
+],
+"parencite": [
+"[pre][post]{keys}",
+"A citation in parentheses."
+],
+"patchcmd": [
+"{\\cmd}{search}{replace}{success}{failure}",
+"Patches the definition of a command."
+],
+"pretocmd": [
+"{\\cmd}{code}{success}{failure}",
+"Prepends code to a command."
+],
+"textcite": [
+"[pre][post]{keys}",
+"A citation in the text: Knuth (1984)."
+],
+"togglefalse": [
+"{name}",
+"Clears the toggle."
+],
+"toggletrue": [
+"{name}",
+"Sets the toggle."
+]
+}
+}

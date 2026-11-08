@@ -1,0 +1,53 @@
+{
+"commands": {
+"AND": "and, in a condition.",
+"COMMENT": [
+"{text}",
+"A comment."
+],
+"ELSE": "Else.",
+"ELSIF": [
+"{condition}",
+"Else if."
+],
+"ENDFOR": "Ends \\FOR.",
+"ENDIF": "Ends \\IF.",
+"ENDWHILE": "Ends \\WHILE.",
+"ENSURE": "The output of the algorithm.",
+"FALSE": "false.",
+"FOR": [
+"{range}",
+"A loop, ended by \\ENDFOR."
+],
+"FORALL": [
+"{range}",
+"A loop over all."
+],
+"IF": [
+"{condition}",
+"If, ended by \\ENDIF (\\ELSE, \\ELSIF inside)."
+],
+"NOT": "not, in a condition.",
+"OR": "or, in a condition.",
+"REPEAT": "A loop, ended by \\UNTIL.",
+"REQUIRE": "The input of the algorithm.",
+"RETURN": "Returns.",
+"STATE": "A statement of the algorithm.",
+"STATEx": "A line without number.",
+"TRUE": "true.",
+"UNTIL": [
+"{condition}",
+"Ends \\REPEAT."
+],
+"WHILE": [
+"{condition}",
+"A loop, ended by \\ENDWHILE."
+]
+},
+"environments": {
+"algorithmic": [
+"[n]",
+"The lines of an algorithm: \\STATE, \\IF… (n: number every n lines)."
+]
+}
+}

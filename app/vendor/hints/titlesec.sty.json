@@ -1,0 +1,12 @@
+{
+"commands": {
+"titleformat": [
+"{\\section}[shape]{format}{label}{sep}{before}",
+"The format of a section title."
+],
+"titlespacing": [
+"*{\\section}{left}{before}{after}",
+"The spacing of a section title."
+]
+}
+}

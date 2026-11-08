@@ -1,0 +1,153 @@
+{
+"commands": {
+"AmS": "The AMS logo.",
+"allowdisplaybreaks": [
+"[1-4]",
+"Lets the displays of amsmath break across pages."
+],
+"binom": [
+"{n}{k}",
+"A binomial coefficient."
+],
+"bmod": "Binary mod.",
+"cfrac": [
+"[l|r]{num}{den}",
+"A continued fraction."
+],
+"dbinom": [
+"{n}{k}",
+"A binomial coefficient, display size."
+],
+"dfrac": [
+"{num}{den}",
+"A fraction, display size."
+],
+"dots": "An ellipsis, low or centered by what follows.",
+"dotsb": "Dots between binary operators.",
+"dotsc": "Dots between commas.",
+"dotsi": "Dots between integrals.",
+"dotsm": "Dots of a product.",
+"eqref": [
+"{label}",
+"The number of the equation, in parentheses."
+],
+"genfrac": [
+"{left}{right}{thickness}{style}{num}{den}",
+"A generalized fraction."
+],
+"hdotsfor": [
+"[spacing]{n}",
+"Dots over n columns of a matrix."
+],
+"idotsint": "A multiple integral: ∫⋯∫",
+"iiint": "A triple integral: ∭",
+"iint": "A double integral: ∬",
+"impliedby": "Implied by: ⟸, spaced.",
+"implies": "Implies: ⟹, spaced.",
+"intertext": [
+"{text}",
+"Text between the lines of an align, keeping the alignment."
+],
+"lVert": "Left ‖.",
+"lvert": "Left |.",
+"medspace": "A medium space.",
+"mod": [
+"{m}",
+"mod m."
+],
+"mspace": [
+"{mu}",
+"Math space, in mu."
+],
+"negthinspace": "A negative thin space.",
+"nonumber": "No number for this line.",
+"notag": "No number for this line.",
+"numberwithin": [
+"{counter}{within}",
+"Numbers the counter within another: \\numberwithin{equation}{section}."
+],
+"overset": [
+"{over}{x}",
+"x with something set over it."
+],
+"pmod": [
+"{m}",
+"(mod m)."
+],
+"pod": [
+"{m}",
+"(m)."
+],
+"rVert": "Right ‖.",
+"rvert": "Right |.",
+"sideset": [
+"{_a^b}{_c^d}\\sum",
+"Sub- and superscripts on the sides of a large operator."
+],
+"smash": [
+"[t|b]{x}",
+"x, without height (t), depth (b) or both."
+],
+"substack": [
+"{a\\\\b}",
+"Several lines of limits: \\sum_{\\substack{i<n\\\\j<m}}."
+],
+"tag": [
+"*{text}",
+"The tag of this equation instead of its number (the star: without parentheses)."
+],
+"tbinom": [
+"{n}{k}",
+"A binomial coefficient, text size."
+],
+"tfrac": [
+"{num}{den}",
+"A fraction, text size."
+],
+"thickspace": "A thick space.",
+"thinspace": "A thin space.",
+"underset": [
+"{under}{x}",
+"x with something set under it."
+],
+"xleftarrow": [
+"[below]{above}",
+"A left arrow as long as its labels."
+],
+"xrightarrow": [
+"[below]{above}",
+"A right arrow as long as its labels."
+]
+},
+"environments": {
+"Bmatrix": "A matrix in braces.",
+"Vmatrix": "A matrix in double bars.",
+"align": "Equations aligned at &, each line numbered; \\\\ between the lines.",
+"align*": "Equations aligned at &, unnumbered.",
+"alignat": [
+"{n}",
+"Equations in n aligned columns, no space added."
+],
+"alignat*": [
+"{n}",
+"Equations in n aligned columns, unnumbered."
+],
+"aligned": "Aligned lines in a formula (inside an equation).",
+"bmatrix": "A matrix in brackets.",
+"cases": "Cases, with a left brace: value & condition \\\\ …",
+"equation*": "An unnumbered displayed equation.",
+"flalign": "Equations aligned at &, spread to the margins.",
+"flalign*": "Equations spread to the margins, unnumbered.",
+"gather": "Equations, centered, each numbered.",
+"gather*": "Equations, centered, unnumbered.",
+"gathered": "Centered lines in a formula.",
+"matrix": "A matrix without delimiters.",
+"multline": "An equation on several lines: the first left, the last right; one number.",
+"multline*": "An equation on several lines, unnumbered.",
+"pmatrix": "A matrix in parentheses.",
+"smallmatrix": "A small matrix, for the text.",
+"split": "An equation split on lines aligned at &, inside an equation: one number.",
+"subequations": "Equations numbered 2a, 2b… within it.",
+"vmatrix": "A matrix in bars: a determinant."
+}
+}

@@ -1,0 +1,29 @@
+{
+"commands": {
+"addlegendentry": "pgfplots.code.tex",
+"addplot": "pgfplots.code.tex",
+"addplot3": "pgfplots.code.tex",
+"ar": "tikzlibrarycd.code.tex",
+"arrow": "tikzlibrarycd.code.tex",
+"clip": "tikz.code.tex",
+"coordinate": "tikz.code.tex",
+"draw": "tikz.code.tex",
+"equal": "ifthen.sty",
+"fill": "tikz.code.tex",
+"filldraw": "tikz.code.tex",
+"legend": "pgfplots.code.tex",
+"matrix": "tikz.code.tex",
+"newtcbtheorem": "tcolorbox.sty",
+"node": "tikz.code.tex",
+"path": "tikz.code.tex",
+"pic": "tikz.code.tex",
+"shade": "tikz.code.tex"
+},
+"environments": {
+"comment": "comment.sty",
+"groupplot": "pgfplots.code.tex",
+"otherlanguage*": "babel.sty",
+"scope": "tikz.code.tex",
+"tabularx": "tabularx.sty"
+}
+}

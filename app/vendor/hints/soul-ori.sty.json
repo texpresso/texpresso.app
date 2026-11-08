@@ -1,0 +1,20 @@
+{
+"commands": {
+"hl": [
+"{text}",
+"Highlighted text."
+],
+"so": [
+"{text}",
+"Letterspaced text."
+],
+"st": [
+"{text}",
+"Struck text."
+],
+"ul": [
+"{text}",
+"Underlined text, broken across lines."
+]
+}
+}

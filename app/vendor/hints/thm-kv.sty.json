@@ -1,0 +1,12 @@
+{
+"commands": {
+"declaretheorem": [
+"[options]{name}",
+"A theorem environment: style, name, numberwithin, sibling…"
+],
+"declaretheoremstyle": [
+"[options]{name}",
+"A style of theorems."
+]
+}
+}

@@ -1,0 +1,11 @@
+{
+"commands": {
+"Call": [
+"{name}{args}",
+"A call of a procedure."
+],
+"Ensure": "The output of the algorithm.",
+"Require": "The input of the algorithm.",
+"Return": "Returns."
+}
+}

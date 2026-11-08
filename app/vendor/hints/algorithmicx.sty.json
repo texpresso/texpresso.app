@@ -1,0 +1,55 @@
+{
+"commands": {
+"Comment": [
+"{text}",
+"A comment, on the right."
+],
+"ElsIf": [
+"{condition}",
+"Else if."
+],
+"Else": "Else.",
+"EndFor": "Ends \\For.",
+"EndFunction": "Ends \\Function.",
+"EndIf": "Ends \\If.",
+"EndProcedure": "Ends \\Procedure.",
+"EndWhile": "Ends \\While.",
+"For": [
+"{range}",
+"A loop, ended by \\EndFor."
+],
+"ForAll": [
+"{range}",
+"A loop over all, ended by \\EndFor."
+],
+"Function": [
+"{name}{args}",
+"A function, ended by \\EndFunction."
+],
+"If": [
+"{condition}",
+"If, ended by \\EndIf (\\Else, \\ElsIf inside)."
+],
+"Procedure": [
+"{name}{args}",
+"A procedure, ended by \\EndProcedure."
+],
+"Repeat": "A loop, ended by \\Until.",
+"State": "A statement of the algorithm.",
+"Statex": "A line without number.",
+"Until": [
+"{condition}",
+"Ends \\Repeat."
+],
+"While": [
+"{condition}",
+"A loop, ended by \\EndWhile."
+]
+},
+"environments": {
+"algorithmic": [
+"[n]",
+"The lines of an algorithm (n: number every n lines)."
+]
+}
+}

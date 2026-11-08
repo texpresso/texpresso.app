@@ -1,0 +1,13 @@
+{
+"commands": {
+"listoftodos": "The list of the notes to do.",
+"missingfigure": [
+"{text}",
+"A box for a figure to come."
+],
+"todo": [
+"[inline, color=…]{text}",
+"A note to do, in the margin."
+]
+}
+}

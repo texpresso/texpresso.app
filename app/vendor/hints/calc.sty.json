@@ -1,0 +1,12 @@
+{
+"commands": {
+"heightof": [
+"{text}",
+"The height of the text."
+],
+"widthof": [
+"{text}",
+"The width of the text, in \\setlength."
+]
+}
+}

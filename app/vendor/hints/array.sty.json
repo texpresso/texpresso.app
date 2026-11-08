@@ -1,0 +1,9 @@
+{
+"commands": {
+"arraybackslash": "Lets \\\\ end the row after \\centering or \\raggedright in a column.",
+"newcolumntype": [
+"{letter}[args]{spec}",
+"A new type of column: \\newcolumntype{C}{>{\\centering\\arraybackslash}p{2cm}}."
+]
+}
+}

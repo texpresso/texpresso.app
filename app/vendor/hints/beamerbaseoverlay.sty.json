@@ -1,0 +1,39 @@
+{
+"commands": {
+"only": [
+"<steps>{text}",
+"Text on these steps alone."
+],
+"onslide": [
+"<steps>{text}",
+"Text shown on these steps."
+],
+"pause": "The rest of the slide on the next step.",
+"uncover": [
+"<steps>{text}",
+"Text visible on these steps, its space kept."
+],
+"visible": [
+"<steps>{text}",
+"Text visible on these steps."
+]
+},
+"environments": {
+"alertblock": [
+"{title}",
+"A highlighted block."
+],
+"block": [
+"{title}",
+"A block with a title."
+],
+"columns": [
+"[options]",
+"Columns of a slide: column environments inside."
+],
+"exampleblock": [
+"{title}",
+"An example block."
+]
+}
+}

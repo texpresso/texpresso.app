@@ -1,0 +1,14 @@
+{
+"commands": {
+"endfirsthead": "Ends the head of the first page.",
+"endfoot": "Ends the rows repeated at the bottom of each page.",
+"endhead": "Ends the rows repeated at the top of each page.",
+"endlastfoot": "Ends the foot of the last page."
+},
+"environments": {
+"longtable": [
+"{columns}",
+"A table broken across pages."
+]
+}
+}

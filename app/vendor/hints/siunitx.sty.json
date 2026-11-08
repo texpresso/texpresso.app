@@ -1,0 +1,40 @@
+{
+"commands": {
+"SI": [
+"{value}{unit}",
+"Old: a quantity (use \\qty)."
+],
+"ang": [
+"{angle}",
+"An angle: \\ang{30}."
+],
+"num": [
+"{number}",
+"A number, formatted: \\num{12345.678e-3}."
+],
+"numrange": [
+"{from}{to}",
+"A range of numbers."
+],
+"qty": [
+"{value}{unit}",
+"A quantity: \\qty{9.81}{\\metre\\per\\second\\squared}."
+],
+"qtyrange": [
+"{from}{to}{unit}",
+"A range of quantities."
+],
+"si": [
+"{unit}",
+"Old: a unit (use \\unit)."
+],
+"sisetup": [
+"{options}",
+"The settings of siunitx."
+],
+"unit": [
+"{unit}",
+"A unit: \\unit{\\kilo\\gram}."
+]
+}
+}

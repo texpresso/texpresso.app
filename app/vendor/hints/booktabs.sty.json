@@ -1,0 +1,28 @@
+{
+"commands": {
+"addlinespace": [
+"[space]",
+"Space between the rows."
+],
+"bottomrule": [
+"[thickness]",
+"The rule at the bottom of the table."
+],
+"cmidrule": [
+"[thickness](trim){i-j}",
+"A rule under columns i to j; (lr) shortens it."
+],
+"midrule": [
+"[thickness]",
+"A rule between the head and the body of the table."
+],
+"specialrule": [
+"{thickness}{above}{below}",
+"A rule of the thickness."
+],
+"toprule": [
+"[thickness]",
+"The rule at the top of the table."
+]
+}
+}

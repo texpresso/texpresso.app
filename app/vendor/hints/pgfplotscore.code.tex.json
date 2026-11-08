@@ -1,0 +1,8 @@
+{
+"commands": {
+"pgfplotsset": [
+"{options}",
+"The settings of the plots: compat=1.18…"
+]
+}
+}

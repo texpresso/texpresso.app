@@ -1,0 +1,26 @@
+{
+"commands": {
+"inputminted": [
+"[options]{language}{file}",
+"The file, highlighted."
+],
+"mintinline": [
+"{language}|code|",
+"Code in the text, highlighted."
+],
+"newminted": [
+"{language}{options}",
+"An environment for a language."
+],
+"setminted": [
+"[language]{options}",
+"The settings of minted."
+]
+},
+"environments": {
+"minted": [
+"[options]{language}",
+"Code, highlighted by Pygments (here by TeXpresso)."
+]
+}
+}

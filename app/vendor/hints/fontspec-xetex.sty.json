@@ -1,0 +1,28 @@
+{
+"commands": {
+"addfontfeatures": [
+"{features}",
+"Adds features to the font."
+],
+"fontspec": [
+"[options]{font}",
+"Selects a font, up to the end of the group."
+],
+"newfontfamily": [
+"{\\cmd}[options]{font}",
+"A command selecting a font."
+],
+"setmainfont": [
+"[options]{font}",
+"The main font (XeLaTeX, LuaLaTeX): \\setmainfont{TeX Gyre Pagella}."
+],
+"setmonofont": [
+"[options]{font}",
+"The typewriter font."
+],
+"setsansfont": [
+"[options]{font}",
+"The sans serif font."
+]
+}
+}

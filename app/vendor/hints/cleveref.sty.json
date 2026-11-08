@@ -1,0 +1,36 @@
+{
+"commands": {
+"Cref": [
+"{labels}",
+"As \\cref, capitalized (sentence start)."
+],
+"Crefname": [
+"{type}{singular}{plural}",
+"The capitalized names of a type of label."
+],
+"cpageref": [
+"{labels}",
+"The pages of the labels, with “page”."
+],
+"cref": [
+"{labels}",
+"The references with their names: “section 2”, “eqs. (1) and (3)”."
+],
+"creflabelformat": [
+"{type}{format}",
+"The format of the numbers of a type."
+],
+"crefname": [
+"{type}{singular}{plural}",
+"The names \\cref gives a type of label: \\crefname{lemma}{lemma}{lemmas}."
+],
+"crefrange": [
+"{first}{last}",
+"A range of references: “eqs. (1) to (3)”."
+],
+"labelcref": [
+"{labels}",
+"The numbers of the labels, without their names."
+]
+}
+}

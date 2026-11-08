@@ -1,0 +1,8 @@
+{
+"commands": {
+"setbeamertemplate": [
+"{element}{template}",
+"The template of an element: navigation symbols{}…"
+]
+}
+}

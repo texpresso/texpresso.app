@@ -1,0 +1,88 @@
+{
+"commands": {
+"Coloneqq": "⩴",
+"DeclarePairedDelimiter": [
+"{\\cmd}{left}{right}",
+"Defines a delimiter pair: \\abs{x}, \\abs*{x} sized, \\abs[\\big]{x}."
+],
+"DeclarePairedDelimiterX": [
+"{\\cmd}[args]{left}{right}{body}",
+"Defines a delimiter pair with arguments."
+],
+"adjustlimits": "Aligns the limits of two operators: \\adjustlimits\\lim_{n}\\sup_{m}.",
+"coloneq": ":-",
+"coloneqq": "Defined as: ≔",
+"eqqcolon": "≕",
+"mathclap": [
+"{x}",
+"x without width, centered (for limits)."
+],
+"mathllap": [
+"{x}",
+"x without width, to the left."
+],
+"mathrlap": [
+"{x}",
+"x without width, to the right."
+],
+"mathtoolsset": [
+"{options}",
+"Sets the options of mathtools: showonlyrefs…"
+],
+"newtagform": [
+"{name}{left}{right}",
+"A form of the equation numbers."
+],
+"overbracket": [
+"{x}",
+"A bracket over x."
+],
+"prescript": [
+"{sup}{sub}{x}",
+"Scripts to the left of x."
+],
+"shortintertext": [
+"{text}",
+"Text between lines of an align, with little space."
+],
+"smashoperator": [
+"[lr]{\\sum_{…}}",
+"An operator whose wide limits take no space."
+],
+"underbracket": [
+"{x}",
+"A bracket under x."
+],
+"usetagform": [
+"{name}",
+"Uses a form of the equation numbers."
+],
+"vcentcolon": "A colon centered on the math axis.",
+"xRightarrow": [
+"[below]{above}",
+"A ⇒ as long as its labels."
+],
+"xmapsto": [
+"[below]{above}",
+"A ↦ as long as its labels."
+]
+},
+"environments": {
+"bmatrix*": [
+"[l|c|r]",
+"A matrix in brackets, its columns aligned."
+],
+"dcases": "Cases in display style.",
+"dcases*": "Cases in display style, the conditions in text.",
+"lgathered": "Gathered lines, aligned left.",
+"multlined": [
+"[position][width]",
+"A multline inside a formula."
+],
+"pmatrix*": [
+"[l|c|r]",
+"A matrix in parentheses, its columns aligned."
+],
+"rcases": "Cases with a right brace."
+}
+}

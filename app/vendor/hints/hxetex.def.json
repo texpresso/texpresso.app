@@ -1,0 +1,8 @@
+{
+"commands": {
+"pdfbookmark": [
+"[level]{text}{name}",
+"A bookmark of the PDF."
+]
+}
+}

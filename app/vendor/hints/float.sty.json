@@ -1,0 +1,16 @@
+{
+"commands": {
+"floatstyle": [
+"{plain|boxed|ruled}",
+"The style of the floats defined after it."
+],
+"newfloat": [
+"{type}{placement}{ext}[within]",
+"A new kind of float."
+],
+"restylefloat": [
+"{type}",
+"The style for figure or table."
+]
+}
+}

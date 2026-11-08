@@ -1,0 +1,8 @@
+{
+"environments": {
+"restatable": [
+"[note]{theorem}{\\name}",
+"A theorem stated again later with \\name*."
+]
+}
+}

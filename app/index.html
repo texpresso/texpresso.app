@@ -68,6 +68,15 @@
   #definition-dialog .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   #definition-view { height: min(32rem, 70vh); border: 1px solid var(--border); }
   #definition-view .cm-editor { height: 100%; }
+  #definition-title a { font-weight: normal; font-size: .9em; margin-left: .4rem; }
+  /* The hint of a command (ui/hints.js): on a long hover, beside the completions */
+  .tex-hint { max-width: 28rem; font-size: .85rem; line-height: 1.35; }
+  .tex-hint code { font-weight: 600; white-space: pre-wrap; }
+  .tex-hint p { margin: .25rem 0 0; }
+  .tex-hint-links { color: var(--muted); }
+  .tex-hint a { color: var(--info); }
+  .tex-hint-hover { position: fixed; z-index: 50; padding: .4rem .6rem; background: var(--bg); color: var(--fg);
+                    border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / .2); }
   /* The welcome of a first visit */
   #welcome-dialog { width: min(34rem, calc(100vw - 3rem)); padding: 1.4rem 1.6rem 1.1rem; }
   #welcome-dialog .welcome-head { display: flex; align-items: center; gap: .8rem; margin-bottom: .9rem; }
@@ -907,7 +916,8 @@
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
     import { darkPalette } from './renderer/color.js';
-    import { texCompletion, definitionAt, fromBytes } from './ui/complete.js';
+    import { texCompletion, definitionAt, fromBytes, QUERY } from './ui/complete.js';
+    import { hintFor, hoverHints, hintTargetAt } from './ui/hints.js';
     import { stripTags } from './renderer/xdv.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { Sync } from './ui/sync.js';
@@ -1116,6 +1126,8 @@
         // the completions of the engine, in TeX files (one source: the
         // completion goes on while it is the same)
         EditorState.languageData.of(() => TEX_COMPLETION),
+        // what a command does, the mouse staying on it
+        hoverHints((view, target) => isTexFile(openPath) ? hintAt(view.state, target) : null),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
         EditorView.updateListener.of(update => {
@@ -1374,6 +1386,26 @@
         return labels;
     }
 
+    // The hint of the control sequence or environment (ui/hints.js), from
+    // where the engine has it defined (without an engine, as LaTeX does)
+    async function hintAt(state, cs) {
+        if (!cs) return null;
+        if (cs.environment) {
+            const line = state.doc.lineAt(cs.from);
+            const fields = await askEngine({ kind: QUERY.environments, path: openPath, line: line.number,
+                                             column: cs.from - line.from, arg: cs.environment });
+            let where = fields ? { path: '?' } : null;
+            for (let i = 0; i + 5 <= (fields ?? []).length; i += 5)
+                if (fields[i] === cs.environment) where = { path: fields[i + 2] };
+            return hintFor(cs.environment, where, 'environments');
+        }
+        const def = await definitionAt(state, cs.from + 1, askEngine, openPath);
+        if (def && !def.name) return null;
+        const where = !def ? null : def.path ? { path: def.path }
+            : /primitive/.test(def.reason) ? { kind: 'primitive' } : /format/.test(def.reason) ? {} : { path: '?' };
+        return hintFor(def?.name ?? state.sliceDoc(cs.from, cs.to), where);
+    }
+
     // Go to the definition of the control sequence at the cursor (F12,
     // Alt+.), as the engine knows it: in a file of the project, or shown
     // from the distribution; Alt+, comes back
@@ -1419,6 +1451,12 @@
             isDark() ? oneDark : [],
         ] }) });
         $('definition-title').textContent = `${def.name} in ${name}, line ${def.line}`;
+        hintFor(def.name, def).then(hint => {
+            if (!hint?.package || !$('definition-dialog').open) return;
+            const a = Object.assign(document.createElement('a'), { href: hint.package.docs, target: '_blank', rel: 'noopener',
+                                                                  textContent: `documentation of ${hint.package.name}` });
+            $('definition-title').append(a);
+        });
         $('definition-dialog').showModal();
         const line = definitionView.state.doc.line(Math.max(1, Math.min(def.line, definitionView.state.doc.lines)));
         const at = line.from + Math.min(fromBytes(line.text, def.column), line.length);
@@ -1433,7 +1471,7 @@
         editor.focus();
     });
     // On a control sequence, the menu of the editor offers its definition
-    editor.contentDOM.addEventListener('contextmenu', e => {
+    editor.contentDOM.addEventListener('contextmenu', async e => {
         if (e.defaultPrevented || !isTexFile(openPath)) return;
         const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
         if (pos === null) return;
@@ -1444,8 +1482,11 @@
         e.preventDefault();
         const text = !!selectedText(), readOnly = editor.state.readOnly;
         const run = action => () => { editor.focus(); editing[action](); };
+        // (the menu does not wait for the engine)
+        const hint = await Promise.race([hintAt(editor.state, hintTargetAt(editor.state, line.from + m.index + 1)), new Promise(resolve => setTimeout(resolve, 300, null))]);
         openFileMenu([
             [`Go to the definition of ${m[0]}`, () => goToDefinition(line.from + m.index + 1)],
+            ...hint?.package ? [[`Documentation of ${hint.package.name}`, () => open(hint.package.docs, '_blank', 'noopener')]] : [],
             null,
             ...text && !readOnly ? [['Cut', run('cut')]] : [],
             ...text ? [['Copy', run('copy')]] : [],

@@ -1,0 +1,8 @@
+{
+"commands": {
+"subfloat": [
+"[caption]{content}",
+"A subfigure with its caption: (a)."
+]
+}
+}
