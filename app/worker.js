@@ -330,8 +330,12 @@ function makeHost(M, set, fetchBundleFile, session) {
         },
         poll: (reason, cycle) => session.poll(reason, cycle),
         // latexminted (lio_system, minted.js): the size of the answer, which
-        // mintedFetch copies: the status, the number of files, then each name
-        // and contents (lengths in 4 bytes, little-endian)
+        // mintedFetch copies: the status, the number of files, then each name,
+        // contents and places (lengths in 4 bytes, little-endian). The places
+        // (those of a highlight): the number of runs of the code in the data
+        // file, then each (offset in the code, length, offset there); the
+        // number of runs of the contents, then each (offset, length, offset
+        // in the code, exact); all in 4 bytes
         minted(args, data) {
             const decoder = new TextDecoder();
             const { status, files } = runMinted(args, data, name => {
@@ -339,7 +343,14 @@ function makeHost(M, set, fetchBundleFile, session) {
                 return d ? decoder.decode(d) : null;
             });
             const encoder = new TextEncoder();
-            const parts = files.flatMap(([name, text]) => [encoder.encode(name), encoder.encode(text)]);
+            const placesOf = p => {
+                if (!p) return new Uint8Array(0);
+                const words = [p.code.length, ...p.code.flat(), p.text.length, ...p.text.flatMap(([o, n, c, e]) => [o, n, c, e ? 1 : 0])];
+                const b = new Uint8Array(4 * words.length), v = new DataView(b.buffer);
+                words.forEach((w, i) => v.setUint32(4 * i, w, true));
+                return b;
+            };
+            const parts = files.flatMap(([name, text, places]) => [encoder.encode(name), encoder.encode(text), placesOf(places)]);
             const out = new Uint8Array(8 + parts.reduce((n, p) => n + 4 + p.length, 0));
             const view = new DataView(out.buffer);
             view.setUint32(0, status, true);

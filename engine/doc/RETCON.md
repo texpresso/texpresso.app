@@ -51,6 +51,19 @@ What changes:
   edits in the app, as all of its entries: the table of contents read
   before an edit keeps up with the sections it names, without being read
   again.
+- **minted.** `latexminted` is answered by the app (`app/minted.js`), for
+  LuaTeX through `lio_system` (restricted shell escape) and for XeTeX
+  through `\write18` (`ttstub_shell_escape`, shell escape enabled by
+  `compartment_set_shell_escape_enabled`): `latexminted()` reads the request
+  minted wrote (`_MD5.data.minted`) and writes the files the app returns.
+  A highlight comes with its places: its characters at those of the code,
+  the code at the bytes of the request, whose shadow places them in the
+  files of the project (`shadow_compose`). The escapes of the request
+  (`\"`) are placed between their neighbours, and those of the highlight
+  (`\PYGZob{}`, a `\chardef` in the style the app writes, typeset at its
+  token) by a loose run, not compared with the source. The code of
+  `\mintinline` and `\mint` is read again by `\scantokens`, which has no
+  places: not placed.
 - **BibTeX.** As in `dmain.c`, the driver runs Tectonic's BibTeX before
   each pass of the convergence, on the `.aux` files the pass wrote, and
   invalidates the run from the first read of a `.bbl` that changed. The

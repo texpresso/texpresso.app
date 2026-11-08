@@ -31,10 +31,12 @@ const VERSION = '0.6.0';  // that of the bundle's latexminted (minted.sty requir
 
 // ----------------------------------------------------------------
 // Python literals (latex2pydata: ast.literal_eval of dicts and lists of
-// strings)
+// strings). origins (optional): dict → Map of its keys to the offsets in
+// text of the characters of their string values (-1 for those made by an
+// escape)
 
-function parsePython(text) {
-    let i = 0;
+function parsePython(text, origins) {
+    let i = 0, at = null;
     const fail = what => { throw new Error(`${what} at offset ${i}`); };
     function space() {
         for (;;) {
@@ -49,11 +51,13 @@ function parsePython(text) {
         const end = triple ? q.repeat(3) : q;
         i += end.length;
         let s = '';
+        at = [];
         for (;;) {
             if (i >= text.length) fail('unterminated string');
             if (text.startsWith(end, i)) { i += end.length; return s; }
+            while (at.length < s.length) at.push(-1);
             const c = text[i++];
-            if (c !== '\\') { if (c === '\n' && !triple) fail('newline in string'); s += c; continue; }
+            if (c !== '\\') { if (c === '\n' && !triple) fail('newline in string'); at.push(i - 1); s += c; continue; }
             const e = text[i++];
             const hex = n => { const h = text.substr(i, n); i += n; return String.fromCodePoint(parseInt(h, 16)); };
             switch (e) {
@@ -82,9 +86,15 @@ function parsePython(text) {
         space();
         const c = text[i];
         if (c === '"' || c === '\'') {
-            let s = string();
+            let s = string(), offsets = at;
             // adjacent literals are concatenated
-            for (space(); text[i] === '"' || text[i] === '\''; space()) s += string();
+            for (space(); text[i] === '"' || text[i] === '\''; space()) {
+                const t = string();
+                offsets = offsets.concat(at, Array(t.length - at.length).fill(-1));
+                s += t;
+            }
+            while (offsets.length < s.length) offsets.push(-1);
+            at = offsets;
             return s;
         }
         if (c === '[' || c === '{') {
@@ -98,7 +108,12 @@ function parsePython(text) {
                 if (dict) {
                     space();
                     if (text[i++] !== ':') fail('expected :');
+                    at = null;
                     dict[v] = value();
+                    if (origins && typeof dict[v] === 'string' && at) {
+                        if (!origins.has(dict)) origins.set(dict, new Map());
+                        origins.get(dict).set(v, at);
+                    }
                 } else list.push(v);
                 space();
                 if (text[i] === ',') i++;
@@ -113,9 +128,27 @@ function parsePython(text) {
     return v;
 }
 
-// The dicts with their key paths (pyopt.lexer) made dicts
+// The offsets in bytes (UTF-8) of the characters of text (UTF-16 offsets),
+// and of its end
+function byteOffsets(text) {
+    const b = new Uint32Array(text.length + 1);
+    let n = 0;
+    for (let i = 0; i < text.length; i++) {
+        b[i] = n;
+        const c = text.charCodeAt(i);
+        n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xD800 && c < 0xDC00 ? 4 : c >= 0xDC00 && c < 0xE000 ? 0 : 3;
+    }
+    b[text.length] = n;
+    return b;
+}
+
+// The dicts with their key paths (pyopt.lexer) made dicts. The code of a
+// highlight has the offsets in bytes of its characters in text (codeAt, not
+// enumerable; -1 for an escape)
 function loadData(text) {
-    const raw = parsePython(text);
+    const origins = new Map();
+    const raw = parsePython(text, origins);
+    let bytes = null;
     const expand = obj => {
         const d = {};
         for (const [k, v0] of Object.entries(obj)) {
@@ -124,6 +157,11 @@ function loadData(text) {
             let loc = d;
             for (const p of path.slice(0, -1)) loc = loc[p] ??= {};
             loc[path[path.length - 1]] = v;
+        }
+        const at = origins.get(obj)?.get('code');
+        if (at) {
+            bytes ??= byteOffsets(text);
+            Object.defineProperty(d, 'codeAt', { value: Int32Array.from(at, a => a < 0 ? -1 : bytes[a]) });
         }
         return d;
     };
@@ -487,10 +525,34 @@ function embedEscapes(code, lang, left, right) {
 // ----------------------------------------------------------------
 // LatexFormatter
 
-function escapeTex(text, cp) {
-    return text.replace(/[\\{}^_&<>#%$\-'"~]/g, c => `\\${cp}Z${{
-        '\\': 'bs', '{': 'ob', '}': 'cb', '^': 'ca', '_': 'us', '&': 'am', '<': 'lt', '>': 'gt',
-        '#': 'sh', '%': 'pc', '$': 'dl', '-': 'hy', '\'': 'sq', '"': 'dq', '~': 'ti' }[c]}{}`);
+const ESCAPES = {
+    '\\': 'bs', '{': 'ob', '}': 'cb', '^': 'ca', '_': 'us', '&': 'am', '<': 'lt', '>': 'gt',
+    '#': 'sh', '%': 'pc', '$': 'dl', '-': 'hy', '\'': 'sq', '"': 'dq', '~': 'ti' };
+
+// The characters of text, from offset at of the text of the tokens, as
+// written: [written, at, exact], exact if written is the character itself
+// (else an escape, \PYGZob{} for {); escaped with escape
+function chars(text, at, escape, cp) {
+    const out = [];
+    let k = 0;
+    for (const c of text) {
+        const e = escape && ESCAPES[c];
+        out.push(e ? [`\\${cp}Z${e}{}`, at + k, false] : [c, at + k, true]);
+        k += c.length;
+    }
+    return out;
+}
+
+// The text written, with the places of the characters of the tokens in it:
+// marks [offset, length, offset in the text of the tokens, exact] (an
+// escape: its backslash)
+class Writer {
+    constructor() { this.text = ''; this.marks = []; }
+    raw(s) { this.text += s; }
+    put([s, at, exact]) {
+        this.marks.push([this.text.length, exact ? s.length : 1, at, exact]);
+        this.text += s;
+    }
 }
 
 function format(tokens, o) {
@@ -498,40 +560,78 @@ function format(tokens, o) {
     const env = o.literalenvname || 'Verbatim';
     const mathescape = o.mathescape === 'true', texcomments = o.texcomments === 'true' || o.texcl === 'true';
     const escapeinside = o.escapeinside?.length === 2 ? o.escapeinside : '';
-    let out = `\\begin{${env}}[commandchars=\\\\\\{\\}`;
+    const w = new Writer();
+    w.raw(`\\begin{${env}}[commandchars=\\\\\\{\\}`);
     if (mathescape || texcomments || escapeinside)
-        out += ',codes={\\catcode`\\$=3\\catcode`\\^=7\\catcode`\\_=8\\relax}';
-    out += ']\n';
-    for (let [type, value] of tokens) {
+        w.raw(',codes={\\catcode`\\$=3\\catcode`\\^=7\\catcode`\\_=8\\relax}');
+    w.raw(']\n');
+    let pos = 0;
+    for (const [type, value] of tokens) {
+        let v;
         if (isComment(type)) {
             if (texcomments) {
-                let start = value.slice(0, 1);
-                for (let i = 1; i < value.length && value[i] === start[0]; i++) start += value[i];
-                value = escapeTex(start, cp) + value.slice(start.length);
+                let n = 1;
+                while (n < value.length && value[n] === value[0]) n++;
+                v = [...chars(value.slice(0, n), pos, true, cp), ...chars(value.slice(n), pos + n, false, cp)];
             } else if (mathescape) {
-                value = value.split('$').map((p, i) => i % 2 ? p : escapeTex(p, cp)).join('$');
+                v = [];
+                let k = 0;
+                value.split('$').forEach((p, i) => {
+                    if (i) v.push(['$', pos + k++, true]);
+                    v.push(...chars(p, pos + k, i % 2 === 0, cp));
+                    k += p.length;
+                });
             } else if (escapeinside) {
-                let text = value;
-                value = '';
+                let text = value, k = 0;
+                v = [];
                 while (text) {
                     const a = text.indexOf(escapeinside[0]);
-                    if (a === -1) { value += escapeTex(text, cp); break; }
-                    const rest = text.slice(a + 1), b = rest.indexOf(escapeinside[1]);
-                    if (b === -1) { value += escapeTex(text, cp); break; }
-                    value += escapeTex(text.slice(0, a), cp) + rest.slice(0, b);
+                    const rest = a === -1 ? '' : text.slice(a + 1), b = a === -1 ? -1 : rest.indexOf(escapeinside[1]);
+                    if (b === -1) { v.push(...chars(text, pos + k, true, cp)); break; }
+                    v.push(...chars(text.slice(0, a), pos + k, true, cp), ...chars(rest.slice(0, b), pos + k + a + 1, false, cp));
+                    k += a + b + 2;
                     text = rest.slice(b + 1);
                 }
-            } else value = escapeTex(value, cp);
-        } else if (type !== 'Escape') value = escapeTex(value, cp);
+            } else v = chars(value, pos, true, cp);
+        } else v = chars(value, pos, type !== 'Escape', cp);
+        pos += value.length;
         const style = styleName(type);
-        if (!style) { out += value; continue; }
-        const lines = value.split('\n');
-        lines.forEach((line, i) => {
-            if (line) out += `\\${cp}{${style}}{${line}}`;
-            if (i < lines.length - 1) out += '\n';
-        });
+        if (!style) { v.forEach(c => w.put(c)); continue; }
+        // each line in \PYG{style}{...}
+        let line = [];
+        const flush = () => {
+            if (line.length) {
+                w.raw(`\\${cp}{${style}}{`);
+                line.forEach(c => w.put(c));
+                w.raw('}');
+            }
+            line = [];
+        };
+        for (const c of v) {
+            if (c[0] === '\n') { flush(); w.put(c); }
+            else line.push(c);
+        }
+        flush();
     }
-    return out + `\\end{${env}}\n`;
+    w.raw(`\\end{${env}}\n`);
+    return w;
+}
+
+// The offsets in code of the characters of text, made of those of code by
+// leaving some out (gobble, ranges, strip...): greedily, the first that
+// matches (any case: keywordcase), -1 if none near
+function align(text, code) {
+    const m = new Int32Array(text.length).fill(-1);
+    const lower = s => s.toLowerCase();
+    let j = 0;
+    for (let i = 0; i < text.length; i++) {
+        const c = lower(text[i]);
+        const lim = i === 0 ? code.length : Math.min(code.length, j + 256);
+        let k = j;
+        while (k < lim && lower(code[k]) !== c) k++;
+        if (k < lim) { m[i] = k; j = k + 1; }
+    }
+    return m;
 }
 
 function highlightCode(d, readFile, messages) {
@@ -554,17 +654,29 @@ function highlightCode(d, readFile, messages) {
     }
     if (lang === undefined)
         messages.warning(`Pygments lexer \\detokenize{"${o.lexer}"} is not supported in the browser; the code is not highlighted`);
-    const tokens = o.escapeinside?.length === 2
+    const tokens = filters(o.escapeinside?.length === 2
         ? embedEscapes(code, lang ?? null, o.escapeinside[0], o.escapeinside[1])
-        : tokenize(code, lang ?? null);
-    return format(filters(tokens, o), o);
+        : tokenize(code, lang ?? null), o);
+    const w = format(tokens, o);
+    // the places of the characters of the code given (d.code), in the text
+    // written: [offset, length, offset in d.code, exact]
+    let marks = [];
+    if (d.code !== undefined) {
+        const m = align(tokens.map(t => t[1]).join(''), d.code);
+        marks = w.marks.filter(k => m[k[2]] >= 0).map(([at, n, c, exact]) => [at, n, m[c], exact]);
+    }
+    return { text: w.text, marks };
 }
 
 function styleDef(d, messages) {
     styles ??= JSON.parse(loadText(new URL('minted/styles.json', base)));
     const s = styles[d.style];
     if (s === undefined) return messages.error(`Pygments style \\detokenize{"${d.style}"} was not found`);
-    return d.commandprefix && d.commandprefix !== 'PYG' ? s.replaceAll('PYG', d.commandprefix) : s;
+    // The escapes (\def\PYGZdq{\char`\"}) made \chardef: the same
+    // character, typeset at the place of the escape in the highlight (that
+    // of the character in the code, see places), not in this file
+    const t = s.replace(/\\def\\(PYGZ[a-z]+)\{\\char`(\\.)\}/g, '\\chardef\\$1=`$2');
+    return d.commandprefix && d.commandprefix !== 'PYG' ? t.replaceAll('PYG', d.commandprefix) : t;
 }
 
 // ----------------------------------------------------------------
@@ -594,7 +706,34 @@ class Messages {
     }
 }
 
-const cache = new Map();  // the request of a highlight (JSON) → the text, or null
+const cache = new Map();  // the request of a highlight (JSON) → { text, marks }, or null
+
+// The places of a highlight in bytes, for the engine (lio_latexminted): the
+// characters of the code at their offsets in the data file, code: [[offset
+// in the code, length, offset in the data file]], and those of the text
+// written at the characters of the code, text: [[offset, length, offset in
+// the code, exact]] (not exact: an escape, the length 1 of its backslash)
+function places(d, { text, marks }) {
+    if (!d.codeAt || !marks.length) return null;
+    const cb = byteOffsets(d.code), tb = byteOffsets(text);
+    const code = [];
+    for (let i = 0; i < d.code.length; i++) {
+        const at = d.codeAt[i];
+        const n = cb[i + 1] - cb[i];
+        if (at < 0 || !n) continue;  // (an escape, a low surrogate)
+        const last = code[code.length - 1];
+        if (last && last[0] + last[1] === cb[i] && last[2] + last[1] === at) last[1] += n;
+        else code.push([cb[i], n, at]);
+    }
+    const out = [];
+    for (const [at, n, c, exact] of marks) {
+        const o = tb[at], len = exact ? tb[at + n] - o : 1, b = cb[c];
+        const last = out[out.length - 1];
+        if (exact && last?.[3] && last[0] + last[1] === o && last[2] + last[1] === b) last[1] += len;
+        else out.push([o, len, b, exact]);
+    }
+    return { code, text: out };
+}
 
 function indexFile(md5, d, timestamp, files) {
     return JSON.stringify({ jobname: d.jobname, md5, timestamp, cachefiles: [...new Set(files)].sort() }, null, 2);
@@ -607,7 +746,8 @@ const REMOVED = '%';
 
 // args: the arguments of latexminted; data: the text of _MD5.data.minted
 // (null if missing); readFile(name): a file of the user, or null. Returns
-// { status, files: [[name, text]] }, the files to write.
+// { status, files: [[name, text, places]] }, the files to write (places:
+// those of a highlight, or none).
 export function run(args, data, readFile) {
     const md5 = args[args.length - 1];
     const command = args[0];
@@ -660,19 +800,19 @@ export function run(args, data, readFile) {
         } else if (r.command === 'highlight') {
             const { jobname, timestamp: _t, currentfilepath, currentfile, inputlineno, ...request } = r;
             const key = JSON.stringify(request);
-            let text = cache.get(key);
-            if (text === undefined) {
+            let h = cache.get(key);
+            if (h === undefined) {
                 const before = messages.errors.length + messages.warnings.length;
                 try {
-                    text = highlightCode(r, readFile, messages);
+                    h = highlightCode(r, readFile, messages);
                 } catch (e) {
                     console.warn('minted:', e);
-                    text = messages.error(`Failed due to unexpected error: \\detokenize{${String(e.message ?? e).replace(/[{}\\]/g, '')}}`);
+                    h = messages.error(`Failed due to unexpected error: \\detokenize{${String(e.message ?? e).replace(/[{}\\]/g, '')}}`);
                 }
                 // (not cached when it gave messages: they are given again)
-                if (messages.errors.length + messages.warnings.length === before) cache.set(key, text);
+                if (messages.errors.length + messages.warnings.length === before) cache.set(key, h);
             }
-            if (text !== null) files.push([r.cachepath + r.highlightfilename, text]);
+            if (h !== null) files.push([r.cachepath + r.highlightfilename, h.text, places(r, h)]);
         } else if (r.command === 'clean') {
             files.push([`${r.cachepath}_${md5}.index.minted`,
                         indexFile(md5, r, timestamp, [...(r.cachefiles ?? []), ...files.map(f => f[0].slice(r.cachepath.length))])]);
