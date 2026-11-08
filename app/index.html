@@ -1194,9 +1194,56 @@
         return sent;
     }
 
+    // The view of each text file, so that it opens where it was left: in
+    // this tab, the exact scroll position (while the text is the same); in
+    // the project (meta.views, kept across reloads), its first line on
+    // screen and its cursor
+    const scrolls = new Map(); // path → { effect, doc }
+    let viewTimer = null;
+    function saveView() {
+        clearTimeout(viewTimer);
+        viewTimer = null;
+        if (!openPath || $('source').hidden || !editor.scrollDOM.clientHeight) return;
+        const state = editor.state;
+        scrolls.set(openPath, { effect: editor.scrollSnapshot(), doc: state.doc });
+        const top = state.doc.lineAt(editor.lineBlockAtHeight(editor.scrollDOM.getBoundingClientRect().top - editor.documentTop + 1).from).number;
+        const head = state.selection.main.head;
+        const old = project.meta.views?.[openPath];
+        if (old && old.top === top && old.head === head) return;
+        const views = {};
+        for (const [p, v] of Object.entries(project.meta.views ?? {}))
+            if (project.files.has(p)) views[p] = v;
+        views[openPath] = { top, head };
+        project.setMeta({ views });
+    }
+    editor.scrollDOM.addEventListener('scroll', () => {
+        clearTimeout(viewTimer);
+        viewTimer = setTimeout(saveView, 500);
+    }, { passive: true });
+    addEventListener('pagehide', saveView);
+    document.addEventListener('visibilitychange', () => document.hidden && saveView());
+
+    // fresh: the state was just made (its cursor is the saved one)
+    function restoreView(path, fresh) {
+        const doc = editor.state.doc, scroll = scrolls.get(path);
+        if (scroll && scroll.doc === doc) {
+            editor.dispatch({ effects: scroll.effect });
+            return;
+        }
+        const view = project.meta.views?.[path];
+        if (!view) return editor.dispatch({ effects: EditorView.scrollIntoView(0, { y: 'start' }) });
+        const top = doc.line(Math.max(1, Math.min(view.top, doc.lines))).from;
+        editor.dispatch({
+            selection: fresh ? { anchor: Math.min(view.head, doc.length) } : undefined,
+            effects: EditorView.scrollIntoView(top, { y: 'start', yMargin: 0 }),
+        });
+    }
+
     function openFile(path, line = null) {
         if (path && !project.files.has(path)) path = null;
         if (path && path !== openPath) openDirsOf(path);
+        const switched = path !== openPath;
+        if (openPath && switched) saveView();
         if (openPath && states.has(openPath)) states.set(openPath, editor.state);
         openPath = path;
         project.setMeta({ open: path });
@@ -1206,6 +1253,7 @@
         $('source').hidden = !text;
         $('binary').hidden = text;
         if (text) {
+            const fresh = !states.has(path);
             editor.setState(stateOf(path));
             editor.dispatch({ effects: [editorTheme.reconfigure(isDark() ? oneDark : []),
                                         editorKeys.reconfigure(keys)] });
@@ -1213,7 +1261,8 @@
                 const doc = editor.state.doc;
                 const pos = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
                 editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
-            }
+            } else if (switched || fresh)
+                restoreView(path, fresh);
             editor.focus();
             sendCursor();
         } else
@@ -1279,6 +1328,7 @@
             edited.delete(path);
             sentTexts.delete(path);
             unsaved.delete(path);
+            if (path === openPath) saveView();
             if (states.delete(path) && path === openPath) openFile(path);
         }
         for (const path of remove) {
