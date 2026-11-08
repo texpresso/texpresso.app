@@ -64,6 +64,10 @@
   #project .caret { color: var(--muted); font-size: .8em; }
   /* The projects of this browser */
   #projects-dialog { width: min(38rem, calc(100vw - 3rem)); }
+  #definition-dialog { width: min(56rem, calc(100vw - 3rem)); max-width: none; }
+  #definition-dialog .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  #definition-view { height: min(32rem, 70vh); border: 1px solid var(--border); }
+  #definition-view .cm-editor { height: 100%; }
   /* The welcome of a first visit */
   #welcome-dialog { width: min(34rem, calc(100vw - 3rem)); padding: 1.4rem 1.6rem 1.1rem; }
   #welcome-dialog .welcome-head { display: flex; align-items: center; gap: .8rem; margin-bottom: .9rem; }
@@ -711,6 +715,12 @@
     <div class="buttons"><button value="close">Close</button></div>
   </form>
 </dialog>
+<dialog id="definition-dialog" aria-labelledby="definition-title">
+  <div class="dlg-head"><p class="dlg-title" id="definition-title"></p>
+    <button type="button" id="definition-close" aria-label="Close">✕</button></div>
+  <p class="dlg-note">A file of the TeX distribution, read only.</p>
+  <div id="definition-view"></div>
+</dialog>
 <dialog id="settings-dialog">
   <form method="dialog">
     <p class="dlg-title">Settings</p>
@@ -897,6 +907,7 @@
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
     import { darkPalette } from './renderer/color.js';
+    import { texCompletion, definitionAt, fromBytes } from './ui/complete.js';
     import { stripTags } from './renderer/xdv.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { Sync } from './ui/sync.js';
@@ -1093,11 +1104,18 @@
     const editorTheme = new Compartment(); // see setTheme
     const editorKeys = new Compartment();  // see setKeys
     const editorSpell = new Compartment(); // see spellFor
+    const TEX_COMPLETION = [{ autocomplete: context => isTexFile(openPath) ? texComplete(context) : null }];
     const common = [
         editorTheme.of([]),
         editorKeys.of([]),
         editorSpell.of([]),
-        keymap.of([indentWithTab, { key: 'Alt-Enter', run: () => { showInPreview(); return true; } }]),
+        keymap.of([indentWithTab, { key: 'Alt-Enter', run: () => { showInPreview(); return true; } },
+                   { key: 'F12', run: () => { goToDefinition(); return true; } },
+                   { key: 'Alt-.', run: () => { goToDefinition(); return true; } },
+                   { key: 'Alt-,', run: () => goBack() }]),
+        // the completions of the engine, in TeX files (one source: the
+        // completion goes on while it is the same)
+        EditorState.languageData.of(() => TEX_COMPLETION),
         StreamLanguage.define(stex),
         EditorView.lineWrapping,
         EditorView.updateListener.of(update => {
@@ -1311,6 +1329,127 @@
             null,
             [`Add “${hit.word}” to the dictionary`, () => speller.addWord(hit.word)],
             ['Spelling settings…', () => { fillSettingsForm(); $('settings-dialog').showModal(); }],
+        ], e.clientX, e.clientY);
+    });
+
+    // Questions to the engine (tex_query, see worker.js): a promise of the
+    // fields of its answer, null without an engine
+    const questions = new Map();
+    let questionId = 0;
+    function askEngine(question) {
+        if (!worker) return Promise.resolve(null);
+        const qid = ++questionId;
+        return new Promise(resolve => {
+            questions.set(qid, resolve);
+            worker.postMessage({ cmd: 'query', qid, ...question });
+            setTimeout(() => questions.delete(qid) && resolve(null), 3000);
+        });
+    }
+    function answered({ qid, fields }) {
+        questions.get(qid)?.(fields);
+        questions.delete(qid);
+    }
+
+    // Completion (ui/complete.js): the control sequences the engine has at
+    // the cursor, the arguments of \begin, \ref, \cite, \usepackage...
+    const isTexFile = path => /\.(tex|sty|cls|ltx|dtx|bbx|cbx|def)$/i.test(path ?? '');
+    const texComplete = texCompletion({
+        ask: askEngine,
+        path: () => openPath,
+        labels: documentLabels,
+        files: async () => (await listOfBundle())?.keys() ?? [],
+    });
+    // The \label{NAME} of the TeX files, as edited
+    function documentLabels() {
+        const labels = [];
+        for (const [path, data] of project.files) {
+            if (!/\.tex$/i.test(path)) continue;
+            const text = path === openPath ? editor.state.doc.toString()
+                : states.get(path)?.doc.toString() ?? (isText(path, data) ? decodeText(data) : '');
+            const lines = text.split('\n');
+            lines.forEach((line, i) => {
+                for (const m of line.matchAll(/\\label\{([^}\n]+)\}/g)) labels.push({ name: m[1], path, line: i + 1 });
+            });
+        }
+        return labels;
+    }
+
+    // Go to the definition of the control sequence at the cursor (F12,
+    // Alt+.), as the engine knows it: in a file of the project, or shown
+    // from the distribution; Alt+, comes back
+    const definitionStack = []; // { path, pos } before each jump
+    async function goToDefinition(pos = editor.state.selection.main.head) {
+        if (!openPath || $('source').hidden) return;
+        const from = { path: openPath, pos };
+        const def = await definitionAt(editor.state, pos, askEngine, openPath);
+        if (!def) return notify('The definitions are known once the engine has started.');
+        if (!def.path) return notify(def.name ? `${def.name}: ${def.reason}.` : 'No control sequence here.');
+        if (def.path.startsWith('bundle://')) return showBundleFile(def);
+        if (!project.files.has(def.path)) return notify(`${def.name}: defined in ${def.path}, line ${def.line}.`);
+        definitionStack.push(from);
+        if (definitionStack.length > 100) definitionStack.shift();
+        openFile(def.path, def.line);
+        const line = editor.state.doc.line(Math.max(1, Math.min(def.line, editor.state.doc.lines)));
+        const at = line.from + Math.min(fromBytes(line.text, def.column), line.length);
+        editor.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+    }
+    function goBack() {
+        const back = definitionStack.pop();
+        if (!back) return false;
+        if (project.files.has(back.path)) {
+            openFile(back.path);
+            const at = Math.min(back.pos, editor.state.doc.length);
+            editor.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+        }
+        return true;
+    }
+    // A definition in a file of the distribution: shown read only
+    let definitionView = null;
+    async function showBundleFile(def) {
+        const name = def.path.slice('bundle://'.length);
+        let data = null;
+        try { data = await bundleFiles.get(name); } catch {}
+        if (!data) return notify(`${def.name}: defined in ${name}, line ${def.line}.`);
+        const doc = decodeText(data);
+        definitionView?.destroy();
+        definitionView = new EditorView({ parent: $('definition-view'), state: EditorState.create({ doc, extensions: [
+            // (Escape closes, also with a selection; Alt+, as from a definition)
+            Prec.highest(keymap.of(['Escape', 'Alt-,'].map(key => ({ key, run: () => { $('definition-dialog').close(); return true; } })))),
+            basicSetup, StreamLanguage.define(stex), EditorState.readOnly.of(true), EditorView.lineWrapping,
+            isDark() ? oneDark : [],
+        ] }) });
+        $('definition-title').textContent = `${def.name} in ${name}, line ${def.line}`;
+        $('definition-dialog').showModal();
+        const line = definitionView.state.doc.line(Math.max(1, Math.min(def.line, definitionView.state.doc.lines)));
+        const at = line.from + Math.min(fromBytes(line.text, def.column), line.length);
+        const end = Math.min(line.to, at + def.name.length);
+        definitionView.dispatch({ selection: { anchor: at, head: end }, effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+        definitionView.focus();
+    }
+    $('definition-close').addEventListener('click', () => $('definition-dialog').close());
+    $('definition-dialog').addEventListener('close', () => {
+        definitionView?.destroy();
+        definitionView = null;
+        editor.focus();
+    });
+    // On a control sequence, the menu of the editor offers its definition
+    editor.contentDOM.addEventListener('contextmenu', e => {
+        if (e.defaultPrevented || !isTexFile(openPath)) return;
+        const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
+        if (pos === null) return;
+        const line = editor.state.doc.lineAt(pos), col = pos - line.from;
+        const m = [...line.text.matchAll(/\\(?:[\p{L}@_:]+|[^\p{L}\s])/gu)]
+            .find(m => m.index <= col && col <= m.index + m[0].length);
+        if (!m) return;
+        e.preventDefault();
+        const text = !!selectedText(), readOnly = editor.state.readOnly;
+        const run = action => () => { editor.focus(); editing[action](); };
+        openFileMenu([
+            [`Go to the definition of ${m[0]}`, () => goToDefinition(line.from + m.index + 1)],
+            null,
+            ...text && !readOnly ? [['Cut', run('cut')]] : [],
+            ...text ? [['Copy', run('copy')]] : [],
+            ...readOnly ? [] : [['Paste', run('paste')]],
         ], e.clientX, e.clientY);
     });
 
@@ -4795,7 +4934,7 @@
         layout: () => ({ mode: layoutMode, orient, view }), setView, setKeyboard, settings,
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
-        previewAt, pagesShowing, showInPreview,
+        previewAt, pagesShowing, showInPreview, askEngine, goToDefinition, goBack,
         tags: () => tagIndex(), pageGlyphs, goToSource, overlay: () => overlay,
         problems: () => problems,
         worker: () => worker,
@@ -4811,6 +4950,7 @@
     function onWorkerMessage(e) {
         const data = e.data;
         if (!data) return;
+        if (data.cmd === 'answer') return answered(data);
 
         if (data.command === 'output') {
             const output = channels[data.channel];
@@ -5124,6 +5264,10 @@
                   action: () => { editor.focus(); runKey('Mod-f'); } },
                 { label: 'Go to line…', shortcut: mod + altKey + 'G', disabled: off,
                   action: () => { editor.focus(); runKey('Mod-Alt-g'); } },
+                { label: 'Go to the definition', shortcut: 'F12', disabled: off || !isTexFile(openPath),
+                  action: () => { editor.focus(); goToDefinition(); } },
+                { label: 'Back from the definition', shortcut: altKey + ',', disabled: !definitionStack.length,
+                  action: () => { editor.focus(); goBack(); } },
                 null,
                 { label: 'Show the line in the preview', shortcut: altKey + 'Enter', disabled: off, hidden: showCursor(),
                   action: () => showInPreview() },
