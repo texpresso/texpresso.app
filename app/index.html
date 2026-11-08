@@ -2582,6 +2582,10 @@
     // Until the engine has the changes of the text (rolled back for them),
     // the tags are those of the text before: the mark stays.
     let changesUntaken = false; // changes sent, the engine not rolled back for them
+    // Where the caret was drawn, or where the preview was clicked last: of
+    // the places of a text written several times, the caret takes the one
+    // nearest it ({ page, x, y } in bp)
+    let caretHint = null;
     async function markTags(scroll, request) {
         // pages laid out each time: a bound in case the output changes
         for (let tries = 0; tries < 4; tries++) {
@@ -2599,15 +2603,17 @@
         const doc = editor.state.doc, { head, anchor } = editor.state.selection.main;
         const at = placeOf(doc, head), path = openPath;
         const near = previewAt(path, at.line) ?? preview.current;
-        const order = [near, near - 1, near + 1].filter(i => i >= 0 && i < preview.count);
+        // (the page of the hint first: the text may be there too)
+        const order = [...new Set([caretHint?.page, near, near - 1, near + 1])]
+            .filter(i => i !== undefined && i >= 0 && i < preview.count);
         const missing = list => list.filter(i => !glyphsNow.has(i));
         const pagesOf = list => list.map(index => ({ index, glyphs: glyphsNow.get(index) }));
         if (missing(order).length) return missing(order);
-        let caret = tags.caret(pagesOf(order), path, at.line, at.column, textOf);
+        let caret = tags.caret(pagesOf(order), path, at.line, at.column, textOf, caretHint);
         if (!caret?.exact) {
             const rest = [...Array(preview.count).keys()].filter(i => !order.includes(i));
             if (missing(rest).length) return missing(rest);
-            const all = tags.caret(pagesOf([...order, ...rest]), path, at.line, at.column, textOf);
+            const all = tags.caret(pagesOf([...order, ...rest]), path, at.line, at.column, textOf, caretHint);
             if (all && (!caret || all.exact)) caret = all;
         }
         // While the engine works, the place may not be in the pages yet
@@ -2620,6 +2626,8 @@
             if (selected.length) rects = selected, kind = 'selection';
         }
         preview.mark(caret.page, rects, { scroll: scroll || cursorMoved, kind, focus: caret.rects });
+        const c = caret.rects[0];
+        caretHint = { page: caret.page, x: c.x0, y: (c.y0 + c.y1) / 2 };
         cursorMoved = false;
         return null;
     }
@@ -3982,6 +3990,7 @@
     async function caretAt(point, caret = true) {
         const index = tagIndex();
         const found = point && index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf, { caret });
+        if (found) caretHint = { page: point.index, x: point.x, y: point.y };
         return found && { ...found, path: projectFile(found.file) };
     }
     // The characters of a kind (word, space, other) around the one at pos,

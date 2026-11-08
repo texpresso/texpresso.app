@@ -19,7 +19,9 @@
 //   tags.update(clock, files, calls)      // the bytes of the channels
 //   tags.sourceAt(glyphs, x, y, textOf)   // → { file, line, column } or null
 //   tags.sourceAt(glyphs, x, y, textOf, { caret: true })  // between characters
-//   tags.caret(pages, file, line, column, textOf)  // → { page, rects } or null
+//   tags.caret(pages, file, line, column, textOf, hint)  // → { page, rects } or null
+//                                         // hint: { page, x, y }, of the glyphs
+//                                         // as good, the one nearest it
 //   tags.rangeRects(glyphs, file, from, to, textOf)  // → rects
 //   tags.pagesOf(pages, file, line0, line1, textOf)  // → indices of the pages
 //
@@ -59,6 +61,10 @@ function spacesOnly(data, line, column, shift) {
         if (i < chars.length && chars[i] !== ' ' && chars[i] !== '\t') return false;
     return true;
 }
+
+// How far a glyph of a page is from hint ({ page, x, y }): on another
+// page, farther than all of this one
+const hintDistance = (hint, page, g) => Math.abs(page - hint.page) * 1e7 + boxDistance(g, hint.x, hint.y);
 
 function boxDistance(g, x, y) {
     const dx = x < g.x0 ? g.x0 - x : x > g.x1 ? x - g.x1 : 0;
@@ -177,8 +183,12 @@ export class Tags {
 
     // The caret at line, column of file: before the glyph of the character
     // there, or after the glyph before it (the end of a word, of a line).
-    // pages: [{ index, glyphs }], the page wanted first. { page, rects } or null
-    caret(pages, file, line, column, textOf) {
+    // pages: [{ index, glyphs }], the page wanted first. The same text may
+    // be there several times (a macro writing its argument twice, its
+    // definition used here and there): of the glyphs as near the place, the
+    // one nearest hint ({ page, x, y }: where the caret was, or a click),
+    // else the first. { page, rects } or null
+    caret(pages, file, line, column, textOf, hint = null) {
         const stretches = this.stretches(file, line, column, line, column, textOf);
         const atCall = this.callCaret(pages, stretches, textOf(file), line, column);
         if (atCall) return atCall;
@@ -191,7 +201,10 @@ export class Tags {
                     // a glyph after the target is worth less than the one
                     // before it at the same distance: the caret follows text
                     const d = Math.abs(t - target) * 2 + (t > target ? 1 : 0);
-                    if (!best || d < best.d) best = { d, page: index, g, after: t < target, shift: t - target };
+                    if (best && d > best.d) continue;
+                    const away = hint ? hintDistance(hint, index, g) : 0;
+                    if (!best || d < best.d || away < best.away)
+                        best = { d, away, page: index, g, after: t < target, shift: t - target };
                 }
         if (!best) return null;
         // exact: at the glyph of the character, or just after the one
