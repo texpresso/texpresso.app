@@ -2180,6 +2180,21 @@
         }
         keys = settings.vim ? Prec.highest(vimModule.vim({ status: true })) : [];
         editor.dispatch({ effects: editorKeys.reconfigure(keys) });
+        if (settings.vim) vimSharedUndo();
+    }
+    // u, Ctrl-R, :undo and :redo use the history of CodeMirror, which the
+    // files of a shared project do not have (their undo history is a
+    // Y.UndoManager, see ui/collab.js): there, those of the keys (Ctrl-Z),
+    // as the Edit menu does
+    let vimUndoSet = false;
+    function vimSharedUndo() {
+        const commands = vimModule.getCM(editor)?.constructor.commands;
+        if (vimUndoSet || !commands) return;
+        vimUndoSet = true;
+        const { undo, redo } = commands;
+        const sharedFile = () => !!(openPath && stateTexts.get(openPath));
+        commands.undo = cm => sharedFile() ? runKey('Mod-z') : undo(cm);
+        commands.redo = cm => sharedFile() ? runKey('Mod-y', 'Mod-Shift-z', 'Ctrl-Shift-z') : redo(cm);
     }
     if (settings.vim) setKeys();
 
