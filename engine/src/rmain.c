@@ -130,6 +130,9 @@ struct vfs_entry {
     size_t read_end;
     // Opened as a binary file: any change invalidates from first_use
     bool binary;
+    // The edits of the text (struct text_edit), in order: version n is the
+    // text after the first n (see input_translate)
+    struct xbuffer edits;
   } input;
 
   // 1 + the step at which the engine first looked this entry up, 0 if never
@@ -207,6 +210,9 @@ typedef struct {
 
   // Pages shipped out, errors seen
   int pages, errors;
+
+  // The places given to the clock by the shadows (see shadow_alias)
+  size_t shadow_aliases;
 
   int handle_top;
   handle_t handles[];
@@ -379,6 +385,41 @@ static void request_snapshot(void)
 {
   state.want_snapshot = true;
   retcon_trail_request_yield();
+}
+
+// An edit of a text: [removed] bytes at [at] replaced by [inserted]
+struct text_edit
+{
+  uint64_t at, removed, inserted;
+};
+
+static uint32_t input_version(struct vfs_input *in)
+{
+  return in->edits.len / sizeof(struct text_edit);
+}
+
+static void input_edited(struct vfs_input *in, uint64_t at, uint64_t removed, uint64_t inserted)
+{
+  struct text_edit e = {at, removed, inserted};
+  xbuffer_ensure(&in->edits, in->edits.len + sizeof e);
+  memcpy(in->edits.data + in->edits.len, &e, sizeof e);
+  in->edits.len += sizeof e;
+}
+
+// The offset now of the [len] bytes at [*offset] in version [version] of
+// the text: false if an edit since changed them
+static bool input_translate(struct vfs_input *in, uint32_t version, uint64_t *offset, uint64_t len)
+{
+  const struct text_edit *e = (const void *)in->edits.data;
+  for (uint32_t i = version, n = input_version(in); i < n; i++)
+  {
+    if (*offset + len <= e[i].at)
+      continue;
+    if (*offset < e[i].at + e[i].removed)
+      return false;
+    *offset = *offset - e[i].removed + e[i].inserted;
+  }
+  return true;
 }
 
 static unsigned char input_at(struct vfs_input *in, size_t i)
@@ -1234,14 +1275,36 @@ static void byte_place(struct vfs_entry *e, size_t b, int *line, int *column);
 // files of the project are copied from: the text of the distribution has
 // nothing to show. A file read in a later pass (an .aux) has its serial of
 // that pass.
+//
+// The text copied may be edited since (the edit log, input_translate): a
+// run is read back at its offset now, and so is each place the clock got
+// from a shadow (an alias, struct shadow_alias), posted again at its
+// offset now after each edit (post_clock), or nowhere if the edit changed
+// its text. An edit does not invalidate those reads: the table of contents
+// read before the sections stays, at their new places.
 struct shadow_run
 {
-  uint64_t at;     // offset in the file written
+  uint64_t at;      // offset in the file written
   uint32_t len;
-  int32_t file;    // serial of the file copied in the clock, when written
+  int32_t file;     // serial of the file copied in the clock, when written
   struct vfs_entry *source;
-  uint64_t offset; // offset there
+  uint64_t offset;  // offset there, in its version of then
+  uint32_t version;
 };
+
+// A place given to the clock by a shadow: the bytes from [clock] in the
+// log are [len] bytes of [source] (serial [file]) at the offset of its
+// entry, in version [version] of its text
+struct shadow_alias
+{
+  uint32_t clock, len;
+  int32_t file;
+  uint32_t version;
+  struct vfs_entry *source;
+};
+static struct xbuffer shadow_aliases;
+// The first clock whose entry has to be posted again (an edit moved it)
+static uint32_t shadow_repost = UINT32_MAX;
 
 // The serial of [e] in the clock now: [serial] if it is still that file,
 // else the last opening of it; -1 if not open yet
@@ -1278,14 +1341,16 @@ static void shadow_byte(struct vfs_output *o, uint32_t tag, unsigned char c)
   struct shadow_run *runs = (void *)o->shadow.data;
   size_t n = o->shadow.len / sizeof *runs;
   struct shadow_run *r = n ? &runs[n - 1] : NULL;
-  if (r && r->at + r->len == at && r->file == o->shadow_file && r->offset + r->len == b)
+  uint32_t version = input_version(&src->input);
+  if (r && r->at + r->len == at && r->file == o->shadow_file && r->offset + r->len == b &&
+      r->version == version)
   {
     r->len++;
     return;
   }
   xbuffer_ensure(&o->shadow, o->shadow.len + sizeof *runs);
   r = (void *)(o->shadow.data + o->shadow.len);
-  *r = (struct shadow_run){at, 1, o->shadow_file, src, b};
+  *r = (struct shadow_run){at, 1, o->shadow_file, src, b, version};
   o->shadow.len += sizeof *runs;
 }
 
@@ -1300,6 +1365,19 @@ static void shadow_truncate(struct vfs_output *o)
     runs[n - 1].len = len - runs[n - 1].at;
   o->shadow.len = n * sizeof *runs;
   o->shadow_tag = 0;
+}
+
+// [e] was edited: the places the clock got from its text are posted again
+static void shadow_edited(struct vfs_entry *e)
+{
+  const struct shadow_alias *al = (const void *)shadow_aliases.data;
+  for (size_t i = 0, n = shadow_aliases.len / sizeof *al; i < n; i++)
+    if (al[i].source == e)
+    {
+      if (al[i].clock < shadow_repost)
+        shadow_repost = al[i].clock;
+      return;
+    }
 }
 
 // The runs of [bytes] from [offset] of the file read by [handle] that are
@@ -1333,19 +1411,29 @@ const uint64_t *ttstub_input_shadow(ttbc_input_handle_t *handle, uint64_t offset
     if (serial < 0)
       continue;
     uint64_t from = r->at > offset ? r->at : offset, to = r->at + r->len < end ? r->at + r->len : end;
+    // (where the bytes are now, if not edited since)
+    uint64_t base = r->offset + (from - r->at);
+    if (!input_translate(&src->input, r->version, &base, to - from))
+      continue;
     // (the bytes that are still those of the file copied)
     for (uint64_t a = from; a < to;)
     {
       uint64_t z = a;
-      while (z < to && z < o->contents.len && r->offset + (z - r->at) < source_length(src) &&
-             input_at(&src->input, r->offset + (z - r->at)) == (unsigned char)o->contents.data[z])
+      while (z < to && z < o->contents.len && base + (z - from) < source_length(src) &&
+             input_at(&src->input, base + (z - from)) == (unsigned char)o->contents.data[z])
         z++;
       if (z > a)
       {
-        uint64_t q[4] = {a - offset, z - a, (uint64_t)serial, r->offset + (a - r->at)};
+        uint64_t q[4] = {a - offset, z - a, (uint64_t)serial, base + (a - from)};
         xbuffer_ensure(&shadow_answer, shadow_answer.len + sizeof q);
         memcpy(shadow_answer.data + shadow_answer.len, q, sizeof q);
         shadow_answer.len += sizeof q;
+        // (the place the clock logs, at its line from input_clock)
+        struct shadow_alias al = {input_clock + (uint32_t)(a - offset), (uint32_t)(z - a), serial,
+                                  input_version(&src->input), src};
+        xbuffer_ensure(&shadow_aliases, shadow_aliases.len + sizeof al);
+        memcpy(shadow_aliases.data + shadow_aliases.len, &al, sizeof al);
+        shadow_aliases.len += sizeof al;
       }
       a = z > a ? z : a + 1;
     }
@@ -2498,9 +2586,54 @@ static void put_u32(unsigned char *p, uint32_t v)
 }
 
 // Post what the clock gained since the last time
+// The index of the entry of the log at [clock], or of the first after it
+static int clock_index(uint32_t clock)
+{
+  int lo = 0, hi = input_clock_log_len;
+  while (lo < hi)
+  {
+    int mid = (lo + hi) / 2;
+    if (input_clock_log[mid].clock < clock)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
+
+// The file and offset of an entry of the log as posted: a place given by a
+// shadow at its offset now in the file copied, or nowhere (-1) if edited
+static void clock_place(const input_clock_entry *e, int32_t *file, uint64_t *offset)
+{
+  const struct shadow_alias *al = (const void *)shadow_aliases.data;
+  size_t lo = 0, hi = shadow_aliases.len / sizeof *al;
+  *file = e->file;
+  *offset = e->offset;
+  while (lo < hi)
+  {
+    size_t mid = (lo + hi) / 2;
+    if (al[mid].clock < e->clock)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  if (lo == shadow_aliases.len / sizeof *al || al[lo].clock != e->clock || al[lo].file != e->file)
+    return;
+  if (!input_translate(&al[lo].source->input, al[lo].version, offset, al[lo].len))
+    *file = -1, *offset = 0;
+}
+
 static void post_clock(void)
 {
   unsigned char buf[16 * 64];
+  // (after an edit: the entries from the first place it moved)
+  if (shadow_repost != UINT32_MAX)
+  {
+    int k = clock_index(shadow_repost);
+    if (k < clock_posted.log)
+      clock_posted.log = k;
+    shadow_repost = UINT32_MAX;
+  }
   while (clock_posted.log < input_clock_log_len)
   {
     int n = input_clock_log_len - clock_posted.log;
@@ -2509,9 +2642,12 @@ static void post_clock(void)
     for (int i = 0; i < n; i++)
     {
       input_clock_entry *e = &input_clock_log[clock_posted.log + i];
+      int32_t file;
+      uint64_t offset;
+      clock_place(e, &file, &offset);
       put_u32(buf + 16 * i, e->clock);
-      put_u32(buf + 16 * i + 4, e->file);
-      put_u32(buf + 16 * i + 8, e->offset);
+      put_u32(buf + 16 * i + 4, file);
+      put_u32(buf + 16 * i + 8, offset);
       put_u32(buf + 16 * i + 12, e->parent);
     }
     post_output(CHAN_CLOCK, 16 * clock_posted.log, buf, 16 * n, NULL, 0);
@@ -2611,6 +2747,7 @@ static void *outside_save(void)
   s->pdiag = state.bdiag.offset;
   s->pages = state.pages;
   s->errors = state.errors;
+  s->shadow_aliases = shadow_aliases.len;
   s->handle_top = handle_top;
   memcpy(s->handles, handles, handle_top * sizeof(handle_t));
   for (int i = 0; i < handle_top; i++)
@@ -2635,6 +2772,7 @@ static void outside_restore(void *saved)
   pending = false;
   state.pages = s->pages;
   state.errors = s->errors;
+  shadow_aliases.len = s->shadow_aliases;
 
   memcpy(handles, s->handles, s->handle_top * sizeof(handle_t));
   for (int i = s->handle_top; i < handle_top; i++)
@@ -2803,12 +2941,14 @@ int tex_set_file(const char *path, const void *data, size_t len)
     // Was missing, or read as a whole
     if (e->first_use)
       invalid = e->first_use - 1;
+    if (e->input.data)
+      input_edited(&e->input, 0, e->input.prefix + e->input.suffix, len);
   }
   else
   {
     // Text: invalidate from the first read of the first changed byte
     struct vfs_input *in = &e->input;
-    size_t old_len = in->prefix + in->suffix, p = 0;
+    size_t old_len = in->prefix + in->suffix, p = 0, s = 0;
     const unsigned char *d = data;
     while (p < old_len && p < len && d[p] == input_at(in, p))
       p++;
@@ -2816,7 +2956,13 @@ int tex_set_file(const char *path, const void *data, size_t len)
       return 0;
     if (p < in->read_end && tracker_cycle(&in->tracker, p) < invalid)
       invalid = tracker_cycle(&in->tracker, p);
+    // (the edit: between the bytes kept at both ends)
+    while (s < old_len - p && s < len - p && d[len - 1 - s] == input_at(in, old_len - 1 - s))
+      s++;
+    if (p < old_len || p < len)
+      input_edited(in, p, old_len - p - s, len - p - s);
   }
+  shadow_edited(e);
 
 store:
   free(e->input.data);
@@ -2967,6 +3113,8 @@ int tex_patch_file(const char *path, size_t from, size_t to, const void *data, s
   unsigned int invalid = NO_CYCLE;
   if (p < in->read_end)
     invalid = tracker_cycle(&in->tracker, p);
+  input_edited(in, from, to - from, len);
+  shadow_edited(e);
 
   input_move_gap(in, to);
   in->prefix = from;
@@ -3542,6 +3690,11 @@ static bool converge(void)
     xbuffer_ensure(&base->contents, last->contents.len);
     memcpy(base->contents.data, last->contents.data, last->contents.len);
     base->contents.len = last->contents.len;
+    // (and its shadow, the places of its text)
+    xbuffer_ensure(&base->shadow, last->shadow.len);
+    memcpy(base->shadow.data, last->shadow.data, last->shadow.len);
+    base->shadow.len = last->shadow.len;
+    base->shadow_tag = 0;
 
     // (not read: its next reads get the new version, no pass needed)
     if (read == NO_CYCLE)
