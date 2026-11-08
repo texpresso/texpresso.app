@@ -340,6 +340,8 @@
   #problems .info .sev { color: var(--info); }
   #problems .loc { flex: none; color: var(--muted); font-family: ui-monospace, monospace; font-size: .8rem; }
   #problems .msg { overflow-wrap: anywhere; }
+  #problems .fix { margin-left: .6rem; color: var(--muted); white-space: nowrap; }
+  #problems .fix button { font-size: .8rem; padding: 0 .4rem; }
   #problems .empty { color: var(--muted); }
   #problem-count .e { color: var(--error); }
   #problem-count .w { color: var(--warning); }
@@ -917,7 +919,7 @@
     import { XdvViewer } from './renderer/render.js';
     import { darkPalette } from './renderer/color.js';
     import { texCompletion, definitionAt, fromBytes, QUERY } from './ui/complete.js';
-    import { hintFor, hoverHints, hintTargetAt } from './ui/hints.js';
+    import { hintFor, hoverHints, hintTargetAt, providersOf } from './ui/hints.js';
     import { stripTags } from './renderer/xdv.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { Sync } from './ui/sync.js';
@@ -1386,6 +1388,13 @@
         return labels;
     }
 
+    // Whether the document loads the package at that line of the file open
+    // (LaTeX defines \ver@NAME.sty)
+    async function packageLoaded(name, line, path = openPath) {
+        const fields = await askEngine({ kind: QUERY.prefix, path, line, column: 0, arg: `ver@${name}.sty`, flag: 0 });
+        return !!fields?.length && fields[0] === `ver@${name}.sty`;
+    }
+
     // The hint of the control sequence or environment (ui/hints.js), from
     // where the engine has it defined (without an engine, as LaTeX does)
     async function hintAt(state, cs) {
@@ -1402,7 +1411,8 @@
         const def = await definitionAt(state, cs.from + 1, askEngine, openPath);
         if (def && !def.name) return null;
         const where = !def ? null : def.path ? { path: def.path }
-            : /primitive/.test(def.reason) ? { kind: 'primitive' } : /format/.test(def.reason) ? {} : { path: '?' };
+            : /primitive/.test(def.reason) ? { kind: 'primitive' } : /format/.test(def.reason) ? {}
+            : { path: '?', undefined: def.reason === 'undefined', loaded: name => packageLoaded(name, state.doc.lineAt(cs.from).number) };
         return hintFor(def?.name ?? state.sliceDoc(cs.from, cs.to), where);
     }
 
@@ -3409,6 +3419,7 @@
             li.querySelector('.sev').textContent = icons[p.severity];
             li.querySelector('.loc').textContent = p.file ? `${p.file}${p.line ? ':' + p.line : ''}` : '';
             li.querySelector('.msg').textContent = p.message;
+            suggestPackages(li, p);
             if (p.file && project.files.has(p.file)) {
                 li.classList.add('link');
                 li.title = 'Show in the editor';
@@ -3421,6 +3432,48 @@
         }));
         if (!problems.length) problemsEl.innerHTML = '<li class="empty">No problems</li>';
         showEngineFix();
+    }
+
+    // An undefined command: the package defining it (ui/hints.js), with a
+    // button adding it to the preamble
+    async function suggestPackages(li, p) {
+        if (!/^Undefined control sequence/.test(p.message) || !p.file || !p.line) return;
+        const bytes = textOf(p.file);
+        const text = bytes ? decoder.decode(bytes).split('\n')[p.line - 1] ?? '' : '';
+        const seen = new Set();
+        for (const m of text.matchAll(/\\([A-Za-z@]+)/g)) {
+            const names = await providersOf(m[1]);
+            if (!names.length || seen.has(m[1])) continue;
+            seen.add(m[1]);
+            const def = await askEngine({ kind: QUERY.definition, path: p.file, line: p.line,
+                                          column: [...text.slice(0, m.index + 1)].length, arg: text });
+            if (!def || def[1] || def[2] !== 'undefined') continue;
+            if ((await Promise.all(names.map(n => packageLoaded(n, p.line, p.file)))).some(Boolean)) continue;
+            const fix = document.createElement('span');
+            fix.className = 'fix';
+            const add = Object.assign(document.createElement('button'), { type: 'button', textContent: `Add \\usepackage{${names[0]}}` });
+            add.title = `\\${m[1]} is defined by ${names.join(', ')}`;
+            add.addEventListener('click', e => { e.stopPropagation(); addPackage(names[0]); });
+            fix.append(`\\${m[1]}: `, add);
+            li.querySelector('.msg').append(fix);
+        }
+    }
+    // \usepackage{name} in the preamble of the main file: after its last
+    // \usepackage, else before \begin{document}
+    function addPackage(name) {
+        if (!project.main) return notify('No main file to add the package to.');
+        openFile(project.main);
+        reveal('edit');
+        const doc = editor.state.doc, text = doc.toString();
+        const end = text.search(/^[ \t]*\\begin\{document\}/m);
+        const preamble = end < 0 ? text : text.slice(0, end);
+        const last = [...preamble.matchAll(/^[ \t]*\\usepackage\b.*$/gm)].at(-1);
+        const at = last ? last.index + last[0].length + 1 : end < 0 ? 0 : end;
+        const insert = `\\usepackage{${name}}\n`;
+        const pos = Math.min(at, doc.length);
+        editor.dispatch({ changes: { from: pos, insert: pos === doc.length && last ? `\n${insert}` : insert },
+                          selection: { anchor: pos + insert.length - 1 }, scrollIntoView: true });
+        editor.focus();
     }
 
     // -----------------------------------------------------------

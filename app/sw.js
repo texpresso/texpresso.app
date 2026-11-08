@@ -21,7 +21,7 @@ const CACHE = 'texpresso';
 // be missing until then. With the images of the manual (its <img>).
 const ON_DEMAND = ['manual.html', 'manual.tex', 'vendor/codemirror/vim.js', 'vendor/pdfjs/pdf.worker.min.mjs',
     'xdvipdfmx.js', 'xdvipdfmx.wasm', 'vendor/fzstd.mjs', 'vendor/usage/usage.json',
-    ...['hints.lst', 'packages.json', 'local.json', 'packages.desc.json', 'latex.ltx.json', 'primitives.json'].map(f => `vendor/hints/${f}`)];
+    ...['hints.lst', 'packages.json', 'local.json', 'packages.desc.json', 'providers.json', 'latex.ltx.json', 'primitives.json'].map(f => `vendor/hints/${f}`)];
 
 self.addEventListener('install', e => {
     self.skipWaiting();

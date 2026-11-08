@@ -14,6 +14,11 @@
 //     the project, or none: the format; kind: macro or primitive), or null
 //     where it is not known: { name, args, text, file, package }, package
 //     { name, docs, ctan } (its addresses), or null
+//     A command undefined where it is (where { path: '?', undefined: true,
+//     loaded }: loaded(package), a promise of whether the document loads
+//     it) gets the packages defining it (providers.json, the most used
+//     first) that the document does not load: { ..., suggest: [names] }.
+//   providersOf(name): a promise of the packages defining the command
 //   packageHint(name, kind): the hint of the package (or class) name
 //   hintElement(hint): the hint shown, an element
 //   hoverHints(hintAt, delay): the hint of the control sequence or
@@ -72,6 +77,10 @@ export async function hintFor(name, where, kind = 'commands') {
     // defined only in a tikzpicture; no engine), that of the package
     // defining it where it is (local.json).
     const local = (await load()).local[kind]?.[bare];
+    if (where?.undefined && kind === 'commands') {
+        const suggested = await suggestion(bare, where);
+        if (suggested) return suggested;
+    }
     const order = file ? [file, 'latex.ltx', 'primitives'] : path === '?' ? [local]
         : path ? [] : where?.kind === 'primitive' ? ['primitives', 'latex.ltx'] : ['latex.ltx', 'primitives'];
     if (!where) order.push(local);
@@ -83,8 +92,28 @@ export async function hintFor(name, where, kind = 'commands') {
     if (!file && found === local && local) file = local;
     const pkg = file ? await packageFor(file) : found === 'latex.ltx' && where?.kind !== 'primitive' ? LATEX : null;
     if (!entry && !pkg) return null;
+    if (!entry && !pkg) return null;
     const [args, text] = Array.isArray(entry) ? entry : ['', entry ?? ''];
     return { name: kind === 'commands' ? `\\${bare}` : `\\begin{${bare}}`, args, text, file, package: pkg };
+}
+
+let providers = null;
+export async function providersOf(name) {
+    return (await (providers ??= get('providers.json', 'json')))?.[name.replace(/^\\/, '')] ?? [];
+}
+
+// An undefined command: the packages to load for it. None when one of them
+// is loaded (the command is defined only in an environment, or later).
+async function suggestion(bare, where) {
+    const names = await providersOf(bare);
+    const loaded = await Promise.all(names.map(p => where.loaded?.(p) ?? false));
+    if (!names.length || loaded.some(Boolean)) return null;
+    let entry = null;
+    for (const t of [...names.map(n => `${n}.sty`), (await load()).local.commands?.[bare], 'latex.ltx'])
+        if (t && (entry = (await table(t))?.commands?.[bare])) break;
+    const [args, text] = Array.isArray(entry) ? entry : ['', entry ?? ''];
+    const pkg = { ...await packageFor(`${names[0]}.sty`), name: names[0] };
+    return { name: `\\${bare}`, args, text, file: null, package: pkg, suggest: names };
 }
 
 let descriptions = null;
@@ -100,6 +129,13 @@ export function hintElement(hint) {
     if (hint.name && (hint.text || hint.args))
         box.appendChild(document.createElement('code')).textContent = hint.name + (/^\w/.test(hint.args) ? ' ' : '') + hint.args;
     if (hint.text) box.appendChild(document.createElement('p')).textContent = hint.text;
+    if (hint.suggest) {
+        const p = box.appendChild(document.createElement('p'));
+        const code = document.createElement('code');
+        code.textContent = `\\usepackage{${hint.suggest[0]}}`;
+        p.append('Not defined here: ', code, ' defines it',
+                 hint.suggest.length > 1 ? ` (also ${hint.suggest.slice(1).join(', ')}).` : '.');
+    }
     const pkg = hint.package;
     if (pkg) {
         const links = box.appendChild(document.createElement('p'));
