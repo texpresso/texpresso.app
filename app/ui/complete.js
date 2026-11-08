@@ -17,7 +17,7 @@
 
 import { hintFor, packageHint, hintElement, symbols } from './hints.js';
 
-export const QUERY = { complete: 0, prefix: 1, environments: 2, definition: 3 };
+export const QUERY = { complete: 0, prefix: 1, environments: 2, definition: 3, trace: 4 };
 
 // The commands whose arguments are completed, by kind
 const ARGUMENTS = {

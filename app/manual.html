@@ -273,7 +273,9 @@ as in the text around; on a touch screen, a tap follows the link).</p>
 
 <h2 id="problems">Errors and output</h2>
 <p>Below the editor, <span class="ui">Problems</span> lists the errors and warnings of the document,
-with their file and line. Click one to go to its line. <span class="ui">Output</span> shows the log
+with their file, line and column. Click one to go to its place. An error has a
+<span class="ui">trace</span>: the token at fault, then the macro calls it was in, out to your
+text, each opening its place (in a package: read only). <span class="ui">Output</span> shows the log
 of TeX, as a terminal would. The ✓ at the top turns into ✕ when something goes wrong; hover over
 it for details. <span class="ui">▾</span> folds the panel away, to give the editor its height.</p>
 <figure><a href="manual/problems.webp" target="_blank"><img src="manual/problems.webp" alt="An unclosed \emph in the source; the Problems panel lists the error and the warnings it causes" width="1280" height="800" loading="lazy"></a>
