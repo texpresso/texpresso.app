@@ -24,6 +24,7 @@
 import { BUNDLES, DEFAULT_BUNDLE } from './config.js';
 import { Prefetcher, RETRY_DELAYS, STARTUP_DELAYS, retryable, fetchRetrying, unhash, forget, retryUrl, loadList, fileUrl as listUrl, parseDeps, preambleFiles } from './ui/prefetch.js';
 import { sha256 } from './ui/sha256.js';
+import { run as runMinted } from './minted.js';
 
 function pickBackend() {
     const forced = new URLSearchParams(self.location.search).get('backend');
@@ -255,7 +256,7 @@ function getCandidates(path, exts) {
 let bundleNocase = null;
 
 function makeHost(M, set, fetchBundleFile, session) {
-    let found = null;
+    let found = null, mintedAnswer = null;
 
     function tryBundle(candidates, i) {
         while (i < candidates.length && !set.has(candidates[i]))
@@ -326,6 +327,34 @@ function makeHost(M, set, fetchBundleFile, session) {
             return 1;
         },
         poll: (reason, cycle) => session.poll(reason, cycle),
+        // latexminted (lio_system, minted.js): the size of the answer, which
+        // mintedFetch copies: the status, the number of files, then each name
+        // and contents (lengths in 4 bytes, little-endian)
+        minted(args, data) {
+            const decoder = new TextDecoder();
+            const { status, files } = runMinted(args, data, name => {
+                const d = userFiles.get(name.replace(/^\.\//, ''));
+                return d ? decoder.decode(d) : null;
+            });
+            const encoder = new TextEncoder();
+            const parts = files.flatMap(([name, text]) => [encoder.encode(name), encoder.encode(text)]);
+            const out = new Uint8Array(8 + parts.reduce((n, p) => n + 4 + p.length, 0));
+            const view = new DataView(out.buffer);
+            view.setUint32(0, status, true);
+            view.setUint32(4, files.length, true);
+            let at = 8;
+            for (const p of parts) {
+                view.setUint32(at, p.length, true);
+                out.set(p, at + 4);
+                at += 4 + p.length;
+            }
+            mintedAnswer = out;
+            return out.length;
+        },
+        mintedFetch(ptr, size) {
+            M.HEAPU8.set(mintedAnswer.subarray(0, size), ptr);
+            mintedAnswer = null;
+        },
     };
 }
 

@@ -625,7 +625,7 @@ app() {
   fi
   rsync -a --exclude '*.map' --exclude build.sh \
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
-    "$APP/dropbox.html" "$APP/import.html" \
+    "$APP/minted.js" "$APP/minted" "$APP/dropbox.html" "$APP/import.html" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
     "$APP/renderer" "$APP/ui" "$APP/vendor" "$dir/"
   for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
