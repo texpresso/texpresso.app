@@ -79,18 +79,26 @@ export function parsePdfColor(literal, base = null) {
 
 const pdfLiteral = text => /\((.*)\)/s.exec(text)?.[1];
 
+// A literal of a stack that is not a color (null: none, a color)
+const isCode = literal => !!literal?.trim() && parsePdfColor(literal) === undefined;
+
 class Stack {
     constructor(origin = null) {
         this.origin = origin;
         this.items = [];
         this.page = false;
+        // pdfcolorstacks: the literals, of the origin then of the items
+        // (some are not colors: transparency's "/TRP0 gs")
+        this.literals = [null];
     }
     clone() {
         const s = new Stack(this.origin);
         s.items = this.items.slice();
         s.page = this.page;
+        s.literals = this.literals.slice();
         return s;
     }
+    get literal() { return this.literals.at(-1); }
     get top() { return this.items.length ? this.items.at(-1) : this.origin; }
     set top(color) {
         if (this.items.length) this.items[this.items.length - 1] = color;
@@ -103,6 +111,9 @@ export class ColorStacks {
         this.main = new Stack();
         this.stacks = new Map(); // pdfcolorstack index → Stack
         this.current = null;
+        // The PDF code of the last special that is not a color (a stack of
+        // transparency), for the renderer to run, or null
+        this.code = null;
     }
 
     clone() {
@@ -118,14 +129,21 @@ export class ColorStacks {
     pageColor() {
         let color = this.main.top;
         for (const s of this.stacks.values())
-            if (s.page) color = s.top;
+            if (s.page && !isCode(s.literal)) color = s.top;
         return color;
+    }
+
+    // The PDF code that is not a color at the beginning of a page: that of
+    // the stacks declared with "page"
+    pageCode() {
+        return [...this.stacks.values()].filter(s => s.page && isCode(s.literal)).map(s => s.literal);
     }
 
     // Interpret a special. Returns true if it is a color special, after
     // updating this.current; false otherwise.
     special(text) {
         let m, stack = this.main, color;
+        this.code = null;
         if ((m = /^\s*color\s+(push|pop)\b\s*(.*)$/s.exec(text))) {
             // An unknown color is pushed as the current one, so that the
             // matching pop stays balanced.
@@ -144,16 +162,38 @@ export class ColorStacks {
                 else stack.top = color;
             }
         } else if ((m = /^\s*pdfcolorstackinit\s+(\d+)\s*(.*)$/s.exec(text))) {
-            stack = new Stack(parsePdfColor(pdfLiteral(m[2]) ?? '') ?? null);
+            const literal = pdfLiteral(m[2]) ?? '';
+            stack = new Stack(parsePdfColor(literal) ?? null);
             stack.page = /^\s*page\b/.test(m[2]);
+            stack.literals = [literal];
             this.stacks.set(+m[1], stack);
+            // (a stack of other code: nothing to run when declared)
+            if (isCode(literal)) return true;
         } else if ((m = /^\s*pdfcolorstack\s+(\d+)\s+(push|pop|set|current)\b\s*(.*)$/s.exec(text))) {
             stack = this.stacks.get(+m[1]);
             if (!stack) return true; // undefined stack: ignored
-            if (m[2] === 'pop') stack.items.pop();
-            else if (m[2] !== 'current' && (color = parsePdfColor(pdfLiteral(m[3]) ?? '', stack.top)) !== undefined) {
-                if (m[2] === 'push') stack.items.push(color);
-                else stack.top = color;
+            if (m[2] === 'pop') {
+                if (stack.items.length) {
+                    stack.items.pop();
+                    stack.literals.pop();
+                }
+            } else if (m[2] !== 'current') {
+                // An unknown literal keeps the color: the pop stays balanced
+                const literal = pdfLiteral(m[3]) ?? '';
+                color = parsePdfColor(literal, stack.top) ?? stack.top;
+                if (m[2] === 'push') {
+                    stack.items.push(color);
+                    stack.literals.push(literal);
+                } else {
+                    stack.top = color;
+                    stack.literals[stack.literals.length - 1] = literal;
+                }
+            }
+            // What dvipdfmx writes is the literal of the top: a color, or
+            // other PDF code, which does not change the color
+            if (isCode(stack.literal)) {
+                this.code = stack.literal;
+                return true;
             }
         } else
             return false;
