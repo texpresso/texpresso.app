@@ -143,6 +143,14 @@ struct vfs_entry {
   struct vfs_output {
     unsigned int cycle;
     struct xbuffer contents;
+    // The runs of contents that are copies of other files (struct
+    // shadow_run, by offset): see ttstub_input_shadow
+    struct xbuffer shadow;
+    // the tag of the token whose bytes were written last, its file in the
+    // clock and the offset of its last byte there
+    uint32_t shadow_tag;
+    int32_t shadow_file;
+    uint64_t shadow_byte;
     struct vfs_output *previous;
     struct xtracker tracker;
   } *output;
@@ -337,6 +345,7 @@ static void release_output(struct vfs_output *output)
 {
   xtracker_release(&output->tracker);
   free(output->contents.data);
+  free(output->shadow.data);
   free(output);
 }
 
@@ -1212,6 +1221,146 @@ static handle_t *channel_handle(enum output_channel chan)
   return h;
 }
 
+static int clock_entry(uint32_t tag);
+static struct vfs_entry *clock_source(int serial);
+static void byte_place(struct vfs_entry *e, size_t b, int *line, int *column);
+
+// The shadows of the files written: the runs of their bytes that are
+// copies of the text of other files, from the places in the clock of the
+// tokens a \write prints (input_clock_print_tag, as each byte is written),
+// for the bytes that are those of the place. Read back (a beamer frame
+// written to .vrb, the titles of a .toc), the clock maps them to the files
+// they were copied from (ttstub_input_shadow, input_clock_line). Only the
+// files of the project are copied from: the text of the distribution has
+// nothing to show. A file read in a later pass (an .aux) has its serial of
+// that pass.
+struct shadow_run
+{
+  uint64_t at;     // offset in the file written
+  uint32_t len;
+  int32_t file;    // serial of the file copied in the clock, when written
+  struct vfs_entry *source;
+  uint64_t offset; // offset there
+};
+
+// The serial of [e] in the clock now: [serial] if it is still that file,
+// else the last opening of it; -1 if not open yet
+static int32_t clock_serial(struct vfs_entry *e, int32_t serial)
+{
+  if (serial >= 0 && serial < input_clock_file_count && clock_source(serial) == e)
+    return serial;
+  for (int32_t i = input_clock_file_count - 1; i >= 0; i--)
+    if (clock_source(i) == e)
+      return i;
+  return -1;
+}
+
+// The length of the text of [e]
+static size_t source_length(struct vfs_entry *e) { return e->input.prefix + e->input.suffix; }
+
+#ifndef RETCON_LUATEX
+// A byte [c] of a \write ending [o], printed for the token of [tag] (the
+// tags of LuaTeX's \write: to do)
+static void shadow_byte(struct vfs_output *o, uint32_t tag, unsigned char c)
+{
+  uint64_t at = o->contents.len - 1, b;
+  if (tag == o->shadow_tag)
+    b = ++o->shadow_byte; // the next byte of the token (a control sequence, UTF-8)
+  else
+  {
+    int k = clock_entry(tag);
+    o->shadow_tag = tag;
+    o->shadow_file = k < 0 ? -1 : input_clock_log[k].file;
+    b = o->shadow_byte = k < 0 ? 0 : input_clock_log[k].offset + (tag - input_clock_log[k].clock);
+  }
+  struct vfs_entry *src = o->shadow_file >= 0 ? clock_source(o->shadow_file) : NULL;
+  if (!src || strncmp(src->path, "bundle://", 9) == 0 || b >= source_length(src) ||
+      input_at(&src->input, b) != c)
+    return;
+  struct shadow_run *runs = (void *)o->shadow.data;
+  size_t n = o->shadow.len / sizeof *runs;
+  struct shadow_run *r = n ? &runs[n - 1] : NULL;
+  if (r && r->at + r->len == at && r->file == o->shadow_file && r->offset + r->len == b)
+  {
+    r->len++;
+    return;
+  }
+  xbuffer_ensure(&o->shadow, o->shadow.len + sizeof *runs);
+  r = (void *)(o->shadow.data + o->shadow.len);
+  *r = (struct shadow_run){at, 1, o->shadow_file, src, b};
+  o->shadow.len += sizeof *runs;
+}
+#endif
+
+// After a backtrack: the runs of the bytes left
+static void shadow_truncate(struct vfs_output *o)
+{
+  struct shadow_run *runs = (void *)o->shadow.data;
+  size_t n = o->shadow.len / sizeof *runs, len = o->contents.len;
+  while (n > 0 && runs[n - 1].at >= len)
+    n--;
+  if (n > 0 && runs[n - 1].at + runs[n - 1].len > len)
+    runs[n - 1].len = len - runs[n - 1].at;
+  o->shadow.len = n * sizeof *runs;
+  o->shadow_tag = 0;
+}
+
+// The runs of [bytes] from [offset] of the file read by [handle] that are
+// copies: quadruples (offset in them, length, serial, offset there), ended
+// by a length 0, or NULL. The bytes are checked against the files copied
+// as they are now: those that are not the same any more are not given.
+static struct xbuffer shadow_answer;
+const uint64_t *ttstub_input_shadow(ttbc_input_handle_t *handle, uint64_t offset, uint64_t bytes)
+{
+  handle_t *h = (void *)handle;
+  struct vfs_output *o = h && h->kind == H_INPUT && h->entry ? h->entry->output : NULL;
+  if (!o || !o->shadow.len)
+    return NULL;
+  struct shadow_run *runs = (void *)o->shadow.data;
+  size_t n = o->shadow.len / sizeof *runs, lo = 0, hi = n;
+  while (lo < hi)
+  {
+    size_t mid = (lo + hi) / 2;
+    if (runs[mid].at + runs[mid].len <= offset)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  shadow_answer.len = 0;
+  uint64_t end = offset + bytes;
+  for (size_t i = lo; i < n && runs[i].at < end; i++)
+  {
+    struct shadow_run *r = &runs[i];
+    struct vfs_entry *src = r->source;
+    int32_t serial = clock_serial(src, r->file);
+    if (serial < 0)
+      continue;
+    uint64_t from = r->at > offset ? r->at : offset, to = r->at + r->len < end ? r->at + r->len : end;
+    // (the bytes that are still those of the file copied)
+    for (uint64_t a = from; a < to;)
+    {
+      uint64_t z = a;
+      while (z < to && z < o->contents.len && r->offset + (z - r->at) < source_length(src) &&
+             input_at(&src->input, r->offset + (z - r->at)) == (unsigned char)o->contents.data[z])
+        z++;
+      if (z > a)
+      {
+        uint64_t q[4] = {a - offset, z - a, (uint64_t)serial, r->offset + (a - r->at)};
+        xbuffer_ensure(&shadow_answer, shadow_answer.len + sizeof q);
+        memcpy(shadow_answer.data + shadow_answer.len, q, sizeof q);
+        shadow_answer.len += sizeof q;
+      }
+      a = z > a ? z : a + 1;
+    }
+  }
+  if (!shadow_answer.len)
+    return NULL;
+  uint64_t zero[4] = {0, 0, 0, 0};
+  xbuffer_ensure(&shadow_answer, shadow_answer.len + sizeof zero);
+  memcpy(shadow_answer.data + shadow_answer.len, zero, sizeof zero);
+  return (const uint64_t *)shadow_answer.data;
+}
+
 ttbc_output_handle_t *ttstub_output_open(char const *path, int is_gz)
 {
   if (is_gz)
@@ -1262,6 +1411,7 @@ size_t ttstub_output_write(ttbc_output_handle_t *handle, const char *data, size_
       xbuffer_ensure(b, b->len + len);
       memcpy(b->data + b->len, data, len);
       b->len += len;
+      h->output->shadow_tag = 0;
       return len;
     }
     default:
@@ -1272,7 +1422,22 @@ size_t ttstub_output_write(ttbc_output_handle_t *handle, const char *data, size_
 int ttstub_output_putc(ttbc_output_handle_t *handle, int c)
 {
   char ch = c;
-  ttstub_output_write(handle, &ch, 1);
+  handle_t *h = (void *)handle;
+  if (h->kind != H_OUTPUT)
+  {
+    ttstub_output_write(handle, &ch, 1);
+    return c;
+  }
+  struct xbuffer *b = &h->output->contents;
+  xbuffer_ensure(b, b->len + 1);
+  b->data[b->len++] = ch;
+  // (a byte of a \write: the place of the token printed)
+#ifndef RETCON_LUATEX
+  if (input_clock_print_tag)
+    shadow_byte(h->output, input_clock_print_tag, (unsigned char)ch);
+  else
+#endif
+    h->output->shadow_tag = 0;
   return c;
 }
 
@@ -2491,7 +2656,10 @@ static void outside_restore(void *saved)
   handle_top = s->handle_top;
   for (int i = 0; i < handle_top; i++)
     if (handles[i].kind == H_OUTPUT)
+    {
       handles[i].output->contents.len = handles[i].pos;
+      shadow_truncate(handles[i].output);
+    }
   log_entry_backtrack(s->vfs_commit, state.cycle);
 
   if (state.cycle < state.aux_file_cycle)

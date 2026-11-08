@@ -33,6 +33,13 @@ What changes:
   not write it (`compartment_set_synctex_enabled(false)`), and the app does not
   read it; the other profiles, which have no tags, have no navigation
   between the source and the preview.
+- **Shadows.** A file the run writes keeps, beside its bytes, where they
+  were copied from (XeTeX): the printer of `\write` names the tag of each
+  character (`input_clock_print_tag`), and `ttstub_output_putc` records the
+  runs of bytes copied from a file of the project (not of the bundle). When
+  the file is read back (a beamer `.vrb`, the `.aux`), `ttstub_input_shadow`
+  gives the runs of each line still equal to their source, and the clock
+  logs them there: the glyphs of a fragile frame are tagged in `main.tex`.
 - **BibTeX.** As in `dmain.c`, the driver runs Tectonic's BibTeX before
   each pass of the convergence, on the `.aux` files the pass wrote, and
   invalidates the run from the first read of a `.bbl` that changed. The
