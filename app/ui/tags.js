@@ -7,15 +7,17 @@
 // engine posts the log of the clock on three channels (CHAN_CLOCK,
 // CHAN_FILES, CHAN_CALLS in rmain.c), which grow and roll back like the
 // XDV:
-// - the log: an entry (clock, file, offset, parent) wherever the positions
-//   stop following the bytes of a file: a line of a file takes as many
-//   positions as its bytes, and a character of a line is the position of
-//   the line plus its index in the line (in code points);
+// - the log: an entry (clock, file, offset, parent, version) wherever the
+//   positions stop following the bytes of a file: a line of a file takes as
+//   many positions as its bytes, and a character of a line is the position
+//   of the line plus its index in the line (in code points); version: that
+//   of the texts it was read in, its offsets moved with the edits since
+//   (ui/edits.js);
 // - the names of the files, by serial;
 // - the contexts of the macro calls, (parent, tag): a glyph made by a
 //   macro of the distribution is placed at the call made in the sources.
 //
-//   const tags = new Tags(resolve);       // resolve(name): the path of a file of the clock
+//   const tags = new Tags(resolve, edits); // resolve(name): the path of a file of the clock
 //   tags.update(clock, files, calls)      // the bytes of the channels
 //   tags.sourceAt(glyphs, x, y, textOf)   // → { file, line, column } or null
 //   tags.sourceAt(glyphs, x, y, textOf, { caret: true })  // between characters
@@ -28,7 +30,7 @@
 // Positions are lines from 1 and columns in code points from 0. Files are
 // named by their paths (resolve: the name TeX was given, \input{chapter},
 // to that of the project, chapter.tex). textOf(path) gives the bytes
-// (UTF-8) of a file of the project as the engine read it, or null; glyphs
+// (UTF-8) of a file of the project as last sent to the engine, or null; glyphs
 // are those of a page, pages [{ index, glyphs }] (caret) or the pages of
 // the scanner (pagesOf, renderer/xdv.js: page.tags).
 
@@ -74,22 +76,30 @@ function boxDistance(g, x, y) {
 }
 
 export class Tags {
-    constructor(resolve = name => name) {
+    constructor(resolve = name => name, edits = null) {
         this.resolve = resolve;
+        this.edits = edits;
         this.update(new Uint8Array(0), new Uint8Array(0), new Uint8Array(0));
     }
 
     update(clock, files, calls) {
         this.log = [];
-        for (let i = 0; i + 16 <= clock.length; i += 16)
-            this.log.push({ clock: u32(clock, i), file: i32(clock, i + 4),
-                            offset: u32(clock, i + 8), parent: u32(clock, i + 12) });
+        let oldest = Infinity;
+        for (let i = 0; i + 20 <= clock.length; i += 20) {
+            const e = { clock: u32(clock, i), file: i32(clock, i + 4), offset: u32(clock, i + 8),
+                        parent: u32(clock, i + 12), version: u32(clock, i + 16) };
+            this.log.push(e);
+            if (e.version < oldest) oldest = e.version;
+        }
         this.files = files.length ? decoder.decode(files).split('\0').slice(0, -1).map(this.resolve) : [];
         this.calls = [];
         for (let i = 0; i + 8 <= calls.length; i += 8)
             this.calls.push({ parent: u32(calls, i), tag: u32(calls, i + 4) });
         // the end of the clock: past the last entry, unknown (open)
         this.end = Infinity;
+        // (the entries posted later are read in the versions from the
+        // engine's now on)
+        if (this.edits && this.log.length) this.edits.prune(oldest);
     }
 
     get empty() { return this.log.length === 0; }
@@ -109,21 +119,36 @@ export class Tags {
         return lo - 1;
     }
 
+    // The offset of tag, in the entry i, in version target of its file (the
+    // last sent by default): -1 if an edit replaced it. A character of a
+    // line is at the offset of the line plus its column.
+    offsetOf(i, tag, target = Infinity) {
+        const e = this.log[i], b = e.offset + (tag - e.clock), file = this.files[e.file];
+        return this.edits && file !== undefined ? this.edits.forward(file, e.version, b, target) : b;
+    }
+
+    // The offset in the text of the entry i of an offset of the text last
+    // sent: that of the first byte from it on that it has
+    offsetIn(i, offset) {
+        const e = this.log[i], file = this.files[e.file];
+        return this.edits && file !== undefined ? this.edits.backward(file, e.version, offset) : offset;
+    }
+
     // The place of tag in a file of the project: { file, line, column } or null
     place(tag, textOf) {
         if (!tag) return null;
         const i = this.entryOf(tag);
         if (i < 0) return null;
-        const e = this.log[i], file = this.files[e.file];
+        const file = this.files[this.log[i].file];
         const data = file !== undefined && textOf(file);
         if (!data) return null;
-        let b = e.offset + (tag - e.clock);
-        if (b > data.length) b = data.length;
-        let start = b;
+        const b = this.offsetOf(i, tag);
+        if (b < 0) return null;
+        let start = Math.min(b, data.length);
         while (start > 0 && data[start - 1] !== NL && data[start - 1] !== 13) start--;
         let line = 1;
         for (let k = 0; k < start; k++) if (data[k] === NL) line++;
-        return { file, line, column: tag - (e.clock + (start - e.offset)) };
+        return { file, line, column: b - start };
     }
 
     // The place of a glyph: of its tag, or of the innermost macro call made
@@ -157,13 +182,17 @@ export class Tags {
     stretches(file, line0, column0, line1, column1, textOf) {
         const data = textOf(file);
         if (!data) return [];
-        const s0 = lineStart(data, line0), s1 = lineStart(data, line1), out = [];
+        const p0 = lineStart(data, line0) + column0, p1 = lineStart(data, line1) + column1, out = [];
+        const within = new Map(); // version → [p0, p1] in the text of that version
         for (let i = 0; i < this.log.length; i++) {
             const e = this.log[i];
             if (this.files[e.file] !== file) continue;
             const end = this.entryEnd(i);
-            const from = Math.max(e.clock, e.clock + (s0 - e.offset) + column0);
-            const to = Math.min(end, e.clock + (s1 - e.offset) + column1);
+            // (in the text the entry was read in)
+            let q = within.get(e.version);
+            if (!q) within.set(e.version, q = [this.offsetIn(i, p0), this.offsetIn(i, p1)]);
+            const from = Math.max(e.clock, e.clock + (q[0] - e.offset));
+            const to = Math.min(end, e.clock + (q[1] - e.offset));
             if (from < to || (from === to && from >= e.clock && from < end))
                 out.push({ lo: e.clock, hi: end, from, to });
         }

@@ -114,7 +114,7 @@ export class Overlay {
             if (!g.dvi) continue;
             const i = tags.entryOf(g.tag);
             const e = i >= 0 ? tags.log[i] : null;
-            const off = e && tags.files[e.file] === path && g.tag < tags.entryEnd(i) ? e.offset + (g.tag - e.clock) : -1;
+            const off = e && tags.files[e.file] === path && g.tag < tags.entryEnd(i) ? tags.offsetOf(i, g.tag, version) : -1;
             const font = this.font(g.dvi.font);
             glyphs.push({ ...g, n: glyphs.length, off, ch: font ? font.char(g.dvi.code) : -1 });
         }

@@ -41,16 +41,16 @@ export class Outline {
         if (!tag) return null;
         const i = tags.entryOf(tag);
         if (i < 0) return null;
-        const e = tags.log[i], file = tags.files[e.file];
+        const file = tags.files[tags.log[i].file];
         const data = file !== undefined && textOf(file);
         if (!data) return null;
-        let b = e.offset + (tag - e.clock);
-        if (b > data.length) b = data.length;
-        let start = b;
+        const b = tags.offsetOf(i, tag);
+        if (b < 0) return null;
+        let start = Math.min(b, data.length);
         while (start > 0 && data[start - 1] !== NL && data[start - 1] !== CR) start--;
-        let end = b;
+        let end = Math.min(b, data.length);
         while (end < data.length && data[end] !== NL && data[end] !== CR) end++;
-        return { file, data, start, end, column: tag - (e.clock + (start - e.offset)) };
+        return { file, data, start, end, column: b - start };
     }
 
     // The sectioning command called at tag: its name, or null
