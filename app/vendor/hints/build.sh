@@ -17,7 +17,12 @@
 #   in a tikzpicture: in tikz.code.tex.json);
 # - packages.desc.json, what the packages and classes are, for the
 #   completion of \usepackage and \documentclass:
-#   { "packages": { "amsmath": "..." }, "classes": { ... } }.
+#   { "packages": { "amsmath": "..." }, "classes": { ... } };
+# - providers.json, the packages defining each command, the most used
+#   first ({ "mathbb": ["amssymb", "amsfonts"] }), suggested where it is
+#   undefined: made by asking the engine what each package of the sample of
+#   ../usage adds to an article, for the commands that sample uses or
+#   that are described here.
 #
 #   build.sh [BUNDLE]   (default tt2026)
 set -e
@@ -41,5 +46,5 @@ with open('packages.json', 'w') as f:
     f.write('\n')
 print(len(packages), 'packages')
 PY
-ls -- *.json | grep -v -x -e packages.json -e local.json -e packages.desc.json | sed 's/\.json$//' > hints.lst
+ls -- *.json | grep -v -x -e packages.json -e local.json -e packages.desc.json -e providers.json | sed 's/\.json$//' > hints.lst
 echo "$(wc -l < hints.lst) files described"
