@@ -3312,6 +3312,7 @@
 
     function run(name) {
         const id = nextId++;
+        setEngineHeld(false);
         for (const output of Object.values(channels)) output.truncate(0);
         return new Promise((resolve, reject) => {
             pending.set(id, { resolve, reject });
@@ -3426,20 +3427,34 @@
     // after an edit, the entries it has not reached yet stay, from its last
     // run (moved by the edits), dimmed.
     // -----------------------------------------------------------
-    // Background analyses wait for the typing to pause: whenIdle(key, fn)
-    // runs fn IDLE_MS after the last edit (at once if it is that old), once
-    // for the tasks of a key asked meanwhile
-    const IDLE_MS = 500;
-    const idleTasks = new Map(); // key → its timer
+    // Background analyses wait for the typing to pause, as the engine
+    // does before going on past the pages in the viewport: whenIdle(key,
+    // fn) runs fn once the edits have stopped for TYPING_IDLE_MS and the
+    // engine is not held by them (from its message 'typing' to 'idled'),
+    // at once if so; once for the tasks of a key asked meanwhile
+    const TYPING_IDLE_MS = 300; // as in worker.js
+    let engineHeld = false;
+    const idleTasks = new Map(); // key → { timer, wait }
     function whenIdle(key, fn) {
         if (idleTasks.has(key)) return;
-        const wait = () => {
-            const left = lastEdit + IDLE_MS - performance.now();
-            if (left > 0) return idleTasks.set(key, setTimeout(wait, left));
+        const task = { timer: null };
+        task.wait = () => {
+            clearTimeout(task.timer);
+            const left = engineHeld ? Infinity : lastEdit + TYPING_IDLE_MS - performance.now();
+            idleTasks.set(key, task);
+            if (left > 0) {
+                if (left < Infinity) task.timer = setTimeout(task.wait, left);
+                return;
+            }
             idleTasks.delete(key);
             fn();
         };
-        wait();
+        task.wait();
+    }
+    // The engine held by the typing, or not (any more)
+    function setEngineHeld(held) {
+        engineHeld = held;
+        if (!held) for (const task of [...idleTasks.values()]) task.wait();
     }
 
     const outline = new Outline();
@@ -3450,7 +3465,7 @@
     function updateOutline(done = false) {
         if (!outlineVisible()) return;
         outlineDonePending ||= done;
-        if (performance.now() - lastEdit < IDLE_MS || idleTasks.has('outline'))
+        if (engineHeld || performance.now() - lastEdit < TYPING_IDLE_MS || idleTasks.has('outline'))
             return whenIdle('outline', () => updateOutline());
         done = outlineDonePending;
         outlineDonePending = false;
@@ -5079,6 +5094,7 @@
         busy = false;
         fatalMessage = null;
         finishOutputs();
+        setEngineHeld(false);
         updateOutline(true);
         // A document with errors may have lost pages by mistake: keep them
         finished = firstError() ? -1 : dvi.version;
@@ -5119,6 +5135,7 @@
     // Fatal error: the engine waits for a change, then rolls back.
     async function onFailed(message) {
         busy = false;
+        setEngineHeld(false);
         fatalMessage = message;
         renderOutputs();
         await scheduleRender();
@@ -5340,11 +5357,13 @@
             case 'typing':
                 if (data.id === nextId - 1 && busy)
                     setStatus('busy', `Page ${data.page + 1} in ${elapsed()} ms`);
+                if (data.id === nextId - 1) setEngineHeld(true);
                 break;
 
             case 'idled':
                 // (a wait ended as an edit came: not before the change)
                 if (data.id === nextId - 1) idleMs += Math.min(data.ms, performance.now() - changeStart - idleMs);
+                setEngineHeld(false);
                 break;
 
             case 'failed':
