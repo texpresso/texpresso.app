@@ -799,6 +799,8 @@ EOF
       # The schemas only create what is missing: no need to confirm
       [ ! -f "$schema" ] || (cd "$OUT/app" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$schema")
     done
+    # ... and the columns added since, to tables made before them
+    WRANGLER=$WRANGLER OUT=$OUT "$REPO/deploy/db.sh" "$CONF_DIR/$(basename "$CONF")" migrate
   fi
 
   if [ -z "$SPLIT" ]; then

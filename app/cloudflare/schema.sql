@@ -12,7 +12,13 @@ CREATE TABLE IF NOT EXISTS feedback (
   message    TEXT    NOT NULL,
   version    TEXT,
   bundle     TEXT,
-  country    TEXT
+  country    TEXT,
+  -- treated (deploy/db.sh treat): NULL while open, else done, later,
+  -- wontfix... since status_at, with a note. (Columns added later: also in
+  -- deploy/db.sh, which adds them to the tables made before them.)
+  status     TEXT,
+  status_at  TEXT,
+  note       TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_uid ON feedback (uid, created_at);
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback (created_at);
