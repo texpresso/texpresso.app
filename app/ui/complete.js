@@ -15,7 +15,7 @@
 //     see fromBytes; path bundle://NAME for a file of the bundle), or
 //     { name, reason }
 
-import { hintFor, packageHint, hintElement } from './hints.js';
+import { hintFor, packageHint, hintElement, symbols } from './hints.js';
 
 export const QUERY = { complete: 0, prefix: 1, environments: 2, definition: 3 };
 
@@ -259,10 +259,11 @@ export function texCompletion({ ask, path, labels, files }) {
         if (!fields?.length || context.aborted) return null;
         const prefix = fields[0], found = items(fields, 1);
         if (!found.length) return null;
+        const symbol = await symbols();
         return {
             from: pos - prefix.length,
             options: found.map(it => ({ label: it.name, type: TYPES[it.kind] ?? 'keyword',
-                                        detail: [it.kind, place(it)].filter(Boolean).join(', '),
+                                        detail: [symbol[it.name], [it.kind, place(it)].filter(Boolean).join(', ')].filter(Boolean).join('  '),
                                         boost: boost(table, math ? 'math' : 'commands', it.name),
                                         info: () => hintFor(it.name, it).then(h => h && hintElement(h)) })),
             // (the whole list: filtered as the name is typed; more, asked again)
