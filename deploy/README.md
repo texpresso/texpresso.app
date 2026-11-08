@@ -303,8 +303,11 @@ A second configuration makes a second deployment: try a release there,
 then make the same one in production. Everything `deploy.sh` and `db.sh`
 change comes from the configuration, so it only needs its own:
 
-- host (`APP_URL`, e.g. `https://test.example.com/beta/`): its Worker's
-  custom domain, made by the first `release`;
+- host (`APP_URL`, e.g. `https://test.example.com/`): its Worker's
+  custom domain, made by the first `release`. With `SITE_URL=none`, no
+  landing page: the app alone, at the root of its host (`MOVED_FROM=/beta/`
+  redirects its former folder there; the projects of each browser stay,
+  the host being the same);
 - Worker (`WORKER_NAME`), and with it its own Durable Objects: shared
   projects of the test site are not those of production;
 - D1 database (`DATABASE_NAME`, `DATABASE_ID`): its feedback and crash

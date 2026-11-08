@@ -9,8 +9,11 @@
 # Everything as in production ($CONF_DIR: the directory of this file)
 . "$CONF_DIR/my.conf"
 
-# Its own host (a custom domain of its Worker, made by the first release)
-APP_URL=https://test.example.com/beta/
+# Its own host (a custom domain of its Worker, made by the first release),
+# the app alone there: no landing page
+APP_URL=https://test.example.com/
+SITE_URL=none
+unset MOVED_FROM
 # Its own Worker: its own Durable Objects too (signalling, mailbox rooms)
 WORKER_NAME=texpresso-test
 # Its own database: feedback and crash reports of tests stay out of

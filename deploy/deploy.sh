@@ -29,12 +29,16 @@
 #   SITE_URL        the site's address, when the app has a host of its own,
 #                   e.g. https://example.com/: the site is then served by a
 #                   Worker of its own, SITE_WORKER_NAME (default:
-#                   WORKER_NAME-site)
+#                   WORKER_NAME-site). none: no site (a test deployment),
+#                   the app alone on its host, at APP_URL (its root, e.g.
+#                   https://test.example.com/, or a folder)
 #   MOVED_FROM      the app's former folder on the site's host, after a move
 #                   to a host of its own, e.g. /beta/: a page left there
 #                   (site/moved/) brings the projects of each browser to the
 #                   app at APP_URL, and sends the links of shared projects
-#                   there
+#                   there. With SITE_URL none, the app's former folder on
+#                   its host: its addresses are redirected to the app's (the
+#                   projects stay, the host being the same)
 #   DATA_URL        public address of the bucket, e.g. https://data.example.com
 #   BUCKET          name of the R2 bucket
 #   BUNDLES         the bundles the app offers (bundles/bundles.toml), oldest
@@ -182,9 +186,16 @@ free_path() { # PATH WHAT
   done < "$SITE/public/_redirects"
 }
 # The site on the app's host (SPLIT empty), or on its own (SPLIT=1): then
-# built in SITE_OUT, for a Worker of its own
-SPLIT= MOVED_PATH=
-if [ -n "$APP_PATH" ]; then
+# built in SITE_OUT, for a Worker of its own; or none (NO_SITE=1)
+SPLIT= MOVED_PATH= NO_SITE=
+if [ "$SITE_URL" = none ]; then
+  NO_SITE=1 SITE_URL= SITE_ORIGIN=$ORIGIN SITE_HOST=$APP_HOST
+  if [ -n "$MOVED_FROM" ]; then
+    MOVED_PATH=${MOVED_FROM#/}; MOVED_PATH=${MOVED_PATH%/}
+    case $MOVED_PATH in ''|*[!A-Za-z0-9._/-]*) die "MOVED_FROM $MOVED_FROM: a folder of the app's host, e.g. /beta/" ;; esac
+    [ "$MOVED_PATH" != "$APP_PATH" ] || die "MOVED_FROM $MOVED_FROM: the app is there (APP_URL $APP_URL)"
+  fi
+elif [ -n "$APP_PATH" ]; then
   [ -z "$SITE_URL" ] || [ "${SITE_URL%/}" = "$ORIGIN" ] ||
     die "SITE_URL $SITE_URL: with the app in a folder of a host (APP_URL $APP_URL), the site is on that host"
   [ -z "$MOVED_FROM" ] || die "MOVED_FROM is for an app on a host of its own (APP_URL $APP_URL)"
@@ -608,16 +619,18 @@ site_functions() {
 
 app() {
   build_engine
-  say "building $OUT/app${SPLIT:+ and $SITE_OUT}"
+  say "building $OUT/app${SPLIT:+ and $SITE_OUT}${NO_SITE:+ (no site)}"
   # The site, and the app in its folder (or on its own host)
   site=$SITE_OUT/assets
   dir=$OUT/app/assets${APP_PATH:+/$APP_PATH}
   rm -rf "$OUT/app" "$OUT/site"
   mkdir -p "$dir" "$site"
-  rsync -a --exclude _headers "$SITE/public/" "$site/"
-  [ ! -d "$SITE/functions" ] || rsync -a "$SITE/functions/" "$SITE_OUT/functions/"
+  if [ -z "$NO_SITE" ]; then
+    rsync -a --exclude _headers "$SITE/public/" "$site/"
+    [ ! -d "$SITE/functions" ] || rsync -a "$SITE/functions/" "$SITE_OUT/functions/"
+  fi
   # The page left at the app's former address
-  if [ -n "$MOVED_PATH" ]; then
+  if [ -n "$MOVED_PATH" ] && [ -z "$NO_SITE" ]; then
     mkdir -p "$site/$MOVED_PATH"
     cp "$SITE/moved/index.html" "$site/$MOVED_PATH/index.html"
     # (its manual, at the app's)
@@ -685,7 +698,7 @@ EOF
       crashes="$([ -n "$DATABASE_ID" ] && echo "'crash'" || echo null)" version="$VERSION" \
       mailbox="'${MAILBOX_URL:-mailbox/}'" \
       dropbox="$([ -n "$DROPBOX_APP_KEY" ] && echo "{ appKey: '$DROPBOX_APP_KEY' }" || echo null)" \
-      moved="$([ -n "$MOVED_PATH" ] && echo "'$SITE_ORIGIN'" || echo null)" \
+      moved="$([ -n "$MOVED_PATH" ] && [ -z "$NO_SITE" ] && echo "'$SITE_ORIGIN'" || echo null)" \
       draining="$(if [ -n "$MAILBOX_URL" ] && [ -z "$MAILBOX_DRAINED" ]; then echo "[ 'mailbox/' ]"; else echo '[]'; fi)" \
     "$APP/config.js" > "$dir/config.js"
 
@@ -708,7 +721,22 @@ EOF
   ! Content-Security-Policy
   ! X-Frame-Options
 EOF
-  if [ -n "$SPLIT" ]; then
+  if [ -n "$NO_SITE" ]; then
+    # The app alone on its host: its headers everywhere; its former folder
+    # leads to it
+    {
+      echo "/*"
+      grep -v '^  !' "$OUT/app-headers"
+      echo "  X-Content-Type-Options: nosniff"
+      echo "  Referrer-Policy: strict-origin-when-cross-origin"
+    } > "$OUT/app/assets/_headers"
+    if [ -n "$MOVED_PATH" ]; then
+      printf '/%s %s 301
+/%s/* %s:splat 301
+' "$MOVED_PATH" "/$APP_PATH${APP_PATH:+/}" \
+        "$MOVED_PATH" "/$APP_PATH${APP_PATH:+/}" > "$OUT/app/assets/_redirects"
+    fi
+  elif [ -n "$SPLIT" ]; then
     # The app on its own host: its headers, and the site's on the site's.
     # import.html is shown in a frame by the page of the former address only
     {
@@ -750,7 +778,7 @@ EOF
   cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/crashes.js" \
     "$APP/cloudflare/mailbox.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$OUT/app/"
   [ -z "$SPLIT" ] || cp "$APP/cloudflare/site-worker.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$SITE_OUT/"
-  if [ -d "$SITE/functions" ]; then
+  if [ -d "$SITE/functions" ] && [ -z "$NO_SITE" ]; then
     site_functions > "$SITE_OUT/site.js" || exit 1
   fi
   vars=
@@ -803,7 +831,10 @@ EOF
     WRANGLER=$WRANGLER OUT=$OUT "$REPO/deploy/db.sh" "$CONF_DIR/$(basename "$CONF")" migrate
   fi
 
-  if [ -z "$SPLIT" ]; then
+  if [ -n "$NO_SITE" ]; then
+    say "deploying $WORKER_NAME: the app on $APP_URL, no site${MOVED_PATH:+, /$MOVED_PATH/ redirected to it}"
+    (cd "$OUT/app" && $WRANGLER deploy)
+  elif [ -z "$SPLIT" ]; then
     say "deploying $WORKER_NAME: the site on $ORIGIN/, the app on $APP_URL"
     (cd "$OUT/app" && $WRANGLER deploy)
   else
@@ -814,7 +845,7 @@ EOF
     say "deploying $SITE_WORKER_NAME: the site on $SITE_ORIGIN/${MOVED_PATH:+, the page of the former address on /$MOVED_PATH/}"
     (cd "$SITE_OUT" && $WRANGLER deploy)
   fi
-  DONE="${DONE}app     deployed on $APP_URL ($VERSION), bundles $BUNDLES, default $DEFAULT_BUNDLE; site on $SITE_ORIGIN/
+  DONE="${DONE}app     deployed on $APP_URL ($VERSION), bundles $BUNDLES, default $DEFAULT_BUNDLE; $([ -n "$NO_SITE" ] && echo "no site" || echo "site on $SITE_ORIGIN/")
 "
 }
 
@@ -912,38 +943,46 @@ check() {
         *) ko "$APP_URL$MOVED_PATH/: Location '$loc', expected /" ;; esac
     fi
   fi
-  say "site $SITE_ORIGIN/"
-  page=$(curl -s "$SITE_ORIGIN/")
-  s=$(get "$SITE_ORIGIN/" | head -1 | tr -d '\r' | cut -d' ' -f2)
-  [ "$s" = 200 ] && ok "index.html" || ko "$SITE_ORIGIN/: HTTP $s"
-  if printf '%s\n' "$page" | grep -q "$SITE_APP_LINK" && [ "$SITE_APP_LINK/" != "$APP_URL" ]; then
-    ko "index.html links to $SITE_APP_LINK, not to $APP_URL: deploy app again"
+  if [ -n "$NO_SITE" ]; then
+    if [ -n "$MOVED_PATH" ]; then
+      loc=$(get "$ORIGIN/$MOVED_PATH/" | header location)
+      case $loc in "/$APP_PATH${APP_PATH:+/}"|"$APP_URL") ok "/$MOVED_PATH/ redirects to the app" ;;
+        *) ko "/$MOVED_PATH/: Location '$loc', expected /$APP_PATH${APP_PATH:+/}" ;; esac
+    fi
   else
-    ok "index.html links to the app"
-  fi
-  if [ -n "$MOVED_PATH" ]; then
-    moved=$(curl -s "$SITE_ORIGIN/$MOVED_PATH/")
-    printf '%s\n' "$moved" | grep -qF "const APP = '$APP_URL';" && ok "/$MOVED_PATH/: the page of the former address, to $APP_URL" ||
-      ko "/$MOVED_PATH/: not the page of the former address bringing the projects to $APP_URL"
-    csp=$(get "$SITE_ORIGIN/$MOVED_PATH/" | header content-security-policy)
-    case $csp in *frame-src*"$ORIGIN"*) ok "/$MOVED_PATH/ may show the app in a frame" ;;
-      *) ko "/$MOVED_PATH/: its Content-Security-Policy does not let it show $ORIGIN in a frame (frame-src)" ;; esac
-    loc=$(get "$SITE_ORIGIN/$MOVED_PATH/manual.html" | header location)
-    [ "$loc" = "${APP_URL}manual.html" ] && ok "/$MOVED_PATH/manual.html redirects to the app's" ||
-      ko "/$MOVED_PATH/manual.html: Location '$loc', expected ${APP_URL}manual.html"
-  fi
-  for route in $(sed -n "s/^    '\(.*\)': f[0-9]*,$/\1/p" "$SITE_OUT/site.js" 2>/dev/null); do
-    s=$(get "$SITE_ORIGIN$route" | head -1 | tr -d '\r' | cut -d' ' -f2)
-    [ "$s" != 404 ] && [ -n "$s" ] && ok "$route: HTTP $s (served by the Worker)" || ko "$route: HTTP ${s:-none}"
-  done
-  # The redirects of site/public/_redirects (FROM TO [STATUS]), but those
-  # with a * or a :placeholder
-  if [ -f "$SITE/public/_redirects" ]; then
-    while read -r from to _; do
-      case $from in ''|'#'*|*'*'*|*:*) continue ;; esac
-      loc=$(get "$SITE_ORIGIN$from" | header location)
-      case $loc in "$to"|"$SITE_ORIGIN$to") ok "$from redirects to $to" ;; *) ko "$from: Location '$loc', expected $to" ;; esac
-    done < "$SITE/public/_redirects"
+    say "site $SITE_ORIGIN/"
+    page=$(curl -s "$SITE_ORIGIN/")
+    s=$(get "$SITE_ORIGIN/" | head -1 | tr -d '\r' | cut -d' ' -f2)
+    [ "$s" = 200 ] && ok "index.html" || ko "$SITE_ORIGIN/: HTTP $s"
+    if printf '%s\n' "$page" | grep -q "$SITE_APP_LINK" && [ "$SITE_APP_LINK/" != "$APP_URL" ]; then
+      ko "index.html links to $SITE_APP_LINK, not to $APP_URL: deploy app again"
+    else
+      ok "index.html links to the app"
+    fi
+    if [ -n "$MOVED_PATH" ]; then
+      moved=$(curl -s "$SITE_ORIGIN/$MOVED_PATH/")
+      printf '%s\n' "$moved" | grep -qF "const APP = '$APP_URL';" && ok "/$MOVED_PATH/: the page of the former address, to $APP_URL" ||
+        ko "/$MOVED_PATH/: not the page of the former address bringing the projects to $APP_URL"
+      csp=$(get "$SITE_ORIGIN/$MOVED_PATH/" | header content-security-policy)
+      case $csp in *frame-src*"$ORIGIN"*) ok "/$MOVED_PATH/ may show the app in a frame" ;;
+        *) ko "/$MOVED_PATH/: its Content-Security-Policy does not let it show $ORIGIN in a frame (frame-src)" ;; esac
+      loc=$(get "$SITE_ORIGIN/$MOVED_PATH/manual.html" | header location)
+      [ "$loc" = "${APP_URL}manual.html" ] && ok "/$MOVED_PATH/manual.html redirects to the app's" ||
+        ko "/$MOVED_PATH/manual.html: Location '$loc', expected ${APP_URL}manual.html"
+    fi
+    for route in $(sed -n "s/^    '\(.*\)': f[0-9]*,$/\1/p" "$SITE_OUT/site.js" 2>/dev/null); do
+      s=$(get "$SITE_ORIGIN$route" | head -1 | tr -d '\r' | cut -d' ' -f2)
+      [ "$s" != 404 ] && [ -n "$s" ] && ok "$route: HTTP $s (served by the Worker)" || ko "$route: HTTP ${s:-none}"
+    done
+    # The redirects of site/public/_redirects (FROM TO [STATUS]), but those
+    # with a * or a :placeholder
+    if [ -f "$SITE/public/_redirects" ]; then
+      while read -r from to _; do
+        case $from in ''|'#'*|*'*'*|*:*) continue ;; esac
+        loc=$(get "$SITE_ORIGIN$from" | header location)
+        case $loc in "$to"|"$SITE_ORIGIN$to") ok "$from redirects to $to" ;; *) ko "$from: Location '$loc', expected $to" ;; esac
+      done < "$SITE/public/_redirects"
+    fi
   fi
 
   # data URL [SHA256]: brotli-encoded, readable by the app, cached
@@ -1037,7 +1076,7 @@ release() {
   say "configuration ($CONF)"
   cat <<EOF
   APP_URL         $APP_URL
-  SITE_URL        ${SITE_URL:-(the app's host: $ORIGIN/)}${SPLIT:+, Worker $SITE_WORKER_NAME}
+  SITE_URL        $(if [ -n "$NO_SITE" ]; then echo "none (no site)"; else echo "${SITE_URL:-(the app's host: $ORIGIN/)}${SPLIT:+, Worker $SITE_WORKER_NAME}"; fi)
   MOVED_FROM      ${MOVED_FROM:-(none)}
   DATA_URL        $DATA_URL
   BUCKET          $BUCKET (rclone: $REMOTE)
@@ -1101,10 +1140,17 @@ EOF
     $WRANGLER d1 info "$DATABASE_NAME" > /dev/null 2>&1 && echo "  ok   database $DATABASE_NAME" ||
       bad "database $DATABASE_NAME not found: $WRANGLER d1 create $DATABASE_NAME"
   fi
-  say "site site/ on $SITE_ORIGIN/, the app on $APP_URL"
-  echo "  public/: $(find "$SITE/public" -type f | wc -l) files; functions: $(cd "$SITE" && find functions -name '*.js' 2>/dev/null | tr '\n' ' ')"
-  [ ! -f "$SITE/public/_redirects" ] || echo "  redirects: $(grep -vc '^\s*\(#\|$\)' "$SITE/public/_redirects") (site/public/_redirects)"
-  if [ -z "$SPLIT" ]; then
+  if [ -n "$NO_SITE" ]; then
+    say "no site, the app on $APP_URL"
+    [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/ redirected to the app"
+  else
+    say "site site/ on $SITE_ORIGIN/, the app on $APP_URL"
+    echo "  public/: $(find "$SITE/public" -type f | wc -l) files; functions: $(cd "$SITE" && find functions -name '*.js' 2>/dev/null | tr '\n' ' ')"
+    [ ! -f "$SITE/public/_redirects" ] || echo "  redirects: $(grep -vc '^\s*\(#\|$\)' "$SITE/public/_redirects") (site/public/_redirects)"
+  fi
+  if [ -n "$NO_SITE" ]; then
+    echo "  The Worker serves all of $APP_HOST"
+  elif [ -z "$SPLIT" ]; then
     echo "  The Worker serves all of $APP_HOST: a custom domain of another project (Pages) must be removed first (deploy/README.md)"
   else
     echo "  $WORKER_NAME serves all of $APP_HOST, $SITE_WORKER_NAME all of $SITE_HOST: if $SITE_HOST is the custom domain"
