@@ -618,6 +618,19 @@ class Session {
         });
     }
 
+    // A question of the editor about the document, at a place of it (see
+    // tex_query in engine/src/rmain.c): the fields of the answer
+    query({ kind, path, line, column, arg = '', flag = 0 }) {
+        const M = this.M;
+        return withString(M, path, pathPtr => withString(M, arg, argPtr => {
+            const p = M._tex_query(kind, pathPtr, line, column, argPtr, flag);
+            const n = new DataView(M.HEAPU8.buffer).getUint32(p, true);
+            const fields = decoder.decode(M.HEAPU8.subarray(p + 4, p + 4 + n)).split('\0');
+            fields.pop(); // (after the last NUL)
+            return fields;
+        }));
+    }
+
     // While edits are held, the cursor too: it is in the text with them, and
     // in the engine's text it would be further, past the line it is on (the
     // engine keeps a snapshot before that line, for the next edits)
@@ -960,6 +973,18 @@ self.onmessage = e => {
         case 'stop':
             if (session?.live) session.stop();
             break;
+
+        // Completions and definitions (null: no engine to ask)
+        case 'query': {
+            let fields = null;
+            try {
+                if (session?.live && session.M._tex_query) fields = session.query(data);
+            } catch (err) {
+                console.warn('query:', err);
+            }
+            postMessage({ cmd: 'answer', qid: data.qid, fields });
+            break;
+        }
 
         case 'export':
             exportPdf(data.xdv)

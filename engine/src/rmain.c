@@ -1423,6 +1423,575 @@ static struct vfs_entry *tag_line(uint32_t tag, int *line)
   return e;
 }
 
+/* Queries of the editor (tex_query, see worker.js): the control sequences
+   and environments defined at a place of the document, and the places of
+   their definitions. Read from the compartment between its calls, as
+   TeXpresso's engine_retcon.c does; the editor sends the text it has
+   (the line, a prefix), the engine's copy of the file may lag behind. */
+
+// The file of the clock [serial]: a file of the user, else of the bundle
+static struct vfs_entry *clock_source(int serial)
+{
+  struct vfs_entry *e = clock_entry_file(serial);
+  if (e)
+    return e;
+  if (serial < 0 || serial >= input_clock_file_count)
+    return NULL;
+  const char *name = input_clock_files[serial];
+  while (name[0] == '.' && name[1] == '/')
+    name += 2;
+  e = xtable_find(&state.vfs, MK_KEY("bundle://", name))->value;
+  if (!e || !e->input.data)
+    e = xtable_find(&state.vfs, MK_KEY("bundle://", name, ".tex"))->value;
+  return e && e->input.data ? e : NULL;
+}
+
+// The line (from 1) and column of [tag], read by the entry [i] of the
+// log of the clock from [e]
+static void tag_line_column(struct vfs_entry *e, int i, uint32_t tag, int *line, int *column)
+{
+  input_clock_entry *ce = &input_clock_log[i];
+  struct vfs_input *in = &e->input;
+  size_t len = in->prefix + in->suffix, b = ce->offset + (tag - ce->clock);
+  if (b > len)
+    b = len;
+  size_t start = b;
+  while (start > 0 && input_at(in, start - 1) != '\n' && input_at(in, start - 1) != '\r')
+    start--;
+  *column = (int)(b - start);
+  *line = 1;
+  for (size_t k = 0; k < start; k++)
+    if (input_at(in, k) == '\n')
+      *line += 1;
+}
+
+// The place of the definition [place] (a tag): its file and line; NULL if
+// not known
+static struct vfs_entry *definition_place(uint32_t place, int *line, int *column)
+{
+  int i = place ? clock_entry(place) : -1;
+  struct vfs_entry *e = i >= 0 ? clock_source(input_clock_log[i].file) : NULL;
+  if (e)
+    tag_line_column(e, i, place, line, column);
+  return e;
+}
+
+// The clock at line, column of [path], where the meanings and catcodes are
+// those of then (UINT32_MAX: a place the engine has not read, the current
+// state)
+static uint32_t place_clock(const char *path, int line, int column)
+{
+  struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(path))->value;
+  if (!e || !e->input.data)
+    return UINT32_MAX;
+  struct vfs_input *in = &e->input;
+  size_t len = in->prefix + in->suffix, start = 0;
+  for (int l = 1; l < line && start < len; start++)
+    if (input_at(in, start) == '\n')
+      l++;
+  // the last stretch of the log reading the line
+  for (int i = input_clock_log_len - 1; i >= 0; i--)
+  {
+    input_clock_entry *ce = &input_clock_log[i];
+    if (ce->file < 0 || ce->offset > start || clock_entry_file(ce->file) != e)
+      continue;
+    uint32_t end = i + 1 < input_clock_log_len ? input_clock_log[i + 1].clock : input_clock;
+    if (start - ce->offset >= end - ce->clock)
+      continue;
+    uint32_t t = ce->clock + (start - ce->offset) + column;
+    return t >= end ? UINT32_MAX : t;
+  }
+  return UINT32_MAX;
+}
+
+// The first change of the history after clock [t]
+static int first_change_after(uint32_t t)
+{
+  int first = 0, last = input_clock_change_count;
+  while (first < last)
+  {
+    int mid = (first + last) / 2;
+    if (input_clock_changes[mid].clock <= t)
+      first = mid + 1;
+    else
+      last = mid;
+  }
+  return first;
+}
+
+// The catcodes at a clock: the current ones, with the changes from the
+// change [first] on undone
+typedef struct {
+  int32_t ascii[256];
+  bool changed[256];
+  struct { int32_t c, old; } *others; // (the other characters: rare)
+  int others_len;
+} catcodes_at;
+
+static void catcodes_init(catcodes_at *cc, int first)
+{
+  memset(cc, 0, sizeof *cc);
+  int cap = 0;
+  for (int i = first; i < input_clock_change_count; i++)
+  {
+    const input_clock_change *ch = &input_clock_changes[i];
+    if (ch->p >= 0)
+      continue;
+    int32_t c = -1 - ch->p;
+    if (c < 256)
+    {
+      if (!cc->changed[c])
+        cc->changed[c] = true, cc->ascii[c] = ch->old;
+      continue;
+    }
+    int k = 0;
+    while (k < cc->others_len && cc->others[k].c != c)
+      k++;
+    if (k < cc->others_len)
+      continue;
+    if (cc->others_len == cap)
+    {
+      cap = cap ? 2 * cap : 16;
+      cc->others = realloc(cc->others, cap * sizeof *cc->others);
+      if (!cc->others) abort();
+    }
+    cc->others[cc->others_len].c = c;
+    cc->others[cc->others_len++].old = ch->old;
+  }
+}
+
+static int32_t catcode_at(catcodes_at *cc, int32_t c)
+{
+  if (c >= 0 && c < 256 && cc->changed[c])
+    return cc->ascii[c];
+  for (int k = 0; c >= 256 && k < cc->others_len; k++)
+    if (cc->others[k].c == c)
+      return cc->others[k].old;
+  return input_clock_catcode(c);
+}
+
+enum { CAT_ESCAPE = 0, CAT_LETTER = 11, MAX_COMPLETIONS = 2000 };
+
+static int compare_int32(const void *a, const void *b)
+{
+  int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
+  return x < y ? -1 : x > y;
+}
+
+// The meanings of the control sequences [ps] (n, sorted) at the clock of
+// the change [first]: their kinds (0 undefined, 1 a macro, 2 something
+// else) and the places of their definitions, [undone] when it is not their
+// current meaning
+static void meanings_at(int first, const int32_t *ps, int n, int32_t *kinds,
+                        uint32_t *places, bool *undone)
+{
+  for (int i = 0; i < n; i++)
+    places[i] = input_clock_cs_place(ps[i], &kinds[i]);
+  for (int i = first; i < input_clock_change_count; i++)
+  {
+    const input_clock_change *ch = &input_clock_changes[i];
+    if (ch->p < 0)
+      continue;
+    const int32_t *f = bsearch(&ch->p, ps, n, sizeof *ps, compare_int32);
+    if (f && !undone[f - ps])
+    {
+      undone[f - ps] = true;
+      kinds[f - ps] = ch->old;
+      places[f - ps] = ch->old_place;
+    }
+  }
+}
+
+// UTF-8
+static uint32_t utf8_at(const unsigned char *s, size_t len, size_t i, size_t *next)
+{
+  uint32_t c = s[i++];
+  int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+  if (more)
+    c &= 0x3F >> more;
+  for (; more > 0 && i < len && (s[i] & 0xC0) == 0x80; more--)
+    c = c << 6 | (s[i++] & 0x3F);
+  *next = i;
+  return c;
+}
+
+static size_t utf8_before(const unsigned char *s, size_t i)
+{
+  do
+    i--;
+  while (i > 0 && (s[i] & 0xC0) == 0x80);
+  return i;
+}
+
+static int utf8_put(char *out, uint32_t c)
+{
+  if (c < 0x80)
+    return out[0] = c, 1;
+  if (c < 0x800)
+    return out[0] = 0xC0 | c >> 6, out[1] = 0x80 | (c & 0x3F), 2;
+  if (c < 0x10000)
+    return out[0] = 0xE0 | c >> 12, out[1] = 0x80 | (c >> 6 & 0x3F),
+           out[2] = 0x80 | (c & 0x3F), 3;
+  return out[0] = 0xF0 | c >> 18, out[1] = 0x80 | (c >> 12 & 0x3F),
+         out[2] = 0x80 | (c >> 6 & 0x3F), out[3] = 0x80 | (c & 0x3F), 4;
+}
+
+static int utf8_decode(const char *s, int32_t *out, int max)
+{
+  size_t len = strlen(s), next;
+  int n = 0;
+  for (size_t i = 0; i < len && n < max; i = next)
+    out[n++] = utf8_at((const unsigned char *)s, len, i, &next);
+  return n;
+}
+
+/* The answer: a 32-bit length, then fields ended by NUL bytes */
+static struct xbuffer answer;
+
+static void answer_bytes(const void *data, size_t len)
+{
+  xbuffer_ensure(&answer, answer.len + len + 1);
+  memcpy(answer.data + answer.len, data, len);
+  answer.len += len;
+  answer.data[answer.len++] = 0;
+}
+
+static void answer_str(const char *s) { answer_bytes(s ? s : "", s ? strlen(s) : 0); }
+
+static void answer_int(int n)
+{
+  char buf[16];
+  answer_bytes(buf, snprintf(buf, sizeof buf, "%d", n));
+}
+
+static void answer_cps(const int32_t *cps, int n)
+{
+  char buf[4 * 512 + 1];
+  int b = 0;
+  for (int i = 0; i < n && i < 512; i++)
+    b += utf8_put(buf + b, cps[i]);
+  answer_bytes(buf, b);
+}
+
+// An item: the name, its kind (macro, primitive), the path and line of its
+// definition (empty, 0: not known), its replacement text (if asked)
+static void answer_item(const int32_t *name, int len, int32_t kind, uint32_t place,
+                        const char *text)
+{
+  int line = 0, column;
+  struct vfs_entry *e = definition_place(place, &line, &column);
+  answer_cps(name, len);
+  answer_str(kind == 1 ? "macro" : "primitive");
+  answer_str(e ? e->path : NULL);
+  answer_int(e ? line : 0);
+  answer_str(text);
+}
+
+// The control sequences defined at the clock of the change [first] whose
+// names start with [prefix], then only letters by [cc] (any characters if
+// NULL), with their replacement texts if [text]
+static void collect_cs(int first, const int32_t *prefix, int plen, catcodes_at *cc, bool text)
+{
+  int32_t *ps = NULL, name[256];
+  int n = 0, cap = 0;
+  for (int32_t p = input_clock_cs_next(0); p; p = input_clock_cs_next(p))
+  {
+    int len = input_clock_cs_name(p, name, 256);
+    if (len < plen || memcmp(name, prefix, plen * sizeof *name) != 0)
+      continue;
+    int i = plen;
+    while (cc && i < len && catcode_at(cc, name[i]) == CAT_LETTER)
+      i++;
+    if (cc && i < len)
+      continue;
+    if (n == cap)
+    {
+      cap = cap ? 2 * cap : 256;
+      ps = realloc(ps, cap * sizeof *ps);
+      if (!ps) abort();
+    }
+    ps[n++] = p;
+  }
+  if (n)
+    qsort(ps, n, sizeof *ps, compare_int32);
+  int32_t *kinds = calloc(n ? n : 1, sizeof *kinds);
+  uint32_t *places = calloc(n ? n : 1, sizeof *places);
+  bool *undone = calloc(n ? n : 1, 1);
+  if (!kinds || !places || !undone) abort();
+  meanings_at(first, ps, n, kinds, places, undone);
+  for (int i = 0, count = 0; i < n && count < MAX_COMPLETIONS; i++)
+  {
+    if (kinds[i] == 0)
+      continue;
+    int len = input_clock_cs_name(ps[i], name, 256);
+    // the text of the current meaning, if it is that of the place
+    char body[4 * 512 + 1];
+    const char *txt = NULL;
+    if (text && kinds[i] == 1 && !undone[i])
+    {
+      int32_t cps[512];
+      int m = input_clock_cs_text(ps[i], cps, 512), b = 0;
+      for (int j = 0; j < m; j++)
+        b += utf8_put(body + b, cps[j]);
+      body[b] = 0;
+      if (m >= 0)
+        txt = body;
+    }
+    answer_item(name, len, kinds[i], places[i], txt);
+    count++;
+  }
+  free(kinds);
+  free(places);
+  free(undone);
+  free(ps);
+}
+
+// The control sequence before the end of [before] (the line up to the
+// cursor): the letters after an escape character, by the catcodes there.
+// Answer: the prefix, then the items; nothing if there is no control
+// sequence there
+static void query_complete(int first, const char *before)
+{
+  catcodes_at cc;
+  catcodes_init(&cc, first);
+  const unsigned char *s = (const unsigned char *)before;
+  size_t len = strlen(before), b = len, next;
+  int plen = 0;
+  while (b > 0 && plen < 256)
+  {
+    size_t q = utf8_before(s, b);
+    if (catcode_at(&cc, utf8_at(s, len, q, &next)) != CAT_LETTER)
+      break;
+    b = q;
+    plen++;
+  }
+  if (b > 0 && catcode_at(&cc, utf8_at(s, len, utf8_before(s, b), &next)) == CAT_ESCAPE)
+  {
+    int32_t prefix[256];
+    int k = 0;
+    for (size_t i = b; i < len && k < plen; i = next)
+      prefix[k++] = utf8_at(s, len, i, &next);
+    answer_cps(prefix, k);
+    collect_cs(first, prefix, k, &cc, false);
+  }
+  free(cc.others);
+}
+
+// The environments defined at the clock of the change [first] (the macros
+// NAME with a macro \endNAME) whose names start with [prefix]; those with an
+// @ only if the prefix has one
+static void query_environments(int first, const char *prefix)
+{
+  int32_t want[260] = {'e', 'n', 'd'}, name[256];
+  int plen = 3 + utf8_decode(prefix, want + 3, 256);
+  bool internal = strchr(prefix, '@') != NULL;
+  int32_t *ends = NULL, *names = NULL;
+  int n = 0, cap = 0;
+  for (int32_t p = input_clock_cs_next(0); p; p = input_clock_cs_next(p))
+  {
+    int len = input_clock_cs_name(p, name, 256);
+    if (len <= 3 || len < plen || memcmp(name, want, plen * sizeof *name) != 0)
+      continue;
+    bool at = false;
+    for (int i = 3; i < len; i++)
+      at |= name[i] == '@';
+    if (at && !internal)
+      continue;
+    int32_t q = input_clock_cs_lookup(name + 3, len - 3);
+    if (!q)
+      continue;
+    if (n == cap)
+    {
+      cap = cap ? 2 * cap : 256;
+      ends = realloc(ends, cap * sizeof *ends);
+      names = realloc(names, cap * sizeof *names);
+      if (!ends || !names) abort();
+    }
+    ends[n] = p;
+    names[n++] = q;
+  }
+  // their meanings there: both macros (not \input: \endinput is a primitive)
+  int m = n ? n : 1;
+  int32_t *se = malloc(m * sizeof *se), *sn = malloc(m * sizeof *sn);
+  int32_t *ke = calloc(m, sizeof *ke), *kn = calloc(m, sizeof *kn);
+  uint32_t *pe = calloc(m, sizeof *pe), *pn = calloc(m, sizeof *pn);
+  bool *ue = calloc(m, 1), *un = calloc(m, 1);
+  if (!se || !sn || !ke || !kn || !pe || !pn || !ue || !un) abort();
+  memcpy(se, ends, n * sizeof *se);
+  memcpy(sn, names, n * sizeof *sn);
+  if (n)
+  {
+    qsort(se, n, sizeof *se, compare_int32);
+    qsort(sn, n, sizeof *sn, compare_int32);
+  }
+  meanings_at(first, se, n, ke, pe, ue);
+  meanings_at(first, sn, n, kn, pn, un);
+  for (int i = 0, count = 0; i < n && count < MAX_COMPLETIONS; i++)
+  {
+    int ie = (int32_t *)bsearch(&ends[i], se, n, sizeof *se, compare_int32) - se;
+    int in = (int32_t *)bsearch(&names[i], sn, n, sizeof *sn, compare_int32) - sn;
+    if (ke[ie] != 1 || kn[in] != 1)
+      continue;
+    int len = input_clock_cs_name(names[i], name, 256);
+    answer_item(name, len, 1, pn[in], NULL);
+    count++;
+  }
+  free(ends); free(names); free(se); free(sn);
+  free(ke); free(kn); free(pe); free(pn); free(ue); free(un);
+}
+
+// The letters of the names of control sequences, by class: 0 the ASCII
+// letters, 1 with @ and the others of Unicode, 2 with _ and : (expl3)
+static bool name_char(uint32_t c, int class)
+{
+  if ((c | 32) >= 'a' && (c | 32) <= 'z')
+    return true;
+  if (class >= 1 && (c == '@' || c >= 128))
+    return true;
+  return class >= 2 && (c == '_' || c == ':');
+}
+
+static size_t name_end(const unsigned char *s, size_t len, size_t i, int class)
+{
+  size_t next;
+  while (i < len && name_char(utf8_at(s, len, i, &next), class))
+    i = next;
+  return i;
+}
+
+// The definition of the control sequence at [column] (characters) of
+// [text] (its line): on its name, its backslash, or the name of an
+// environment in \begin{...} or \end{...}. Answer: the name, then the
+// path, line and column of the definition, or an empty path and why
+static void query_definition(const char *text, int column)
+{
+  const unsigned char *s = (const unsigned char *)text;
+  size_t len = strlen(text), p = 0, next;
+  for (int c = 0; c < column && p < len; c++)
+    utf8_at(s, len, p, &p);
+  size_t q = p;
+  while (q > 0 && name_char(utf8_at(s, len, utf8_before(s, q), &next), 2))
+    q = utf8_before(s, q);
+  size_t bs = SIZE_MAX, start = 0;
+  if (p < len && s[p] == '\\')
+    bs = p;
+  else if (q > 0 && s[q - 1] == '\\' && q < len && name_char(utf8_at(s, len, q, &next), 1))
+    bs = q - 1;
+  else if (p > 0 && s[p - 1] == '\\')
+    bs = p - 1;
+  else if (p > 1 && s[p - 2] == '\\' && !name_char(s[p - 1], 2))
+    bs = p - 2;
+  else if (q > 0 && s[q - 1] == '{')
+  {
+    // \begin{NAME} or \end{NAME}: the macro of the environment
+    size_t b = q - 1;
+    if ((b >= 6 && memcmp(s + b - 6, "\\begin", 6) == 0) ||
+        (b >= 4 && memcmp(s + b - 4, "\\end", 4) == 0))
+      start = q;
+  }
+  if (bs != SIZE_MAX)
+    start = bs + 1;
+  if (start == 0 || start >= len)
+    goto none;
+
+  // the names to try: the longest first
+  size_t ends[3];
+  int n = 0;
+  if (name_char(utf8_at(s, len, start, &next), 1))
+  {
+    for (int class = 2; class >= 0; class--)
+    {
+      size_t end = name_end(s, len, start, class);
+      if (end > start && (n == 0 || end != ends[n - 1]))
+        ends[n++] = end;
+    }
+  }
+  else if (bs != SIZE_MAX)
+    ends[n++] = next; // a control symbol
+  if (n == 0)
+    goto none;
+
+  const char *reason = "undefined";
+  char shown[1100];
+  for (int k = 0; k < n; k++)
+  {
+    int32_t name[256];
+    int nlen = 0;
+    for (size_t i = start; i < ends[k] && nlen < 256; i = next)
+      name[nlen++] = utf8_at(s, len, i, &next);
+    snprintf(shown, sizeof shown, "\\%.*s", (int)(ends[k] - start), (const char *)s + start);
+    int32_t kind = 0, p = input_clock_cs_lookup(name, nlen);
+    uint32_t place = p ? input_clock_cs_place(p, &kind) : 0;
+    if (kind == 0)
+      continue;
+    int line, col;
+    struct vfs_entry *e = place ? definition_place(place, &line, &col) : NULL;
+    answer_str(shown);
+    if (!e)
+    {
+      answer_str(NULL);
+      answer_str(place ? "defined in a file that is not available"
+                 : kind == 1 ? "defined in the format" : "a primitive, or defined in the format");
+      return;
+    }
+    answer_str(e->path);
+    answer_int(line);
+    answer_int(col);
+    return;
+  }
+  snprintf(shown, sizeof shown, "\\%.*s", (int)(ends[0] - start), (const char *)s + start);
+  answer_str(shown);
+  answer_str(NULL);
+  answer_str(reason);
+  return;
+none:
+  answer_str(NULL);
+  answer_str(NULL);
+  answer_str("no control sequence here");
+}
+
+enum query_kind {
+  QUERY_COMPLETE,     // arg: the line before the cursor
+  QUERY_PREFIX,       // arg: a prefix (any characters); flag: with the texts
+  QUERY_ENVIRONMENTS, // arg: a prefix
+  QUERY_DEFINITION,   // arg: the line, column: the cursor in it (characters)
+};
+
+// A query at line (from 1), column of [path] (its meanings and catcodes are
+// those of the document there): the answer, its length in the first 4
+// bytes, valid until the next query
+EMSCRIPTEN_KEEPALIVE
+const unsigned char *tex_query(int kind, const char *path, int line, int column,
+                               const char *arg, int flag)
+{
+  answer.len = 0;
+  xbuffer_ensure(&answer, 4);
+  answer.len = 4;
+  if (input_clock_log_len > 0)
+  {
+    int first = kind == QUERY_DEFINITION ? 0 : first_change_after(place_clock(path, line, column));
+    int32_t prefix[256];
+    switch (kind)
+    {
+    case QUERY_COMPLETE:
+      query_complete(first, arg);
+      break;
+    case QUERY_PREFIX:
+      collect_cs(first, prefix, utf8_decode(arg, prefix, 256), NULL, flag != 0);
+      break;
+    case QUERY_ENVIRONMENTS:
+      query_environments(first, arg);
+      break;
+    case QUERY_DEFINITION:
+      query_definition(arg, column);
+      break;
+    }
+  }
+  uint32_t n = answer.len - 4;
+  memcpy(answer.data, &n, 4);
+  return answer.data;
+}
+
 #ifdef RETCON_LUATEX
 // The errors of LuaTeX, which has no diagnostics: the new ones of the clock,
 // each placed where it was raised (its message, the first line of the error
