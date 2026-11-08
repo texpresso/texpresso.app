@@ -43,9 +43,18 @@ echo "$list" | while IFS='|' read -r attr code name; do
   cp "$aff" "$code.aff"
   cp "$dic" "$code.dic"
   chmod 644 "$code.aff" "$code.dic"
-  find "$out/share/doc" -type f \( -iname '*copying*' -o -iname '*license*' -o -iname 'readme*' \) 2>/dev/null |
-    sort | while read -r f; do printf '==> %s\n' "${f##*/}"; cat "$f"; echo; done > "$code.license"
-  [ -s "$code.license" ] || echo "From nixpkgs hunspellDicts.$attr ($out)." > "$code.license"
+  # the license nixpkgs gives, and the documentation of the dictionary
+  {
+    echo "From nixpkgs hunspellDicts.$attr (${out#/nix/store/*-})."
+    printf 'License: '
+    nix eval --raw "nixpkgs#hunspellDicts.$attr.meta.license" \
+      --apply 'l: let ls = if builtins.isList l then l else [ l ]; in
+               builtins.concatStringsSep " or " (map (x: x.spdxId or x.fullName or "?") ls)' 2>/dev/null || printf '?'
+    echo
+    find "$out/share/doc" -type f 2>/dev/null | sort | while read -r f; do
+      printf '\n==> %s\n' "${f##*/}"; cat "$f"
+    done
+  } > "$code.license"
   [ "$first" = 1 ] || echo ',' >> index.json.tmp
   first=0
   printf '  { "file": "%s", "code": "%s", "name": "%s" }' "$code" "$code" "$name" >> index.json.tmp

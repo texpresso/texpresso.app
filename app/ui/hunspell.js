@@ -15,6 +15,7 @@
 // suggestions.
 
 const MAX_SUGGESTIONS = 8;
+const NONE = [];
 
 export class Hunspell {
     constructor(aff, dic) {
@@ -32,7 +33,8 @@ export class Hunspell {
         this.compoundMin = 3;
         this.flags = {};
         this.parseAff(aff);
-        this.words = new Map(); // word → [Set of flags]
+        this.words = new Map(); // word → its Set of flags, or [Set] for homonyms (see entries)
+        this.cache = new Map();  // find's results, while the words looked up repeat (suggestions)
         this.parseDic(dic);
     }
 
@@ -103,6 +105,7 @@ export class Hunspell {
                 }
                 break;
             }
+            case 'FULLSTRIP': this.fullStrip = true; break;
             case 'KEY': this.key = f[1] ?? this.key; break;
             case 'TRY': this.try = f[1] ?? ''; break;
             case 'IGNORE': this.ignore = new Set(f[1] ?? ''); break;
@@ -131,7 +134,7 @@ export class Hunspell {
     }
 
     parseDic(text) {
-        const lines = text.split(/\r?\n/);
+        const lines = text.split(/\r?\n/), sets = new Map();
         for (let i = 1; i < lines.length; i++) {
             let line = lines[i];
             if (!line || line[0] === '\t') continue;
@@ -149,11 +152,20 @@ export class Hunspell {
             word = word.trim();
             if (!word) continue;
             if (this.ignore) word = this.stripIgnored(word);
-            const set = new Set(this.parseFlags(flags));
-            const list = this.words.get(word);
-            if (list) list.push(set);
-            else this.words.set(word, [set]);
+            // (the same flags for many words: one set)
+            let set = sets.get(flags);
+            if (!set) sets.set(flags, set = new Set(this.parseFlags(flags)));
+            const old = this.words.get(word);
+            if (!old) this.words.set(word, set);
+            else if (old instanceof Set) this.words.set(word, [old, set]);
+            else old.push(set);
         }
+    }
+
+    // The flag sets of a word of the dictionary
+    entries(word) {
+        const v = this.words.get(word);
+        return v === undefined ? NONE : v instanceof Set ? [v] : v;
     }
 
     // ---------------------------------------------------------------
@@ -190,12 +202,20 @@ export class Hunspell {
     }
 
     forbiddenWord(word) {
-        return this.forbidden !== undefined && !!this.words.get(word)?.some(s => s.has(this.forbidden));
+        return this.forbidden !== undefined && !!this.entries(word).some(s => s.has(this.forbidden));
     }
 
     // The flag sets that make the word (a root, or a root with affixes), or
     // null. mode: null for a word alone, or a compound flag its part needs.
     find(word, mode = null) {
+        const key = mode ? word + '\0' + mode.join('\0') : word;
+        if (this.cache.has(key)) return this.cache.get(key);
+        if (this.cache.size > 50000) this.cache.clear();
+        const found = this.findNew(word, mode);
+        this.cache.set(key, found);
+        return found;
+    }
+    findNew(word, mode) {
         const results = [];
         // (the flags of the affixes count too: a suffix of compounds)
         const has = (s, f, rules) => s.has(f) || rules.some(r => r.cont.has(f));
@@ -204,34 +224,34 @@ export class Hunspell {
             && (mode !== null || !has(s, this.onlyInCompound, rules))
             && (mode === null || mode.some(f => has(s, f, rules)));
         // The word as it is
-        for (const s of this.words.get(word) ?? []) if (usable(s)) results.push(s);
+        for (const s of this.entries(word)) if (usable(s)) results.push(s);
         // Suffixes (one, two, or a prefix too)
         for (const [s, rule] of this.suffixRoots(word)) {
-            for (const set of this.words.get(s) ?? [])
+            for (const set of this.entries(s))
                 if (set.has(rule.flag) && usable(set, rule) && !rule.cont.has(this.needAffix)) results.push(set);
             // Two suffixes: the inner one's continuation has this one's flag
             for (const [root, inner] of this.suffixRoots(s))
                 if (inner.cont.has(rule.flag))
-                    for (const set of this.words.get(root) ?? [])
+                    for (const set of this.entries(root))
                         if (set.has(inner.flag) && usable(set, rule, inner)) results.push(set);
             // A prefix and this suffix
             if (rule.cross)
                 for (const [root, pre] of this.prefixRoots(s))
                     if (pre.cross)
-                        for (const set of this.words.get(root) ?? [])
+                        for (const set of this.entries(root))
                             if ((set.has(pre.flag) || rule.cont.has(pre.flag)) && set.has(rule.flag) && usable(set, rule, pre))
                                 results.push(set);
         }
         // Prefixes
         for (const [root, rule] of this.prefixRoots(word))
-            for (const set of this.words.get(root) ?? [])
+            for (const set of this.entries(root))
                 if (set.has(rule.flag) && usable(set, rule) && !rule.cont.has(this.needAffix)) results.push(set);
         return results.length ? results : null;
     }
 
     // [root, rule] for the suffixes the word may end with
     *suffixRoots(word) {
-        for (let k = 0; k <= Math.min(this.maxSuffix, word.length - 1); k++) {
+        for (let k = 0; k <= Math.min(this.maxSuffix, word.length - (this.fullStrip ? 0 : 1)); k++) {
             const rules = this.suffixes.get(word.slice(word.length - k));
             if (!rules) continue;
             for (const rule of rules) {
@@ -242,7 +262,7 @@ export class Hunspell {
     }
 
     *prefixRoots(word) {
-        for (let k = 0; k <= Math.min(this.maxPrefix, word.length - 1); k++) {
+        for (let k = 0; k <= Math.min(this.maxPrefix, word.length - (this.fullStrip ? 0 : 1)); k++) {
             const rules = this.prefixes.get(word.slice(0, k));
             if (!rules) continue;
             for (const rule of rules) {
@@ -321,7 +341,7 @@ export class Hunspell {
         }
         for (let i = 0; i < chars.length; i++) add(recase([...chars.slice(0, i), ...chars.slice(i + 1)].join('')));
         const tries = [...new Set(this.try || 'esianrtolcdugmphbyfvkwzESIANRTOLCDUGMPHBYFVKWZ')];
-        for (let i = 0; i <= chars.length; i++) for (const c of tries) add(at(i, c));
+        for (let i = 0; i <= chars.length; i++) for (const c of [...tries, "'", '-']) add(at(i, c));
         for (let i = 0; i < chars.length; i++)
             for (const c of tries) if (c !== chars[i]) add(recase([...chars.slice(0, i), c, ...chars.slice(i + 1)].join('')));
         // Two words
@@ -335,14 +355,16 @@ export class Hunspell {
         // Closest first: same first letter, then the length
         const score = w => (w[0].toLowerCase() === word[0].toLowerCase() ? 0 : 2) + Math.abs(w.length - word.length) * 0.5
             + (w.includes(' ') ? 1.5 : 0);
-        return out.map((w, i) => [w, score(w) + i * 0.001]).sort((a, b) => a[1] - b[1])
+        // (Trod with trod: the lowercase one)
+        const lowers = new Set(out);
+        return out.filter(w => !/^-|-$/.test(w) && !(w !== w.toLowerCase() && lowers.has(w.toLowerCase()) && !capitalized && !allCaps)).map((w, i) => [w, score(w) + i * 0.001]).sort((a, b) => a[1] - b[1])
             .slice(0, MAX_SUGGESTIONS).map(([w]) => w);
     }
 
     // A word to suggest
     good(word) {
         if (!this.check(word)) return false;
-        return this.noSuggest === undefined || !(this.words.get(word)?.every(s => s.has(this.noSuggest)));
+        return this.noSuggest === undefined || !this.entries(word).some(s => s.has(this.noSuggest));
     }
 }
 
