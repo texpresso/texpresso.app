@@ -25,7 +25,8 @@
     --beta: #fff3d1; --beta-edge: #e0b440;
     color-scheme: light;
   }
-  /* Dark theme (see settings): the pages of the document stay white */
+  /* Dark theme (see settings): the pages of the document too, unless
+     darkPages is off (renderer/color.js darkPalette) */
   :root[data-theme=dark] {
     --border: #3b3f45; --muted: #9aa0a8; --bar: #25272b; --hover: #2d3746; --active: #2b4263;
     --error: #ef6461; --warning: #f0b450; --info: #6d97d8;
@@ -337,6 +338,7 @@
   /* positioned: the offsetTop of the pages is in its content (ui/preview.js) */
   #pages { position: relative; flex: 1; overflow: auto; background: var(--pages); padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
   #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); user-select: none; }
+  #pages.dark-pages .page { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.6); }
   #pages .highlight { position: absolute; pointer-events: none; border-radius: 2px;
     background: rgba(255, 200, 0, .35); outline: 1px solid rgba(230, 160, 0, .8);
     animation: highlight-fade 1.6s ease-in 1 forwards; }
@@ -744,6 +746,9 @@
       <label><input type="radio" name="theme" value="auto"> Auto</label>
       <label><input type="radio" name="theme" value="light"> Light</label>
       <label><input type="radio" name="theme" value="dark"> Dark</label>
+      <label><input type="checkbox" name="darkPages"> Theme applies to the preview</label>
+      <p class="hint">Dark, the pages take the colors of the theme, their colors inverted (not those of
+        the images). The slide window and the PDF keep those of the document.</p>
     </fieldset>
     <fieldset><legend>This project</legend>
       <label>Compiled with <select name="bundle"></select></label>
@@ -891,6 +896,7 @@
 
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
+    import { darkPalette } from './renderer/color.js';
     import { stripTags } from './renderer/xdv.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { Sync } from './ui/sync.js';
@@ -983,7 +989,7 @@
     // preview on the left, Vim keys, the theme (auto follows the system),
     // crash reports
     const SETTINGS_KEY = 'texpresso.settings';
-    const settings = { cursor: null, swap: false, vim: false, theme: 'auto', crashes: true, lowPower: false };
+    const settings = { cursor: null, swap: false, vim: false, theme: 'auto', darkPages: true, crashes: true, lowPower: false };
     try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {}); } catch {}
     const saveSettings = () => {
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
@@ -2401,7 +2407,11 @@
         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
         document.querySelector('meta[name=theme-color]').content = dark ? '#1c1d20' : '#ffffff';
         editor.dispatch({ effects: editorTheme.reconfigure(dark ? oneDark : []) });
+        pageColors();
     }
+    // The colors of the pages of the preview: dark with the theme, if
+    // chosen (set once the preview is made)
+    let pageColors = () => {};
     systemDark.addEventListener('change', () => settings.theme === 'auto' && setTheme());
 
     // Vim keys (vendor/codemirror/vim.js, loaded the first time they are
@@ -2478,6 +2488,7 @@
         settingsForm.lowPower.checked = settings.lowPower;
         settingsForm.crashes.closest('label').hidden = $('crashes-hint').hidden = !CRASH_URL;
         settingsForm.theme.value = settings.theme;
+        settingsForm.darkPages.checked = settings.darkPages;
         renderBundles();
     }
     $('settings').addEventListener('click', () => {
@@ -2549,6 +2560,7 @@
         const powerChanged = settings.lowPower !== settingsForm.lowPower.checked;
         settings.lowPower = settingsForm.lowPower.checked;
         settings.theme = settingsForm.theme.value;
+        settings.darkPages = settingsForm.darkPages.checked;
         saveSettings();
         document.body.classList.toggle('swap', settings.swap);
         applyLayout();
@@ -3716,6 +3728,11 @@
     addEventListener('pagehide', () => slideWindow.open && slideWindow.win.close());
 
     const zoomSelect = $('zoom'), pageInput = $('page-input');
+    // (the theme's colors, as rgb(): those of the body)
+    pageColors = () => {
+        const body = getComputedStyle(document.body);
+        preview.setColors(isDark() && settings.darkPages ? darkPalette(body.backgroundColor, body.color) : null);
+    };
     const preview = new Preview($('pages'), viewer, {
         onPage(current, count) {
             if (document.activeElement !== pageInput) pageInput.value = current + 1;
@@ -3744,6 +3761,7 @@
         },
         onLink: followLink,
     });
+    pageColors();
     overlay = new Overlay(preview, viewer, {
         tags: () => showCursor() ? tagIndex() : null,
         path: () => openPath,
@@ -5133,6 +5151,8 @@
                   action: () => changeSetting('cursor', !(settings.cursor ?? true)) },
                 { label: 'Theme', submenu: [['auto', 'Auto (as the system)'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) =>
                     ({ label, checked: (settings.theme ?? 'auto') === value, action: () => changeSetting('theme', value) })) },
+                { label: 'Theme applies to the preview', checked: settings.darkPages,
+                  action: () => changeSetting('darkPages', !settings.darkPages) },
             ];
         } },
         { label: 'Document', items: () => [

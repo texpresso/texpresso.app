@@ -201,3 +201,35 @@ export class ColorStacks {
         return true;
     }
 }
+
+// The colors of the pages in a dark theme: white made bg, black fg (CSS
+// colors), the lightness of the others inverted with their hue kept (an
+// inversion, then a hue rotation of 180° as CSS's hue-rotate). Returns a
+// function of CSS colors (rgb() or rgba(), as cssColor and the fonts make
+// them; others kept), with its key.
+const HUE_HALF_TURN = [[-0.574, 1.430, 0.144], [0.426, 0.430, 0.144], [0.426, 1.430, -0.856]];
+export function darkPalette(bg, fg) {
+    const parse = css => css.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/);
+    const [b, f] = [bg, fg].map(css => parse(css)?.slice(1, 4).map(v => v / 255) ?? null);
+    if (!b || !f) return null;
+    const cache = new Map();
+    const recolor = css => {
+        let out = cache.get(css);
+        if (out !== undefined) return out;
+        const m = parse(css);
+        if (!m) out = css;
+        else {
+            const x = [m[1], m[2], m[3]].map(v => v / 255);
+            const c = HUE_HALF_TURN.map((row, i) => {
+                const h = row[0] * x[0] + row[1] * x[1] + row[2] * x[2];
+                return Math.round(clamp(f[i] - (f[i] - b[i]) * h) * 255);
+            });
+            out = m[4] === undefined ? `rgb(${c.join(',')})` : `rgba(${c.join(',')},${m[4]})`;
+        }
+        if (cache.size > 4096) cache.clear();
+        cache.set(css, out);
+        return out;
+    };
+    recolor.key = `${bg} ${fg}`;
+    return recolor;
+}
