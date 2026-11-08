@@ -368,6 +368,8 @@
   /* an option of the one above it: grayed out while that one is off */
   #settings-dialog .sub-option { margin-left: 1.6rem; }
   #settings-dialog .sub-option:has(input:disabled) { opacity: .5; }
+  #spell-dicts { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+  #spell-dicts:empty::before { content: 'No dictionaries in this version.'; color: var(--muted); font-size: .8rem; }
   .cm-author { text-decoration: underline 2px var(--author); text-underline-offset: 3px; text-decoration-skip-ink: none; }
   #author-tip { position: fixed; z-index: 30; pointer-events: none; padding: .15rem .45rem; border-radius: 4px;
                 background: var(--author); color: #111; font-size: .85rem; box-shadow: 0 1px 4px rgba(0,0,0,.3);
@@ -711,9 +713,6 @@
       <p class="hint">Before the engine catches up, without kerning.</p>
     </div>
     <label><input type="checkbox" name="swap"> Preview on the left</label>
-    <label><input type="checkbox" name="spell"> Check spelling</label>
-    <p class="hint">With the browser's spell checker and its languages, on the text of the sources (not on commands,
-      math, labels...).</p>
     <label><input type="checkbox" name="vim"> Vim keys</label>
     <p class="hint">In the editor: Esc for normal mode, <kbd>:w</kbd> saves.</p>
     <label><input type="checkbox" name="lowPower"> Low power</label>
@@ -722,6 +721,18 @@
     <label><input type="checkbox" name="crashes"> Send crash reports</label>
     <p class="hint" id="crashes-hint">When the engine or the app fails: the error, the app's version and the browser,
       never your documents. Repeats are sent once a day.</p>
+    <fieldset><legend>Spelling</legend>
+      <label><input type="radio" name="spell" value="off"> Not checked</label>
+      <label><input type="radio" name="spell" value="browser"> By the browser</label>
+      <p class="hint">In the languages of the browser's settings.</p>
+      <label><input type="radio" name="spell" value="custom"> By TeXpresso</label>
+      <p class="hint">With its dictionaries, in the languages chosen below; right-click a word for suggestions.</p>
+      <div class="sub-option" id="spell-langs">
+        <label><input type="checkbox" name="spellAuto"> The languages of the document (babel, polyglossia)</label>
+        <div id="spell-dicts"></div>
+      </div>
+      <p class="hint">Only the text of the sources is checked: not commands, math, labels, references...</p>
+    </fieldset>
     <fieldset><legend>Theme</legend>
       <label><input type="radio" name="theme" value="auto"> Auto</label>
       <label><input type="radio" name="theme" value="light"> Light</label>
@@ -896,7 +907,7 @@
     import { Overlay } from './ui/overlay.js';
     import { makeZip, archiveKind, readArchive, archiveBase } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
-    import { spellChecking, languageOf } from './ui/spell.js';
+    import { spellChecking, languageOf, languagesOf, Speller, customSpelling, misspelledAt, recheck } from './ui/spell.js';
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
     import { BUNDLES, DEFAULT_BUNDLE, ENGINES, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URLS, VERSION }
         from './config.js';
@@ -1218,16 +1229,77 @@
         return sent;
     }
 
-    // Spell checking (ui/spell.js), unless turned off: the prose of LaTeX
-    // sources, plain text files, in the language of the main file
+    // Spell checking (ui/spell.js): off, by the browser, or by TeXpresso
+    // with the dictionaries of vendor/dictionaries (in the languages of the
+    // document, and those chosen). The prose of LaTeX sources, plain text
+    // files.
     const SPELL_KINDS = { tex: 'latex', ltx: 'latex', txt: 'prose', md: 'prose', markdown: 'prose' };
+    // (a boolean before: the browser's, or none)
+    const spellMode = () => settings.spell === false ? 'off'
+        : ['off', 'browser', 'custom'].includes(settings.spell) ? settings.spell : 'browser';
+    const speller = new Speller(() => editor.dispatch({ effects: recheck.of(null) }));
+    let dictionaries = null; // a promise of [{ file, code, name }]
+    const dictionaryList = () => dictionaries ??= fetch('vendor/dictionaries/index.json')
+        .then(r => r.ok ? r.json() : []).catch(() => []);
+    const mainSource = () => !project.main || !project.files.has(project.main) ? ''
+        : project.main === openPath ? editor.state.doc.toString() : decodeText(project.files.get(project.main));
+
     function spellFor(path) {
-        const kind = (settings.spell ?? true) && path ? SPELL_KINDS[extension(path)] : null;
-        if (!kind) return [];
-        const main = project.main && project.files.has(project.main) ? decodeText(project.files.get(project.main)) : '';
-        return spellChecking(kind, languageOf(path === project.main ? editor.state.doc.toString() : main));
+        const kind = path ? SPELL_KINDS[extension(path)] : null, mode = spellMode();
+        if (!kind || mode === 'off') return [];
+        if (mode === 'browser') return spellChecking(kind, languageOf(mainSource()));
+        useSpellLanguages();
+        return customSpelling(speller, kind);
     }
     const setSpell = () => editor.dispatch({ effects: editorSpell.reconfigure(spellFor(openPath)) });
+
+    // The dictionaries to use: those of the languages of the document, and
+    // those chosen; else the browser's language
+    async function spellFiles() {
+        const dicts = await dictionaryList();
+        const base = code => code.split('-')[0].toLowerCase();
+        const pick = code => dicts.find(d => d.code.toLowerCase() === code.toLowerCase())
+            ?? dicts.find(d => base(d.code) === base(code));
+        const files = [];
+        if (settings.spellAuto ?? true) files.push(...languagesOf(mainSource()).map(pick).filter(Boolean).map(d => d.file));
+        for (const file of settings.spellLangs ?? []) if (dicts.some(d => d.file === file)) files.push(file);
+        if (!files.length) {
+            const d = [...navigator.languages ?? [], 'en-US'].map(pick).find(Boolean) ?? dicts[0];
+            if (d) files.push(d.file);
+        }
+        return [...new Set(files)];
+    }
+    let noDictionaries = false;
+    async function useSpellLanguages() {
+        const files = await spellFiles();
+        if (!files.length) {
+            if (!noDictionaries) notify('Spelling: this version has no dictionaries.', true);
+            noDictionaries = true;
+            return;
+        }
+        const missing = await speller.use(files);
+        if (missing.length) notify(`Spelling: could not load ${missing.join(', ')}.`, true);
+    }
+
+    // Suggestions for the word under the pointer
+    editor.contentDOM.addEventListener('contextmenu', async e => {
+        if (spellMode() !== 'custom') return;
+        const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
+        const hit = pos === null ? null : misspelledAt(editor, pos);
+        if (!hit) return;
+        e.preventDefault();
+        const words = await speller.suggest(hit.word);
+        const replace = word => {
+            if (editor.state.sliceDoc(hit.from, hit.to) !== hit.word) return;
+            editor.dispatch({ changes: { from: hit.from, to: hit.to, insert: word }, userEvent: 'input.spell' });
+        };
+        openFileMenu([
+            ...words.length ? words.map(w => [w, () => replace(w)]) : [['(no suggestions)', () => {}]],
+            null,
+            [`Add “${hit.word}” to the dictionary`, () => speller.addWord(hit.word)],
+            ['Spelling settings…', () => { fillSettingsForm(); $('settings-dialog').showModal(); }],
+        ], e.clientX, e.clientY);
+    });
 
     // The view of each text file, so that it opens where it was left: in
     // this tab, the exact scroll position (while the text is the same); in
@@ -2360,13 +2432,28 @@
 
     const settingsForm = $('settings-dialog').querySelector('form');
     // The form shows the settings (it applies them all at a change)
+    function spellLangsEnabled() {
+        for (const input of $('spell-langs').querySelectorAll('input')) input.disabled = spellMode() !== 'custom';
+    }
     function fillSettingsForm() {
         settingsForm.cursor.checked = settings.cursor ?? true;
         settingsForm.predict.checked = settings.predict ?? true;
         settingsForm.predict.disabled = !settingsForm.cursor.checked;
         settingsForm.swap.checked = settings.swap;
         settingsForm.vim.checked = settings.vim;
-        settingsForm.spell.checked = settings.spell ?? true;
+        settingsForm.spell.value = spellMode();
+        settingsForm.spellAuto.checked = settings.spellAuto ?? true;
+        dictionaryList().then(dicts => {
+            $('spell-dicts').replaceChildren(...dicts.map(d => {
+                const label = document.createElement('label');
+                label.innerHTML = '<input type="checkbox" name="spellLang"> ';
+                label.firstChild.value = d.file;
+                label.firstChild.checked = (settings.spellLangs ?? []).includes(d.file);
+                label.append(d.name);
+                return label;
+            }));
+            spellLangsEnabled();
+        });
         settingsForm.crashes.checked = settings.crashes;
         settingsForm.lowPower.checked = settings.lowPower;
         settingsForm.crashes.closest('label').hidden = $('crashes-hint').hidden = !CRASH_URL;
@@ -2432,8 +2519,12 @@
         settings.swap = settingsForm.swap.checked;
         const vimChanged = settings.vim !== settingsForm.vim.checked;
         settings.vim = settingsForm.vim.checked;
-        const spellChanged = (settings.spell ?? true) !== settingsForm.spell.checked;
-        settings.spell = settingsForm.spell.checked;
+        const spell = JSON.stringify([spellMode(), settings.spellAuto, settings.spellLangs]);
+        settings.spell = settingsForm.spell.value;
+        settings.spellAuto = settingsForm.spellAuto.checked;
+        settings.spellLangs = [...settingsForm.querySelectorAll('[name=spellLang]:checked')].map(i => i.value);
+        spellLangsEnabled();
+        const spellChanged = spell !== JSON.stringify([spellMode(), settings.spellAuto, settings.spellLangs]);
         settings.crashes = settingsForm.crashes.checked;
         const powerChanged = settings.lowPower !== settingsForm.lowPower.checked;
         settings.lowPower = settingsForm.lowPower.checked;

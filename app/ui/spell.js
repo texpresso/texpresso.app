@@ -8,9 +8,20 @@
 //
 //   spellChecking(kind, lang)   // an editor extension: kind 'latex' or 'prose'
 //   skipRanges(text)            // [[from, to]] not to check in a LaTeX source
-//   languageOf(text)            // 'fr', 'de'... from babel or polyglossia, or null
+//   languagesOf(text)           // ['fr', 'en'...] from babel or polyglossia, the main one first
+//   languageOf(text)            // the main one, or null
+//
+// Or by TeXpresso's own (ui/hunspell.js, in spell-worker.js), with the
+// dictionaries of vendor/dictionaries: misspelled words are underlined,
+// in one language or several.
+//
+//   const speller = new Speller(onChange)   // onChange(): the words to check again
+//   speller.use(files)                      // the dictionaries ('en_US'...): those missing
+//   customSpelling(speller, kind)           // an editor extension
+//   misspelledAt(view, pos)                 // { from, to, word } or null
+//   speller.suggest(word), speller.addWord(word)
 
-import { EditorView, Decoration, ViewPlugin } from '../vendor/codemirror/codemirror.js';
+import { EditorView, Decoration, ViewPlugin, StateEffect } from '../vendor/codemirror/codemirror.js';
 
 // The arguments of these commands are not prose: how many of the required
 // ones (their optional ones neither)
@@ -207,24 +218,27 @@ const LANGS = {
     indonesian: 'id', bahasa: 'id', malay: 'ms', vietnamese: 'vi', afrikaans: 'af', latin: 'la',
 };
 
-export function languageOf(text) {
+// The languages of a LaTeX source, the main one first: babel's (main=, or
+// its last option, or the class's options it takes), polyglossia's
+export function languagesOf(text) {
     const code = text.replace(/(^|[^\\])%.*$/gm, '$1');
+    const names = [];
     const poly = code.match(/\\set(?:default|main)language\s*(?:\[[^\]]*\])?\s*\{\s*([A-Za-z]+)\s*\}/);
-    if (poly) return LANGS[poly[1]] ?? null;
+    if (poly) names.push(poly[1]);
+    for (const m of code.matchAll(/\\setotherlanguages?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g))
+        names.push(...m[1].split(',').map(o => o.trim()));
     const babel = code.match(/\\usepackage\s*(?:\[([^\]]*)\])?\s*\{[^}]*\bbabel\b[^}]*\}/);
-    const options = babel?.[1] ? babel[1].split(',').map(o => o.trim()).filter(Boolean) : [];
-    const main = options.find(o => o.startsWith('main='));
-    if (main) return LANGS[main.slice(5).trim()] ?? null;
-    const known = options.filter(o => LANGS[o]);
-    if (known.length) return LANGS[known.at(-1)];
-    // the options of the class, which babel takes
-    const cls = code.match(/\\documentclass\s*\[([^\]]*)\]/);
-    if (babel && cls) {
-        const opts = cls[1].split(',').map(o => o.trim()).filter(o => LANGS[o]);
-        if (opts.length) return LANGS[opts.at(-1)];
+    if (babel) {
+        let options = babel[1] ? babel[1].split(',').map(o => o.trim()).filter(Boolean) : [];
+        const cls = code.match(/\\documentclass\s*\[([^\]]*)\]/);
+        if (cls) options = [...cls[1].split(',').map(o => o.trim()), ...options];
+        const main = options.find(o => o.startsWith('main='))?.slice(5).trim();
+        const known = options.filter(o => LANGS[o]);
+        names.push(main ?? known.at(-1), ...known.reverse());
     }
-    return null;
+    return [...new Set(names.map(n => LANGS[n]).filter(Boolean))];
 }
+export const languageOf = text => languagesOf(text)[0] ?? null;
 
 const noCheck = Decoration.mark({ attributes: { spellcheck: 'false' } });
 // (beyond this size, only the visible lines are read, and math or
@@ -260,4 +274,161 @@ const latexProse = ViewPlugin.fromClass(class {
 export function spellChecking(kind, lang) {
     const attributes = { spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off', ...lang && { lang } };
     return [EditorView.contentAttributes.of(attributes), kind === 'latex' ? latexProse : []];
+}
+
+// -------------------------------------------------------------------
+// TeXpresso's spell checker
+
+const WORDS_KEY = 'texpresso.spell.words'; // the words added, in this browser
+
+export class Speller {
+    constructor(onChange) {
+        this.worker = null;
+        this.onChange = onChange;
+        this.results = new Map(); // word → right
+        this.pending = new Map(); // id → resolve
+        this.id = 0;
+        this.files = [];
+        try {
+            this.added = new Set(JSON.parse(localStorage.getItem(WORDS_KEY) ?? '[]'));
+        } catch {
+            this.added = new Set();
+        }
+    }
+    request(message) {
+        this.worker ??= Object.assign(new Worker(new URL('../spell-worker.js', import.meta.url), { type: 'module' }), {
+            onmessage: ({ data }) => {
+                this.pending.get(data.id)?.(data);
+                this.pending.delete(data.id);
+            },
+        });
+        const id = ++this.id;
+        return new Promise(resolve => {
+            this.pending.set(id, resolve);
+            this.worker.postMessage({ ...message, id });
+        });
+    }
+    // The dictionaries in use (file names in vendor/dictionaries): those
+    // that could not be loaded
+    async use(files) {
+        if (files.join() === this.files.join()) return [];
+        this.files = files;
+        const { missing } = await this.request({ type: 'use', files });
+        if (files !== this.files) return [];
+        this.results.clear();
+        this.onChange();
+        return missing;
+    }
+    async check(words) {
+        const files = this.files;
+        const { bad } = await this.request({ type: 'check', words });
+        if (files !== this.files) return;
+        const wrong = new Set(bad);
+        for (const w of words) this.results.set(w, !wrong.has(w));
+    }
+    known(word) { return this.results.has(word); }
+    wrong(word) { return this.results.get(word) === false && !this.added.has(word); }
+    async suggest(word) {
+        return (await this.request({ type: 'suggest', word })).words;
+    }
+    addWord(word) {
+        this.added.add(word);
+        try {
+            localStorage.setItem(WORDS_KEY, JSON.stringify([...this.added]));
+        } catch {}
+        this.onChange();
+    }
+}
+
+export const recheck = StateEffect.define();
+const redraw = StateEffect.define();
+const misspelled = Decoration.mark({ class: 'cm-misspelled' });
+const WORD = /[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*/gu;
+
+// The words of the visible text to check: [{ from, to, word }]
+function wordsOf(view, kind) {
+    const doc = view.state.doc, words = [];
+    const scan = (text, offset, from, to) => {
+        for (const m of text.matchAll(WORD)) {
+            const a = m.index + offset, b = a + m[0].length;
+            if (b <= from || a >= to) continue;
+            const w = m[0], before = text[m.index - 1] ?? '', after = text[m.index + w.length] ?? '';
+            // (not: one letter, capitals, a part of a name with digits or _)
+            if (w.length < 2 || w === w.toUpperCase() || /[\p{N}_]/u.test(before + after)) continue;
+            words.push({ from: a, to: b, word: w });
+        }
+    };
+    const prose = (text, offset, ranges, from, to) => {
+        let pos = 0;
+        for (const [a, b] of [...ranges, [text.length, text.length]]) {
+            if (a > pos) scan(text.slice(pos, a), offset + pos, from, to);
+            pos = Math.max(pos, b);
+        }
+    };
+    const whole = doc.length <= WHOLE ? doc.toString() : null;
+    const ranges = whole !== null && kind === 'latex' ? skipRanges(whole) : null;
+    for (const { from, to } of view.visibleRanges) {
+        const a = doc.lineAt(from).from, b = doc.lineAt(to).to;
+        if (kind !== 'latex') scan(doc.sliceString(a, b), a, from, to);
+        else if (ranges) prose(whole, 0, ranges.filter(([x, y]) => y > a && x < b), a, b);
+        else {
+            const text = doc.sliceString(a, b);
+            prose(text, a, skipRanges(text), a, b);
+        }
+    }
+    return words.filter(w => w.from >= 0);
+}
+
+const DELAY = 150; // ms after an edit or a scroll
+const instances = new WeakMap(); // view → its plugin
+
+export function customSpelling(speller, kind) {
+    return ViewPlugin.fromClass(class {
+        constructor(view) {
+            this.view = view;
+            instances.set(view, this);
+            this.decorations = Decoration.none;
+            this.timer = null;
+            this.schedule(0);
+        }
+        update(update) {
+            if (update.docChanged) this.decorations = this.decorations.map(update.changes);
+            if (update.docChanged || update.viewportChanged
+                || update.transactions.some(t => t.effects.some(e => e.is(recheck))))
+                this.schedule(DELAY);
+        }
+        schedule(delay) {
+            clearTimeout(this.timer);
+            this.timer = setTimeout(() => this.run(), delay);
+        }
+        async run() {
+            const view = this.view, doc = view.state.doc;
+            const words = wordsOf(view, kind);
+            const unknown = [...new Set(words.map(w => w.word))].filter(w => !speller.known(w));
+            if (unknown.length) await speller.check(unknown);
+            if (view.state.doc !== doc || this.destroyed) return; // (scheduled again)
+            this.decorations = Decoration.set(words.filter(w => speller.wrong(w.word))
+                .map(w => misspelled.range(w.from, w.to)), true);
+            view.dispatch({ effects: redraw.of(null) });
+        }
+        destroy() {
+            if (instances.get(this.view) === this) instances.delete(this.view);
+            this.destroyed = true;
+            clearTimeout(this.timer);
+        }
+    }, {
+        decorations: v => v.decorations,
+        provide: plugin => EditorView.baseTheme({
+            '.cm-misspelled': { textDecoration: 'underline wavy #e5484d', textDecorationSkipInk: 'none',
+                                textUnderlineOffset: '2px' },
+        }),
+    });
+}
+
+export function misspelledAt(view, pos) {
+    let found = null;
+    instances.get(view)?.decorations.between(pos, pos, (from, to) => {
+        found = { from, to, word: view.state.doc.sliceString(from, to) };
+    });
+    return found;
 }

@@ -195,10 +195,12 @@ contents or citations, the app compiles again on its own until they settle.</p>
   <li><strong>Undo</strong> keeps the history of each file while the page is open.</li>
   <li><strong>Each file opens where you left it</strong>: its scroll position and cursor, even after
     a reload.</li>
-  <li><strong>Spelling</strong> is checked by your browser, in the languages set in it, on the text
-    only: commands, math, comments, labels, references, citations and verbatim are left out.
-    Right-click an underlined word for suggestions. The language of the document (babel or
-    polyglossia) is given to the browser, which some browsers follow; others use the languages of their settings.</li>
+  <li><strong>Spelling</strong> is checked on the text only: commands, math, comments, labels,
+    references, citations and verbatim are left out. Right-click an underlined word for
+    suggestions. In the <a href="#settings">settings</a>, it is checked by your browser (in the
+    languages of its settings), or by TeXpresso, with its dictionaries: in the languages the
+    document loads with babel or polyglossia, and those you tick, several at once (a word is right
+    in any of them). Words you add to the dictionary are kept in this browser.</li>
   <li><strong>Vim keys</strong>, if you prefer: turn them on in the <a href="#settings">settings</a>.</li>
 </ul>
 <p>Your edits are saved in the browser as you go. There is nothing to save by hand; to keep a
@@ -516,8 +518,9 @@ once; most are also in the <span class="ui">View</span> menu.</p>
   <tr><td>Show typing immediately</td><td>What you type shows in the pages at once, before TeX
     catches up (without kerning, until it does). On by default, with the cursor shown.</td></tr>
   <tr><td>Preview on the left</td><td>Swaps the editor and the preview.</td></tr>
-  <tr><td>Check spelling</td><td>The browser's spell checker on the text of the LaTeX sources
-    and the plain text files. On by default.</td></tr>
+  <tr><td>Spelling</td><td>Not checked; by the browser (the default); or by TeXpresso, in the
+    languages of the document and those ticked. The text of the LaTeX sources and the plain text
+    files.</td></tr>
   <tr><td>Vim keys</td><td>Vim's modes and commands in the editor: <kbd>Esc</kbd> for normal mode,
     the mode shown below the text; <code>:w</code> saves at once.</td></tr>
   <tr><td>Low power</td><td>Only the pages on screen are compiled; the next ones when you scroll to
