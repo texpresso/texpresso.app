@@ -623,7 +623,10 @@ app() {
     # (its manual, at the app's)
     printf '/%s/manual.html %smanual.html 301\n' "$MOVED_PATH" "$APP_URL" >> "$site/_redirects"
   fi
-  rsync -a --exclude '*.map' --exclude build.sh \
+  # The dictionaries of the spell checker are made, not in git
+  [ -f "$APP/vendor/dictionaries/index.json" ] ||
+    echo "warning: no dictionaries for the spell checker: run app/vendor/dictionaries/build.sh" >&2
+  rsync -a --exclude '*.map' --exclude build.sh --exclude .gitignore \
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
     "$APP/minted.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \

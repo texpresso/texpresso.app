@@ -1,0 +1,5 @@
+# Made by build.sh
+*.aff
+*.dic
+*.license.txt
+index.json
