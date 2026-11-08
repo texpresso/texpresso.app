@@ -210,6 +210,19 @@
   dialog .dlg-error { color: var(--error); font-size: .85rem; margin: .5rem 0 0; }
   dialog .dlg-error:empty { display: none; }
   #folder-box[data-state=syncing] #folder-status { color: var(--fg); }
+  /* Files of the project not in the list (the hidden pane) */
+  #hidden-box { flex: none; border-top: 1px solid var(--border); font-size: .85rem; }
+  #hidden-box summary { padding: .25rem .6rem; color: var(--muted); cursor: pointer; user-select: none; }
+  #hidden { list-style: none; margin: 0; padding: 0; max-height: 9rem; overflow: auto; }
+  #hidden li { display: flex; align-items: center; gap: .3rem; padding: .05rem .4rem .05rem .8rem; white-space: nowrap;
+               min-height: 1.4rem; cursor: pointer; }
+  #hidden li:hover { background: var(--hover); }
+  #hidden li.active { background: var(--active); }
+  #hidden li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  #hidden li .unhide { color: var(--muted); padding: 0 .2rem; visibility: hidden; }
+  #hidden li:hover .unhide { visibility: visible; }
+  #hide-aux-label { display: flex; align-items: center; gap: .3rem; padding: .1rem .8rem .3rem; color: var(--muted);
+                    font-size: .8rem; cursor: pointer; }
   /* Files written by TeX (the outputs pane) */
   #outputs-box { flex: none; border-top: 1px solid var(--border); font-size: .85rem; }
   #outputs-box summary { padding: .25rem .6rem; color: var(--muted); cursor: pointer; user-select: none; }
@@ -562,6 +575,10 @@
     <div id="github-box" hidden><span id="github-status"></span>
       <button id="github-pull" title="Bring the changes of the repository into the project">Pull</button>
       <button id="github-commit" title="Send the changes of the project to the repository, as one commit">Commit…</button></div>
+    <details id="hidden-box" hidden>
+      <summary title="Files of the project not shown in the list above (TeX still reads them). Right-click a file in the list to hide it.">Hidden files</summary>
+      <ul id="hidden"></ul>
+      <label id="hide-aux-label" title="Files LaTeX and its tools write (.aux, .log, .toc, .bbl...), and the PDF of the main file"><input type="checkbox" id="hide-aux"> Hide auxiliary files</label></details>
     <details id="outputs-box" hidden>
       <summary title="Files written by TeX. ⚑: kept for the next visit (by default, those LaTeX reads back: .aux, .toc...). Right-click a file for more, or drag it onto the files to add it to the project.">Written by TeX</summary>
       <ul id="outputs"></ul></details>
@@ -1393,7 +1410,79 @@
         open: '<path d="M1.5 13.5v-10h4.25l1.5 1.5h6v2"/><path d="M1.5 13.5l2-6h11.25l-2 6z"/>',
     };
 
+    // Files of the project hidden from the list: the auxiliary ones (unless
+    // meta.hideAux is false), and those chosen (meta.hidden: path → hidden)
+    const AUX_EXTENSIONS = new Set(['aux', 'log', 'toc', 'lof', 'lot', 'loa', 'lol', 'out', 'nav', 'snm', 'vrb',
+        'bbl', 'blg', 'bcf', 'run.xml', 'fls', 'fdb_latexmk', 'synctex', 'synctex.gz', 'synctex(busy)', 'idx', 'ilg',
+        'ind', 'glo', 'gls', 'glg', 'ist', 'acn', 'acr', 'alg', 'thm', 'xdv', 'dvi', 'auxlock', 'ptc', 'maf', 'brf',
+        'upa', 'upb', 'xref', 'tdo', 'pyg', 'mw']);
+    function isAux(path) {
+        const name = path.split('/').pop();
+        if (path.split('/').includes('_minted') || /^_minted|\.minted$/.test(name)) return true;
+        const dot = name.indexOf('.');
+        if (dot <= 0) return false;
+        for (let i = dot; i >= 0; i = name.indexOf('.', i + 1))
+            if (AUX_EXTENSIONS.has(name.slice(i + 1).toLowerCase())) return true;
+        // the PDF of the main file
+        return !!project.main && path === project.main.replace(/\.tex$/, '') + '.pdf';
+    }
+    const isHidden = path => project.meta.hidden?.[path] ?? (project.meta.hideAux !== false && isAux(path));
+    function setHidden(paths, hide) {
+        const hidden = {};
+        for (const [p, h] of Object.entries(project.meta.hidden ?? {})) if (project.files.has(p)) hidden[p] = h;
+        for (const path of paths) {
+            if (project.meta.hideAux !== false && isAux(path) === hide) delete hidden[path];
+            else hidden[path] = hide;
+        }
+        project.setMeta({ hidden });
+        renderFiles();
+    }
+    $('hide-aux').addEventListener('change', e => {
+        // (the choices made for auxiliary files are for the other setting)
+        const hidden = {};
+        for (const [p, h] of Object.entries(project.meta.hidden ?? {})) if (project.files.has(p) && !isAux(p)) hidden[p] = h;
+        project.setMeta({ hideAux: e.target.checked, hidden });
+        renderFiles();
+    });
+
+    function renderHidden() {
+        const paths = project.paths().filter(isHidden).sort((a, b) => a.localeCompare(b));
+        $('hide-aux').checked = project.meta.hideAux !== false;
+        $('hidden-box').hidden = !paths.length && !project.paths().some(isAux);
+        $('hidden-box').querySelector('summary').textContent = paths.length ? `Hidden files (${paths.length})` : 'Hidden files';
+        $('hidden').replaceChildren(...paths.map(path => {
+            const li = document.createElement('li');
+            li.dataset.path = path;
+            li.className = path === openPath ? 'active' : '';
+            li.title = `${path}: click to open, right-click for more`;
+            li.innerHTML = '<span class="name"></span><button class="icon unhide" title="Show it in the list">⊕</button>';
+            li.querySelector('.name').textContent = path;
+            return li;
+        }));
+    }
+    $('hidden').addEventListener('click', e => {
+        const path = e.target.closest('#hidden li')?.dataset.path;
+        if (!path) return;
+        if (e.target.closest('.unhide')) setHidden([path], false);
+        else {
+            openFile(path);
+            reveal('edit');
+        }
+    });
+    $('hidden').addEventListener('contextmenu', e => {
+        const path = e.target.closest('#hidden li')?.dataset.path;
+        if (!path) return;
+        e.preventDefault();
+        openFileMenu([
+            ['Open', () => { openFile(path); reveal('edit'); }],
+            ['Show in the list', () => setHidden([path], false)],
+            ['Download', () => downloadFile(path)],
+            ['Delete…', () => deleteFile(path)],
+        ], e.clientX, e.clientY);
+    });
+
     function renderFiles() {
+        renderHidden();
         const rows = [];
         let dirs = [];
         const shut = closed();
@@ -1402,12 +1491,13 @@
             for (let i = 1; i <= depth; i++) if (shut.has(parts.slice(0, i).join('/'))) return true;
             return false;
         };
-        const count = dir => project.paths().filter(p => p.startsWith(dir + '/')).length;
         // Empty folders, as 'dir/' among the files (forgotten once a file is in)
-        const paths = project.paths();
+        const all = project.paths();
         const folders = project.folders();
-        const empty = folders.filter(dir => !paths.some(p => p.startsWith(dir + '/')));
+        const empty = folders.filter(dir => !all.some(p => p.startsWith(dir + '/')));
         if (empty.length !== folders.length) project.setFolders(empty);
+        const paths = all.filter(path => !isHidden(path));
+        const count = dir => paths.filter(p => p.startsWith(dir + '/')).length;
         for (const path of [...paths, ...empty.map(dir => dir + '/')].sort((a, b) => a.localeCompare(b))) {
             const parts = path.split('/');
             const name = parts.pop();
@@ -1647,6 +1737,7 @@
                 ...(archiveKind(path, project.files.get(path)) ? [['Extract…', () => extractZip(path)]] : []),
                 ['Rename…', () => renameFile(path)],
                 ['Download', () => downloadFile(path)],
+                ['Hide', () => setHidden([path], true)],
                 ['Delete…', () => deleteFile(path)],
                 null,
                 [dir ? `New file in ${dir}/…` : 'New file…', () => newFileIn(dir)],
@@ -1659,6 +1750,7 @@
                 ['New folder in it…', () => newFolderIn(dir)],
                 null,
                 ['Rename…', () => renameDir(dir)],
+                ['Hide its files', () => setHidden(project.paths().filter(p => p.startsWith(dir + '/')), true)],
                 ['Delete…', () => deleteDir(dir)],
             ];
         } else {
