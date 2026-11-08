@@ -6,8 +6,19 @@
 # Usage: db.sh [-l] CONF QUERY [ARG]
 #   count           how many subscribers, messages, crashes and kept rooms
 #   subscribers     the addresses of the waitlist, oldest first
-#   feedback [N]    the last N messages (default 50), newest first
-#   conversations   the messages by browser (uid), with the e-mail it gave
+#   feedback [-a | -s STATUS] [-1] [N]
+#                   the last N messages (default 50), newest first: those
+#                   still open, all (-a), or those of a status (-s); a line
+#                   for each (its number, date, sender, version, status),
+#                   then a line of the message (-1: one line each)
+#   conversations [-a]
+#                   the messages by browser (uid), oldest first, with the
+#                   e-mail it gave: those with messages still open, or all
+#   treat [-s STATUS] [-n NOTE] ID...
+#                   mark messages (numbers, or ranges 12-15) as treated:
+#                   status done, or another (later, wontfix, spam...),
+#                   with a note
+#   reopen ID...    mark messages open again
 #   crashes [N]     the N crashes seen by the most browsers (default 30)
 #   crash TEXT      the reports of the crashes whose message has TEXT:
 #                   stack, version, bundle, backend, browser
@@ -15,6 +26,8 @@
 #                   (spam)
 #   init            make the tables (site/schema.sql,
 #                   app/cloudflare/schema.sql), as deploy.sh app does
+#   migrate         add the columns a database made before them lacks
+#                   (deploy.sh app runs it too)
 #   sql 'SQL'       any statement
 #
 # -l: the local database of `wrangler dev` (in OUT/app, made by
@@ -54,6 +67,74 @@ fi
 [ "$WHERE" = --local ] || $WRANGLER whoami > /dev/null 2>&1 || true
 
 run() { $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --command "$1"; }
+# The rows of a query, as JSON
+rows() { $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --json --command "$1"; }
+# The rows of messages, dense (see FORMAT): rows | show MODE
+show() { python3 -c "$FORMAT" "$@"; }
+FORMAT='
+import json, sys, os, shutil
+mode = sys.argv[1]
+results = json.load(sys.stdin)
+rows = [r for res in results for r in (res.get("results") or [])]
+tty = sys.stdout.isatty()
+bold = (lambda s: "\033[1m" + s + "\033[0m") if tty else (lambda s: s)
+dim = (lambda s: "\033[2m" + s + "\033[0m") if tty else (lambda s: s)
+width = shutil.get_terminal_size((10**6, 24)).columns if tty else 10**6
+def when(t): return (t or "")[:16].replace("T", " ")
+def text(m): return " ".join((m or "").split())
+def status(r):
+    if not r.get("status"): return ""
+    s = "[" + r["status"] + (" " + when(r.get("status_at"))[:10] if r.get("status_at") else "")
+    return s + (": " + text(r["note"]) if r.get("note") else "") + "]"
+def who(r):
+    name, email = r.get("name") or "", r.get("email") or ""
+    return (name + (" <" + email + ">" if email else "")).strip() or "anonymous"
+def cut(s, n): return s if len(s) <= n else s[:max(0, n - 1)] + "…"
+uid = None
+for r in rows:
+    head = "#%s" % r["id"]
+    if mode == "lines":
+        rest = "%s %s: %s" % (when(r["created_at"]), who(r), text(r["message"]))
+        st = status(r)
+        print(bold(head), cut(rest + (" " + st if st else ""), width - len(head) - 1))
+        continue
+    if mode == "conversations" and r["uid"] != uid:
+        uid = r["uid"]
+        print(bold("== " + uid + (" <" + r["contact"] + ">" if r.get("contact") else "")))
+    fields = [when(r["created_at"])]
+    if mode != "conversations": fields.append(who(r))
+    fields += [r.get("country") or "", " ".join(x for x in (r.get("version"), r.get("bundle")) if x), status(r)]
+    print(bold(head), dim("  ".join(f for f in fields if f)))
+    print("   ", text(r["message"]))
+'
+# The numbers of messages, from ID... (12 or 12-15): an SQL condition
+ids() {
+  cond=
+  for a in "$@"; do
+    case $a in
+      *[!0-9-]*|-*|*-|*-*-*|'') echo "$0: $QUERY: not a number or a range: $a" >&2; exit 2 ;;
+      *-*) c="id BETWEEN ${a%-*} AND ${a#*-}" ;;
+      *) c="id = $a" ;;
+    esac
+    cond=${cond:+$cond OR }$c
+  done
+  [ -n "$cond" ] || usage
+  echo "($cond)"
+}
+# The columns added since the tables were first made: name and type
+COLUMNS='feedback status TEXT
+feedback status_at TEXT
+feedback note TEXT'
+migrate() {
+  echo "$COLUMNS" | while read -r table column type; do
+    have=$(rows "SELECT COUNT(*) AS n FROM pragma_table_info('$table') WHERE name = '$column'" |
+           python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["results"][0]["n"])')
+    if [ "$have" = 0 ]; then
+      echo "$table: adding $column"
+      run "ALTER TABLE $table ADD COLUMN $column $type" > /dev/null
+    fi
+  done
+}
 number() { case ${1:-x} in *[!0-9]*) echo "$0: $QUERY: not a number: $1" >&2; exit 2 ;; esac; }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 
@@ -67,13 +148,44 @@ case $QUERY in
   subscribers)
     run "SELECT email, created_at FROM subscribers ORDER BY created_at" ;;
   feedback)
+    which="status IS NULL" mode=entries OPTIND=1
+    while getopts as:1 opt; do
+      case $opt in
+        a) which=1 ;;
+        s) which="status = $(quote "$OPTARG")" ;;
+        1) mode=lines ;;
+        *) usage ;;
+      esac
+    done
+    shift $((OPTIND - 1))
     n=${1:-50}; number "$n"
-    run "SELECT created_at, name, email, message, version, bundle, country FROM feedback
-         WHERE message <> '' ORDER BY created_at DESC LIMIT $n" ;;
+    rows "SELECT id, created_at, name, email, message, version, bundle, country, status, status_at, note
+          FROM feedback WHERE message <> '' AND $which ORDER BY created_at DESC LIMIT $n" | show "$mode" ;;
   conversations)
-    run "SELECT uid, created_at, message,
-           (SELECT email FROM feedback c WHERE c.uid = f.uid AND email IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS contact
-         FROM feedback f WHERE message <> '' ORDER BY uid, created_at" ;;
+    which="uid IN (SELECT uid FROM feedback WHERE message <> '' AND status IS NULL)"
+    [ "${1:-}" != -a ] || which=1
+    rows "SELECT id, uid, created_at, message, version, bundle, country, status, status_at, note,
+            (SELECT email FROM feedback c WHERE c.uid = f.uid AND email IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS contact
+          FROM feedback f WHERE message <> '' AND $which ORDER BY uid, created_at" | show conversations ;;
+  treat)
+    status=done note= OPTIND=1
+    while getopts s:n: opt; do
+      case $opt in s) status=$OPTARG ;; n) note=$OPTARG ;; *) usage ;; esac
+    done
+    shift $((OPTIND - 1))
+    [ -n "$status" ] || usage
+    where=$(ids "$@")
+    run "UPDATE feedback SET status = $(quote "$status"), status_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+           note = $( [ -n "$note" ] && quote "$note" || echo NULL ) WHERE $where" > /dev/null
+    rows "SELECT id, created_at, name, email, message, version, bundle, country, status, status_at, note
+          FROM feedback WHERE $where ORDER BY created_at DESC" | show lines ;;
+  reopen)
+    where=$(ids "$@")
+    run "UPDATE feedback SET status = NULL, status_at = NULL, note = NULL WHERE $where" > /dev/null
+    rows "SELECT id, created_at, name, email, message, version, bundle, country, status, status_at, note
+          FROM feedback WHERE $where ORDER BY created_at DESC" | show lines ;;
+  migrate)
+    migrate ;;
   crashes)
     n=${1:-30}; number "$n"
     run "SELECT kind, message, COUNT(DISTINCT uid) AS browsers, SUM(count) AS times,
@@ -90,7 +202,8 @@ case $QUERY in
   init)
     for schema in "$REPO/site/schema.sql" "$REPO/app/cloudflare/schema.sql"; do
       $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --file "$schema"
-    done ;;
+    done
+    migrate ;;
   sql)
     [ $# -ge 1 ] || usage
     run "$1" ;;
