@@ -11,6 +11,10 @@
 #
 # A name counts once per document (the share of the documents using it),
 # out of the comments; only the names used by 1% of the documents are kept.
+# The commands and environments are counted in text (commands,
+# environments) and in math (math, mathEnvironments) apart: in $…$, \[…\],
+# \(…\), the math environments, out of \text{…} and the like (as
+# mathMode of ui/complete.js reads them).
 set -e
 cd -- "$(dirname "$0")"
 exec python3 - "$@" <<'PY'
@@ -19,10 +23,45 @@ import json, os, re, sys
 COMMENT = re.compile(rb'(?<!\\)%[^\n]*')
 PACKAGE = re.compile(rb'\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}')
 CLASS = re.compile(rb'\\documentclass\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}')
-ENVIRONMENT = re.compile(rb'\\begin\s*\{([^}\s]+)\}')
-COMMAND = re.compile(rb'\\([A-Za-z]+)')
 
-counts = {kind: {} for kind in ('packages', 'classes', 'environments', 'commands')}
+MATH_ENVIRONMENTS = {e + s for e in ('equation', 'align', 'gather', 'multline', 'flalign', 'alignat', 'eqnarray',
+                                     'math', 'displaymath', 'dmath', 'IEEEeqnarray') for s in ('', '*')}
+TEXT_ARGUMENT = {'text', 'textrm', 'textbf', 'textit', 'textsf', 'texttt', 'textup', 'textnormal', 'mbox', 'hbox',
+                 'intertext', 'shortintertext', 'tag'}
+TOKEN = re.compile(r'\\(?:(begin|end)\s*\{([^{}\s]*)\}|([A-Za-z]+)|(.))|(\$\$?)|([{}])', re.S)
+
+# The commands and environments of a text, each in text or math
+def modes(text):
+    stack = [('text', -1, None)]  # (mode, depth of its group, its delimiter)
+    depth, pending = 0, None
+    for m in TOKEN.finditer(text):
+        mode = stack[-1][0]
+        env, name, cs, symbol, dollar, brace = m[2], m[1], m[3], m[4], m[5], m[6]
+        if brace == '{':
+            depth += 1
+            if pending: stack.append((pending, depth, None))
+        elif brace == '}':
+            if len(stack) > 1 and stack[-1][1] == depth: stack.pop()
+            depth -= 1
+        pending = None
+        if name == 'begin':
+            yield 'environment', env, mode
+            if env in MATH_ENVIRONMENTS and mode == 'text': stack.append(('math', -1, 'env:' + env))
+        elif name == 'end':
+            if stack[-1][2] == 'env:' + env: stack.pop()
+        elif cs:
+            yield 'command', cs, mode
+            if cs in TEXT_ARGUMENT and mode == 'math': pending = 'text'
+            elif cs == 'ensuremath' and mode == 'text': pending = 'math'
+        elif symbol in ('(', '['):
+            stack.append(('math', -1, symbol))
+        elif symbol in (')', ']'):
+            if stack[-1][2] == {')': '(', ']': '['}[symbol]: stack.pop()
+        elif dollar:
+            if stack[-1][2] == dollar: stack.pop()
+            elif mode == 'text': stack.append(('math', -1, dollar))
+
+counts = {kind: {} for kind in ('packages', 'classes', 'environments', 'commands', 'mathEnvironments', 'math')}
 documents = 0
 for folder in sys.argv[1:]:
     names = {kind: set() for kind in counts}
@@ -34,8 +73,8 @@ for folder in sys.argv[1:]:
             for m in PACKAGE.finditer(text):
                 names['packages'].update(p.strip() for p in m[1].split(b',') if p.strip())
             names['classes'].update(m[1].strip() for m in CLASS.finditer(text))
-            names['environments'].update(m[1] for m in ENVIRONMENT.finditer(text))
-            names['commands'].update(m[1] for m in COMMAND.finditer(text))
+            for kind, name, mode in modes(text.decode('latin-1')):
+                names[(kind + 's') if mode == 'text' else 'math' if kind == 'command' else 'mathEnvironments'].add(name.encode('latin-1'))
     if not names['classes'] and not names['commands']:
         continue
     documents += 1
