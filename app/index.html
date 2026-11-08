@@ -620,6 +620,7 @@
       <span class="title"></span>
       <button class="icon" id="slides" aria-pressed="false" title="Slides: one slide at a time, following the frame being edited (for beamer)">▭</button>
       <button class="icon" id="present" title="Present: slides in full screen (arrows to move, Esc to leave)" hidden>⛶</button>
+      <button class="icon" id="slide-window" title="Slide window: the slide shown here, in a window of its own (to move to a projector; F or a double-click for full screen)" aria-pressed="false" hidden>⧉</button>
       <button class="icon" id="zoom-out" title="Zoom out">−</button>
       <select id="zoom" aria-label="Zoom">
         <option value="fit-width">Fit width</option>
@@ -3480,15 +3481,111 @@
     }
 
     const viewer = new XdvViewer(loadFile);
+
+    // The slide window: the page shown in the preview, drawn to fit a window
+    // of its own (on a projector, while the editor stays here). Keys move
+    // between slides as in the preview.
+    const slideWindow = {
+        win: null, canvas: null, index: -1, busy: false, again: false, waiting: false,
+        get open() { return !!this.win && !this.win.closed; },
+        toggle() {
+            if (this.open) return this.win.close();
+            const win = window.open('', 'texpresso-slides', 'popup,width=960,height=600');
+            if (!win) return notify('The slide window was blocked: allow pop-ups for this site.');
+            this.win = win;
+            const doc = win.document;
+            doc.title = `${project.name}: slides`;
+            doc.body.replaceChildren();
+            doc.head.append(Object.assign(doc.createElement('style'), { textContent:
+                'html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: default; }'
+                + ' body { display: flex; align-items: center; justify-content: center; }'
+                + ' canvas { display: block; background: #fff; }' }));
+            this.canvas = doc.createElement('canvas');
+            doc.body.append(this.canvas);
+            this.index = -1;
+            win.addEventListener('resize', () => this.draw());
+            win.addEventListener('keydown', e => {
+                if (e.key === 'f' || e.key === 'F') this.fullscreen();
+                else slideKey(e);
+            });
+            win.addEventListener('dblclick', () => this.fullscreen());
+            win.addEventListener('pagehide', () => setTimeout(() => this.closed()));
+            $('slide-window').setAttribute('aria-pressed', 'true');
+            $('slide-window').hidden = false;
+            this.show();
+        },
+        fullscreen() {
+            const doc = this.win.document;
+            if (doc.fullscreenElement) doc.exitFullscreen();
+            else doc.documentElement.requestFullscreen?.().catch(() => {});
+        },
+        closed() {
+            if (this.open) return;
+            this.win = this.canvas = null;
+            $('slide-window').setAttribute('aria-pressed', 'false');
+            $('slide-window').hidden = !slides;
+        },
+        // The page shown in the preview, if it is not there yet
+        show() {
+            if (this.open && preview.current !== this.index) this.draw();
+        },
+        // The preview drew index again (the output changed)
+        drawn(index) {
+            if (this.open && index === this.index) this.draw();
+        },
+        // More of the output: the page can be drawn now, if it waited
+        updated() {
+            if (this.open && this.waiting) this.draw();
+        },
+        async draw() {
+            if (!this.open) return;
+            if (this.busy) return void (this.again = true);
+            this.busy = true;
+            try {
+                do {
+                    this.again = false;
+                    const win = this.win, index = preview.current, page = viewer.doc.pages[index];
+                    // (not output yet, as TeX runs again: the preview shows
+                    // the page of the last run)
+                    this.waiting = !page;
+                    if (!page) break;
+                    // (a window just opened may have no size yet)
+                    if (!win.innerWidth || !win.innerHeight) {
+                        setTimeout(() => this.draw(), 100);
+                        break;
+                    }
+                    const { width, height } = page.size;
+                    const scale = Math.min(win.innerWidth / width, win.innerHeight / height);
+                    const dpr = win.devicePixelRatio ?? 1;
+                    const css = { width: Math.floor(width * scale), height: Math.floor(height * scale) };
+                    const pixels = { width: Math.round(css.width * dpr), height: Math.round(css.height * dpr) };
+                    await viewer.renderPage(index, this.canvas, 1, pixels);
+                    this.canvas.style.width = `${css.width}px`;
+                    this.canvas.style.height = `${css.height}px`;
+                    this.index = index;
+                    win.document.title = `${project.name}: slide ${index + 1} / ${preview.count}`;
+                } while (this.again && this.open);
+            } catch (err) {
+                console.error('slide window:', err);
+            } finally {
+                this.busy = false;
+            }
+        },
+    };
+    $('slide-window').addEventListener('click', () => slideWindow.toggle());
+    addEventListener('pagehide', () => slideWindow.open && slideWindow.win.close());
+
     const zoomSelect = $('zoom'), pageInput = $('page-input');
     const preview = new Preview($('pages'), viewer, {
         onPage(current, count) {
             if (document.activeElement !== pageInput) pageInput.value = current + 1;
             $('page-count').textContent = count;
             sendView();
+            slideWindow.show();
         },
         onDraw(index, page) {
             if (index === waitingDraw) drawnPage();
+            if (page) slideWindow.drawn(index);
             // The caret moves with the page drawn
             if (page) {
                 drawnGlyphs(index, page);
@@ -3547,6 +3644,7 @@
         slides = on;
         $('slides').setAttribute('aria-pressed', String(on));
         $('present').hidden = !on;
+        $('slide-window').hidden = !on && !slideWindow.open;
         preview.setSingle(on);
         preview.setZoom(on ? 'fit-page' : project.meta.zoom ?? 'fit-width');
         updateFrames();
@@ -3592,8 +3690,9 @@
 
     // Arrows, PageUp/PageDown, Space, Home and End move between slides
     $('pages').addEventListener('click', () => { if (slides) $('pages').focus({ preventScroll: true }); });
-    $('pages').addEventListener('keydown', e => {
-        if (!slides || e.ctrlKey || e.altKey || e.metaKey) return;
+    $('pages').addEventListener('keydown', e => { if (slides) slideKey(e); });
+    function slideKey(e) {
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
         const moves = { ArrowDown: 1, ArrowRight: 1, PageDown: 1, ' ': 1, ArrowUp: -1, ArrowLeft: -1, PageUp: -1 };
         let target = null;
         if (e.key in moves) target = preview.current + (e.shiftKey && e.key === ' ' ? -1 : moves[e.key]);
@@ -3602,7 +3701,7 @@
         if (target === null) return;
         e.preventDefault();
         preview.goto(Math.max(0, Math.min(target, preview.count - 1)));
-    });
+    }
 
     // The frames of the open file, in the editor bar
     let frameList = [];
@@ -4165,6 +4264,7 @@
                 if (version === finished) trimWhenQuiet();
                 if (followPending) follow();
                 if (showCursor()) markCursor();
+                slideWindow.updated();
                 return preview.count;
             }));
         }, delay));
@@ -4877,6 +4977,7 @@
                 { label: 'Fit width', action: () => { preview.setZoom('fit-width'); project.setMeta({ zoom: 'fit-width' }); } },
                 { label: 'Fit page', action: () => { preview.setZoom('fit-page'); project.setMeta({ zoom: 'fit-page' }); } },
                 { label: 'Slides (one at a time)', checked: $('slides').getAttribute('aria-pressed') === 'true', action: click('slides') },
+                { label: 'Slide window', checked: slideWindow.open, action: click('slide-window') },
                 null,
                 { label: 'The cursor in the preview', checked: settings.cursor ?? true,
                   action: () => changeSetting('cursor', !(settings.cursor ?? true)) },
