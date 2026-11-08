@@ -1,0 +1,213 @@
+// Completion and definitions from the engine, as TeXpresso's editor modes
+// (emacs/texpresso.el): the engine knows the control sequences defined at
+// each place of the document, with the catcodes there, and where each was
+// defined (tex_query in engine/src/rmain.c, through worker.js).
+//
+//   const source = texCompletion({ ask, path, labels, files })
+//     ask(question): a promise of the fields of the engine's answer (null:
+//       no engine), question { kind, path, line, column, arg, flag }
+//     path(): the path of the file edited
+//     labels(): the \label{NAME} of the sources, [{ name, path, line }]
+//     files(): a promise of the names of the files of the bundle
+//   definitionAt(state, pos, ask, path): a promise of the definition of the
+//     control sequence at pos: { name, path, line, column } (column in bytes,
+//     see fromBytes; path bundle://NAME for a file of the bundle), or
+//     { name, reason }
+
+export const QUERY = { complete: 0, prefix: 1, environments: 2, definition: 3 };
+
+// The commands whose arguments are completed, by kind
+const ARGUMENTS = {
+    environment: ['begin', 'end'],
+    package: ['usepackage', 'RequirePackage'],
+    class: ['documentclass', 'LoadClass'],
+    label: ['ref', 'eqref', 'pageref', 'cref', 'Cref', 'cpageref', 'Cpageref', 'autoref', 'Autoref',
+            'nameref', 'vref', 'Vref', 'labelcref', 'crefrange'],
+    citation: ['cite', 'citep', 'citet', 'citealt', 'citealp', 'citeauthor', 'citeyear', 'nocite',
+               'Cite', 'Citep', 'Citet', 'parencite', 'textcite', 'autocite', 'footcite'],
+};
+const KIND_OF = new Map(Object.entries(ARGUMENTS).flatMap(([kind, names]) => names.map(n => [n, kind])));
+const DELIMITER = /[{},\\%]/;
+
+// The argument of a command of ARGUMENTS before column col of the line:
+// { kind, command, start } (start: the name being typed, after the brace or
+// the comma of a list), or null
+export function argumentContext(text, col) {
+    let i = col;
+    while (i > 0 && !DELIMITER.test(text[i - 1]) && col - i < 200) i--;
+    let start = i;
+    while (start < col && /[ \t]/.test(text[start])) start++;
+    let j = i;
+    // the elements before, in a list
+    while (text[j - 1] === ',') {
+        j--;
+        while (j > 0 && !DELIMITER.test(text[j - 1])) j--;
+    }
+    if (text[j - 1] !== '{') return null;
+    j--;
+    // the options, the star
+    while (text[j - 1] === ']') {
+        const open = text.lastIndexOf('[', j - 1);
+        if (open < 0) break;
+        j = open;
+    }
+    if (text[j - 1] === '*') j--;
+    const end = j;
+    while (j > 0 && /[a-zA-Z]/.test(text[j - 1])) j--;
+    if (text[j - 1] !== '\\') return null;
+    const command = text.slice(j, end), kind = KIND_OF.get(command);
+    return kind ? { kind, command, start } : null;
+}
+
+// The environment open at offset end of text (of the \begin{NAME} and
+// \end{NAME} before it, out of the comments), or null
+export function openEnvironment(text, end) {
+    const stack = [];
+    const re = /%[^\n]*|\\\\|\\(begin|end)\{([^}\n]*)\}/g;
+    re.lastIndex = 0;
+    for (let m; (m = re.exec(text)) && m.index < end;) {
+        if (!m[1] || m.index + m[0].length > end) continue;
+        if (m[1] === 'begin') stack.push(m[2]);
+        else stack.pop();
+    }
+    return stack.at(-1) ?? null;
+}
+
+const base = path => path.slice(path.lastIndexOf('/') + 1);
+
+// The items of an answer: groups of 5 fields (name, kind, path, line, text)
+function items(fields, from = 0) {
+    const out = [];
+    for (let i = from; i + 5 <= fields.length; i += 5)
+        out.push({ name: fields[i], kind: fields[i + 1], path: fields[i + 2], line: +fields[i + 3], text: fields[i + 4] });
+    return out;
+}
+
+// Where an item is defined, for its detail: "file.tex:12", "format"
+function place(item) {
+    if (item.path) return `${base(item.path.replace(/^bundle:\/\//, ''))}:${item.line}`;
+    return item.kind === 'macro' ? 'format' : '';
+}
+
+// The groups of a macro's text at the top level ({1.2}{3}{Title}...)
+function groups(text) {
+    const out = [];
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] !== '{') continue;
+        let depth = 0, j = i;
+        for (; j < text.length; j++) {
+            if (text[j] === '{') depth++;
+            else if (text[j] === '}' && --depth === 0) break;
+        }
+        out.push(text.slice(i + 1, j).replace(/[{}]/g, ''));
+        i = j;
+    }
+    return out;
+}
+
+// The detail of a label (its number and page) or a citation (its text),
+// from the macro \r@NAME or \b@KEY
+function labelDetail(kind, text) {
+    const g = groups(text ?? '');
+    if (kind === 'label')
+        return `label ${g[0] || '?'}${g[1] ? `, page ${g[1]}` : ''}${g[2] ? `, ${g[2]}` : ''}`;
+    return `citation ${g.filter(Boolean).join(' ') || text}`;
+}
+
+const TYPES = { macro: 'function', primitive: 'keyword' };
+const MAX = 2000; // (as the engine: more were left out)
+
+export function texCompletion({ ask, path, labels, files }) {
+    return async context => {
+        const { state, pos } = context;
+        const line = state.doc.lineAt(pos), col = pos - line.from, before = line.text.slice(0, col);
+        const where = { path: path(), line: line.number, column: col };
+        if (!where.path) return null;
+
+        const arg = argumentContext(line.text, col);
+        if (arg) {
+            const prefix = line.text.slice(arg.start, col);
+            let to = col;
+            while (to < line.text.length && !/[{},\\%\s]/.test(line.text[to])) to++;
+            const result = options => options.length ? {
+                from: line.from + arg.start, to: line.from + to, options, validFor: /^[^{},\\%\s]*$/,
+            } : null;
+            switch (arg.kind) {
+                case 'environment': {
+                    const fields = await ask({ ...where, kind: QUERY.environments, arg: prefix });
+                    if (!fields) return null;
+                    const open = arg.command === 'end' ? openEnvironment(state.doc.sliceString(0, pos), pos) : null;
+                    return result(items(fields).map(it => ({
+                        label: it.name, type: 'class',
+                        detail: it.name === open ? 'open environment' : `environment, ${place(it)}`,
+                        boost: it.name === open ? 99 : 0,
+                    })));
+                }
+                case 'label':
+                case 'citation': {
+                    const pre = arg.kind === 'label' ? 'r@' : 'b@';
+                    const fields = await ask({ ...where, kind: QUERY.prefix, arg: pre + prefix, flag: 1 });
+                    const seen = new Set(), options = [];
+                    for (const it of items(fields ?? [])) {
+                        const name = it.name.slice(2);
+                        // cleveref also defines \r@NAME@cref; \ref of an
+                        // unknown label makes it \relax
+                        if (name.endsWith('@cref') || it.kind !== 'macro' || seen.has(name)) continue;
+                        seen.add(name);
+                        options.push({ label: name, type: arg.kind === 'label' ? 'variable' : 'text',
+                                       detail: labelDetail(arg.kind, it.text) });
+                    }
+                    // the labels of the sources, not in the .aux read yet
+                    if (arg.kind === 'label')
+                        for (const l of labels())
+                            if (!seen.has(l.name) && l.name.startsWith(prefix)) {
+                                seen.add(l.name);
+                                options.push({ label: l.name, type: 'variable', detail: `label, ${base(l.path)}:${l.line}` });
+                            }
+                    return result(options);
+                }
+                case 'package':
+                case 'class': {
+                    const suffix = arg.kind === 'package' ? '.sty' : '.cls';
+                    const names = new Set();
+                    for (const name of await files().catch(() => []))
+                        if (name.endsWith(suffix) && name.startsWith(prefix)) names.add(name.slice(0, -suffix.length));
+                    return result([...names].sort().slice(0, MAX).map(name =>
+                        ({ label: name, type: 'namespace', detail: arg.kind })));
+                }
+            }
+            return null;
+        }
+
+        // A control sequence: after a backslash (the engine checks the
+        // catcodes there)
+        if (!/\\[^\s\\{}[\]()$&#^_%~]*$/.test(before) && !context.explicit) return null;
+        const fields = await ask({ ...where, kind: QUERY.complete, arg: before });
+        if (!fields?.length || context.aborted) return null;
+        const prefix = fields[0], found = items(fields, 1);
+        if (!found.length) return null;
+        return {
+            from: pos - prefix.length,
+            options: found.map(it => ({ label: it.name, type: TYPES[it.kind] ?? 'keyword',
+                                        detail: [it.kind, place(it)].filter(Boolean).join(', ') })),
+            // (the whole list: filtered as the name is typed; more, asked again)
+            validFor: found.length < MAX ? /^[\p{L}@_:]*$/u : undefined,
+        };
+    };
+}
+
+// The UTF-16 index of the byte offset b of text (UTF-8)
+export function fromBytes(text, b) {
+    const bytes = new TextEncoder().encode(text);
+    return new TextDecoder().decode(bytes.subarray(0, Math.min(b, bytes.length))).length;
+}
+
+export async function definitionAt(state, pos, ask, path) {
+    const line = state.doc.lineAt(pos);
+    const column = [...line.text.slice(0, pos - line.from)].length;
+    const fields = await ask({ kind: QUERY.definition, path, line: line.number, column, arg: line.text });
+    if (!fields) return null;
+    const [name, where, a, b] = fields;
+    if (!where) return { name: name || null, reason: a };
+    return { name, path: where, line: +a, column: +b }; // (column: in bytes)
+}

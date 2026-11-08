@@ -202,6 +202,18 @@ contents or citations, the app compiles again on its own until they settle.</p>
     document loads with babel or polyglossia, and those you tick, several at once (a word is right
     in any of them). Words you add to the dictionary are kept in this browser. The settings list
     each dictionary with its license, and a link to its sources when the license asks for one.</li>
+  <li><strong>Completion</strong> from the engine: after a backslash, the commands defined at that
+    place of the document, those of your packages and your own (with <code>@</code> after
+    <code>\makeatletter</code>, with <code>_</code> and <code>:</code> in expl3 code), each with the
+    file and line of its definition. In <code>\begin{…}</code> and <code>\end{…}</code>, the
+    environments, the one open first after <code>\end{</code>; in <code>\ref{…}</code>,
+    <code>\cref{…}</code>…, the labels with their numbers and pages; in <code>\cite{…}</code>, the
+    citations; in <code>\usepackage{…}</code> and <code>\documentclass{…}</code>, the packages and
+    classes of the distribution. It opens as you type; <kbd>Ctrl</kbd>+<kbd>Space</kbd> opens it.</li>
+  <li><strong>Go to the definition</strong> of the command at the cursor: <kbd>F12</kbd> (or
+    <kbd>Alt</kbd>+<kbd>.</kbd>, or a right-click on it). In a file of the project, the cursor goes
+    there, and <kbd>Alt</kbd>+<kbd>,</kbd> comes back; in a package or class of the distribution,
+    its file is shown, read only. The environment of <code>\begin{…}</code> works too.</li>
   <li><strong>Vim keys</strong>, if you prefer: turn them on in the <a href="#settings">settings</a>.</li>
 </ul>
 <p>Your edits are saved in the browser as you go. There is nothing to save by hand; to keep a
@@ -610,6 +622,9 @@ another one, fixes it.</p>
   <tr><th>Keys</th><th>Where</th><th>Does</th></tr>
   <tr><td><kbd>F10</kbd></td><td>Anywhere</td><td>The menus: then the arrows, <kbd>Enter</kbd>, <kbd>Esc</kbd></td></tr>
   <tr><td><kbd>Alt</kbd>+<kbd>Enter</kbd></td><td>Editor</td><td>Show the current line in the preview</td></tr>
+  <tr><td><kbd>F12</kbd>, <kbd>Alt</kbd>+<kbd>.</kbd></td><td>Editor</td><td>Go to the definition of the command at the cursor</td></tr>
+  <tr><td><kbd>Alt</kbd>+<kbd>,</kbd></td><td>Editor</td><td>Back from the definition</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Space</kbd></td><td>Editor</td><td>Completion</td></tr>
   <tr><td>Click, drag</td><td>Preview</td><td>Put the cursor there, select</td></tr>
   <tr><td>Double-click on a link</td><td>Preview</td><td>Follow it</td></tr>
   <tr><td>Long press</td><td>Preview, touch screens</td><td>Jump to the source</td></tr>
