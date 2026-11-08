@@ -27,6 +27,7 @@
 #define _GNU_SOURCE
 // The LuaTeX compartment (doc/RETCON.md): its interface is the main, the
 // runtime and the clock; its stdio and kpathsea are implemented here (lio.c)
+#include <ctype.h>
 #include "tectonic_bridge_core.h"
 int luatex_main(int argc, char **argv);
 // The name of the format of the host, for LuaTeX (--fmt)
@@ -1358,8 +1359,11 @@ void ttbc_diag_append(ttbc_diagnostic_t *diag, const char *text)
     diag_buf[diag_len++] = *text++;
 }
 
+static void post_pending_error(void);
+
 ttbc_diagnostic_t *ttbc_diag_begin_warning(void)
 {
+  post_pending_error();
   diag_kind = DIAG_WARN;
   diag_len = 0;
   return (void *)diag_buf;
@@ -1367,6 +1371,7 @@ ttbc_diagnostic_t *ttbc_diag_begin_warning(void)
 
 ttbc_diagnostic_t *ttbc_diag_begin_error(void)
 {
+  post_pending_error();
   diag_kind = DIAG_ERROR;
   diag_len = 0;
   return (void *)diag_buf;
@@ -1401,25 +1406,62 @@ static int clock_entry(uint32_t tag)
   return lo - 1;
 }
 
-// The file and line of [tag], in a file of the user
-static struct vfs_entry *tag_line(uint32_t tag, int *line)
+// The file and line of [tag], in a file of the user, and its column (in
+// bytes, from 1) when column is not NULL
+static struct vfs_entry *tag_line(uint32_t tag, int *line, int *column)
 {
-  if (tag == 0)
-    return NULL;
-  int i = clock_entry(tag);
-  if (i < 0)
-    return NULL;
-  input_clock_entry *ce = &input_clock_log[i];
-  struct vfs_entry *e = clock_entry_file(ce->file);
-  if (!e || strncmp(e->path, "bundle://", 9) == 0)
+  input_clock_entry *ce = NULL;
+  struct vfs_entry *e = NULL;
+  // In a file of the distribution: where the file of the user read it (a
+  // file pushed records the place of its parent)
+  for (int depth = 0; depth < 64 && tag != 0; depth++)
+  {
+    int i = clock_entry(tag);
+    if (i < 0)
+      return NULL;
+    ce = &input_clock_log[i];
+    e = clock_entry_file(ce->file);
+    if (e && strncmp(e->path, "bundle://", 9) != 0)
+      break;
+    e = NULL;
+    if (ce->parent >= tag)
+      return NULL;
+    tag = ce->parent;
+  }
+  if (!e)
     return NULL;
   size_t b = ce->offset + (tag - ce->clock), len = e->input.prefix + e->input.suffix;
   if (b > len)
     b = len;
   *line = 1;
+  size_t start = 0;
   for (size_t k = 0; k < b; k++)
     if (input_at(&e->input, k) == '\n')
+    {
       *line += 1;
+      start = k + 1;
+    }
+  if (column)
+  {
+    // (b is the last character read: on a control sequence, its backslash)
+    size_t c = b;
+    unsigned char at = c < len ? input_at(&e->input, c) : 0;
+    if (isalpha(at) || at == '@' || at >= 0x80)
+    {
+      while (c > start)
+      {
+        unsigned char ch = input_at(&e->input, c - 1);
+        if (!(isalpha(ch) || ch == '@' || ch >= 0x80))
+          break;
+        c--;
+      }
+      if (c > start && input_at(&e->input, c - 1) == '\\')
+        b = c - 1;
+    }
+    else if (at && at != '\\' && b > start && input_at(&e->input, b - 1) == '\\')
+      b = b - 1; // a control symbol
+    *column = (int)(b - start) + 1;
+  }
   return e;
 }
 
@@ -2002,11 +2044,11 @@ static void post_errors(void)
   {
     input_clock_error *err = &input_clock_errors[state.errors];
     outbuf_putc(&state.bdiag, CHAN_DIAG, 'E');
-    int line;
-    struct vfs_entry *e = tag_line(err->raised, &line);
+    int line, column;
+    struct vfs_entry *e = tag_line(err->raised, &line, &column);
     if (e)
     {
-      int n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d: ", e->path, line);
+      int n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d:%d: ", e->path, line, column);
       outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n < (int)sizeof scratch_buf ? n : 0);
     }
     outbuf_write(&state.bdiag, CHAN_DIAG, input_clock_error_texts + err->text, err->text_len);
@@ -2015,27 +2057,69 @@ static void post_errors(void)
 }
 #endif
 
+// An error waits for the clock to record it (TeX's error routine does,
+// after the diagnostic): it is then placed where it was raised, in a file
+// of the user, before TeX's place (an error in a package, at the line of
+// the document reading it). It is posted at the next diagnostic, the end
+// of the run of the engine, or a snapshot.
+static char pending_buf[sizeof diag_buf];
+static size_t pending_len;
+static bool pending;
+
+static void post_pending_error(void)
+{
+  if (!pending)
+    return;
+  pending = false;
+  outbuf_putc(&state.bdiag, CHAN_DIAG, 'E');
+  const char *text = pending_buf;
+  size_t len = pending_len;
+  if (input_clock_error_count > state.errors)
+  {
+    state.errors = input_clock_error_count;
+    int line, column;
+    struct vfs_entry *e = tag_line(input_clock_errors[state.errors - 1].raised, &line, &column);
+    if (e)
+    {
+      int n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d:%d: ", e->path, line, column);
+      if (n >= (int)sizeof scratch_buf)
+        n = 0;
+      outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n);
+      // (TeX's place, file:line, when the same, once)
+      int m = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d: ", e->path, line);
+      size_t skip = 0;
+      while (skip + 1 < len && text[skip] == '.' && text[skip + 1] == '/')
+        skip += 2;
+      if (n && m < (int)sizeof scratch_buf && len - skip >= (size_t)m && memcmp(text + skip, scratch_buf, m) == 0)
+      {
+        text += skip + m;
+        len -= skip + m;
+      }
+    }
+  }
+  outbuf_write(&state.bdiag, CHAN_DIAG, text, len);
+  outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
+}
+
 void ttstub_diag_finish(ttbc_diagnostic_t *diag)
 {
   if (diag_kind == DIAG_NONE)
     return;
   fprintf(stderr, "%s: %.*s\n", diag_kind == DIAG_ERROR ? "error" : "warning",
           (int)diag_len, diag_buf);
-  outbuf_putc(&state.bdiag, CHAN_DIAG, diag_kind == DIAG_ERROR ? 'E' : 'W');
-  // An error of the compartment, placed where it was raised
-  if (diag_kind == DIAG_ERROR && input_clock_error_count > state.errors)
+  post_pending_error();
+  if (diag_kind == DIAG_ERROR)
   {
-    state.errors = input_clock_error_count;
-    int line;
-    struct vfs_entry *e = tag_line(input_clock_errors[state.errors - 1].raised, &line);
-    if (e)
-    {
-      int n = snprintf(scratch_buf, sizeof scratch_buf, "%s:%d: ", e->path, line);
-      outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n < (int)sizeof scratch_buf ? n : 0);
-    }
+    memcpy(pending_buf, diag_buf, diag_len);
+    pending_len = diag_len;
+    pending = true;
   }
-  outbuf_write(&state.bdiag, CHAN_DIAG, diag_buf, diag_len);
-  outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
+  else
+  {
+    outbuf_putc(&state.bdiag, CHAN_DIAG, 'W');
+    outbuf_write(&state.bdiag, CHAN_DIAG, diag_buf, diag_len);
+    outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
+  }
   diag_reset();
 }
 
@@ -2289,6 +2373,7 @@ static int host_poll(int reason, unsigned cycle);
 static void *outside_save(void)
 {
   // So that the positions of the outputs are those of the checkpoint
+  post_pending_error();
   flush_output();
   snapshot_t *s = malloc(sizeof *s + handle_top * sizeof(handle_t));
   if (!s)
@@ -2322,6 +2407,7 @@ static void outside_restore(void *saved)
   for (int i = 0; i < BUFFERED; i++)
     channel_buffer(buffered[i])->bufpos = 0;
   diag_reset();
+  pending = false;
   state.pages = s->pages;
   state.errors = s->errors;
 
@@ -3380,6 +3466,7 @@ static int drive(void)
     elapsed_ms();
     int r = run_engine();
     int elapsed = elapsed_ms();
+    post_pending_error();
 #ifdef RETCON_LUATEX
     post_errors();
 #endif
