@@ -54,6 +54,7 @@ export class Preview {
         this.rendering = null;
         this.again = false;
         this.single = false;     // only the current page is shown
+        this.pending = null;     // (single) the page shown once drawn
         this.recolor = null;     // the colors of dark pages (darkPalette), null: as printed
         this.wheelTime = 0;
         // A page drawn from other bytes than the output's (the overlay of
@@ -323,10 +324,23 @@ export class Preview {
     }
 
     showOnly(index) {
-        this.pages.forEach((page, i) => { page.el.hidden = i !== index; });
+        const shown = this.pages.filter(p => !p.el.hidden), page = this.pages[index];
+        if (this.pending != null && this.pending !== index) this.visible.delete(this.pending);
+        this.pending = null;
         this.current = this.last = index;
+        // From one slide to another: the one shown stays until the next one
+        // is drawn (hidden, its canvas was released), not a blank page
+        if (shown.length === 1 && shown[0] !== page && page && !page.drawn) {
+            this.pending = index;
+            this.visible.add(index);
+        } else this.showPage(index);
         this.onPage(index, this.pages.length);
         this.schedule();
+    }
+
+    showPage(index) {
+        this.pending = null;
+        this.pages.forEach((page, i) => { page.el.hidden = i !== index; });
     }
 
     // The page at the middle of the viewport
@@ -423,6 +437,7 @@ export class Preview {
             }
             page.drawn = { bytes: pageBytes.slice(), pixels, missing: layout?.missing ?? [],
                            colors: this.recolor?.key ?? null };
+            if (this.pending === i) this.showPage(i);
             if (o) {
                 if (layout) o.onDrawn?.(layout);
                 if (this.again && this.override !== o) return;
@@ -434,6 +449,8 @@ export class Preview {
             this.onDraw(i, current ? layout : null);
             if (this.again && this.bytes !== bytes) return; // newer output
         }
+        // (a slide that could not be drawn: shown all the same)
+        if (this.pending != null) this.showPage(this.pending);
         // Release the canvases of pages far from the viewport
         for (let i = 0; i < this.pages.length; i++) {
             const page = this.pages[i];
@@ -449,7 +466,9 @@ export class Preview {
     // since (the observer comes after a new zoom), else estimated
     pixelsOf(page) {
         const dpr = globalThis.devicePixelRatio ?? 1, r = page.el.getBoundingClientRect();
-        const estimate = { width: Math.max(1, Math.round(r.width * dpr)), height: Math.max(1, Math.round(r.height * dpr)) };
+        // (hidden, a slide drawn before it is shown: its size as laid out)
+        const width = r.width || parseFloat(page.el.style.width) || 0, height = r.height || parseFloat(page.el.style.height) || 0;
+        const estimate = { width: Math.max(1, Math.round(width * dpr)), height: Math.max(1, Math.round(height * dpr)) };
         const p = page.pixels;
         return p && Math.abs(p.width - estimate.width) <= 1 && Math.abs(p.height - estimate.height) <= 1 ? p : estimate;
     }
