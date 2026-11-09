@@ -586,23 +586,31 @@ class Session {
     // The files TeX wrote (.aux, .toc...), to the page each time the document
     // is finished: those that changed, all of them the first time
     postOutputs() {
+        const first = !this.outputs, outputs = new Map(), put = {};
+        this.readOutputs((path, data) => {
+            const old = this.outputs?.get(path);
+            if (old && old.length === data.length && old.every((v, i) => v === data[i])) outputs.set(path, old);
+            else outputs.set(path, put[path] = data.slice());
+        });
+        const remove = [...(this.outputs?.keys() ?? [])].filter(path => !outputs.has(path));
+        this.outputs = outputs;
+        postMessage({ cmd: 'outputs', id: this.id, put, remove, all: first });
+    }
+
+    // The files TeX wrote, as they are now: f(path, data), data a view of
+    // the memory of the engine
+    readOutputs(f) {
         const M = this.M;
         let p = M._tex_outputs();
         const heap = M.HEAPU8, view = new DataView(heap.buffer);
         const u32 = () => { const n = view.getUint32(p, true); p += 4; return n; };
-        const first = !this.outputs, outputs = new Map(), put = {};
         for (let count = u32(); count > 0; count--) {
             const n = u32(), path = decoder.decode(heap.subarray(p, p + n));
             p += n;
             const len = u32(), data = heap.subarray(p, p + len);
             p += len;
-            const old = this.outputs?.get(path);
-            if (old && old.length === len && old.every((v, i) => v === data[i])) outputs.set(path, old);
-            else outputs.set(path, put[path] = data.slice());
+            f(path, data);
         }
-        const remove = [...(this.outputs?.keys() ?? [])].filter(path => !outputs.has(path));
-        this.outputs = outputs;
-        postMessage({ cmd: 'outputs', id: this.id, put, remove, all: first });
     }
 
     // Returns 1 if the change invalidates part of the run.
@@ -865,8 +873,17 @@ let cursor = null; // last { path, offset }, applied to new sessions
 // could not grow): a fresh instance starts with none of it
 const OUT_OF_MEMORY = /^retcon_trail: (out of memory|the arena is full)/;
 
+// Above this memory (MB of its arena), the engine releases the history kept
+// for backtracking and goes on as a run without it: an edit before that
+// point restarts the run from scratch. The wasm memory has 2 GB at most,
+// the tables of the arena and its growth included.
+const MEMORY_LIMIT_MB = 1400;
+const MAX_RESTARTS = 3;
+
 async function start(instantiate, fmt, name, id, seeds) {
     let restarted = false;
+    // restarts in a row without an edit (passes of the document)
+    let passes = 0, version = filesVersion;
     while (true) {
         const Module = await instantiate();
         session = Module.session;
@@ -874,6 +891,7 @@ async function start(instantiate, fmt, name, id, seeds) {
         session.live = true;
         session.seedOutputs(seeds);
         if (cursor) session.setCursor(cursor.path, cursor.offset);
+        Module._tex_set_memory_limit(MEMORY_LIMIT_MB);
         stderrTail.length = 0;
         let result;
         try {
@@ -893,6 +911,19 @@ async function start(instantiate, fmt, name, id, seeds) {
         }
         session.live = false;
         if (result.result !== TEX_RESTART) return result;
+        // (the engine released its history, see MEMORY_LIMIT_MB: the files
+        // written so far are those of the previous pass for the new run)
+        seeds = { ...seeds };
+        session.readOutputs((path, data) => seeds[path] = data.slice());
+        // A document whose outputs do not settle: done as it is, the next
+        // edit runs it again
+        passes = filesVersion === version ? passes + 1 : 0;
+        version = filesVersion;
+        if (passes > MAX_RESTARTS) {
+            console.log('Worker: the outputs do not settle, stopping');
+            session.postOutputs();
+            return { result: TEX_DONE, success: true, fatal: null };
+        }
         console.log('Worker: restarting from scratch');
     }
 }
