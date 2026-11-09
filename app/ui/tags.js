@@ -47,6 +47,26 @@ function lineStart(data, line) {
     return start;
 }
 
+// Columns are code points, offsets bytes (UTF-8): the code points of data
+// in [from, to), and the byte column code points after from
+function codePoints(data, from, to) {
+    let n = 0;
+    for (let k = from; k < to; k++) if ((data[k] & 0xc0) !== 0x80) n++;
+    return n;
+}
+function byteAt(data, from, column) {
+    let b = from;
+    for (; b < data.length && data[b] !== NL; b++)
+        if ((data[b] & 0xc0) !== 0x80 && column-- <= 0) break;
+    return b;
+}
+// The code points from byte offset b to the one shift bytes away
+// (negative when shift is)
+function shiftIn(data, b, shift) {
+    return shift >= 0 ? codePoints(data, b, b + shift) : -codePoints(data, b + shift, b);
+}
+const utf8Length = s => new TextEncoder().encode(s).length;
+
 // Whether the characters of line (from 1) of data between column and the
 // one shift characters away are spaces: those after it up to that one
 // (shift > 0, the end of the line counting as one), or after that one up
@@ -148,7 +168,7 @@ export class Tags {
         while (start > 0 && data[start - 1] !== NL && data[start - 1] !== 13) start--;
         let line = 1;
         for (let k = 0; k < start; k++) if (data[k] === NL) line++;
-        return { file, line, column: b - start };
+        return { file, line, column: codePoints(data, start, b) };
     }
 
     // The place of a glyph: of its tag, or of the innermost macro call made
@@ -182,7 +202,7 @@ export class Tags {
     stretches(file, line0, column0, line1, column1, textOf) {
         const data = textOf(file);
         if (!data) return [];
-        const p0 = lineStart(data, line0) + column0, p1 = lineStart(data, line1) + column1, out = [];
+        const p0 = byteAt(data, lineStart(data, line0), column0), p1 = byteAt(data, lineStart(data, line1), column1), out = [];
         const within = new Map(); // version → [p0, p1] in the text of that version
         for (let i = 0; i < this.log.length; i++) {
             const e = this.log[i];
@@ -240,8 +260,10 @@ export class Tags {
         // before it (d 2: the end of a word), or only spaces between them
         // in the text (TeX makes one space of them, or none at the end of a
         // line)
-        const { g, after } = best, x = after ? g.x1 : g.x0;
-        const exact = best.d <= 2 || spacesOnly(textOf(file), line, column, best.shift);
+        // (in characters: the tags count bytes)
+        const { g, after } = best, x = after ? g.x1 : g.x0, data = textOf(file);
+        const shift = data ? shiftIn(data, byteAt(data, lineStart(data, line), column), best.shift) : best.shift;
+        const exact = shift === 0 || shift === -1 || spacesOnly(data, line, column, shift);
         return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact };
     }
 
@@ -287,7 +309,8 @@ export class Tags {
             args = j + 1;
         }
         for (const { lo, hi, from: target } of stretches) {
-            const call = target - (column - from);
+            // (tags count bytes)
+            const call = target - utf8Length(chars.slice(from, column).join(''));
             if (call < lo || call >= hi) continue;
             for (const { index, glyphs } of pages) {
                 let first = null, last = null;
@@ -309,7 +332,7 @@ export class Tags {
                 // arguments, if it shows them
                 if (!first)
                     for (const g of glyphs)
-                        if (g.tag >= call && g.tag < call + (args - from) && g.tag < hi
+                        if (g.tag >= call && g.tag < call + utf8Length(chars.slice(from, args).join('')) && g.tag < hi
                             && (!first || g.tag < first.tag)) first = g;
                 if (!first) continue;
                 const g = after ? last : first, x = after ? g.x1 : g.x0;

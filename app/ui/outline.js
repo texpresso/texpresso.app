@@ -51,7 +51,10 @@ export class Outline {
         while (start > 0 && data[start - 1] !== NL && data[start - 1] !== CR) start--;
         let end = Math.min(b, data.length);
         while (end < data.length && data[end] !== NL && data[end] !== CR) end++;
-        return { file, data, start, end, column: b - start };
+        // (column in code points)
+        let column = 0;
+        for (let k = start; k < b; k++) if ((data[k] & 0xc0) !== 0x80) column++;
+        return { file, data, start, end, column };
     }
 
     // The sectioning command called at tag: its name, or null
