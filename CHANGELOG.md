@@ -7,6 +7,13 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Lean in minted.** highlight.js has no Lean: a grammar of our own
+  (deploy/highlight-lean.js) highlights Pygments' `lean`, `lean3` and
+  `lean4`. Rocq is Pygments' `coq` in the bundle (2.19), highlighted
+  by highlight.js's Coq.
+- **Memory limit, graded.** Over the limit, the engine first keeps fewer
+  snapshots (32, 16, 8, 4: merging two costs what the second alone
+  would), and releases the history only if 4 are still too many.
 - **Memory limit: the history released.** Above 1400 MB (of the 2 GB
   of wasm), the engine drops the history it keeps for backtracking and
   goes on as a plain run; an edit before that point restarts the
