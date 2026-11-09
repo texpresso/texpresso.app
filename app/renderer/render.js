@@ -52,7 +52,9 @@ const det = m => Math.abs(m[0] * m[3] - m[1] * m[2]);
 // the image item, and a clip rectangle in image space (or null).
 function placeImage(xf, box) {
     const { width: w, height: h, depth } = xf;
-    if (box.kind === 'raster') {
+    // (a raster image with a bbox, as graphicx's trim, viewport and clip
+    // give: placed by it, as a PDF, in the bp of its natural size)
+    if (box.kind === 'raster' && !xf.bbox) {
         // Without dimensions, the natural size; otherwise keep the aspect ratio
         let sw = w, sh = h;
         const ar = box.width / box.height;
