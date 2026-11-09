@@ -780,6 +780,13 @@
   <form method="dialog">
     <p class="dlg-title">Settings</p>
     <p class="dlg-note">Kept in this browser.</p>
+    <details data-topic="project">
+      <summary>This project</summary>
+      <label class="row">Compiled with <select name="bundle"></select></label>
+      <p class="hint" id="bundle-hint"></p>
+      <label class="row">Engine <select name="engine"></select></label>
+      <p class="hint" id="engine-hint"></p>
+    </details>
     <details data-topic="editor">
       <summary>Editor and preview</summary>
       <label><input type="checkbox" name="cursor"> Show the cursor in the preview</label>
@@ -816,18 +823,11 @@
       </div>
       <p class="hint">Only the text of the sources is checked: not commands, math, labels, references...</p>
     </details>
-    <details data-topic="project">
-      <summary>This project</summary>
-      <label class="row">Compiled with <select name="bundle"></select></label>
-      <p class="hint" id="bundle-hint"></p>
-      <label class="row">Engine <select name="engine"></select></label>
-      <p class="hint" id="engine-hint"></p>
-    </details>
     <details data-topic="ai">
-      <summary>AI assistant</summary>
-      <label><input type="checkbox" name="aiEnabled"> Enable the assistant</label>
-      <p class="hint">It answers in the AI tab of the conversation panel, with a model of the provider of your
-        choice and your API key. What you ask, and the files it reads, go from this browser to that provider,
+      <summary>AI assistance</summary>
+      <label><input type="checkbox" name="aiEnabled"> Enable AI assistance</label>
+      <p class="hint">Answers in the AI tab of the conversation panel, from a model of the provider of
+        your choice, with your API key. What you ask, and the files it reads, go from this browser to that provider,
         under its terms; never through TeXpresso.</p>
       <div class="sub-option" id="ai-options">
         <label class="row">Provider <select name="aiProvider"></select></label>
@@ -1093,7 +1093,7 @@
     // Settings of this browser (the ⚙ dialog): the place of the cursor in the
     // preview (null until set: shown with the tags, see showCursor), the
     // preview on the left, Vim keys, the theme (auto follows the system),
-    // crash reports, the topics open in the dialog, the AI assistant (off
+    // crash reports, the topics open in the dialog, AI assistance (off
     // until enabled; its provider, and the model chosen for each provider:
     // see ui/ai.js, which keeps the keys)
     const SETTINGS_KEY = 'texpresso.settings';
@@ -2800,7 +2800,7 @@
         $('settings-dialog').showModal();
     }
 
-    // The AI assistant's provider: a preset, or a custom endpoint (its URL
+    // The provider of AI assistance: a preset, or a custom endpoint (its URL
     // and format); the key and the model of each provider are kept apart,
     // so that coming back to one finds them
     function fillAi() {

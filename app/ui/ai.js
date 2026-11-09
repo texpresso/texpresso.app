@@ -1,4 +1,4 @@
-// The AI assistant's provider (Settings, AI assistant): where requests go,
+// The provider of AI assistance (Settings, AI assistance): where requests go,
 // in which format, with which model and key, all chosen by the user. The
 // presets only fill the endpoint and the format: any endpoint speaking one
 // of the formats works (Custom). Requests go from this browser to the
@@ -39,6 +39,8 @@ export const PROVIDERS = [
     { id: 'xai', name: 'xAI', format: 'openai', url: 'https://api.x.ai/v1', keyUrl: 'https://console.x.ai' },
     { id: 'ollama', name: 'Ollama (this computer)', format: 'openai', url: 'http://localhost:11434/v1', local: true,
       note: 'Start Ollama with OLLAMA_ORIGINS set to the address of this site.' },
+    { id: 'llamacpp', name: 'llama.cpp (this computer)', format: 'openai', url: 'http://localhost:8080/v1', local: true,
+      note: 'Start llama-server with a model (it listens on port 8080).' },
     { id: 'lmstudio', name: 'LM Studio (this computer)', format: 'openai', url: 'http://localhost:1234/v1', local: true,
       note: 'Enable CORS in the settings of the LM Studio server, then start the server.' },
 ];
