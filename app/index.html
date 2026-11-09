@@ -1162,6 +1162,9 @@
     const TEX_COMPLETION = [{ autocomplete: context => isTexFile(openPath) ? texComplete(context) : null }];
     const common = [
         editorTheme.of([]),
+        // (before the keys of vim, which move by pages too)
+        Prec.highest(keymap.of([{ key: 'PageDown', run: () => slidePage(1) },
+                                { key: 'PageUp', run: () => slidePage(-1) }])),
         editorKeys.of([]),
         editorSpell.of([]),
         keymap.of([indentWithTab, { key: 'Alt-Enter', run: () => { showInPreview(); return true; } },
@@ -4351,15 +4354,25 @@
         if (page !== preview.current) preview.goto(page);
     }
 
-    // Arrows, PageUp/PageDown, Space, Home and End move between slides,
-    // after a click on the preview (not after a selection there: the
-    // editor keeps the keys, to type over it)
-    let selectedInPreview = false;
+    // A click on a slide leaves the focus in the editor (to type at the
+    // place clicked), whose PageUp/PageDown then move between slides, until
+    // a click in the editor gives them back (see slidePage). Without the
+    // editor, the preview takes the focus: arrows, PageUp/PageDown, Space,
+    // Home and End move between slides.
+    let clickedInPreview = false;
+    $('pages').addEventListener('pointerdown', () => { clickedInPreview = true; });
+    editor.dom.addEventListener('pointerdown', () => { clickedInPreview = false; });
     $('pages').addEventListener('click', () => {
-        if (slides && !selectedInPreview) $('pages').focus({ preventScroll: true });
-        selectedInPreview = false;
+        if (!slides) return;
+        if ($('source').hidden) $('pages').focus({ preventScroll: true });
+        else editor.focus();
     });
     $('pages').addEventListener('keydown', e => { if (slides) slideKey(e); });
+    function slidePage(move) {
+        if (!slides || !clickedInPreview || !$('pages').clientHeight) return false;
+        preview.goto(Math.max(0, Math.min(preview.current + move, preview.count - 1)));
+        return true;
+    }
     function slideKey(e) {
         if (e.ctrlKey || e.altKey || e.metaKey) return;
         const moves = { ArrowDown: 1, ArrowRight: 1, PageDown: 1, ' ': 1, ArrowUp: -1, ArrowLeft: -1, PageUp: -1 };
@@ -4600,7 +4613,6 @@
     let drag = null;
     $('pages').addEventListener('pointerdown', e => {
         drag = null;
-        selectedInPreview = false;
         if (e.button !== 0 || e.pointerType === 'touch' || e.ctrlKey || e.metaKey || e.altKey) return;
         if (!tagIndex()) return;
         const point = preview.pointAt(e.clientX, e.clientY);
@@ -4658,7 +4670,6 @@
         cancelAnimationFrame(d.frame);
         if ($('source').hidden) return;
         editor.focus();
-        selectedInPreview = d.moved || d.unit > 1;
     };
     $('pages').addEventListener('pointerup', endDrag);
     $('pages').addEventListener('pointercancel', endDrag);
