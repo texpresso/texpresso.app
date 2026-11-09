@@ -12,6 +12,12 @@
 //   panel.refresh()         the header again: the title and the subtitle
 //                           of the tab's pane (data-title, data-subtitle)
 //
+// The panel moves by its header, and is resized by the grip at the corner
+// away from the one it keeps to (the nearest to where it was left); a
+// double-click on the header puts it back. Kept in this browser: the
+// corner and the distances to it, a size per tab; always on screen. Not on
+// small screens, where it lies along the bottom.
+//
 // The feedback chat: people write as in a messenger, a few words at a
 // time. Each message
 // goes to FEEDBACK_URL (config.js; saved by cloudflare/feedback.js) with
@@ -30,6 +36,9 @@ const LOG_KEY = 'texpresso.feedback.log';    // [{ text, at }] sent from this br
 const LOG_MAX = 50;
 const PANEL_KEY = 'texpresso.feedback.panel'; // 'open', 'collapsed', 'closed'
 const TAB_KEY = 'texpresso.panel.tab';
+// { corner: { x: 'left' | 'right', y: 'top' | 'bottom', dx, dy }, sizes: { [tab]: { w, h } } } (px)
+const GEOMETRY_KEY = 'texpresso.panel.geometry';
+const MARGIN = 8, MIN_WIDTH = 256, MIN_HEIGHT = 200, DRAG_START = 4;
 
 
 const GREETING = 'Hi! TeXpresso is in beta. What works, what doesn’t, what do you miss? A few words are enough.';
@@ -221,8 +230,15 @@ export function setupPanel(dialog, { closed = null } = {}) {
     const nav = header.querySelector('.tabs');
     const panes = new Map([...dialog.querySelectorAll('.pane')].map(p => [p.dataset.tab, p]));
     const enabled = new Set();
-    let tab = null;
-    try { tab = localStorage.getItem(TAB_KEY); } catch {}
+    // (wanted: the tab chosen last, shown once enabled)
+    let tab = null, wanted = null;
+    try { wanted = localStorage.getItem(TAB_KEY); } catch {}
+
+    let geometry = load(GEOMETRY_KEY, {});
+    const small = matchMedia('(max-width: 600px)');
+    const grip = el('div', 'grip');
+    grip.title = 'Drag to resize';
+    dialog.append(grip);
 
     const pane = () => panes.get(tab);
     const focusInput = () => pane()?.querySelector('textarea')?.focus();
@@ -234,27 +250,127 @@ export function setupPanel(dialog, { closed = null } = {}) {
         header.querySelector('strong').textContent = pane()?.dataset.title ?? '';
         header.querySelector('small').textContent = pane()?.dataset.subtitle ?? '';
     }
-    function select(name) {
+    function select(name, chosen = false) {
+        if (chosen && enabled.has(name)) {
+            wanted = name;
+            try { localStorage.setItem(TAB_KEY, name); } catch {}
+        }
         if (!enabled.has(name)) name = [...panes.keys()].find(n => enabled.has(n)) ?? null;
         tab = name;
-        if (name) try { localStorage.setItem(TAB_KEY, name); } catch {}
         for (const [n, p] of panes) p.hidden = n !== name;
         for (const b of nav.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
         dialog.dataset.tab = name ?? '';
         refresh();
+        place();
     }
+
+    // Its place and size, as kept, within the window
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+    function place() {
+        const style = dialog.style;
+        for (const p of ['left', 'right', 'top', 'bottom', 'width', 'height']) style[p] = '';
+        const corner = geometry.corner ?? { x: 'right', y: 'bottom' };
+        dialog.dataset.corner = `${corner.y}-${corner.x}`;
+        if (small.matches) return;
+        const size = geometry.sizes?.[tab];
+        if (size) {
+            style.width = `${clamp(size.w, MIN_WIDTH, innerWidth - 2 * MARGIN)}px`;
+            style.height = `${clamp(size.h, MIN_HEIGHT, innerHeight - 2 * MARGIN)}px`;
+        }
+        if (!geometry.corner || !dialog.open) return;
+        const { width, height } = dialog.getBoundingClientRect();
+        style.left = style.right = style.top = style.bottom = 'auto';
+        style[corner.x] = `${clamp(corner.dx, MARGIN, innerWidth - width - MARGIN)}px`;
+        style[corner.y] = `${clamp(corner.dy, MARGIN, innerHeight - height - MARGIN)}px`;
+    }
+    addEventListener('resize', place);
+    small.addEventListener('change', place);
+    const keep = () => save(GEOMETRY_KEY, geometry);
+
+    // Dragged by the header: a click without moving still folds it
+    let dragged = false;
+    header.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || small.matches || e.target.closest('button')) return;
+        const start = { x: e.clientX, y: e.clientY, rect: dialog.getBoundingClientRect() };
+        let moved = false;
+        header.setPointerCapture(e.pointerId);
+        const move = e => {
+            const dx = e.clientX - start.x, dy = e.clientY - start.y;
+            if (!moved && Math.hypot(dx, dy) < DRAG_START) return;
+            moved = true;
+            dialog.classList.add('moving');
+            const { rect } = start, style = dialog.style;
+            style.right = style.bottom = 'auto';
+            style.left = `${clamp(rect.left + dx, MARGIN, innerWidth - rect.width - MARGIN)}px`;
+            style.top = `${clamp(rect.top + dy, MARGIN, innerHeight - rect.height - MARGIN)}px`;
+        };
+        const up = () => {
+            header.removeEventListener('pointermove', move);
+            header.removeEventListener('pointerup', up);
+            header.removeEventListener('pointercancel', up);
+            dialog.classList.remove('moving');
+            if (!moved) return;
+            dragged = true;
+            // (kept to the nearest corner)
+            const r = dialog.getBoundingClientRect();
+            const x = r.left + r.width / 2 < innerWidth / 2 ? 'left' : 'right';
+            const y = r.top + r.height / 2 < innerHeight / 2 ? 'top' : 'bottom';
+            geometry.corner = { x, y, dx: x === 'left' ? r.left : innerWidth - r.right,
+                                dy: y === 'top' ? r.top : innerHeight - r.bottom };
+            keep();
+            place();
+        };
+        header.addEventListener('pointermove', move);
+        header.addEventListener('pointerup', up);
+        header.addEventListener('pointercancel', up);
+    });
+    header.addEventListener('dblclick', e => {
+        if (e.target.closest('button')) return;
+        geometry = {};
+        keep();
+        place();
+    });
+
+    // Resized by the grip, the corner it keeps to staying in place
+    grip.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const start = { x: e.clientX, y: e.clientY, rect: dialog.getBoundingClientRect() };
+        const [y, x] = dialog.dataset.corner.split('-');
+        grip.setPointerCapture(e.pointerId);
+        const move = e => {
+            const { rect } = start;
+            const dx = (e.clientX - start.x) * (x === 'right' ? -1 : 1);
+            const dy = (e.clientY - start.y) * (y === 'bottom' ? -1 : 1);
+            const roomX = x === 'right' ? rect.right - MARGIN : innerWidth - MARGIN - rect.left;
+            const roomY = y === 'bottom' ? rect.bottom - MARGIN : innerHeight - MARGIN - rect.top;
+            dialog.style.width = `${clamp(rect.width + dx, MIN_WIDTH, roomX)}px`;
+            dialog.style.height = `${clamp(rect.height + dy, MIN_HEIGHT, roomY)}px`;
+        };
+        const up = () => {
+            grip.removeEventListener('pointermove', move);
+            grip.removeEventListener('pointerup', up);
+            grip.removeEventListener('pointercancel', up);
+            const r = dialog.getBoundingClientRect();
+            geometry.sizes = { ...geometry.sizes, [tab]: { w: Math.round(r.width), h: Math.round(r.height) } };
+            keep();
+        };
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', up);
+        grip.addEventListener('pointercancel', up);
+    });
     function enable(name, on) {
         if (on) enabled.add(name);
         else enabled.delete(name);
         for (const b of nav.querySelectorAll('[data-tab]')) b.hidden = !enabled.has(b.dataset.tab);
         nav.hidden = enabled.size < 2;
-        select(enabled.has(tab) ? tab : name && on ? name : tab);
+        select(enabled.has(wanted) ? wanted : enabled.has(tab) ? tab : name);
         if (!enabled.size && dialog.open) dialog.close();
     }
     for (const b of nav.querySelectorAll('[data-tab]')) b.addEventListener('click', e => {
         e.stopPropagation();
-        select(b.dataset.tab);
-        open();
+        open(b.dataset.tab);
     });
 
     // A panel, not a modal dialog: Esc and × close it, the header
@@ -267,6 +383,7 @@ export function setupPanel(dialog, { closed = null } = {}) {
     };
     header.querySelector('.close').addEventListener('click', e => { e.stopPropagation(); close(); });
     header.addEventListener('click', () => {
+        if (dragged) return void (dragged = false);
         const collapsed = dialog.classList.toggle('collapsed');
         remember(collapsed ? 'collapsed' : 'open');
         if (collapsed) return;
@@ -278,11 +395,12 @@ export function setupPanel(dialog, { closed = null } = {}) {
     });
 
     function open(name = tab) {
-        select(name);
+        select(name, true);
         if (!tab) return;
         dialog.classList.remove('collapsed');
         remember('open');
         if (!dialog.open) dialog.show();
+        place();
         scroll();
         focusInput();
     }
@@ -295,6 +413,7 @@ export function setupPanel(dialog, { closed = null } = {}) {
         dialog.classList.toggle('collapsed', state === 'collapsed');
         const focused = document.activeElement;
         dialog.show();
+        place();
         scroll();
         focused?.focus?.();
     }
