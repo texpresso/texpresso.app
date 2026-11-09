@@ -199,6 +199,16 @@ const SHORT = {
 // The parents of a type: String and Number are Literal's, Whitespace Text's
 const FULL = { 'String': 'Literal.String', 'Number': 'Literal.Number', 'Whitespace': 'Text.Whitespace' };
 
+// (a type Pygments does not name, as its parent's name and the rest:
+// Name.Literal, of ssrmint, is nLiteral)
+function shortName(key) {
+    let rest = '';
+    while (SHORT[key] === undefined && key.includes('.')) {
+        rest = key.slice(key.lastIndexOf('.') + 1) + rest;
+        key = key.slice(0, key.lastIndexOf('.'));
+    }
+    return (SHORT[key] ?? '') + rest;
+}
 function styleName(type) {
     const [head, ...rest] = type.split('.');
     const full = (FULL[head] ?? head).split('.').concat(rest);
@@ -207,7 +217,7 @@ function styleName(type) {
         let key = full.slice(0, n).join('.');
         if (key.startsWith('Literal.String') || key.startsWith('Literal.Number')) key = key.slice('Literal.'.length);
         if (key === 'Text.Whitespace') key = 'Whitespace';
-        names.push(SHORT[key] ?? '');
+        names.push(shortName(key));
     }
     return names.join('+');
 }
@@ -235,6 +245,10 @@ const SCOPES = {
     'formula': 'String', 'quote': 'Generic.Emph', 'addition': 'Generic.Inserted', 'deletion': 'Generic.Deleted',
     'selector-tag': 'Name.Tag', 'selector-id': 'Name.Namespace', 'selector-class': 'Name.Class',
     'selector-attr': 'Name.Attribute', 'selector-pseudo': 'Name.Decorator',
+    // (of our grammars, deploy/highlight-LANG.js: ssr tells its keywords apart)
+    'keyword.constant': 'Keyword.Constant', 'keyword.declaration': 'Keyword.Declaration',
+    'keyword.namespace': 'Keyword.Namespace', 'keyword.pseudo': 'Keyword.Pseudo',
+    'keyword.reserved': 'Keyword.Reserved', 'keyword.type': 'Keyword.Type', 'name.literal': 'Name.Literal',
 };
 
 // Scopes that only group others (their text outside them is split as plain)

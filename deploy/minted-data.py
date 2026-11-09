@@ -10,15 +10,17 @@
 # LICENSE are copied to app/vendor/highlight.
 #
 # Writes app/minted/styles.json, the style definitions of every Pygments
-# style as latexminted writes them (commandprefix PYG), and
+# style as latexminted writes them (commandprefix PYG), with those of our
+# own (deploy/pygments-style-NAME.py: ssr, of ssrmint), and
 # app/minted/lexers.json: for each name of a Pygments lexer, the names of
 # highlight.js languages to try, in order; and the language files, with
-# those highlight.js lacks (deploy/highlight-LANG.js: Lean).
-import json, os, shutil, sys
+# those highlight.js lacks (deploy/highlight-LANG.js: Lean, ssr of
+# ssrmint), which are also lexer names.
+import importlib.util, json, os, shutil, sys
 
 pygments_dir, highlight_dir = sys.argv[1:3]
 sys.path.insert(0, pygments_dir)
-import pygments
+import pygments, pygments.style
 from pygments.styles import get_all_styles, get_style_by_name
 from pygments.formatters import LatexFormatter
 from pygments.lexers import get_all_lexers
@@ -26,8 +28,18 @@ from pygments.lexers import get_all_lexers
 app = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app')
 os.makedirs(os.path.join(app, 'minted'), exist_ok=True)
 
+deploy = os.path.dirname(os.path.abspath(__file__))
 styles = {s: LatexFormatter(style=get_style_by_name(s), commandprefix='PYG').get_style_defs().lstrip()
           for s in sorted(get_all_styles())}
+# Our own styles: the Style class of deploy/pygments-style-NAME.py
+for f in sorted(os.listdir(deploy)):
+    if f.startswith('pygments-style-') and f.endswith('.py'):
+        spec = importlib.util.spec_from_file_location(f[:-3].replace('-', '_'), os.path.join(deploy, f))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        style = next(v for v in vars(module).values()
+                     if isinstance(v, type) and issubclass(v, pygments.style.Style) and v is not pygments.style.Style)
+        styles[f[len('pygments-style-'):-3]] = LatexFormatter(style=style, commandprefix='PYG').get_style_defs().lstrip()
 
 # Pygments names whose highlight.js language has another name
 manual = {
@@ -43,7 +55,6 @@ manual = {
     'lean4': 'lean',
 }
 # The languages of our own, deploy/highlight-LANG.js
-deploy = os.path.dirname(os.path.abspath(__file__))
 own = sorted(f[len('highlight-'):-len('.js')] for f in os.listdir(deploy)
              if f.startswith('highlight-') and f.endswith('.js'))
 lexers = {}
@@ -55,6 +66,9 @@ for name, aliases, _, _ in get_all_lexers():
                 candidates.append(c)
     for a in aliases:
         lexers[a] = candidates
+# (ours are lexers too: ssr is not a lexer of Pygments, but of ssrmint)
+for l in own:
+    lexers.setdefault(l, [l])
 
 languages = sorted(set(f[:-len('.min.js')] for f in os.listdir(os.path.join(highlight_dir, 'languages'))
                        if f.endswith('.min.js')) | set(own))

@@ -5,6 +5,19 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **SSReflect in minted (ssrmint).** `\begin{minted}{ssr}` and
+  `\usemintedstyle{ssr}`, as with ssrmint's Pygments lexer and style
+  (https://github.com/affeldt-aist/ssrmint, BSD): a highlight.js grammar
+  of ours with its words in its groups (deploy/highlight-ssr.js), and its
+  style (deploy/pygments-style-ssr.py), which minted-data.py adds to
+  Pygments' (our grammars are lexer names too). minted.js maps the
+  keyword groups to Pygments' types, and names a type Pygments has no
+  short name for as Pygments does (`Name.Literal`: `nLiteral`). Same
+  colors as ssrmint's lexer on a sample, but for `0x1F`, a hexadecimal
+  number here (ssrmint: `0`, then a name).
+
 ## Unreleased (branch ai): AI assistance
 
 - **AI assistance, with the user's own provider.** Off until enabled in
