@@ -7,6 +7,15 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Memory limit: the history released.** Above 1400 MB (of the 2 GB
+  of wasm), the engine drops the history it keeps for backtracking and
+  goes on as a plain run; an edit before that point restarts the
+  document from scratch (seeded with the .aux and friends written so
+  far). Released at every page, a 38-slide deck takes 582 MB with
+  XeTeX (720 with its history) and 356 MB with LuaTeX (499). Also: the
+  format is no longer copied (52 MB for XeTeX), the arena grows by an
+  eighth instead of a quarter, and LuaTeX's font caches no longer count
+  as outputs that need another pass.
 - **Less memory, and a memory corruption fixed (engine).** XeTeX's
   layout engines (one per font loaded, ~1.5 MB with the font) were made
   again by each rerun after a backtrack, and the old ones leaked: memory
