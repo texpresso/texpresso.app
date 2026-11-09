@@ -7,6 +7,17 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Less memory, and a memory corruption fixed (engine).** XeTeX's
+  layout engines (one per font loaded, ~1.5 MB with the font) were made
+  again by each rerun after a backtrack, and the old ones leaked: memory
+  grew with editing until "unreachable executed". They are freed when a
+  backtrack undoes them (commode's `undone` annotation): a 38-slide
+  beamer deck stays at 894 MB (1116 MB and growing before). Also in
+  the runtime: a trail entry that grew the arena moved its tables while
+  the logging still wrote stamps into the old place, corrupting TeX's
+  blocks ("free of a block of the arena not allocated"; seen when the
+  arena grows in small steps); and near the end of the memory the arena
+  now grows by what it needs instead of failing on a step of a quarter.
 - **Out of memory: a restart, then a message.** The "unreachable
   executed" crashes reported since Nov 5 (XeTeX and LuaTeX, Chrome,
   Edge, Firefox) are aborts of retcon_trail when its arena cannot grow:
