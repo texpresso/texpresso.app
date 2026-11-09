@@ -7,6 +7,14 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The welcome document is up to date** (`app/manual.tex`, the example
+  of a new project): the help while writing (completion, hints, go to
+  the definition, spelling, AI assistance), the traces and package
+  suggestions of the problems, the outline, the files written by TeX,
+  BibTeX, Export PDF, the syncs (folder, Dropbox, GitHub), arXiv sources,
+  minted, the slide window and the settings. Four pages, the same
+  packages. The LuaTeX format is made with it: `deploy.sh format` makes
+  it again.
 - **The cursor in a listing (minted) stays in it.** The code typeset is
   that of minted's file, whose spaces and line ends may have no place in
   the sources. Before a space or at the end of a line, and on

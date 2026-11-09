@@ -23,7 +23,10 @@ Only the part of the document after your edit is computed again,
 which is why even long documents stay responsive.
 
 Mistakes are shown below the editor, with a link to their line.
-Try removing the closing brace of \verb|\emph{this}| to see one.
+Try removing the closing brace of \verb|\emph{this}| to see one. An
+error has a \textbf{trace} link, the macro calls that led to it; an
+undefined command comes with the package that defines it, added in a
+click.
 
 \section{Moving around}
 \label{sec:move}
@@ -36,6 +39,32 @@ Try removing the closing brace of \verb|\emph{this}| to see one.
     a line. A right click offers copy, cut and paste.
   \item A double-click follows a link: Section~\ref{sec:math} is one,
     and so is the equation~\eqref{eq:gauss} below.
+  \item \textbf{Outline}, next to \textbf{Files} on the left, lists the
+    sections (and the frames of slides); a click goes there.
+\end{itemize}
+
+\section{Help while writing}
+\label{sec:writing}
+
+\begin{itemize}
+  \item Type a backslash: the commands defined at that point of the
+    document are completed, the most used first. So are environments in
+    \verb|\begin|, labels in \verb|\ref| (with their numbers), citations
+    and packages.
+  \item Rest the mouse on a command for what it does, and a link to the
+    documentation of its package. \texttt{F12} (or \texttt{Alt+.}) goes
+    to its definition, in your files or in \TeX\ Live; \texttt{Alt+,}
+    comes back.
+  \item Spelling is checked on the text only, not on commands or math:
+    by the browser, or by \TeX presso's dictionaries in the languages of
+    the document (\textbf{Settings}, \textbf{Spelling}). Right-click a word
+    for suggestions.
+  \item With \textbf{AI assistance}, off until you turn it on in
+    \textbf{Settings}, you ask a model of the provider of your choice,
+    with your own key, about the document: it reads the files, the
+    errors and the pages, and changes the text in the editor, where you
+    keep or undo each change. \textbf{fix with AI} appears on the
+    problems.
 \end{itemize}
 
 \section{Mathematics}
@@ -65,32 +94,51 @@ Aligned equations, with \verb|align|:
 \section{Your projects}
 \label{sec:projects}
 
-Projects are kept in your browser: the name of the project, at the top,
-switches between them and creates new ones. The menus next to it,
-\textbf{Project}, \textbf{Edit}, \textbf{View} and \textbf{Document}, hold
-every action, with its keyboard shortcut. Drop files, a folder or a
-\texttt{.zip} on the window to add them, and download the project as a
-\texttt{.zip} (\textbf{Project}, \textbf{Download as .zip}) to keep a copy.
-\textbf{Share}, at the top, makes a link to edit the project with others.
+Projects are kept in your browser, and work offline: the name of the
+project, at the top, switches between them and creates new ones. The
+menus next to it, \textbf{Project}, \textbf{Edit}, \textbf{View} and
+\textbf{Document}, hold every action, with its keyboard shortcut.
 
-References and the table of contents are updated by compiling again
-when needed. If they ever look wrong, \textbf{Document},
-\textbf{Rebuild from scratch} starts afresh.
+\begin{itemize}
+  \item Drop files, a folder, a \texttt{.zip} or the sources of an arXiv
+    paper on the window to add them. \textbf{Project}, \textbf{Download as
+    .zip} keeps a copy, and \textbf{Export PDF} makes the PDF.
+  \item \textbf{Share}, at the top, makes a link to edit the project with
+    others, at the same time. A project can also be kept in sync with a
+    folder of your computer, with Dropbox, or with a GitHub repository
+    (\textbf{Project} menu).
+  \item The files \TeX\ writes (\texttt{.aux}, \texttt{.toc}, \texttt{.bbl}\dots)
+    are listed under \textbf{Written by \TeX}. References, the table of
+    contents and Bib\TeX\ bibliographies are updated by compiling again
+    when needed; if they ever look wrong, \textbf{Document},
+    \textbf{Rebuild from scratch} starts afresh.
+\end{itemize}
 
-Documents are compiled with Xe\LaTeX; \textbf{Document}, \textbf{Engine}
-switches a project to Lua\LaTeX, and the problems below the editor
-suggest it when a document needs it.
+\section{Engines, packages and slides}
+\label{sec:engines}
 
-For \texttt{beamer} presentations, the slides button of the preview
-shows one slide at a time, following the frame you are editing.
+Documents are compiled with Xe\LaTeX\ and a full \TeX\ Live, whose
+packages are fetched as the document needs them. \textbf{Document},
+\textbf{Engine} switches a project to Lua\LaTeX, and the problems below
+the editor suggest it when a document needs it. Code listings with
+\texttt{minted} are highlighted too, without running Python.
+
+For \texttt{beamer} presentations, the slides button of the preview shows
+one slide at a time, following the frame you are editing; the slide
+window (\textbf{View}, \textbf{Slide window}) shows it on a projector
+while you edit on your screen.
+
+\textbf{Settings} (\textbf{Project}, \textbf{Settings}) has a dark theme,
+Vim keys, the preview on the left, and a low power mode, which compiles
+only the pages on screen.
 
 \section{Help}
 \label{sec:help}
 
 The \textbf{?} button at the top right of the window opens the manual of
 \TeX presso, in a tab of its own: keep it next to your document while you
-work. It describes every feature, from sharing a project with coauthors to
-presenting slides, and the limits (no Biber, no shell escape).
+work. It describes every feature, and the limits: Bib\TeX\ runs, but not
+Biber, nor other external programs.
 
 \bigskip
 \noindent To start your own document, create a new project
