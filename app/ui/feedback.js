@@ -12,9 +12,9 @@
 //   panel.refresh()         the header again: the title and the subtitle
 //                           of the tab's pane (data-title, data-subtitle)
 //
-// The panel moves by its header, and is resized by the grip at the corner
-// away from the one it keeps to (the nearest to where it was left); a
-// double-click on the header puts it back. Kept in this browser: the
+// The panel moves by its header, and is resized by the grips at its
+// corners; it keeps to the corner of the window nearest to where it was
+// left. A double-click on the header puts it back. Kept in this browser: the
 // corner and the distances to it, a size per tab; always on screen. Not on
 // small screens, where it lies along the bottom.
 //
@@ -236,9 +236,13 @@ export function setupPanel(dialog, { closed = null } = {}) {
 
     let geometry = load(GEOMETRY_KEY, {});
     const small = matchMedia('(max-width: 600px)');
-    const grip = el('div', 'grip');
-    grip.title = 'Drag to resize';
-    dialog.append(grip);
+    const grips = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(corner => {
+        const grip = el('div', 'grip');
+        grip.dataset.corner = corner;
+        grip.title = 'Drag to resize';
+        dialog.append(grip);
+        return grip;
+    });
 
     const pane = () => panes.get(tab);
     const focusInput = () => pane()?.querySelector('textarea')?.focus();
@@ -270,7 +274,6 @@ export function setupPanel(dialog, { closed = null } = {}) {
         const style = dialog.style;
         for (const p of ['left', 'right', 'top', 'bottom', 'width', 'height']) style[p] = '';
         const corner = geometry.corner ?? { x: 'right', y: 'bottom' };
-        dialog.dataset.corner = `${corner.y}-${corner.x}`;
         if (small.matches) return;
         const size = geometry.sizes?.[tab];
         if (size) {
@@ -311,19 +314,22 @@ export function setupPanel(dialog, { closed = null } = {}) {
             dialog.classList.remove('moving');
             if (!moved) return;
             dragged = true;
-            // (kept to the nearest corner)
-            const r = dialog.getBoundingClientRect();
-            const x = r.left + r.width / 2 < innerWidth / 2 ? 'left' : 'right';
-            const y = r.top + r.height / 2 < innerHeight / 2 ? 'top' : 'bottom';
-            geometry.corner = { x, y, dx: x === 'left' ? r.left : innerWidth - r.right,
-                                dy: y === 'top' ? r.top : innerHeight - r.bottom };
-            keep();
-            place();
+            keepPlace();
         };
         header.addEventListener('pointermove', move);
         header.addEventListener('pointerup', up);
         header.addEventListener('pointercancel', up);
     });
+    // Where it was left: kept to the nearest corner
+    function keepPlace() {
+        const r = dialog.getBoundingClientRect();
+        const x = r.left + r.width / 2 < innerWidth / 2 ? 'left' : 'right';
+        const y = r.top + r.height / 2 < innerHeight / 2 ? 'top' : 'bottom';
+        geometry.corner = { x, y, dx: x === 'left' ? r.left : innerWidth - r.right,
+                            dy: y === 'top' ? r.top : innerHeight - r.bottom };
+        keep();
+        place();
+    }
     header.addEventListener('dblclick', e => {
         if (e.target.closest('button')) return;
         geometry = {};
@@ -331,30 +337,37 @@ export function setupPanel(dialog, { closed = null } = {}) {
         place();
     });
 
-    // Resized by the grip, the corner it keeps to staying in place
-    grip.addEventListener('pointerdown', e => {
+    // Resized by a grip, the opposite corner staying in place
+    for (const grip of grips) grip.addEventListener('pointerdown', e => {
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
         const start = { x: e.clientX, y: e.clientY, rect: dialog.getBoundingClientRect() };
-        const [y, x] = dialog.dataset.corner.split('-');
+        const [y, x] = grip.dataset.corner.split('-');
         grip.setPointerCapture(e.pointerId);
+        dialog.classList.add('moving');
         const move = e => {
-            const { rect } = start;
-            const dx = (e.clientX - start.x) * (x === 'right' ? -1 : 1);
-            const dy = (e.clientY - start.y) * (y === 'bottom' ? -1 : 1);
-            const roomX = x === 'right' ? rect.right - MARGIN : innerWidth - MARGIN - rect.left;
-            const roomY = y === 'bottom' ? rect.bottom - MARGIN : innerHeight - MARGIN - rect.top;
-            dialog.style.width = `${clamp(rect.width + dx, MIN_WIDTH, roomX)}px`;
-            dialog.style.height = `${clamp(rect.height + dy, MIN_HEIGHT, roomY)}px`;
+            const { rect } = start, style = dialog.style;
+            const dx = e.clientX - start.x, dy = e.clientY - start.y;
+            let { left, top, right, bottom } = rect;
+            if (x === 'left') left = clamp(left + dx, MARGIN, right - MIN_WIDTH);
+            else right = clamp(right + dx, left + MIN_WIDTH, innerWidth - MARGIN);
+            if (y === 'top') top = clamp(top + dy, MARGIN, bottom - MIN_HEIGHT);
+            else bottom = clamp(bottom + dy, top + MIN_HEIGHT, innerHeight - MARGIN);
+            style.right = style.bottom = 'auto';
+            style.left = `${left}px`;
+            style.top = `${top}px`;
+            style.width = `${right - left}px`;
+            style.height = `${bottom - top}px`;
         };
         const up = () => {
             grip.removeEventListener('pointermove', move);
             grip.removeEventListener('pointerup', up);
             grip.removeEventListener('pointercancel', up);
+            dialog.classList.remove('moving');
             const r = dialog.getBoundingClientRect();
             geometry.sizes = { ...geometry.sizes, [tab]: { w: Math.round(r.width), h: Math.round(r.height) } };
-            keep();
+            keepPlace();
         };
         grip.addEventListener('pointermove', move);
         grip.addEventListener('pointerup', up);

@@ -18,7 +18,7 @@ wrong or new, and its consequences. Known problems are in
   may need none. "List the models" asks the endpoint for its models,
   which checks the URL and the key.
 - **The AI tab of the panel.** The feedback panel has tabs, Feedback and
-  AI, and moves by its header and is resized by a grip (a size per tab,
+  AI, and moves by its header and is resized from any corner (a size per tab,
   kept on screen; a double-click puts it back). The answers stream,
   each tool call shown in a line; Stop keeps the conversation usable. The
   conversation of each project is kept in this browser (without its
