@@ -4,7 +4,8 @@
 // its format: Anthropic Messages or OpenAI chat completions.
 //
 //   const agent = new Agent({ system, tools })
-//     tools: [{ name, description, input_schema, run(input) → text }]
+//     tools: [{ name, description, input_schema, run(input) → text or
+//              { text, images: [{ media_type, data (base64) }] } }]
 //   await agent.send(content, { config, key, model, signal, on })
 //     content: [{ type: 'text', text }]; config: providerConfig (ui/ai.js)
 //     on.text(delta)          the answer, as it comes
@@ -14,12 +15,14 @@
 //     an AbortError when signal aborted: the conversation stays valid
 //   agent.history             the conversation, in the Anthropic format
 //
-// No tool is called beyond MAX_STEPS rounds in a turn.
+// No tool is called beyond MAX_STEPS rounds in a turn; the images of the
+// tools are sent again with the requests after, the last MAX_IMAGES only.
 
 import { authHeaders } from './ai.js';
 
 const MAX_STEPS = 30;
 const MAX_TOKENS = 8192;
+const MAX_IMAGES = 3;
 
 export class Agent {
     constructor({ system, tools }) {
@@ -61,17 +64,21 @@ export class Agent {
             const results = [];
             for (const call of calls) {
                 const shown = on.tool?.({ name: call.name, input: call.input });
-                let result, error = false;
+                let result, error = false, images = [];
                 if (signal?.aborted) [result, error] = ['Stopped by the user.', true];
                 else try {
                     const tool = this.tools.find(t => t.name === call.name);
                     if (!tool) throw new Error(`No tool ${call.name}.`);
-                    result = String(await tool.run(call.input ?? {}));
+                    const out = await tool.run(call.input ?? {});
+                    result = typeof out === 'object' ? out.text : String(out);
+                    images = out?.images ?? [];
                 } catch (e) {
                     [result, error] = [e.message || String(e), true];
                 }
                 shown?.done?.(result, error);
-                results.push({ type: 'tool_result', tool_use_id: call.id, content: result, ...error && { is_error: true } });
+                const content = images.length ? [{ type: 'text', text: result }, ...images.map(({ media_type, data }) =>
+                    ({ type: 'image', source: { type: 'base64', media_type, data } }))] : result;
+                results.push({ type: 'tool_result', tool_use_id: call.id, content, ...error && { is_error: true } });
             }
             this.history.push({ role: 'user', content: results });
             signal?.throwIfAborted();
@@ -81,10 +88,11 @@ export class Agent {
     // The body of a request; noTools: the last round, an answer is due
     request(config, model, noTools) {
         const tools = this.tools;
+        const history = recentImages(this.history);
         if (config.format === 'anthropic') {
             // (cached: the system prompt and the tools, and the
             // conversation up to its last message)
-            const messages = this.history.map((m, i) => i < this.history.length - 1 ? m
+            const messages = history.map((m, i) => i < history.length - 1 ? m
                 : { ...m, content: m.content.map((b, j) => j < m.content.length - 1 ? b
                     : { ...b, cache_control: { type: 'ephemeral' } }) });
             return {
@@ -95,7 +103,7 @@ export class Agent {
             };
         }
         return {
-            model, stream: true, messages: [{ role: 'system', content: this.system }, ...toOpenAI(this.history)],
+            model, stream: true, messages: [{ role: 'system', content: this.system }, ...toOpenAI(history)],
             ...tools.length && { tools: tools.map(({ name, description, input_schema }) =>
                 ({ type: 'function', function: { name, description, parameters: input_schema } })),
                 ...noTools && { tool_choice: 'none' } },
@@ -103,8 +111,23 @@ export class Agent {
     }
 }
 
+// The conversation with the images of the tools but the last MAX_IMAGES
+// replaced by a word
+function recentImages(history) {
+    let kept = 0;
+    return history.toReversed().map(m => m.role !== 'user' ? m : { ...m, content: m.content.map(b => {
+        if (b.type !== 'tool_result' || !Array.isArray(b.content)) return b;
+        return { ...b, content: b.content.toReversed().map(c => c.type !== 'image' || ++kept <= MAX_IMAGES ? c
+            : { type: 'text', text: '[an image, no longer sent]' }).toReversed() };
+    }) }).toReversed();
+}
+
+const textOf = content => typeof content === 'string' ? content
+    : content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+
 // The conversation in the OpenAI format: tool calls in the assistant's
-// message, their results each a message of role tool
+// message, their results each a message of role tool (text only: their
+// images follow, in a message of the user)
 function toOpenAI(history) {
     const messages = [];
     const text = blocks => blocks.filter(b => b.type === 'text').map(b => b.text).join('\n\n');
@@ -116,8 +139,13 @@ function toOpenAI(history) {
                     function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })) } });
             continue;
         }
-        for (const b of m.content.filter(b => b.type === 'tool_result'))
-            messages.push({ role: 'tool', tool_call_id: b.tool_use_id, content: b.content });
+        const images = [];
+        for (const b of m.content.filter(b => b.type === 'tool_result')) {
+            messages.push({ role: 'tool', tool_call_id: b.tool_use_id, content: textOf(b.content) });
+            if (Array.isArray(b.content)) for (const c of b.content.filter(c => c.type === 'image'))
+                images.push({ type: 'image_url', image_url: { url: `data:${c.source.media_type};base64,${c.source.data}` } });
+        }
+        if (images.length) messages.push({ role: 'user', content: [{ type: 'text', text: 'The images of the tool results above:' }, ...images] });
         const said = text(m.content);
         if (said) messages.push({ role: 'user', content: said });
     }
