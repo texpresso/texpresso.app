@@ -12,7 +12,8 @@
 # Writes app/minted/styles.json, the style definitions of every Pygments
 # style as latexminted writes them (commandprefix PYG), and
 # app/minted/lexers.json: for each name of a Pygments lexer, the names of
-# highlight.js languages to try, in order; and the language files.
+# highlight.js languages to try, in order; and the language files, with
+# those highlight.js lacks (deploy/highlight-LANG.js: Lean).
 import json, os, shutil, sys
 
 pygments_dir, highlight_dir = sys.argv[1:3]
@@ -39,7 +40,12 @@ manual = {
     'gas': 'x86asm', 'nasm': 'x86asm', 'tsql': 'sql', 'mysql': 'sql', 'sqlite3': 'sql',
     'postgresql': 'pgsql', 'psql': 'pgsql', 'plpgsql': 'pgsql', 'vb.net': 'vbnet',
     'ts': 'typescript', 'tsx': 'typescript', 'jsx': 'javascript', 'agda': 'haskell', 'idris': 'haskell',
+    'lean4': 'lean',
 }
+# The languages of our own, deploy/highlight-LANG.js
+deploy = os.path.dirname(os.path.abspath(__file__))
+own = sorted(f[len('highlight-'):-len('.js')] for f in os.listdir(deploy)
+             if f.startswith('highlight-') and f.endswith('.js'))
 lexers = {}
 for name, aliases, _, _ in get_all_lexers():
     candidates = []
@@ -50,8 +56,8 @@ for name, aliases, _, _ in get_all_lexers():
     for a in aliases:
         lexers[a] = candidates
 
-languages = sorted(f[:-len('.min.js')] for f in os.listdir(os.path.join(highlight_dir, 'languages'))
-                   if f.endswith('.min.js'))
+languages = sorted(set(f[:-len('.min.js')] for f in os.listdir(os.path.join(highlight_dir, 'languages'))
+                       if f.endswith('.min.js')) | set(own))
 with open(os.path.join(app, 'minted', 'styles.json'), 'w') as f:
     json.dump(styles, f, sort_keys=True)
 with open(os.path.join(app, 'minted', 'lexers.json'), 'w') as f:
@@ -62,6 +68,9 @@ os.makedirs(os.path.join(vendor, 'languages'), exist_ok=True)
 shutil.copy(os.path.join(highlight_dir, 'highlight.min.js'), vendor)
 shutil.copy(os.path.join(highlight_dir, 'LICENSE'), vendor)
 for l in languages:
-    shutil.copy(os.path.join(highlight_dir, 'languages', l + '.min.js'), os.path.join(vendor, 'languages'))
+    if l in own:
+        shutil.copy(os.path.join(deploy, f'highlight-{l}.js'), os.path.join(vendor, 'languages', l + '.min.js'))
+    else:
+        shutil.copy(os.path.join(highlight_dir, 'languages', l + '.min.js'), os.path.join(vendor, 'languages'))
 print(f'Pygments {pygments.__version__}: {len(styles)} styles, {len(lexers)} lexer names; '
       f'highlight.js: {len(languages)} languages')
