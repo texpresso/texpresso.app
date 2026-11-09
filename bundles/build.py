@@ -329,7 +329,9 @@ def main(args):
     # (made from another input: another revision)
     source = os.path.basename(tree) if tree else tectonic
     made_from = bundle + '.source'
-    if os.path.exists(bundle) and os.path.exists(made_from) and open(made_from).read() != source:
+    # (none: made before NAME.source, from the archive itself)
+    before = open(made_from).read() if os.path.exists(made_from) else (b.get('texlive') or tectonic)
+    if os.path.exists(bundle) and before != source:
         shutil.rmtree(bundle)
     if not os.path.exists(os.path.join(bundle, 'SHA256SUM')):
         if os.path.exists(bundle):
