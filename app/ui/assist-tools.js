@@ -15,6 +15,7 @@
 //   app.edit(path, changesOf) → [{ from, to }] the lines changed, once made
 //                      (when the user does not type): changesOf(text) →
 //                      [{ from, to, insert }], offsets in the text then
+//   app.create(path, text) → the path made, once made (as edit)
 //   app.compiled()     resolves once TeX is done with the text as it is
 //   app.pages          the pages of the output (from 0; sizes and places in bp):
 //     count()          how many
@@ -199,6 +200,22 @@ export function assistTools(app) {
                 });
                 return `Changed ${path} (${ranges.length} place${ranges.length > 1 ? 's' : ''}), for the user to keep or `
                     + `undo. Now:\n${shown.join('\n   …\n')}`;
+            },
+        },
+        {
+            name: 'create_file',
+            description: 'Creates a text file of the project (a chapter, a bibliography, a style), shown in the editor, '
+                + 'where the user keeps or deletes it. Not for a file that exists: change it with edit_file. To be '
+                + 'typeset, a new file must be read by the document: \\input or \\include it from another file.',
+            input_schema: { type: 'object', properties: {
+                path: { type: 'string', description: 'Relative to the project, folders included (chapters/intro.tex)' },
+                content: { type: 'string' },
+            }, required: ['path', 'content'] },
+            async run({ path, content }) {
+                if (typeof content !== 'string') throw new Error('content is a string.');
+                const made = await app.create(path, content);
+                const lines = content.split('\n').length;
+                return `Created ${made} (${lines} line${lines > 1 ? 's' : ''}), for the user to keep or delete.`;
             },
         },
         {

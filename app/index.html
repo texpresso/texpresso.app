@@ -1252,6 +1252,10 @@
             editor.dispatch({ changes: { from, to, insert: text }, userEvent: 'ai.undo' });
             return { line: editor.state.doc.lineAt(from).number, text: inserted };
         },
+        // (its folder too, when left empty: the model made it)
+        remove(path) {
+            if (project.files.has(path)) project.remove(path);
+        },
         changed() {
             if (!$('source').hidden) editor.dispatch({});
             assist.reviewed();
@@ -1264,6 +1268,24 @@
         const focused = document.activeElement;
         openFile(path);
         if (focused && $('feedback-dialog').contains(focused)) focused.focus();
+    }
+    // A file created by AI assistance: made empty (as New file), then its
+    // text typed in the editor, marked for review as a whole; → its path
+    async function aiCreate(path, text) {
+        const made = normalizePath(String(path ?? '').trim());
+        if (!made) throw new Error(`${path}: not a path in the project (relative, without ..).`);
+        if (project.files.has(made)) throw new Error(`${made} exists: change it with edit_file.`);
+        if (!isText(made, '')) throw new Error(`${made}: not the name of a text file.`);
+        for (let left; (left = lastEdit + AI_EDIT_IDLE_MS - performance.now()) > 0;)
+            await new Promise(resolve => setTimeout(resolve, left));
+        await new Promise(resolve => whenIdle(`ai-edit ${++aiEdits}`, resolve));
+        if (project.files.has(made)) throw new Error(`${made} exists: change it with edit_file.`);
+        project.put(made, '');
+        openDirsOf(made);
+        showFileKeepingFocus(made);
+        editor.dispatch({ changes: { from: 0, insert: text }, userEvent: 'ai.edit' });
+        review.add(made, [{ from: 0, to: editor.state.doc.length, deleted: '', created: true }]);
+        return made;
     }
     // A change of AI assistance: made once the user does not type, in the
     // editor, marked for review; → the lines changed
@@ -1329,6 +1351,7 @@
             status: () => ({ busy: 'compiling', ok: 'compiled', error: 'failed' })[markState],
             where: whereNow,
             edit: aiEdit,
+            create: aiCreate,
             compiled: () => idle(),
             pages: {
                 count: () => viewer.doc.pages.length,

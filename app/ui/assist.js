@@ -27,7 +27,8 @@ errors and warnings of the last run), get_log (the TeX log) and where (the user'
 output: render_page gives an image of a page, source_at the source of a point of it, and place_of where \
 a line of the sources is on the pages; look at the page when the question is about what it looks like. \
 bundle_file reads the packages and classes of TeX Live, to see what a macro does. When the user \
-asks for a change, make it with edit_file, then call wait_compiled and fix what your change broke. Each \
+asks for a change, make it with edit_file (create_file for a new file), then call wait_compiled and fix \
+what your change broke. Each \
 change shows in the editor, where the user keeps or undoes it; the changes undone are listed in \
 <review>...</review> at the start of the next message. When the user only asks a question, answer it \
 without changing files.
@@ -54,6 +55,7 @@ const DID = {
     get_log: i => i.pattern ? `Searched the log for ${i.pattern}` : 'Read the log',
     where: () => 'Looked where you are',
     edit_file: i => `Changed ${i.path ?? '?'}`,
+    create_file: i => `Created ${i.path ?? '?'}`,
     render_page: i => `Looked at page ${i.page ?? '?'}${i.region ? ' (a part)' : ''}`,
     source_at: i => `Found the source of a point of page ${i.page ?? '?'}`,
     place_of: i => `Found ${i.path ?? '?'}:${i.line ?? '?'} in the pages`,
@@ -259,7 +261,8 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
         if (!rejected.length) return '';
         const quote = t => t ? `"${t.length > 300 ? t.slice(0, 300) + '…' : t}"` : 'nothing';
         return '<review>\nThe user undid these changes of yours:\n'
-            + rejected.map(r => `- ${r.path}:${r.line}: ${quote(r.inserted)} is ${quote(r.deleted)} again`).join('\n')
+            + rejected.map(r => r.created ? `- ${r.path}: the file you created is deleted`
+                           : `- ${r.path}:${r.line}: ${quote(r.inserted)} is ${quote(r.deleted)} again`).join('\n')
             + '\n</review>\n';
     }
 
