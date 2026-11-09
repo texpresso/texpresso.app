@@ -1,25 +1,35 @@
-// The feedback chat (index.html, #feedback-dialog): a panel in a corner
-// where people write as in a messenger, a few words at a time. Each message
+// The panel in a corner (index.html, #feedback-dialog), its tabs the
+// feedback chat and AI assistance (ui/assist.js), each a .pane[data-tab]:
+//
+//   setupPanel(dialog, { closed }) → panel
+//     closed() when people close the panel
+//   panel.enable(tab, on)   a tab shown or not (the tab bar: with two)
+//   panel.open(tab?)        shows the panel, expanded, at that tab (a click
+//                           on its header collapses it to the header, or
+//                           expands it)
+//   panel.restore({ open }) shows the panel as it was left in this browser
+//                           (open, collapsed, closed), or open if never
+//   panel.refresh()         the header again: the title and the subtitle
+//                           of the tab's pane (data-title, data-subtitle)
+//
+// The feedback chat: people write as in a messenger, a few words at a
+// time. Each message
 // goes to FEEDBACK_URL (config.js; saved by cloudflare/feedback.js) with
 // the version of the app, the bundle of the project and a random id of this
 // browser (uid), never the document. A name and an e-mail are asked after
 // the first message, optional: sent alone, they belong to the messages of
 // the same uid.
 //
-//   setupFeedback(dialog, { url, version, bundle, crashes, settings, closed })
+//   setupFeedback(pane, { url, version, bundle, crashes, settings })
 //     bundle() → its name; crashes: crash reports are on (said below the
-//     greeting, with settings() opening the settings to turn them off);
-//     closed() when people close the panel
-//   → open(): shows the panel, expanded (a click on its header collapses
-//     it to the header, or expands it)
-//   → restore({ open }): shows the panel as it was left in this browser
-//     (open, collapsed, closed), or open if never
+//     greeting, with settings() opening the settings to turn them off)
 
 const UID_KEY = 'texpresso.feedback.uid';
 const FROM_KEY = 'texpresso.feedback.from';  // { name, email } given
 const LOG_KEY = 'texpresso.feedback.log';    // [{ text, at }] sent from this browser
 const LOG_MAX = 50;
 const PANEL_KEY = 'texpresso.feedback.panel'; // 'open', 'collapsed', 'closed'
+const TAB_KEY = 'texpresso.panel.tab';
 
 
 const GREETING = 'Hi! TeXpresso is in beta. What works, what doesn’t, what do you miss? A few words are enough.';
@@ -52,9 +62,9 @@ const el = (tag, cls, text) => {
 const time = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const day = at => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
 
-export function setupFeedback(dialog, { url, version, bundle, crashes = false, settings = null, closed = null }) {
-    const log = dialog.querySelector('.log');
-    const form = dialog.querySelector('.compose');
+export function setupFeedback(pane, { url, version, bundle, crashes = false, settings = null }) {
+    const log = pane.querySelector('.log');
+    const form = pane.querySelector('.compose');
     const input = form.elements.message;
     const send = form.querySelector('.send');
     let from = load(FROM_KEY, {});
@@ -63,7 +73,7 @@ export function setupFeedback(dialog, { url, version, bundle, crashes = false, s
 
     // Below the messages: what is sent, and where answers go (kept in this
     // browser, sent with each message: typed once)
-    const foot = dialog.querySelector('.foot');
+    const foot = pane.querySelector('.foot');
     function showFrom() {
         foot.textContent = `Sent with the app’s version (${version}) and this project’s TeX Live, never your documents.`;
         if (!from.email) return;
@@ -139,7 +149,7 @@ export function setupFeedback(dialog, { url, version, bundle, crashes = false, s
     }
 
     function askContact(changing = false) {
-        dialog.querySelector('form.contact')?.closest('.msg').remove();
+        pane.querySelector('form.contact')?.closest('.msg').remove();
         const m = them(changing ? 'Where should we answer?' : ASK_CONTACT);
         const f = el('form', 'contact');
         const name = el('input'); name.name = 'name'; name.placeholder = 'Name'; name.maxLength = 200;
@@ -204,6 +214,48 @@ export function setupFeedback(dialog, { url, version, bundle, crashes = false, s
         fit();
         deliver(text);
     });
+}
+
+export function setupPanel(dialog, { closed = null } = {}) {
+    const header = dialog.querySelector('header');
+    const nav = header.querySelector('.tabs');
+    const panes = new Map([...dialog.querySelectorAll('.pane')].map(p => [p.dataset.tab, p]));
+    const enabled = new Set();
+    let tab = null;
+    try { tab = localStorage.getItem(TAB_KEY); } catch {}
+
+    const pane = () => panes.get(tab);
+    const focusInput = () => pane()?.querySelector('textarea')?.focus();
+    const scroll = () => {
+        const log = pane()?.querySelector('.log');
+        if (log) log.scrollTop = log.scrollHeight;
+    };
+    function refresh() {
+        header.querySelector('strong').textContent = pane()?.dataset.title ?? '';
+        header.querySelector('small').textContent = pane()?.dataset.subtitle ?? '';
+    }
+    function select(name) {
+        if (!enabled.has(name)) name = [...panes.keys()].find(n => enabled.has(n)) ?? null;
+        tab = name;
+        if (name) try { localStorage.setItem(TAB_KEY, name); } catch {}
+        for (const [n, p] of panes) p.hidden = n !== name;
+        for (const b of nav.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
+        dialog.dataset.tab = name ?? '';
+        refresh();
+    }
+    function enable(name, on) {
+        if (on) enabled.add(name);
+        else enabled.delete(name);
+        for (const b of nav.querySelectorAll('[data-tab]')) b.hidden = !enabled.has(b.dataset.tab);
+        nav.hidden = enabled.size < 2;
+        select(enabled.has(tab) ? tab : name && on ? name : tab);
+        if (!enabled.size && dialog.open) dialog.close();
+    }
+    for (const b of nav.querySelectorAll('[data-tab]')) b.addEventListener('click', e => {
+        e.stopPropagation();
+        select(b.dataset.tab);
+        open();
+    });
 
     // A panel, not a modal dialog: Esc and × close it, the header
     // collapses and expands it; kept for the next visits
@@ -213,37 +265,38 @@ export function setupFeedback(dialog, { url, version, bundle, crashes = false, s
         remember('closed');
         closed?.();
     };
-    const header = dialog.querySelector('header');
     header.querySelector('.close').addEventListener('click', e => { e.stopPropagation(); close(); });
     header.addEventListener('click', () => {
         const collapsed = dialog.classList.toggle('collapsed');
         remember(collapsed ? 'collapsed' : 'open');
         if (collapsed) return;
         scroll();
-        input.focus();
+        focusInput();
     });
     dialog.addEventListener('keydown', e => {
         if (e.key === 'Escape') { e.preventDefault(); close(); }
     });
 
-    function open() {
+    function open(name = tab) {
+        select(name);
+        if (!tab) return;
         dialog.classList.remove('collapsed');
         remember('open');
         if (!dialog.open) dialog.show();
         scroll();
-        input.focus();
+        focusInput();
     }
 
     // At start, without taking the focus from the editor
     function restore({ open = true } = {}) {
         let state = null;
         try { state = localStorage.getItem(PANEL_KEY); } catch {}
-        if (state === 'closed' || (!state && !open)) return;
+        if (!tab || state === 'closed' || (!state && !open)) return;
         dialog.classList.toggle('collapsed', state === 'collapsed');
         const focused = document.activeElement;
         dialog.show();
         scroll();
         focused?.focus?.();
     }
-    return { open, restore };
+    return { enable, open, restore, refresh };
 }
