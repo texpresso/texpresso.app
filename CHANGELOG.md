@@ -7,6 +7,15 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Out of memory: a restart, then a message.** The "unreachable
+  executed" crashes reported since Nov 5 (XeTeX and LuaTeX, Chrome,
+  Edge, Firefox) are aborts of retcon_trail when its arena cannot grow:
+  the wasm memory has a 2 GB maximum, which the arena (up to 2 GB) and
+  its tables share, so about 1.5 GB of arena in practice. A beamer deck
+  of 38 slides already takes 1.1 GB with XeTeX (350 MB of TeX's arrays
+  in the compartment). The worker now restarts the run on a fresh
+  instance once, then fails with "The engine ran out of memory"; crash
+  reports carry the memory size and the last lines of stderr.
 - **Lua errors are shown.** LuaTeX reports an error of Lua code
   (`\directlua`, a `luadraw` environment) by a warning that calls
   error(), whose message the engine did not capture: the error was there
