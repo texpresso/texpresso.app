@@ -5,6 +5,23 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **Slides: a click on a slide leaves the focus in the editor.** It
+  placed the cursor but took the keys to the preview (a drag or a double
+  click did not), so typing at the place clicked needed a click in the
+  editor. PageUp/PageDown in the editor now move between slides after a
+  click on the preview, and by pages after a click in the editor.
+- **Slides: a frame made by a macro shows its own slide.** Frames are
+  found in the text (`\begin{frame}`...`\end{frame}`); the caret on a
+  line between them, as a theme's `\calloutframe{...}`, showed the last
+  slide of the frame before, and a click on such a slide sent the preview
+  back there. The line's own slide is shown when it lies between those of
+  the frames around it.
+- **Slides: no blank page between slides.** The slide hidden lost its
+  canvas and was drawn again only once shown: a white frame or more. The
+  slide shown stays until the next one is drawn.
+
 ## 2026-11-09: public-beta5
 
 - **The text of a file written by TeX is placed at its source: shadows.**
