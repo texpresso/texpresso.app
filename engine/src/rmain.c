@@ -252,6 +252,9 @@ struct
   // compartment, in order (checkpoint i is snapshots[i])
   snapshot_t *snapshots[SNAPSHOT_MAX + 1];
   int snapshot_count;
+  // The first snapshot is not the state before the run: the history was
+  // released (see memory_limit), an earlier change restarts the run
+  bool rebased;
 
   // Steps of the compartment since the start of the run (see the trackers)
   unsigned int cycle;
@@ -3032,8 +3035,46 @@ static const struct retcon_trail_outside outside = {
 // (the one being taken counts): they stay spread over the run, and an edit
 // anywhere restarts close to it. The first one, and the latest ones taken for
 // marks (the cursor, \begin{document}), are kept.
+// Over [memory_limit] bytes (0: none), the history of the run, the trail and
+// the blocks kept for backtracks, is released at the next snapshot, which
+// becomes the first: the run goes on with the memory of a run without
+// backtracking, and a change before that snapshot restarts the run from
+// scratch (TEX_RESTART), the host seeding the outputs written so far.
+static size_t memory_limit;
+
+EMSCRIPTEN_KEEPALIVE
+void tex_set_memory_limit(size_t megabytes)
+{
+  memory_limit = megabytes << 20;
+}
+
+// The memory in use, in MB (see retcon_trail_footprint)
+EMSCRIPTEN_KEEPALIVE
+size_t tex_memory(void)
+{
+  return retcon_trail_footprint() >> 20;
+}
+
 static void snapshot_push(void)
 {
+  if (memory_limit && state.snapshot_count > 0 && retcon_trail_footprint() > memory_limit)
+  {
+    size_t before = retcon_trail_footprint();
+    retcon_trail_release(0);
+    state.rebased = true;
+    // (no backtrack reads the format again)
+    bool reading = false;
+    for (int i = 0; i < handle_top; i++)
+      reading |= handles[i].kind == H_FORMAT;
+    if (!reading && state.format.data)
+    {
+      free(state.format.data);
+      state.format.data = NULL;
+    }
+    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB, history released at step %u (%zu MB)\n",
+            before >> 20, memory_limit >> 20, state.cycle, retcon_trail_footprint() >> 20);
+  }
+
   int mark = state.snapshot_mark;
   state.snapshot_mark = -1;
   if (mark >= 0)
@@ -3368,8 +3409,9 @@ void tex_set_cursor(const char *path, size_t offset)
 }
 
 // Restore the latest snapshot taken before the invalidated step (the first
-// one, before the run, restarts it)
-static void rollback(void)
+// one, before the run, restarts it). False if there is none, the history
+// released: the run restarts from scratch.
+static bool rollback(void)
 {
   unsigned int cycle = state.invalid_cycle;
   state.invalid_cycle = NO_CYCLE;
@@ -3377,6 +3419,12 @@ static void rollback(void)
   int i = state.snapshot_count - 1;
   while (i > 0 && state.snapshots[i]->cycle >= cycle)
     i--;
+  if (state.rebased && state.snapshots[0]->cycle >= cycle)
+  {
+    fprintf(stderr, "Rollback: step %d invalidated, before the history (step %d): restart\n",
+            (int)cycle, (int)state.snapshots[0]->cycle);
+    return false;
+  }
 
   fprintf(stderr, "Rollback: step %d invalidated, restarting from step %d (snapshot %d)\n",
           (int)cycle, (int)state.snapshots[i]->cycle, i);
@@ -3388,6 +3436,7 @@ static void rollback(void)
   free(state.fatal);
   state.fatal = NULL;
   retcon_trail_set_step_limit(state.step_limit);
+  return true;
 }
 
 // BibTeX (src/bibtex), between passes, as latexmk would run it: when the
@@ -3856,6 +3905,12 @@ static bool converge(void)
     struct vfs_entry *e = c->value;
     if (!e || !e->output)
       continue;
+#ifdef RETCON_LUATEX
+    // The caches of luaotfload (TEXMFCACHE, see lkpse.c), written again by
+    // each pass, their bytes not always the same: not the document's state
+    if (strncmp(e->path, "luatex-cache/", 13) == 0)
+      continue;
+#endif
 
     struct vfs_output *last = e->output, *base = last;
     while (base->previous)
@@ -4120,8 +4175,8 @@ static int drive(void)
       }
     }
 
-    if (state.invalid_cycle != NO_CYCLE)
-      rollback();
+    if (state.invalid_cycle != NO_CYCLE && !rollback())
+      return TEX_RESTART;
   }
 }
 
