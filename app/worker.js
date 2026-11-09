@@ -421,6 +421,9 @@ async function compileRetrying(url) {
 
 // tex_start can only run once per instance, so each run gets a fresh one.
 // The compiled module is shared: only instantiation is repeated.
+// The last lines of the engine's stderr: when it aborts, the reason (in
+// crash reports, see start).
+const stderrTail = [];
 const engineBuild = LUATEX ? 'dluatex-bin' : 'dxetex-bin';
 const build = backend === 'jspi' ? `${engineBuild}-jspi` : engineBuild;
 
@@ -433,6 +436,11 @@ let wasm = Promise.all([
 ]).then(([{ default: factory }, compiled, set]) => {
     const fetchBundleFile = backend === 'jspi' ? fetchBundleFileAsync : fetchBundleFileSync;
     const instantiate = () => factory({
+        printErr(text) {
+            console.error(text);
+            stderrTail.push(text.slice(0, 200));
+            if (stderrTail.length > 4) stderrTail.shift();
+        },
         instantiateWasm(imports, receive) {
             WebAssembly.instantiate(compiled, imports).then(receive);
             return {};
@@ -853,7 +861,12 @@ Session.prototype.drawn = () => {};
 let session = null;
 let cursor = null; // last { path, offset }, applied to new sessions
 
+// The engine aborted for lack of memory (retcon_trail's fail: the arena
+// could not grow): a fresh instance starts with none of it
+const OUT_OF_MEMORY = /^retcon_trail: (out of memory|the arena is full)/;
+
 async function start(instantiate, fmt, name, id, seeds) {
+    let restarted = false;
     while (true) {
         const Module = await instantiate();
         session = Module.session;
@@ -861,7 +874,23 @@ async function start(instantiate, fmt, name, id, seeds) {
         session.live = true;
         session.seedOutputs(seeds);
         if (cursor) session.setCursor(cursor.path, cursor.offset);
-        const result = await run(Module, fmt, name);
+        stderrTail.length = 0;
+        let result;
+        try {
+            result = await run(Module, fmt, name);
+        } catch (err) {
+            session.live = false;
+            if (!(err instanceof WebAssembly.RuntimeError)) throw err;
+            const memory = stderrTail.some(l => OUT_OF_MEMORY.test(l));
+            if (memory && !restarted) {
+                console.log(`Worker: out of memory (${Module.HEAPU8.length >> 20} MB), restarting from scratch`);
+                restarted = true;
+                continue;
+            }
+            const failure = new Error(memory ? 'The engine ran out of memory' : err.message);
+            failure.stack = `${err.stack ?? ''}\nmemory: ${Module.HEAPU8.length >> 20} MB\nstderr:\n${stderrTail.join('\n')}`;
+            throw failure;
+        }
         session.live = false;
         if (result.result !== TEX_RESTART) return result;
         console.log('Worker: restarting from scratch');
