@@ -21,7 +21,7 @@
 // again without, and agent.noImages from then on (reset it for another
 // model).
 
-import { authHeaders } from './ai.js';
+import { authHeaders, noAnswer } from './ai.js';
 
 const MAX_STEPS = 30;
 const MAX_TOKENS = 8192;
@@ -176,7 +176,7 @@ async function stream(config, key, body, signal, blocks, on) {
         });
     } catch (e) {
         if (signal?.aborted) throw e;
-        throw new Error(`No answer from ${hostOf(config.url)}: offline, or a wrong URL.`);
+        throw new Error(noAnswer(config.url));
     }
     if (!response.ok) {
         const text = await response.text().catch(() => '');
