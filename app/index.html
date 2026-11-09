@@ -334,17 +334,18 @@
   #feedback-dialog .foot { margin: 0; padding: 0 .8rem .45rem; color: var(--muted); font-size: .72rem; }
   #feedback-dialog .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
   @media (max-width: 600px) { #feedback-dialog { inset: auto .5rem .5rem .5rem; width: auto; } }
-  /* Moved by the header, resized by the grip at the corner away from the
-     one it keeps to (ui/feedback.js, setupPanel) */
+  /* Moved by the header, resized by the grips at its corners (ui/feedback.js,
+     setupPanel) */
   #feedback-dialog { box-sizing: border-box; }
   #feedback-dialog.collapsed { height: auto !important; }
-  #feedback-dialog .grip { position: absolute; width: 12px; height: 12px; z-index: 1; opacity: .35;
+  #feedback-dialog .grip { position: absolute; width: 12px; height: 12px; z-index: 1; opacity: 0;
     border: 0 solid var(--muted); }
-  #feedback-dialog .grip:hover { opacity: 1; }
-  #feedback-dialog[data-corner=bottom-right] .grip { top: 0; left: 0; border-width: 2px 0 0 2px; border-top-left-radius: 6px; cursor: nwse-resize; }
-  #feedback-dialog[data-corner=top-left] .grip { bottom: 0; right: 0; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; cursor: nwse-resize; }
-  #feedback-dialog[data-corner=bottom-left] .grip { top: 0; right: 0; border-width: 2px 2px 0 0; border-top-right-radius: 6px; cursor: nesw-resize; }
-  #feedback-dialog[data-corner=top-right] .grip { bottom: 0; left: 0; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; cursor: nesw-resize; }
+  #feedback-dialog:hover .grip { opacity: .35; }
+  #feedback-dialog .grip:hover, #feedback-dialog.moving .grip { opacity: 1; }
+  #feedback-dialog .grip[data-corner=top-left] { top: 0; left: 0; border-width: 2px 0 0 2px; border-top-left-radius: 6px; cursor: nwse-resize; }
+  #feedback-dialog .grip[data-corner=bottom-right] { bottom: 0; right: 0; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; cursor: nwse-resize; }
+  #feedback-dialog .grip[data-corner=top-right] { top: 0; right: 0; border-width: 2px 2px 0 0; border-top-right-radius: 6px; cursor: nesw-resize; }
+  #feedback-dialog .grip[data-corner=bottom-left] { bottom: 0; left: 0; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; cursor: nesw-resize; }
   #feedback-dialog.collapsed .grip { display: none; }
   #feedback-dialog > header, #feedback-dialog .grip { touch-action: none; }
   #feedback-dialog.moving > header { cursor: grabbing; }
