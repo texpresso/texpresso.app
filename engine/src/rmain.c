@@ -3995,11 +3995,8 @@ static int drive(void);
 EMSCRIPTEN_KEEPALIVE
 int tex_start(void *format_data, size_t format_length, const char *jobname, size_t document_time)
 {
-  // Kept for the restarts
-  state.format.data = malloc(format_length ? format_length : 1);
-  if (!state.format.data)
-    abort();
-  memcpy(state.format.data, format_data, format_length);
+  // Kept for the restarts: the buffer of the host (alloc_buffer), not a copy
+  state.format.data = format_data;
   state.format.length = format_length;
   state.jobname = strdup(jobname);
   state.document_time = document_time;
