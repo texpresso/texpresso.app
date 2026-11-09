@@ -345,7 +345,8 @@
 
   /* Problems and output */
   #bottom { display: flex; flex-direction: column; border-top: 1px solid var(--border); height: 12rem; min-height: 0; flex: none; }
-  #bottom.collapsed { height: auto; }
+  /* (over the height the splitter gave it, inline) */
+  #bottom.collapsed { height: auto !important; }
   #bottom.collapsed > :not(.bar) { display: none !important; }
   #bottom .tab { border: none; background: none; padding: .1rem .4rem; border-bottom: 2px solid transparent; border-radius: 0; }
   #bottom .tab.active { border-bottom-color: var(--info); font-weight: 600; }
