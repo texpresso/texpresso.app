@@ -4327,9 +4327,14 @@
                 return null;
             if (pages.length) return pages[0];
         } else if (list.length) {
-            // Between frames: the last slide of the frame before, if any
-            const before = list.filter(f => f.to < line).at(-1);
-            const pages = before ? pagesOf(before) : [];
+            // Between frames: a slide of the line between those of the
+            // frames around it (a frame made by a macro: \calloutframe{...}),
+            // else the last slide of the frame before, if any
+            const before = list.filter(f => f.to < line).at(-1), after = list.find(f => f.from > line);
+            const pages = before ? pagesOf(before) : [], next = after ? pagesOf(after) : [];
+            const own = pagesShowing(openPath, line, line)
+                .filter(p => p > (pages.at(-1) ?? -1) && p < (next[0] ?? Infinity));
+            if (own.length) return own.includes(preview.current) ? preview.current : own[0];
             return pages.length ? pages.at(-1) : null;
         }
         if (frame) return null;
