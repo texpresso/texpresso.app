@@ -237,7 +237,40 @@ export class Tags {
     // definition used here and there): of the glyphs as near the place, the
     // one nearest hint ({ page, x, y }: where the caret was, or a click),
     // else the first. { page, rects } or null
+    //
+    // A blank character placed nowhere exactly (a space of minted's code:
+    // the code typeset is that of minted's file, whose spaces may have no
+    // place in the sources): after the nearest character before it that is
+    // placed, else before the next one, over blanks only; not the text the
+    // stretch of the blank was read with, which may be on another page.
     caret(pages, file, line, column, textOf, hint = null) {
+        const found = this.caretAt(pages, file, line, column, textOf, hint);
+        if (found?.exact) return found;
+        const data = textOf(file);
+        if (!data) return found;
+        const start = lineStart(data, line);
+        let end = start;
+        while (end < data.length && data[end] !== NL && data[end] !== 13) end++;
+        const chars = Array.from(decoder.decode(data.subarray(start, end)));
+        const blank = c => c === ' ' || c === '\t';
+        if (!blank(chars[column])) return found;
+        for (let k = column - 1; k >= 0; k--) {
+            if (blank(chars[k])) continue;
+            const behind = this.caretAt(pages, file, line, k, textOf, hint, true);
+            if (behind?.exact) return behind;
+            break;
+        }
+        for (let k = column + 1; k < chars.length; k++) {
+            if (blank(chars[k])) continue;
+            const ahead = this.caretAt(pages, file, line, k, textOf, hint);
+            if (ahead?.exact) return ahead;
+            break;
+        }
+        return found;
+    }
+
+    // The caret at line, column (behind: after the character there)
+    caretAt(pages, file, line, column, textOf, hint = null, behind = false) {
         const stretches = this.stretches(file, line, column, line, column, textOf);
         const atCall = this.callCaret(pages, stretches, textOf(file), line, column);
         if (atCall) return atCall;
@@ -261,7 +294,7 @@ export class Tags {
         // in the text (TeX makes one space of them, or none at the end of a
         // line)
         // (in characters: the tags count bytes)
-        const { g, after } = best, x = after ? g.x1 : g.x0, data = textOf(file);
+        const { g, after } = best, x = after || (behind && best.shift === 0) ? g.x1 : g.x0, data = textOf(file);
         const shift = data ? shiftIn(data, byteAt(data, lineStart(data, line), column), best.shift) : best.shift;
         const exact = shift === 0 || shift === -1 || spacesOnly(data, line, column, shift);
         return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact };
