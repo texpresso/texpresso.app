@@ -47,10 +47,11 @@ function changesOf(path, text, edits) {
             if (text !== '') throw new Error(`Edit ${i + 1}: an empty old_text is only for an empty file.`);
             at = 0;
         } else {
-            // (the numbers of read_file's lines copied too)
-            if (/^ *\d+  /.test(old) && old.split('\n').every(l => /^ *\d+  /.test(l))) {
+            // (not found as is: the numbers of read_file's lines copied too?)
+            const numbered = t => t.split('\n').every(l => /^ *\d+  /.test(l));
+            if (!text.includes(old) && numbered(old)) {
                 old = old.replace(/^ *\d+  /gm, '');
-                if (now.split('\n').every(l => /^ *\d+  /.test(l))) now = now.replace(/^ *\d+  /gm, '');
+                if (numbered(now)) now = now.replace(/^ *\d+  /gm, '');
             }
             at = text.indexOf(old);
             if (at >= 0 && text.indexOf(old, at + 1) >= 0)
