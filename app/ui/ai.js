@@ -47,6 +47,18 @@ export const PROVIDERS = [
 
 export const CUSTOM = 'custom';
 
+// Why an endpoint did not answer (the browser does not say: no answer, or
+// one it may not read)
+export function noAnswer(url) {
+    let host = url;
+    try { host = new URL(url).host; } catch {}
+    if (/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:|$)/.test(host))
+        return `No answer from ${host}, which is the computer of this browser: is the server running here (not on `
+            + 'another machine)? From a website, the browser may also ask to allow it to reach local devices.';
+    return `No answer from ${host}: offline, a wrong URL, or an endpoint that does not accept requests from a `
+        + 'browser (CORS).';
+}
+
 export function providerConfig(ai = {}) {
     const preset = PROVIDERS.find(p => p.id === ai.provider);
     if (preset) return { url: preset.url, format: preset.format, needsKey: !preset.local, preset };
@@ -70,9 +82,7 @@ export async function listModels(config, key) {
     try {
         response = await fetch(`${config.url}/models`, { headers: authHeaders(config, key) });
     } catch {
-        // (the browser does not say which: no answer, or one it may not read)
-        throw new Error(`No answer from ${new URL(config.url).host}: offline, a wrong URL, or an endpoint `
-                        + 'that does not accept requests from a browser (CORS).');
+        throw new Error(noAnswer(config.url));
     }
     if (response.status === 401 || response.status === 403)
         throw new Error(key ? `The endpoint refused the key (HTTP ${response.status}).`
