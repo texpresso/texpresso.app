@@ -288,6 +288,7 @@
   #output-dialog { max-width: min(48rem, calc(100vw - 3rem)); }
   #output-text { max-height: 60vh; overflow: auto; margin: 0; padding: .5rem; font-size: .8rem; background: var(--hover);
                  border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #ai-sidebar { width: 100%; padding: .3rem; margin-top: .3rem; }
   #feedback-sidebar { width: 100%; padding: .3rem; background: var(--beta); border-color: var(--beta-edge); }
   #feedback-sidebar:hover { filter: brightness(.96); }
   /* Once the chat is closed: where it is still */
@@ -333,6 +334,25 @@
   #feedback-dialog .foot { margin: 0; padding: 0 .8rem .45rem; color: var(--muted); font-size: .72rem; }
   #feedback-dialog .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
   @media (max-width: 600px) { #feedback-dialog { inset: auto .5rem .5rem .5rem; width: auto; } }
+  /* Its tabs (ui/feedback.js, setupPanel): feedback, AI assistance */
+  #feedback-dialog .pane:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #feedback-dialog .tabs { display: flex; gap: .2rem; }
+  #feedback-dialog .tabs[hidden], #feedback-dialog .tabs button[hidden] { display: none; }
+  #feedback-dialog > header .tabs button { font-size: .8rem; padding: .15rem .5rem; border-radius: 4px; color: inherit; }
+  #feedback-dialog > header .tabs button[aria-selected=true] { background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
+  #feedback-dialog[data-tab=ai] { width: min(30rem, calc(100vw - 2rem)); height: min(40rem, calc(100vh - 5rem)); }
+  #feedback-dialog[data-tab=ai] > header { background: var(--hover); }
+  /* (ui/assist.js) the answers as markdown, the tools called */
+  #feedback-dialog .answer { max-width: 100%; box-sizing: border-box; }
+  #feedback-dialog .answer pre { margin: .3rem 0; padding: .35rem .5rem; background: var(--bg); border-radius: 4px;
+    overflow-x: auto; white-space: pre; font-size: .82rem; }
+  #feedback-dialog .answer code { font-size: .85em; }
+  #feedback-dialog .tool { align-self: flex-start; color: var(--muted); font-size: .75rem; padding: 0 .3rem; }
+  #feedback-dialog .tool::before { content: '✓ '; }
+  #feedback-dialog .tool.running::before { content: '⋯ '; }
+  #feedback-dialog .tool.failed::before { content: '✕ '; color: var(--error); }
+  #feedback-dialog .note.error { color: var(--error); }
+  #feedback-dialog .pane.running .send { background: var(--muted); border-color: var(--muted); }
 
   /* Editor */
   #editor { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
@@ -653,7 +673,8 @@
       <summary title="Files written by TeX. ⚑: kept for the next visit (by default, those LaTeX reads back: .aux, .toc...). Right-click a file for more, or drag it onto the files to add it to the project.">Written by TeX</summary>
       <ul id="outputs"></ul></details>
     <div id="feedback-box" hidden>
-      <button id="feedback-sidebar" title="TeXpresso is in beta: tell us what works and what does not">Send feedback</button>
+      <button id="feedback-sidebar" title="TeXpresso is in beta: tell us what works and what does not" hidden>Send feedback</button>
+      <button id="ai-sidebar" title="Ask the model of your provider about the document (Settings, AI assistance)" hidden>AI assistance</button>
     </div>
     <div class="hint">Drop files, folders or a .zip (or arXiv's .tar.gz) anywhere to add them.
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
@@ -860,16 +881,30 @@
     <div class="buttons"><button value="close" class="primary">Close</button></div>
   </form>
 </dialog>
-<dialog id="feedback-dialog" aria-label="Feedback">
-  <header title="Show or hide the conversation"><div><strong>TeXpresso</strong><small>beta · we read every message</small></div>
+<dialog id="feedback-dialog" aria-label="Feedback and AI assistance">
+  <header title="Show or hide the conversation"><div><strong></strong><small></small></div>
+    <nav class="tabs" role="tablist" hidden>
+      <button type="button" role="tab" data-tab="feedback" title="Tell us what works and what does not">Feedback</button>
+      <button type="button" role="tab" data-tab="ai" title="Ask the model of your provider about the document">AI</button>
+    </nav>
     <button class="close" title="Close (Esc)" aria-label="Close">×</button></header>
-  <div class="log" role="log" aria-live="polite"></div>
-  <form class="compose">
-    <textarea name="message" rows="1" maxlength="10000" placeholder="Write a message…" aria-label="Message"></textarea>
-    <button class="send" title="Send (Enter; Shift+Enter: new line)" aria-label="Send" disabled>➤</button>
-    <label class="trap" aria-hidden="true">Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
-  </form>
-  <p class="foot"></p>
+  <section class="pane" data-tab="feedback" data-title="TeXpresso" data-subtitle="beta · we read every message" hidden>
+    <div class="log" role="log" aria-live="polite"></div>
+    <form class="compose">
+      <textarea name="message" rows="1" maxlength="10000" placeholder="Write a message…" aria-label="Message"></textarea>
+      <button class="send" title="Send (Enter; Shift+Enter: new line)" aria-label="Send" disabled>➤</button>
+      <label class="trap" aria-hidden="true">Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+    </form>
+    <p class="foot"></p>
+  </section>
+  <section class="pane" data-tab="ai" data-title="AI assistance" hidden>
+    <div class="log" role="log" aria-live="polite"></div>
+    <form class="compose">
+      <textarea name="message" rows="1" maxlength="20000" placeholder="Ask about the document…" aria-label="Question"></textarea>
+      <button class="send" title="Send (Enter; Shift+Enter: new line)" aria-label="Send" disabled>➤</button>
+    </form>
+    <p class="foot"></p>
+  </section>
 </dialog>
 <dialog id="share-dialog">
   <form method="dialog">
@@ -1029,7 +1064,9 @@
     import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
     import { BUNDLES, DEFAULT_BUNDLE, ENGINES, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URLS, VERSION }
         from './config.js';
-    import { setupFeedback } from './ui/feedback.js';
+    import { setupFeedback, setupPanel } from './ui/feedback.js';
+    import { setupAssist } from './ui/assist.js';
+    import { assistTools, whereText } from './ui/assist-tools.js';
     import { PROVIDERS, FORMATS, CUSTOM, providerConfig, listModels, loadKey, keyRemembered, saveKey } from './ui/ai.js';
     import { setupCrashes } from './ui/crashes.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
@@ -1155,30 +1192,108 @@
     const engines = [...ENGINES.keys()].filter(name => name !== 'luatex' || bundle.luatexFormat);
     const engine = engines.includes(project.engine) ? project.engine : 'xetex';
 
-    // Feedback, while in beta (see ui/feedback.js): in the sidebar, and in
-    // the header where the sidebar is hidden
+    // The panel in a corner (see ui/feedback.js), its tabs: feedback, while
+    // in beta, in the sidebar and in the header where the sidebar is hidden;
+    // AI assistance once enabled in the settings, in the sidebar and the
+    // View menu
+    const panelPane = tab => $('feedback-dialog').querySelector(`.pane[data-tab=${tab}]`);
+    const panel = setupPanel($('feedback-dialog'), {
+        // Closed: the buttons that open it again blink
+        closed: () => {
+            for (const b of [$('feedback-sidebar'), $('feedback-open'), $('ai-sidebar')]) {
+                if (b.hidden) continue;
+                b.classList.remove('blink');
+                void b.offsetWidth; // restarts the animation
+                b.classList.add('blink');
+            }
+        },
+    });
+    for (const b of [$('feedback-sidebar'), $('feedback-open'), $('ai-sidebar')])
+        b.addEventListener('animationend', () => b.classList.remove('blink'));
     if (FEEDBACK_URL) {
-        const feedback = setupFeedback($('feedback-dialog'), {
+        setupFeedback(panelPane('feedback'), {
             url: FEEDBACK_URL, version: VERSION, bundle: () => bundle.name,
             crashes: !!CRASH_URL, settings: () => $('settings').click(),
-            // Closed: the buttons that open it again blink
-            closed: () => {
-                for (const b of [$('feedback-sidebar'), $('feedback-open')]) {
-                    b.classList.remove('blink');
-                    void b.offsetWidth; // restarts the animation
-                    b.classList.add('blink');
-                }
-            },
         });
-        for (const b of [$('feedback-sidebar'), $('feedback-open')]) {
-            b.addEventListener('click', feedback.open);
-            b.addEventListener('animationend', () => b.classList.remove('blink'));
+        panel.enable('feedback', true);
+        for (const b of [$('feedback-sidebar'), $('feedback-open')]) b.addEventListener('click', () => panel.open('feedback'));
+        $('feedback-sidebar').hidden = $('feedback-open').hidden = false;
+    }
+    const assist = setupAssist(panelPane('ai'), {
+        provider: aiProvider,
+        tools: assistTools({
+            files: () => project.paths().map(path => {
+                const data = project.files.get(path);
+                return { path, size: data?.length ?? 0, text: isText(path, data) };
+            }),
+            main: () => project.main,
+            text: path => {
+                const data = project.files.get(path);
+                if (data === undefined || !isText(path, data)) return null;
+                return path === openPath ? editor.state.doc.toString() : states.get(path)?.doc.toString() ?? decodeText(data);
+            },
+            problems: () => problems,
+            log: () => decoder.decode(log.shown()),
+            status: () => ({ busy: 'compiling', ok: 'compiled', error: 'failed' })[markState],
+            where: whereNow,
+        }),
+        where: () => whereText(whereNow()),
+        about: () => `The project "${project.name}" is compiled with ${ENGINES.get(engine)} and ${bundle.title}.`,
+        settings: () => showSettings('ai'),
+        changed: () => panel.refresh(),
+    });
+    function enableAi() {
+        panel.enable('ai', settings.ai.enabled);
+        $('ai-sidebar').hidden = !settings.ai.enabled;
+        $('feedback-box').hidden = !FEEDBACK_URL && !settings.ai.enabled;
+        assist.configured();
+    }
+    enableAi();
+    $('ai-sidebar').addEventListener('click', () => panel.open('ai'));
+    // Open at first, as it was left since; not over the editor of a small
+    // screen (not on a first visit: the welcome, then the panel at the next
+    // one)
+    panel.restore({ open: !!FEEDBACK_URL && matchMedia('(min-width: 600px)').matches && !firstVisit });
+
+    // The provider of AI assistance (Settings), or what it lacks
+    function aiProvider() {
+        const ai = settings.ai, config = providerConfig(ai);
+        const key = loadKey(ai.provider), model = ai.models?.[ai.provider] ?? '';
+        if (!/^https?:\/\//.test(config.url)) return { missing: 'Enter the URL of the endpoint in' };
+        if (config.needsKey && !key) return { missing: 'Enter your API key (kept for this tab, unless remembered) in' };
+        if (!model) return { missing: 'Choose a model in' };
+        return { config, key, model };
+    }
+
+    // Where the user is, for AI assistance (ui/assist-tools.js, whereText)
+    function whereNow() {
+        const count = preview.count;
+        const w = { file: null, preview: { page: preview.current + 1, count,
+            onScreen: [...preview.visible].filter(i => i < count).sort((a, b) => a - b).map(i => i + 1) } };
+        const slideWindowShows = slideWindow.open && slideWindow.index >= 0 ? slideWindow.index + 1 : null;
+        if (slides) w.slides = { frame: null, slide: null, slideWindow: slideWindowShows };
+        if (!openPath || $('source').hidden) return w;
+        const doc = editor.state.doc, sel = editor.state.selection.main;
+        const at = pos => {
+            const line = doc.lineAt(pos);
+            return { line: line.number, column: pos - line.from + 1 };
+        };
+        w.file = openPath;
+        w.cursor = at(sel.head);
+        if (!sel.empty) {
+            let text = doc.sliceString(sel.from, sel.to);
+            if (text.length > 4000) text = text.slice(0, 4000) + '\n[… cut: read the file for the rest]';
+            w.selection = { from: at(sel.from), to: at(sel.to), text };
         }
-        $('feedback-box').hidden = $('feedback-open').hidden = false;
-        // Open at first, as it was left since; not over the editor of a
-        // small screen
-        // (not on a first visit: the welcome, then the panel at the next one)
-        feedback.restore({ open: matchMedia('(min-width: 600px)').matches && !firstVisit });
+        w.cursorPages = tagIndex() ? pagesShowing(openPath, w.cursor.line, w.cursor.line).map(p => p + 1) : null;
+        if (slides) {
+            const list = frames(doc.toString());
+            const i = list.findIndex(f => w.cursor.line >= f.from && w.cursor.line <= f.to);
+            const slide = slideOfCursor();
+            w.slides = { frame: i < 0 ? null : { number: i + 1, ...list[i] }, slide: slide === null ? null : slide + 1,
+                         slideWindow: slideWindowShows };
+        }
+        return w;
     }
 
     // Crash reports (see ui/crashes.js), unless turned off in the settings
@@ -2842,6 +2957,7 @@
         const form = settingsForm, ai = settings.ai, provider = form.aiProvider.value;
         if (target === form.aiKey || target === form.aiRemember) {
             saveKey(provider, form.aiKey.value.trim(), form.aiRemember.checked);
+            assist.configured();
             return aiStatus('');
         }
         // (the model field is still that of the provider before)
@@ -2851,6 +2967,7 @@
         ai.url = form.aiUrl.value.trim();
         ai.format = form.aiFormat.value;
         saveSettings();
+        enableAi();
         if (target === form.aiModel) return;
         fillAiProvider();
     }
@@ -5816,6 +5933,7 @@
                 { label: 'Preview only', checked: layout.panes === 'pdf', hidden: !wide, action: () => setPanes('pdf') },
                 { label: 'Preview on the left', checked: !!settings.swap, action: () => changeSetting('swap', !settings.swap) },
                 { label: 'Problems and output', checked: !$('bottom').classList.contains('collapsed'), action: click('toggle-bottom') },
+                { label: 'AI assistance', hidden: !settings.ai.enabled, action: () => panel.open('ai') },
                 null,
                 { label: 'Zoom in', action: click('zoom-in') },
                 { label: 'Zoom out', action: click('zoom-out') },
