@@ -920,6 +920,7 @@ async function run(Module, fmt, name) {
     Module.HEAPU8[name_ptr + name_bytes.length] = 0;
     // (the engine reads the texts as they are now)
     session.give(filesVersion);
+    // (the engine keeps the format, fmt_ptr: not freed)
     let call = () => Module._tex_start(fmt_ptr, fmt.length, name_ptr, time);
     let result;
     while (true) {
