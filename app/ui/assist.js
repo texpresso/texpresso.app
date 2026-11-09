@@ -10,8 +10,9 @@
 //     on the project for the system prompt; settings() opens the settings
 //     at AI assistance; changed() when the subtitle (pane.dataset) changed;
 //     review: the changes made (ui/review.js), show({ path, from }) one
-//   → { configured(), reviewed() }: the settings changed, the changes
-//     under review changed
+//   → { configured(), reviewed(), ask(text) }: the settings changed, the
+//     changes under review changed; a question asked (a quick action: in
+//     the message field while the model answers)
 
 import { Agent } from './agent.js';
 
@@ -272,5 +273,11 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
             showFoot();
         },
         reviewed,
+        ask(text) {
+            if (!running) return ask(text);
+            input.value = text;
+            fit();
+            input.focus();
+        },
     };
 }
