@@ -4,12 +4,14 @@
 // message of the user goes with where the user is (whereText), so that
 // "this", "here" and "this slide" are understood.
 //
-//   setupAssist(pane, { provider, tools, where, about, settings, changed })
+//   setupAssist(pane, { provider, tools, where, about, settings, changed, review, show })
 //     provider() → { config, key, model } or { missing: why }
 //     tools: assistTools(app); where() → whereText(...); about() → a line
 //     on the project for the system prompt; settings() opens the settings
-//     at AI assistance; changed() when the subtitle (pane.dataset) changed
-//   → { configured() }: the settings changed
+//     at AI assistance; changed() when the subtitle (pane.dataset) changed;
+//     review: the changes made (ui/review.js), show({ path, from }) one
+//   → { configured(), reviewed() }: the settings changed, the changes
+//     under review changed
 
 import { Agent } from './agent.js';
 
@@ -17,9 +19,11 @@ const SYSTEM = `You are the AI assistance of TeXpresso, a LaTeX editor in the br
 document as the user types and shows its pages beside the source.
 
 You read the project with tools: list_files, read_file (files as currently edited), get_problems (the \
-errors and warnings of the last run), get_log (the TeX log) and where (the user's place). You cannot \
-change files yet: when a change helps, show it as a short snippet, naming the file and the lines it \
-replaces, for the user to apply.
+errors and warnings of the last run), get_log (the TeX log) and where (the user's place). When the user \
+asks for a change, make it with edit_file, then call wait_compiled and fix what your change broke. Each \
+change shows in the editor, where the user keeps or undoes it; the changes undone are listed in \
+<review>...</review> at the start of the next message. When the user only asks a question, answer it \
+without changing files.
 
 Each message of the user starts with <where>...</where>: the file open, the cursor, the selection, the \
 pages and the slide the user is looking at. "This", "here", "this page" or "this slide" refer to it. \
@@ -42,6 +46,8 @@ const DID = {
     get_problems: () => 'Looked at the problems',
     get_log: i => i.pattern ? `Searched the log for ${i.pattern}` : 'Read the log',
     where: () => 'Looked where you are',
+    edit_file: i => `Changed ${i.path ?? '?'}`,
+    wait_compiled: () => 'Waited for TeX',
 };
 
 // Markdown, as models write it: fenced code, `code`, **bold**, *italics*;
@@ -64,7 +70,7 @@ function render(target, text) {
 
 const tokens = n => n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
 
-export function setupAssist(pane, { provider, tools, where, about, settings, changed }) {
+export function setupAssist(pane, { provider, tools, where, about, settings, changed, review, show }) {
     const log = pane.querySelector('.log');
     const form = pane.querySelector('.compose');
     const input = form.elements.message;
@@ -92,7 +98,8 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
     function greet() {
         log.replaceChildren();
         const hello = el('div', 'msg them', 'Ask about the document: an error, a page, a macro, this slide… '
-                         + 'I can read the project, its problems and the log; I cannot change files yet.');
+                         + 'I can read the project, its problems and the log, and change files: you keep or undo '
+                         + 'each change in the editor.');
         log.append(hello);
     }
 
@@ -165,7 +172,7 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
             },
         };
         try {
-            await agent.send([{ type: 'text', text: `<where>\n${where()}\n</where>\n\n${text}` }],
+            await agent.send([{ type: 'text', text: `${reviewNote()}<where>\n${where()}\n</where>\n\n${text}` }],
                              { ...p, signal: running.signal, on });
         } catch (e) {
             if (e.name === 'AbortError') note('Stopped.');
@@ -176,6 +183,46 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
             setRunning(false);
             showFoot();
         }
+    }
+
+    // The changes undone since the last message, for the model
+    function reviewNote() {
+        const rejected = review.takeRejected();
+        if (!rejected.length) return '';
+        const quote = t => t ? `"${t.length > 300 ? t.slice(0, 300) + '…' : t}"` : 'nothing';
+        return '<review>\nThe user undid these changes of yours:\n'
+            + rejected.map(r => `- ${r.path}:${r.line}: ${quote(r.inserted)} is ${quote(r.deleted)} again`).join('\n')
+            + '\n</review>\n';
+    }
+
+    // The changes to review, above the message field
+    const bar = el('div', 'review-bar');
+    bar.hidden = true;
+    form.before(bar);
+    function reviewed() {
+        const pending = review.pending();
+        bar.hidden = !pending.length;
+        if (!pending.length) return;
+        const files = new Set(pending.map(p => p.path)).size;
+        const next = el('a', null, `${pending.length} change${pending.length > 1 ? 's' : ''}`
+                        + (files > 1 ? ` in ${files} files` : ` in ${pending[0].path}`));
+        next.href = '#';
+        next.title = 'Show the next change in the editor';
+        let shown = -1;
+        next.addEventListener('click', e => {
+            e.preventDefault();
+            const list = review.pending();
+            if (list.length) show(list[shown = (shown + 1) % list.length]);
+        });
+        const button = (text, title, action) => {
+            const b = el('button', null, text);
+            b.type = 'button';
+            b.title = title;
+            b.addEventListener('click', action);
+            return b;
+        };
+        bar.replaceChildren(next, ' to review', button('Keep all', 'Keep every change', () => review.acceptAll()),
+                            button('Undo all', 'Undo every change', () => review.rejectAll()));
     }
 
     // While the model answers, the send button stops it
@@ -217,5 +264,6 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
             agent.system = `${SYSTEM}\n\n${about()}`;
             showFoot();
         },
+        reviewed,
     };
 }

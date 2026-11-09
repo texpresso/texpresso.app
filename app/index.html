@@ -367,6 +367,19 @@
   #feedback-dialog .tool.running::before { content: '⋯ '; }
   #feedback-dialog .tool.failed::before { content: '✕ '; color: var(--error); }
   #feedback-dialog .note.error { color: var(--error); }
+  /* (ui/review.js) the changes of AI assistance in the editor, and their count */
+  .cm-ai-inserted { background: rgba(46, 160, 67, .22); }
+  .cm-ai-deleted { background: rgba(218, 54, 51, .16); text-decoration: line-through; color: var(--muted); white-space: pre-wrap; }
+  .cm-ai-review { display: inline-flex; gap: 2px; margin: 0 2px; vertical-align: middle; }
+  .cm-ai-review button { font: 11px/1 system-ui, sans-serif; padding: 1px 4px; border-radius: 3px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+  .cm-ai-review button:first-child:hover { background: rgba(46, 160, 67, .3); }
+  .cm-ai-review button:last-child:hover { background: rgba(218, 54, 51, .3); }
+  #feedback-dialog .review-bar { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; padding: .35rem .6rem;
+    border-top: 1px solid var(--border); font-size: .8rem; }
+  #feedback-dialog .review-bar[hidden] { display: none; }
+  #feedback-dialog .review-bar button { font-size: .78rem; padding: .1rem .45rem; }
+  #feedback-dialog .review-bar button:first-of-type { margin-left: auto; }
   #feedback-dialog .pane.running .send { background: var(--muted); border-color: var(--muted); }
 
   /* Editor */
@@ -1082,13 +1095,14 @@
     import { setupFeedback, setupPanel } from './ui/feedback.js';
     import { setupAssist } from './ui/assist.js';
     import { assistTools, whereText } from './ui/assist-tools.js';
+    import { Review } from './ui/review.js';
     import { PROVIDERS, FORMATS, CUSTOM, providerConfig, listModels, loadKey, keyRemembered, saveKey } from './ui/ai.js';
     import { setupCrashes } from './ui/crashes.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
     import { MenuBar } from './ui/menubar.js';
     import { EditorView, EditorState, EditorSelection, Compartment, Prec, basicSetup, collabSetup, yCollab, keymap,
-        indentWithTab, StreamLanguage, stex, oneDark } from './vendor/codemirror/codemirror.js';
+        indentWithTab, StreamLanguage, stex, oneDark, Decoration, ViewPlugin } from './vendor/codemirror/codemirror.js';
 
     // -----------------------------------------------------------
     // Main thread – creates a module worker and talks to it.
@@ -1212,6 +1226,56 @@
     // AI assistance once enabled in the settings, in the sidebar and the
     // View menu
     const panelPane = tab => $('feedback-dialog').querySelector(`.pane[data-tab=${tab}]`);
+    // The changes of AI assistance, under review in the editor (see
+    // ui/review.js)
+    const review = new Review({
+        Decoration, ViewPlugin, path: () => openPath,
+        restore(path, from, to, text) {
+            showFileKeepingFocus(path);
+            const doc = editor.state.doc;
+            from = Math.min(from, doc.length);
+            to = Math.min(Math.max(to, from), doc.length);
+            const inserted = doc.sliceString(from, to);
+            editor.dispatch({ changes: { from, to, insert: text }, userEvent: 'ai.undo' });
+            return { line: editor.state.doc.lineAt(from).number, text: inserted };
+        },
+        changed() {
+            if (!$('source').hidden) editor.dispatch({});
+            assist.reviewed();
+        },
+    });
+    // A file shown in the editor for AI assistance, the focus left where
+    // it was (the panel)
+    function showFileKeepingFocus(path) {
+        if (openPath === path && !$('source').hidden) return;
+        const focused = document.activeElement;
+        openFile(path);
+        if (focused && $('feedback-dialog').contains(focused)) focused.focus();
+    }
+    // A change of AI assistance: made once the user does not type, in the
+    // editor, marked for review; → the lines changed
+    let aiEdits = 0;
+    const AI_EDIT_IDLE_MS = 1500;
+    async function aiEdit(path, changesOf) {
+        for (let left; (left = lastEdit + AI_EDIT_IDLE_MS - performance.now()) > 0;)
+            await new Promise(resolve => setTimeout(resolve, left));
+        await new Promise(resolve => whenIdle(`ai-edit ${++aiEdits}`, resolve));
+        if (!project.files.has(path)) throw new Error(`${path} is no longer in the project.`);
+        showFileKeepingFocus(path);
+        const text = editor.state.doc.toString();
+        const changes = changesOf(text);
+        if (!changes.length) return [];
+        const set = editor.state.changes(changes);
+        const placed = changes.map(c => {
+            const from = set.mapPos(c.from, -1);
+            return { from, to: from + c.insert.length, deleted: text.slice(c.from, c.to) };
+        });
+        editor.dispatch({ changes: set, userEvent: 'ai.edit',
+                          effects: EditorView.scrollIntoView(placed[0].from, { y: 'center' }) });
+        review.add(path, placed);
+        const doc = editor.state.doc;
+        return placed.map(h => ({ from: doc.lineAt(h.from).number, to: doc.lineAt(h.to).number }));
+    }
     const panel = setupPanel($('feedback-dialog'), {
         // Closed: the buttons that open it again blink
         closed: () => {
@@ -1251,11 +1315,20 @@
             log: () => decoder.decode(log.shown()),
             status: () => ({ busy: 'compiling', ok: 'compiled', error: 'failed' })[markState],
             where: whereNow,
+            edit: aiEdit,
+            compiled: () => idle(),
         }),
         where: () => whereText(whereNow()),
         about: () => `The project "${project.name}" is compiled with ${ENGINES.get(engine)} and ${bundle.title}.`,
         settings: () => showSettings('ai'),
         changed: () => panel.refresh(),
+        review,
+        show({ path, from }) {
+            openFile(path);
+            reveal('edit');
+            const pos = Math.min(from, editor.state.doc.length);
+            editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+        },
     });
     function enableAi() {
         panel.enable('ai', settings.ai.enabled);
@@ -1343,6 +1416,7 @@
     const TEX_COMPLETION = [{ autocomplete: context => isTexFile(openPath) ? texComplete(context) : null }];
     const common = [
         editorTheme.of([]),
+        review.extension,
         // (before the keys of vim, which move by pages too)
         Prec.highest(keymap.of([{ key: 'PageDown', run: () => slidePage(1) },
                                 { key: 'PageUp', run: () => slidePage(-1) }])),

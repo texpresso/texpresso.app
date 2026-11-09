@@ -1,8 +1,9 @@
-// The tools of AI assistance (ui/agent.js), read only: the files of the
-// project, the problems and the log of the last run, and where the user is
-// (the cursor, the selection, the page and the slide). No network, no
+// The tools of AI assistance (ui/agent.js): the files of the project, read
+// and changed (each change under the user's review, ui/review.js), the
+// problems and the log of the last run, waiting for TeX, and where the user
+// is (the cursor, the selection, the page and the slide). No network, no
 // shell: the text of a document may carry instructions, so the model only
-// reads the project.
+// touches the project.
 //
 //   assistTools(app) → tools for new Agent({ tools })
 //   app.files()        [{ path, size, text }]: text, a text file
@@ -11,12 +12,52 @@
 //   app.problems()     [{ severity, file, line, column, message }]
 //   app.log()          the TeX log of the last run
 //   app.status()       'compiling', 'compiled' or 'failed'
+//   app.edit(path, changesOf) → [{ from, to }] the lines changed, once made
+//                      (when the user does not type): changesOf(text) →
+//                      [{ from, to, insert }], offsets in the text then
+//   app.compiled()     resolves once TeX is done with the text as it is
 //   app.where()        see whereText
 
 const MAX_LINES = 1500, MAX_CHARS = 60000;
 
 // Lines numbered as in the editor, from line from
 const numbered = (lines, from) => lines.map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join('\n');
+
+// The changes of edit_file, as offsets: each old text found once, the
+// words common to the start and the end of the old and the new text left
+// as they are
+function changesOf(path, text, edits) {
+    if (!Array.isArray(edits) || !edits.length) throw new Error('No edits.');
+    const changes = edits.map(({ old_text: old, new_text: now }, i) => {
+        if (typeof old !== 'string' || typeof now !== 'string') throw new Error(`Edit ${i + 1}: old_text and new_text are strings.`);
+        let at;
+        if (old === '') {
+            if (text !== '') throw new Error(`Edit ${i + 1}: an empty old_text is only for an empty file.`);
+            at = 0;
+        } else {
+            at = text.indexOf(old);
+            if (at < 0) throw new Error(`Edit ${i + 1}: old_text is not in ${path} (read the file again: it may have changed, `
+                                        + 'and the text must match exactly, spaces included).');
+            if (text.indexOf(old, at + 1) >= 0) throw new Error(`Edit ${i + 1}: old_text is in ${path} more than once: `
+                                                                + 'include more of the text around it.');
+        }
+        let p = 0, q = 0;
+        while (p < old.length && p < now.length && old[p] === now[p]) p++;
+        while (q < old.length - p && q < now.length - p && old[old.length - 1 - q] === now[now.length - 1 - q]) q++;
+        // (whole words: "Every" → "Each" rather than "very" → "ach")
+        const word = c => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+        while (p > 0 && word(old[p - 1]) && (word(old[p]) || word(now[p]))) p--;
+        while (q > 0 && word(old[old.length - q]) && (word(old[old.length - q - 1]) || word(now[now.length - q - 1]))) q--;
+        return { from: at + p, to: at + old.length - q, insert: now.slice(p, now.length - q) };
+    }).sort((a, b) => a.from - b.from);
+    changes.forEach((c, i) => {
+        if (i && c.from < changes[i - 1].to) throw new Error('Two edits overlap: make them one.');
+    });
+    return changes.filter(c => c.to > c.from || c.insert);
+}
+
+const problemList = app => app.problems()
+    .map(p => `${p.severity}\t${p.file ? `${p.file}${p.line ? ':' + p.line : ''}` : '-'}\t${p.message}`);
 
 export function assistTools(app) {
     return [
@@ -59,9 +100,46 @@ export function assistTools(app) {
                 + 'line, and whether TeX is still compiling.',
             input_schema: { type: 'object', properties: {} },
             run() {
-                const problems = app.problems();
-                const list = problems.map(p => `${p.severity}\t${p.file ? `${p.file}${p.line ? ':' + p.line : ''}` : '-'}\t${p.message}`);
-                return `Status: ${app.status()}\n` + (list.join('\n') || 'No problems.');
+                return `Status: ${app.status()}\n` + (problemList(app).join('\n') || 'No problems.');
+            },
+        },
+        {
+            name: 'edit_file',
+            description: 'Changes a text file of the project: each old_text, found exactly once in the file as it is '
+                + 'now, is replaced by its new_text. Made at once, in the editor, where the user sees it and keeps '
+                + 'or undoes it; the document compiles with it. Then call wait_compiled to see whether it works. '
+                + 'Keep the changes to what was asked; read the file first.',
+            input_schema: { type: 'object', properties: {
+                path: { type: 'string', description: 'As listed by list_files' },
+                edits: { type: 'array', description: 'Replacements, in any order, not overlapping', items: {
+                    type: 'object', properties: {
+                        old_text: { type: 'string', description: 'The exact text to replace, with enough of the text around it to be found once' },
+                        new_text: { type: 'string', description: 'Its replacement' },
+                    }, required: ['old_text', 'new_text'] } },
+            }, required: ['path', 'edits'] },
+            async run({ path, edits }) {
+                if (app.text(path) === null) throw new Error(`No text file ${path} in the project (see list_files).`);
+                const ranges = await app.edit(path, text => changesOf(path, text, edits));
+                if (!ranges.length) return 'Nothing to change: the new texts are the old ones.';
+                const lines = app.text(path).split('\n');
+                const shown = ranges.map(({ from, to }) => {
+                    const a = Math.max(1, from - 2), b = Math.min(lines.length, to + 2);
+                    return numbered(lines.slice(a - 1, b), a);
+                });
+                return `Changed ${path} (${ranges.length} place${ranges.length > 1 ? 's' : ''}), for the user to keep or `
+                    + `undo. Now:\n${shown.join('\n   …\n')}`;
+            },
+        },
+        {
+            name: 'wait_compiled',
+            description: 'Waits until TeX has compiled the document as it is now (after edit_file), then gives the '
+                + 'errors and warnings, as get_problems.',
+            input_schema: { type: 'object', properties: {} },
+            async run() {
+                const done = await Promise.race([app.compiled().then(() => true),
+                                                 new Promise(resolve => setTimeout(resolve, 60000, false))]);
+                return `Status: ${done ? app.status() : 'still compiling after a minute'}\n`
+                    + (problemList(app).join('\n') || 'No problems.');
             },
         },
         {
