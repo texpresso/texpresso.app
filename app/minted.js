@@ -27,7 +27,7 @@
 // of the document, which would leave <MINTED> in their place until the next
 // pass.
 
-const VERSION = '0.6.0';  // that of the bundle's latexminted (minted.sty requires it)
+const VERSION = '0.7.0';  // that of the bundle's latexminted (minted.sty requires it)
 
 // ----------------------------------------------------------------
 // Python literals (latex2pydata: ast.literal_eval of dicts and lists of
@@ -369,13 +369,15 @@ function tokenize(code, lang) {
 // The options of Pygments that minted passes (command_highlight.py)
 
 function preprocess(code, o, messages) {
-    const rangeStrings = ['rangestartstring', 'rangestartafterstring', 'rangestopstring', 'rangestopbeforestring'];
-    if (o.rangeregex && rangeStrings.some(k => o[k]))
+    // (the ...line variants, from 0.7.0: the whole lines of the string)
+    const starts = ['rangestartstring', 'rangestartstringline', 'rangestartafterstring', 'rangestartafterstringline'];
+    const stops = ['rangestopstring', 'rangestopstringline', 'rangestopbeforestring', 'rangestopbeforestringline'];
+    if (o.rangeregex && [...starts, ...stops].some(k => o[k]))
         return messages.error('Cannot use "rangeregex" at the same time as range string options');
-    if (o.rangestartstring && o.rangestartafterstring)
-        return messages.error('Cannot use "rangestartstring" and "rangestartafterstring" at the same time');
-    if (o.rangestopstring && o.rangestopbeforestring)
-        return messages.error('Cannot use "rangestopstring" and "rangestopbeforestring" at the same time');
+    if (starts.filter(k => o[k]).length > 1)
+        return messages.error('Cannot use multiple "rangestart" options at the same time');
+    if (stops.filter(k => o[k]).length > 1)
+        return messages.error('Cannot use multiple "rangestop" options at the same time');
     if (o.rangeregex) {
         let re;
         try {
@@ -396,10 +398,17 @@ function preprocess(code, o, messages) {
         code = f(k, o[key].length);
         return true;
     };
+    // (the start of the line of k; the end of the line from k, after its \n)
+    const lineStart = k => code.lastIndexOf('\n', k - 1) + 1;
+    const lineEnd = k => { const n = code.indexOf('\n', k); return n === -1 ? code.length : n + 1; };
     if (!find('rangestartstring', k => code.slice(k))) return null;
+    if (!find('rangestartstringline', k => code.slice(lineStart(k)))) return null;
     if (!find('rangestartafterstring', (k, l) => code.slice(k + l))) return null;
+    if (!find('rangestartafterstringline', k => code.slice(lineEnd(k)))) return null;
     if (!find('rangestopstring', (k, l) => code.slice(0, k + l))) return null;
+    if (!find('rangestopstringline', (k, l) => code.slice(0, lineEnd(k + l)))) return null;
     if (!find('rangestopbeforestring', k => code.slice(0, k))) return null;
+    if (!find('rangestopbeforestringline', k => code.slice(0, lineStart(k)))) return null;
     const lines = () => code.match(/[^\n]*\n|[^\n]+$/g) ?? [];
     if (o.literatecomment) {
         const ls = lines();
@@ -783,6 +792,12 @@ export function run(args, data, readFile) {
                        `\\xdef\\minted@executable@timestamp{\\detokenize{${timestamp}}}%`];
         if (d && !messages.errors.length) {
             lines.push(`\\xdef\\minted@config@timestamp{\\detokenize{${d.timestamp}}}%`);
+            // (0.7.0 needs minted.sty 3.8.0; its version, from 3.8.0 on)
+            const sty = d.mintedversion?.split('.').map(Number);
+            if (sty && (sty[0] - 3 || sty[1] - 8 || 0) < 0) {
+                lines.push('\\global\\boolfalse{minted@canexec}%');
+                lines.push('\\minted@error{minted Python executable requires minted.sty >= 3.8.0}%');
+            }
             let cachepath = d.cachedir ?? '';
             if (cachepath && !cachepath.endsWith('/')) cachepath += '/';
             lines.push(`\\xdef\\minted@config@cachepath{\\detokenize{${cachepath}}}%`);
