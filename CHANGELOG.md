@@ -5,6 +5,316 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## 2026-11-09: public-beta5
+
+- **The text of a file written by TeX is placed at its source: shadows.**
+  The bytes a `\write` puts in a file keep the place they were printed
+  from (`input_clock_print_tag`), as runs of the bytes copied from a file
+  of the project; when the file is read back, `ttstub_input_shadow` gives
+  the runs of a line still equal to their source and the clock logs them
+  there. The glyphs of a beamer fragile frame are tagged in main.tex, and
+  the table of contents read from the .toc is placed at the sections: the
+  base version an output leaves for the next pass keeps its shadow. A
+  rollback of the output truncates its shadow. LuaTeX too: a byte written
+  alone (XeTeX's putc, LuaTeX's fprintf of a character) takes the place
+  of the token printed, and LuaTeX asks for the runs of the lines it reads
+  through `luatex_input_shadow` (lio.c).
+
+- **The places of the clock follow the edits in the app.** Each entry of
+  the clock is posted with the version of the texts it was read in
+  (`tex_set_version`, given by the worker with the texts). The app keeps
+  the edits it sends by version (`ui/edits.js`) and moves the offsets of
+  an entry with the edits since its version, byte by byte: an edit inside
+  text copied by a `\write` (a title of the table of contents) leaves the
+  rest of it placed, and an edit between the table and the sections moves
+  its entries without reading it again. The driver no longer reposts the
+  places of the shadows, and a rollback no longer reposts the entries
+  kept (the log length is saved with the snapshot), so that they keep
+  their version.
+
+- **minted's highlights are placed in the source, and minted runs in
+  XeLaTeX.** `minted.js` keeps the offsets of the code in the request
+  (`parsePython`) and where each character of the code is written in the
+  highlight; the engine composes them with the shadow of the request,
+  which minted wrote by `\write`, into the shadow of the highlight
+  (`shadow_compose`): its glyphs are tagged in the source and follow the
+  edits, also when minted reuses a highlight of its cache. The escapes of
+  a highlight (`\PYGZob{}`) are `\chardef` in the style written (was
+  `\def...\char`), so the character is typeset at its token.
+  `latexminted()` moves from lio.c to rmain.c and serves XeTeX's
+  `\write18` too (`ttstub_shell_escape`; needs the compartment's setter,
+  written by commode's driver). `\inputminted` is not placed.
+
+- **`\scantokens` text is placed in the source.** The lines of pseudo
+  files are logged where their text was read (the tags of their characters
+  are kept when the line is made), so `\scantokens{...}`, and the code of
+  `\mintinline` and `\mint`, which fvextra reads again with
+  `\scantokens`, are placed. A lone character between spaces (the `x`
+  of `int x = 42;`) is placed only when its neighbours confirm it, so
+  some stay unplaced. Needs the libraries built from commode 07bac07.
+
+- **A file opened while edits are held has the text before them.** The
+  engine looks up a file it has not opened in the files of the page,
+  which already have the edits held in a burst: given then, they were
+  applied twice (and its places read in the wrong version). The lookup,
+  and latexminted, get the text before the held edits (`Session.textOf`).
+
+- **Export PDF works again.** The previous fix made the lookups of
+  `makeHost` read `Session.textOf`, but the export (xdvipdfmx) has no
+  session: every export failed with "Cannot read properties of null".
+  Without a session, the lookups read the files of the project.
+
+- **Outline: no second entry after a newline inserted before a
+  section.** After a backtrack, the scan kept the calls whose parent and
+  tag were those of the calls scanned before, but a position of the clock
+  read again names other text: a newline inserted before `\section` gave
+  its `\par` the tag of the `\section` before, which stayed in the outline
+  as a second entry on the empty line. The calls with a tag from the first
+  entry of the log that changed are scanned again (`ui/outline.js`).
+
+- **Slides: the slide shown no longer jumps back to the first of its
+  frame while typing.** In a burst of edits the engine ships the frame
+  again an overlay at a time; meanwhile the pages found ended at the last
+  one shipped, before the slide shown, and `follow()` went back to the
+  first slide of the frame. It now stays when the frame's pages end at
+  the last page of an output still being made (`outputComplete`), and
+  `follow()` decides again once the run is done.
+
+## 2026-11-08: outline
+
+- **Completion and go to definition, from the engine.** `tex_query`
+  (engine/src/rmain.c, after TeXpresso's engine_retcon.c) reads the input
+  clock of the compartment: the control sequences defined at a place
+  (their meanings and catcodes then), by prefix, the environments, and the
+  place of the definition of a control sequence, in the project or in a
+  file of the bundle; worker.js answers its `query` messages.
+  `ui/complete.js`, after emacs/texpresso.el, completes control sequences
+  after a backslash, environments in `\begin` and `\end` (the open one
+  first), labels with their numbers in `\ref` and the like, citations,
+  packages and classes. F12, Alt+. or a right-click goes to the
+  definition, in the project (Alt+, comes back) or shown read only from
+  the distribution. Up to 5000 control sequences are given: a bare
+  backslash has about 2230 candidates in an ordinary article, and the
+  first 2000 in hash order could leave out `\midrule`.
+
+- **The completion is ranked by how documents use the names.**
+  `usage.json` (`vendor/usage/build.sh`) counts, out of 328 arXiv papers
+  of October 2026, the documents using each package, class, environment
+  and command, in math and in text apart, and how much more a name is used
+  in the preamble, in the environment around (`\caption` in a figure),
+  after the command before (`\label` after `\section`, `\midrule` after
+  `\toprule`) and as the document already uses it. Among the matches as
+  good, the most used where the cursor is come first: `$\se` gives
+  `\setminus`, `\se` `\section`; in math, `\begin{` gives aligned. The
+  service worker keeps the table for offline use.
+
+- **Hints of the commands, environments and packages.** What a command or
+  an environment does, and links to its package's documentation
+  (texdoc.org, CTAN): on the mouse resting on it a second, beside the
+  option selected in the completion, in the right-click menu and in the
+  title of a definition from the distribution. `vendor/hints`
+  (`ui/hints.js`) describes LaTeX, the primitives and the 70 most used
+  packages, in the file the engine says defines each command. The hint of
+  a math symbol shows its character (`\leq`: ≤), also beside each
+  completion option: `symbols.json`, 1414 of them, from unicode-math's
+  table.
+
+- **The package of an undefined command, suggested.** On a command the
+  engine has undefined where it is, the hint says which package defines it
+  (`\mathbb`: amssymb, also amsfonts, bbold), unless the document loads
+  one of them. An "Undefined control sequence" of the problems gets an
+  "Add \usepackage{NAME}" button, adding it to the preamble of the main
+  file after its last `\usepackage`. `providers.json`: the packages
+  defining each of 609 commands, found by asking the engine what each of
+  the 166 packages of the arXiv sample adds to an article.
+
+- **Each error at its own place, with its column.** An error was placed at
+  the place of the error before it: TeX's error routine records an error
+  in the clock after its diagnostic is finished, so `ttstub_diag_finish`
+  took the previous one (the first had none; the others showed both
+  places, "main.tex:3: main.tex:5: Missing $ inserted", and the problems
+  listed them twice). The diagnostic now waits for the clock to record the
+  error. Its place is in a file of the user: `tag_line` climbs from a file
+  of the distribution to where the user's file read it (an error in
+  amsmath.sty is at its `\usepackage` line). The column, at the backslash
+  of the control sequence read last, is shown by the problems and the
+  cursor put there; LuaTeX's errors get it too.
+
+- **The trace of an error.** In the problems, a "trace" link shows the
+  token at fault, the macro calls it was in, innermost first, and the
+  place TeX was reading, each opening its place (a file of the
+  distribution in the read-only view). The engine numbers the errors of
+  its clock in the diagnostics (`#N#`) and answers `QUERY_TRACE` for one,
+  mapping the frames only then. The macros of the format have no places,
+  so they are not in it.
+
+- **The outline of the document.** Outline, beside Files in the sidebar
+  (`ui/outline.js`): the parts, chapters, sections... and the frames of a
+  beamer presentation, from the macro calls of the input clock. Only those
+  TeX ran (not in comments, `\iffalse`, files not read), in the order it
+  ran them, `\input` files included; a sectioning command in a macro of
+  the project is shown at the call of the macro. Clicking an entry goes to
+  it; the one the cursor is in is marked. While the engine runs again,
+  the entries it has not reached yet stay from its last run, moved by the
+  edits. The calls are scanned once: after a backtrack, from the first
+  that changed (9 ms for 38k calls after an edit).
+
+- **The background analyses wait for the typing to pause.**
+  `whenIdle(key, fn)` runs the tasks of a key once, when the engine goes
+  on past the pages in the viewport: `TYPING_IDLE_MS` (300 ms, as
+  worker.js) after the last edit, and not while the engine is held by the
+  typing (its messages `typing` to `idled`). While typing, the outline
+  only composes the changes; moving its entries, scanning the calls and
+  marking the entry of the cursor happen once at the pause. Hidden, it
+  keeps nothing and is computed again when shown.
+
+- **A dark theme for the preview and the site.** The renderer recolors as
+  it draws (`renderer/color.js`, `darkPalette`): white made the theme's
+  background, black its text, the lightness of the other colors inverted
+  with their hue kept; not the images, nor the soft masks. A setting, also
+  in the View menu: Theme applies to the preview (on by default). The
+  slide window and the exported PDF keep the document's colors. The site
+  has a dark theme too, the system's or chosen with a button of the
+  header, kept in localStorage (the typeset page of the demo stays
+  white).
+
+- **`deploy.sh site` deploys the site alone**, its Worker, leaving the app
+  as it is (`build_site`, which `app` still runs). Only with a site on a
+  host of its own (`SITE_URL`); otherwise the site goes with the app's
+  Worker.
+
+## 2026-11-08: public-beta4
+
+- **Slides: typing over a selection made in the preview reaches the
+  editor.** A click on the slide gave the keys to the slide navigation,
+  also after a selection made there, so the typing over it went nowhere.
+  A drag or a double or triple click now keeps the editor focused; a plain
+  click still gives the arrows to the slides.
+
+- **Test deployments without a landing page.** `deploy.sh`:
+  `SITE_URL=none` puts the app alone at the root of its host, with its
+  headers everywhere, and redirects its former folder there (the projects
+  stay, the host being the same). test and preprod are deployed so,
+  `/beta/` redirected to `/`.
+
+- **The feedback treated in `deploy/db.sh`.** `feedback` lists the
+  messages densely (number, date, sender, version, status), those still
+  open by default; `conversations` groups them by browser; `treat` marks
+  messages (numbers or ranges) with a status (done, later, wontfix,
+  spam...) and a note, `reopen` opens them again. The columns are added to
+  an existing database by `migrate`, which `deploy.sh app` runs.
+
+## 2026-11-08: public-beta3
+
+- **Preview cursor: on the name of a macro call, before all it made.**
+  With the caret on a call of a macro of the document
+  (`\testmacro{alpha}`), the cursor of the preview jumped: the glyphs made
+  by its definition are placed at the call, and came before those of its
+  arguments. `ui/tags.js` now puts the caret before all the call made,
+  its arguments too; just after a name with no arguments, after all it
+  made. When no glyph has the call (LuaTeX gives calls only for the
+  macros of the distribution), the first glyph of its arguments.
+
+- **Preview cursor: of the places of a text written several times, the
+  one nearest the last click or caret.** A macro writing its argument
+  twice, or a definition used here and there, puts the same text at
+  several places; of the glyphs as near the place, `tags.caret` now takes
+  the one nearest where the caret was drawn or the preview clicked last,
+  its page first, instead of the first one.
+
+- **The settings list the dictionaries in a list of its own height**,
+  the chosen ones first.
+
+## 2026-11-08: public-beta2
+
+- **LuaLaTeX in XDV: LuaTeX's PDF mode written as DVI.** The LuaTeX engine
+  runs with `--output-format=xdv` (commode's luatex-xdv.patch): the PDF
+  mode, `\ifpdf` true, LaTeX's luatex drivers, `\pdfextension` and the
+  resources, written as DVI with the specials of dvipdfmx, which the
+  renderer and xdvipdfmx read. The hook forcing the dvipdfmx drivers is
+  gone. lio.c gets the shims of libpng and pplib (`kpse_io_png_init_io`,
+  `kpse_io_ppdoc_load`) reading the images through the handles. Needs the
+  libraries built from commode f1a50d3 and a new LuaTeX format
+  (`deploy/luatex-format.sh`).
+
+- **pgf's resources page by page, and pages drawn again when objects they
+  refer to come later.** The format is made through
+  texpresso-lualatex.ini again, which puts texpresso-xdv.tex in it: pgf's
+  resources (ExtGState, Pattern, ColorSpace) go in the page resources,
+  instead of three objects filled at the end of the document, for which
+  the engine held each end of page until the next one (not with
+  l3pdfmanagement, which has its own). And a page drawn with references to
+  objects not defined yet is drawn again once they are
+  (`PdfStore.missing`): the first pages were left opaque.
+
+- **minted in LuaLaTeX, answered in the worker with highlight.js.**
+  minted 3 runs latexminted by the restricted shell escape (now allowed
+  for it, lkpse.c) and talks to it through files; `lio_system` reads the
+  request, asks the host (`app/minted.js`) and writes the files it returns
+  as outputs of TeX, not counted as stale reads by converge.
+  `app/minted.js` emulates latexminted 0.6.0 (config, styledef,
+  highlight, batch, clean, with minted's options and messages, and a
+  cache of the highlighted code), so that minted highlights each block
+  when it meets it instead of leaving `<MINTED>` until a second pass. The
+  styles are those of Pygments 2.19.1 (`deploy/minted-data.py`); the code
+  is split by highlight.js 11.12.0 (`app/vendor/highlight`), its scopes
+  given Pygments' token types: 92% of the characters in the same group on
+  20 languages, byte for byte with the plain text lexer.
+
+- **luatexja's cache files no longer fail to open.** In luatex-cache
+  (lio.c), a missing name with an extension is not a directory: lualibs's
+  `file.is_readable` took luatexja's missing cache files for readable.
+
+- **Transparency no longer turns the color black.** A pdfcolorstack
+  whose literals are not colors (the transparent package's stack,
+  `/TRP0 gs`) made the current color the top of that stack, which had
+  none: black. piton's invisible indentation (white, transparency 0) was
+  drawn as black dots. Such literals now leave the color and are run as
+  PDF code, as dvipdfmx writes them (`renderer/color.js`, `xdv.js`).
+
+- **Spelling.** Checked on the prose of LaTeX only (`ui/spell.js`):
+  commands, math, comments, labels, references, citations and verbatim
+  are left out. In the settings: off, by the browser (the default, given
+  the language of babel or polyglossia), or by TeXpresso's own Hunspell
+  checker (`ui/hunspell.js`, `spell-worker.js`) in the languages the
+  document loads and those ticked, several at once (a word is right in any
+  of them); words added are kept in this browser. 19 dictionaries, from
+  nixpkgs' hunspellDicts, are made by `app/vendor/dictionaries/build.sh`,
+  not in git (`deploy.sh` warns without them); the settings list each
+  with its license and a link to its sources.
+
+- **Each file opens where it was left**: its scroll position and cursor,
+  kept in the project (`meta.views`) across reloads.
+
+- **Hidden files.** Right-click ▸ Hide (Hide its files on a folder)
+  moves files of the project to a Hidden files pane under the list, where
+  a click opens one and ⊕ puts it back; TeX still reads them. The
+  auxiliary files the project holds (.aux, .log, .toc, .bbl, .synctex.gz,
+  minted's files, the PDF of the main file...) are hidden from the start,
+  unless Hide auxiliary files is unticked. Kept per project
+  (`meta.hidden`, `meta.hideAux`).
+
+- **A slide window, for a projector.** ⧉ in slides mode opens the slide
+  of the preview in a window of its own, to move to a projector or a
+  second screen while editing; it follows the preview and shows the
+  changes as they compile. The arrow keys move between slides there too,
+  F or a double-click puts it in full screen.
+
+- **Vim keys: u, Ctrl-R, `:undo` and `:redo` in a shared project.** They
+  ran CodeMirror's history commands, but the files of a shared project
+  have a `Y.UndoManager` (`ui/collab.js`) instead: they did nothing. They
+  now run the commands of Ctrl-Z and its redo, as the Edit menu does.
+
+## 2026-11-07: public-beta1
+
+- **import.html is framed by the former address only, where it is
+  served.** Cloudflare's HTML handling answers `import.html` and
+  `dropbox.html` with a redirect to `/import` and `/dropbox` (307). The
+  frame policy of import.html (`frame-ancestors` the site's origin) was
+  set only on the .html path, so the page served at `/import` had none,
+  and `deploy.sh check` reported both pages failing. The policy is set on
+  `/import` too, and the check follows the redirect.
+
 ## 2026-11-07: luatex-beta6
 
 - **The app moves to a host of its own, edit.texpresso.app; the site
@@ -62,6 +372,18 @@ wrong or new, and its consequences. Known problems are in
   `node deploy/minify.mjs -stack MAPS < stack` gives the places in the
   sources of a crash report's stack. `NO_MINIFY=1` deploys them as they
   are.
+
+- **A privacy policy**, at texpresso.app/privacy, linked from the landing
+  page: the documents stay in the browser; what reaches the servers
+  (downloads of TeX Live, feedback, crash reports, the encrypted changes
+  of shared projects, kept 7 days); Dropbox and GitHub talked to directly;
+  the services used (Cloudflare, Google Fonts for the site); the e-mail
+  addresses of the waitlist. contact@texpresso.app is given there and on
+  the landing page.
+
+- **Dropbox sync is on in production**: `prod.conf` sets
+  `DROPBOX_APP_KEY` (no secret: it is in the deployed `config.js`, OAuth
+  with PKCE). Without it there is no ☁ button.
 
 ## 2026-11-07: luatex-beta5
 
