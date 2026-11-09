@@ -408,9 +408,20 @@
   body.swap[data-orient=rows] #editor { border-top: 1px solid var(--border); }
   body.swap[data-orient=rows] #split-editor { bottom: auto; top: -4px; }
 
-  #settings-dialog fieldset { border: none; margin: .4rem 0 0; padding: 0; }
-  #settings-dialog legend { padding: 0; margin-bottom: .1rem; }
+  /* topics, folded: the ones open stay open (settings.open) */
+  #settings-dialog { width: min(32rem, calc(100vw - 3rem)); max-width: none; box-sizing: border-box; overflow-x: hidden; }
+  #settings-dialog details { border-top: 1px solid var(--border); }
+  #settings-dialog details:last-of-type { border-bottom: 1px solid var(--border); margin-bottom: .6rem; }
+  #settings-dialog summary { cursor: pointer; padding: .45rem 0; font-weight: 600; user-select: none; }
+  #settings-dialog details[open] { padding-bottom: .5rem; }
+  #settings-dialog fieldset { border: none; margin: 0; padding: 0; }
   #settings-dialog fieldset label { display: inline-flex; margin-right: .8rem; }
+  /* a field with its name before it */
+  #settings-dialog label.row { display: flex; align-items: center; gap: .5rem; margin: .2rem 0; }
+  #settings-dialog label.row :is(input, select) { flex: 1; min-width: 0; }
+  #settings-dialog .ai-test { display: flex; align-items: baseline; gap: .6rem; margin: .3rem 0 0; }
+  #ai-status { color: var(--muted); font-size: .8rem; }
+  #ai-status.error { color: var(--error); }
   #settings-dialog .hint { color: var(--muted); font-size: .8rem; margin: -.2rem 0 .3rem 1.6rem; }
   /* an option of the one above it: grayed out while that one is off */
   #settings-dialog .sub-option { margin-left: 1.6rem; }
@@ -769,22 +780,31 @@
   <form method="dialog">
     <p class="dlg-title">Settings</p>
     <p class="dlg-note">Kept in this browser.</p>
-    <label><input type="checkbox" name="cursor"> Show the cursor in the preview</label>
-    <p class="hint">The preview scrolls to keep it in view.</p>
-    <div class="sub-option">
-      <label><input type="checkbox" name="predict"> Show typing immediately</label>
-      <p class="hint">Before the engine catches up, without kerning.</p>
-    </div>
-    <label><input type="checkbox" name="swap"> Preview on the left</label>
-    <label><input type="checkbox" name="vim"> Vim keys</label>
-    <p class="hint">In the editor: Esc for normal mode, <kbd>:w</kbd> saves.</p>
-    <label><input type="checkbox" name="lowPower"> Low power</label>
-    <p class="hint">Only the pages on screen are compiled; the next ones as you scroll to them. Saves battery on
-      long documents.</p>
-    <label><input type="checkbox" name="crashes"> Send crash reports</label>
-    <p class="hint" id="crashes-hint">When the engine or the app fails: the error, the app's version and the browser,
-      never your documents. Repeats are sent once a day.</p>
-    <fieldset><legend>Spelling</legend>
+    <details data-topic="editor">
+      <summary>Editor and preview</summary>
+      <label><input type="checkbox" name="cursor"> Show the cursor in the preview</label>
+      <p class="hint">The preview scrolls to keep it in view.</p>
+      <div class="sub-option">
+        <label><input type="checkbox" name="predict"> Show typing immediately</label>
+        <p class="hint">Before the engine catches up, without kerning.</p>
+      </div>
+      <label><input type="checkbox" name="swap"> Preview on the left</label>
+      <label><input type="checkbox" name="vim"> Vim keys</label>
+      <p class="hint">In the editor: Esc for normal mode, <kbd>:w</kbd> saves.</p>
+    </details>
+    <details data-topic="theme">
+      <summary>Theme</summary>
+      <fieldset>
+        <label><input type="radio" name="theme" value="auto"> Auto</label>
+        <label><input type="radio" name="theme" value="light"> Light</label>
+        <label><input type="radio" name="theme" value="dark"> Dark</label>
+      </fieldset>
+      <label><input type="checkbox" name="darkPages"> Theme applies to the preview</label>
+      <p class="hint">Dark, the pages take the colors of the theme, their colors inverted (not those of
+        the images). The slide window and the PDF keep those of the document.</p>
+    </details>
+    <details data-topic="spelling">
+      <summary>Spelling</summary>
       <label><input type="radio" name="spell" value="off"> Not checked</label>
       <label><input type="radio" name="spell" value="browser"> By the browser</label>
       <p class="hint">In the languages of the browser's settings.</p>
@@ -795,21 +815,48 @@
         <div id="spell-dicts"></div>
       </div>
       <p class="hint">Only the text of the sources is checked: not commands, math, labels, references...</p>
-    </fieldset>
-    <fieldset><legend>Theme</legend>
-      <label><input type="radio" name="theme" value="auto"> Auto</label>
-      <label><input type="radio" name="theme" value="light"> Light</label>
-      <label><input type="radio" name="theme" value="dark"> Dark</label>
-      <label><input type="checkbox" name="darkPages"> Theme applies to the preview</label>
-      <p class="hint">Dark, the pages take the colors of the theme, their colors inverted (not those of
-        the images). The slide window and the PDF keep those of the document.</p>
-    </fieldset>
-    <fieldset><legend>This project</legend>
-      <label>Compiled with <select name="bundle"></select></label>
-      <label>Engine <select name="engine"></select></label>
-    </fieldset>
-    <p class="hint" id="bundle-hint"></p>
-    <p class="hint" id="engine-hint"></p>
+    </details>
+    <details data-topic="project">
+      <summary>This project</summary>
+      <label class="row">Compiled with <select name="bundle"></select></label>
+      <p class="hint" id="bundle-hint"></p>
+      <label class="row">Engine <select name="engine"></select></label>
+      <p class="hint" id="engine-hint"></p>
+    </details>
+    <details data-topic="ai">
+      <summary>AI assistant</summary>
+      <label><input type="checkbox" name="aiEnabled"> Enable the assistant</label>
+      <p class="hint">It answers in the AI tab of the conversation panel, with a model of the provider of your
+        choice and your API key. What you ask, and the files it reads, go from this browser to that provider,
+        under its terms; never through TeXpresso.</p>
+      <div class="sub-option" id="ai-options">
+        <label class="row">Provider <select name="aiProvider"></select></label>
+        <div id="ai-custom">
+          <label class="row">URL <input type="url" name="aiUrl" placeholder="https://example.com/v1"
+            spellcheck="false" autocomplete="off"></label>
+          <label class="row">Format <select name="aiFormat"></select></label>
+          <p class="hint">The endpoint's base: requests go to …/messages, …/chat/completions, …/models.</p>
+        </div>
+        <label class="row">API key <input type="password" name="aiKey" spellcheck="false" autocomplete="off"></label>
+        <p class="hint" id="ai-key-hint"></p>
+        <label><input type="checkbox" name="aiRemember"> Remember the key on this device</label>
+        <p class="hint">Else it is forgotten when the tab closes.</p>
+        <label class="row">Model <input name="aiModel" list="ai-models" spellcheck="false" autocomplete="off"
+          placeholder="List them below"></label>
+        <datalist id="ai-models"></datalist>
+        <p class="ai-test"><button type="button" id="ai-test">List the models</button>
+          <span id="ai-status" role="status"></span></p>
+      </div>
+    </details>
+    <details data-topic="system">
+      <summary>Performance and privacy</summary>
+      <label><input type="checkbox" name="lowPower"> Low power</label>
+      <p class="hint">Only the pages on screen are compiled; the next ones as you scroll to them. Saves battery on
+        long documents.</p>
+      <label><input type="checkbox" name="crashes"> Send crash reports</label>
+      <p class="hint" id="crashes-hint">When the engine or the app fails: the error, the app's version and the browser,
+        never your documents. Repeats are sent once a day.</p>
+    </details>
     <div class="buttons"><button value="close" class="primary">Close</button></div>
   </form>
 </dialog>
@@ -983,6 +1030,7 @@
     import { BUNDLES, DEFAULT_BUNDLE, ENGINES, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URLS, VERSION }
         from './config.js';
     import { setupFeedback } from './ui/feedback.js';
+    import { PROVIDERS, FORMATS, CUSTOM, providerConfig, listModels, loadKey, keyRemembered, saveKey } from './ui/ai.js';
     import { setupCrashes } from './ui/crashes.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
     import { authorship, refreshAuthors } from './ui/authors.js';
@@ -1045,9 +1093,12 @@
     // Settings of this browser (the ⚙ dialog): the place of the cursor in the
     // preview (null until set: shown with the tags, see showCursor), the
     // preview on the left, Vim keys, the theme (auto follows the system),
-    // crash reports
+    // crash reports, the topics open in the dialog, the AI assistant (off
+    // until enabled; its provider, and the model chosen for each provider:
+    // see ui/ai.js, which keeps the keys)
     const SETTINGS_KEY = 'texpresso.settings';
-    const settings = { cursor: null, swap: false, vim: false, theme: 'auto', darkPages: true, crashes: true, lowPower: false };
+    const settings = { cursor: null, swap: false, vim: false, theme: 'auto', darkPages: true, crashes: true, lowPower: false,
+                       open: ['editor'], ai: { enabled: false, provider: PROVIDERS[0].id, models: {} } };
     try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {}); } catch {}
     const saveSettings = () => {
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
@@ -1393,7 +1444,7 @@
             ...words.length ? words.map(w => [w, () => replace(w)]) : [['(no suggestions)', () => {}]],
             null,
             [`Add “${hit.word}” to the dictionary`, () => speller.addWord(hit.word)],
-            ['Spelling settings…', () => { fillSettingsForm(); $('settings-dialog').showModal(); }],
+            ['Spelling settings…', () => showSettings('spelling')],
         ], e.clientX, e.clientY);
     });
 
@@ -2734,11 +2785,98 @@
         settingsForm.theme.value = settings.theme;
         settingsForm.darkPages.checked = settings.darkPages;
         renderBundles();
+        fillAi();
+        for (const topic of settingsForm.querySelectorAll('details'))
+            topic.open = settings.open.includes(topic.dataset.topic);
     }
-    $('settings').addEventListener('click', () => {
-        fillSettingsForm();
-        $('settings-dialog').showModal();
+    // The topics open stay open
+    for (const topic of settingsForm.querySelectorAll('details')) topic.addEventListener('toggle', () => {
+        settings.open = [...settingsForm.querySelectorAll('details[open]')].map(d => d.dataset.topic);
+        saveSettings();
     });
+    function showSettings(topic) {
+        fillSettingsForm();
+        if (topic) settingsForm.querySelector(`details[data-topic=${topic}]`).open = true;
+        $('settings-dialog').showModal();
+    }
+
+    // The AI assistant's provider: a preset, or a custom endpoint (its URL
+    // and format); the key and the model of each provider are kept apart,
+    // so that coming back to one finds them
+    function fillAi() {
+        const form = settingsForm;
+        form.aiEnabled.checked = settings.ai.enabled;
+        form.aiProvider.replaceChildren(...PROVIDERS.map(p => new Option(p.name, p.id)), new Option('Custom…', CUSTOM));
+        form.aiProvider.value = settings.ai.provider;
+        if (!form.aiProvider.value) form.aiProvider.value = settings.ai.provider = PROVIDERS[0].id;
+        form.aiFormat.replaceChildren(...FORMATS.map(f => new Option(f.name, f.id)));
+        form.aiFormat.value = settings.ai.format ?? 'openai';
+        form.aiUrl.value = settings.ai.url ?? '';
+        fillAiProvider();
+    }
+    function fillAiProvider() {
+        const form = settingsForm, provider = form.aiProvider.value;
+        const { preset } = providerConfig(settings.ai);
+        $('ai-custom').hidden = provider !== CUSTOM;
+        form.aiKey.value = loadKey(provider);
+        form.aiKey.placeholder = preset?.local ? 'None needed' : '';
+        form.aiRemember.checked = keyRemembered(provider);
+        form.aiModel.value = settings.ai.models?.[provider] ?? '';
+        const hint = $('ai-key-hint');
+        hint.replaceChildren();
+        if (preset?.note) hint.append(preset.note);
+        if (preset?.keyUrl) hint.append('From ', Object.assign(document.createElement('a'),
+            { textContent: new URL(preset.keyUrl).host, href: preset.keyUrl, target: '_blank', rel: 'noopener' }),
+            '; it may cost per use.');
+        hint.hidden = !hint.childNodes.length;
+        $('ai-models').replaceChildren();
+        aiStatus('');
+        for (const input of $('ai-options').querySelectorAll('input, select, button'))
+            input.disabled = !settings.ai.enabled;
+    }
+    function aiStatus(text, error = false) {
+        $('ai-status').textContent = text;
+        $('ai-status').classList.toggle('error', error);
+    }
+    function changeAi(target) {
+        const form = settingsForm, ai = settings.ai, provider = form.aiProvider.value;
+        if (target === form.aiKey || target === form.aiRemember) {
+            saveKey(provider, form.aiKey.value.trim(), form.aiRemember.checked);
+            return aiStatus('');
+        }
+        // (the model field is still that of the provider before)
+        ai.models = { ...ai.models, [ai.provider]: form.aiModel.value.trim() };
+        ai.enabled = form.aiEnabled.checked;
+        ai.provider = provider;
+        ai.url = form.aiUrl.value.trim();
+        ai.format = form.aiFormat.value;
+        saveSettings();
+        if (target === form.aiModel) return;
+        fillAiProvider();
+    }
+    // (Enter in a field would close the dialog)
+    for (const name of ['aiUrl', 'aiKey', 'aiModel']) settingsForm[name].addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        e.target.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    // The models of the endpoint, to choose from: tells whether the URL,
+    // the format and the key work
+    $('ai-test').addEventListener('click', async () => {
+        const provider = settingsForm.aiProvider.value;
+        aiStatus('Asking…');
+        try {
+            const models = await listModels(providerConfig(settings.ai), loadKey(provider));
+            if (settingsForm.aiProvider.value !== provider) return;
+            $('ai-models').replaceChildren(...models.map(id => new Option(id)));
+            aiStatus(models.length ? `${models.length} models: choose one in the Model field.`
+                     : 'It works, but lists no models: type the name of one.');
+            if (models.length) settingsForm.aiModel.focus();
+        } catch (e) {
+            if (settingsForm.aiProvider.value === provider) aiStatus(e.message, true);
+        }
+    });
+    $('settings').addEventListener('click', () => showSettings());
     // A setting changed elsewhere (the main menu): as from the form
     function changeSetting(name, value) {
         fillSettingsForm();
@@ -2787,6 +2925,7 @@
     settingsForm.addEventListener('change', e => {
         if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
         if (e.target === settingsForm.engine) return changeEngine(e.target.value);
+        if (e.target.name?.startsWith('ai')) return changeAi(e.target);
         if (e.target === settingsForm.cursor) settings.cursor = settingsForm.cursor.checked;
         // (typing is shown at the cursor)
         settingsForm.predict.disabled = !settingsForm.cursor.checked;
