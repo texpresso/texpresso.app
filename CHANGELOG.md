@@ -80,6 +80,15 @@ wrong or new, and its consequences. Known problems are in
   the last page of an output still being made (`outputComplete`), and
   `follow()` decides again once the run is done.
 
+- **The cursor no longer drifts on characters of several bytes (kanji).**
+  The tags count the bytes of the source (UTF-8), the editor's columns
+  characters: `Tags.place` gave a byte column, `Tags.stretches` added a
+  column to a byte offset, and the caret took tag differences for
+  character counts. Each kanji (3 bytes) moved the cursor between the
+  preview and the editor further along the line; accented letters too,
+  by one. The conversions go through the text (`ui/tags.js`), the
+  outline's column too.
+
 ## 2026-11-08: outline
 
 - **Completion and go to definition, from the engine.** `tex_query`
