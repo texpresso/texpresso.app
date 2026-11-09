@@ -177,7 +177,9 @@
   #files li.dir .folder { width: 1rem; height: 1rem; }
   #files li.dir .count { margin-left: .4rem; font-size: .75rem; opacity: .8; }
   #files li .actions { display: none; }
-  #files li.file:hover .actions { display: flex; }
+  /* (no height of their own: shown on hover, they do not change the row's,
+     whatever the height of the browser's buttons) */
+  #files li.file:hover .actions { display: flex; align-items: center; height: 0; }
   #files li .main-mark { color: var(--star); margin: 0 .2rem; }
   /* Rewritten by TeX: the project's version is not the one read */
   #files li.rewritten .name { color: var(--warning); font-style: italic; }
