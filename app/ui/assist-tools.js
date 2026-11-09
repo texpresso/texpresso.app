@@ -47,11 +47,23 @@ function changesOf(path, text, edits) {
             if (text !== '') throw new Error(`Edit ${i + 1}: an empty old_text is only for an empty file.`);
             at = 0;
         } else {
+            // (the numbers of read_file's lines copied too)
+            if (/^ *\d+  /.test(old) && old.split('\n').every(l => /^ *\d+  /.test(l))) {
+                old = old.replace(/^ *\d+  /gm, '');
+                if (now.split('\n').every(l => /^ *\d+  /.test(l))) now = now.replace(/^ *\d+  /gm, '');
+            }
             at = text.indexOf(old);
-            if (at < 0) throw new Error(`Edit ${i + 1}: old_text is not in ${path} (read the file again: it may have changed, `
-                                        + 'and the text must match exactly, spaces included).');
-            if (text.indexOf(old, at + 1) >= 0) throw new Error(`Edit ${i + 1}: old_text is in ${path} more than once: `
-                                                                + 'include more of the text around it.');
+            if (at >= 0 && text.indexOf(old, at + 1) >= 0)
+                throw new Error(`Edit ${i + 1}: old_text is in ${path} more than once: include more of the text around it.`);
+            if (at < 0) {
+                // Else the same words, the spaces and line breaks aside
+                const found = [...text.matchAll(spacesAside(old))];
+                if (found.length > 1) throw new Error(`Edit ${i + 1}: old_text is in ${path} more than once: include more of the text around it.`);
+                if (!found.length) throw new Error(`Edit ${i + 1}: old_text is not in ${path}. ${mismatch(text, old)} `
+                                                   + 'Copy the text exactly (read_file again: the file may have changed).');
+                at = found[0].index;
+                old = found[0][0];
+            }
         }
         let p = 0, q = 0;
         while (p < old.length && p < now.length && old[p] === now[p]) p++;
@@ -101,6 +113,25 @@ function pageIndex(app, page) {
     if (!count) throw new Error('The document has no pages yet.');
     if (!Number.isInteger(page) || page < 1 || page > count) throw new Error(`No page ${page}: the document has ${count}.`);
     return page - 1;
+}
+
+// A pattern of a text, any spaces and line breaks for its spaces
+const spacesAside = old => new RegExp(old.trim().split(/\s+/)
+    .map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g');
+
+// Where a text not found stops matching: its longest beginning found
+function mismatch(text, old) {
+    let lo = 0, hi = old.length;
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (text.includes(old.slice(0, mid))) lo = mid;
+        else hi = mid - 1;
+    }
+    if (lo < 10) return 'Not even its beginning is.';
+    const at = text.indexOf(old.slice(0, lo)) + lo;
+    const show = t => JSON.stringify(t.slice(0, 60));
+    return `Its first ${lo} characters are, at line ${text.slice(0, at).split('\n').length}; then the file has `
+        + `${show(text.slice(at))} where old_text has ${show(old.slice(lo))}.`;
 }
 
 const problemList = app => app.problems()

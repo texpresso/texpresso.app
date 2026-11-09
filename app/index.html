@@ -1228,6 +1228,8 @@
     // AI assistance once enabled in the settings, in the sidebar and the
     // View menu
     const panelPane = tab => $('feedback-dialog').querySelector(`.pane[data-tab=${tab}]`);
+    // The conversation of AI assistance about a project, kept in this browser
+    const aiConversationKey = id => `texpresso.ai.conversation.${id}`;
     // The changes of AI assistance, under review in the editor (see
     // ui/review.js)
     const review = new Review({
@@ -1378,6 +1380,19 @@
         settings: () => showSettings('ai'),
         changed: () => panel.refresh(),
         review,
+        store: {
+            load() {
+                try { return JSON.parse(localStorage.getItem(aiConversationKey(project.id))); } catch { return null; }
+            },
+            save(data) {
+                try {
+                    if (data?.history.length) localStorage.setItem(aiConversationKey(project.id), JSON.stringify(data));
+                    else localStorage.removeItem(aiConversationKey(project.id));
+                } catch (e) {
+                    console.warn('AI assistance: the conversation is not kept:', e.message);
+                }
+            },
+        },
         show({ path, from }) {
             openFile(path);
             reveal('edit');
@@ -2792,6 +2807,7 @@
     }
     async function deleteProject(p) {
         if (!confirm(`Delete the project "${p.name}" and all its files? This cannot be undone.`)) return;
+        try { localStorage.removeItem(aiConversationKey(p.id)); } catch {}
         if (p.id !== project.id) {
             if (p.share) await forgetShare(p.share);
             await Project.delete(p.id);
@@ -3084,7 +3100,7 @@
         const { preset } = providerConfig(settings.ai);
         $('ai-custom').hidden = provider !== CUSTOM;
         form.aiKey.value = loadKey(provider);
-        form.aiKey.placeholder = preset?.local ? 'None needed' : '';
+        form.aiKey.placeholder = preset?.local ? 'None needed' : preset ? '' : 'If the endpoint asks for one';
         form.aiRemember.checked = keyRemembered(provider);
         form.aiModel.value = settings.ai.models?.[provider] ?? '';
         const hint = $('ai-key-hint');
