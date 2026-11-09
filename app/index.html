@@ -4346,6 +4346,7 @@
 
     // Show the slide of the cursor, once it is in the preview
     function follow() {
+        if (paged) return void (followPending = false);
         followPending = true;
         if (!slides || !openPath || $('source').hidden) return;
         const page = slideOfCursor();
@@ -4355,21 +4356,21 @@
     }
 
     // A click on a slide leaves the focus in the editor (to type at the
-    // place clicked), whose PageUp/PageDown then move between slides, until
-    // a click in the editor gives them back (see slidePage). Without the
-    // editor, the preview takes the focus: arrows, PageUp/PageDown, Space,
-    // Home and End move between slides.
-    let clickedInPreview = false;
-    $('pages').addEventListener('pointerdown', () => { clickedInPreview = true; });
-    editor.dom.addEventListener('pointerdown', () => { clickedInPreview = false; });
+    // place clicked), whose PageUp/PageDown move between slides (see
+    // slidePage). Without the editor, the preview takes the focus: arrows,
+    // PageUp/PageDown, Space, Home and End move between slides.
     $('pages').addEventListener('click', () => {
         if (!slides) return;
         if ($('source').hidden) $('pages').focus({ preventScroll: true });
         else editor.focus();
     });
     $('pages').addEventListener('keydown', e => { if (slides) slideKey(e); });
+    // (paged: the slide shown was chosen by the keys since the cursor last
+    // moved or the text changed, which follow then leaves)
+    let paged = false;
     function slidePage(move) {
-        if (!slides || !clickedInPreview || !$('pages').clientHeight) return false;
+        if (!slides || !$('pages').clientHeight) return false;
+        paged = true;
         preview.goto(Math.max(0, Math.min(preview.current + move, preview.count - 1)));
         return true;
     }
@@ -5257,6 +5258,7 @@
 
     function onEdit(changes) {
         lastEdit = performance.now();
+        paged = false;
         followPending = true;
         onSlidesEdit();
         if (openPath) {
@@ -5290,6 +5292,7 @@
     // fromPreview: placed by a click or a drag on the preview, which shows
     // it already (the preview does not scroll under the pointer)
     function onCursor(fromPreview = false) {
+        paged = false;
         whenIdle('outline-mark', markOutline);
         // The caret follows at once, kept on screen
         if (!fromPreview) cursorMoved = true;
