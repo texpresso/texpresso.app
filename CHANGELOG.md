@@ -7,6 +7,9 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Sync with a folder, in a browser without it** (Firefox, Safari, on
+  phones) explains why in a dialog, instead of a notice at the top that
+  went away before it was read.
 - **The welcome document is up to date** (`app/manual.tex`, the example
   of a new project): the help while writing (completion, hints, go to
   the definition, spelling, AI assistance), the traces and package
