@@ -2807,7 +2807,9 @@ int ttstub_get_file_md5(char const *path, char *digest)
 
 // What the host has of the clock: entries of the log, files and calls, and
 // the length of the names posted
-static struct { int log, files, calls; size_t names; } clock_posted;
+// (end: where the last entry posted ended then, the clock of the next
+// byte; UINT32_MAX after a backtrack)
+static struct { int log, files, calls; size_t names; uint32_t end; } clock_posted;
 // The length of the log in the snapshot restored (outside_restore)
 static int clock_log_restored;
 
@@ -2825,9 +2827,22 @@ static uint32_t text_version;
 // version its text was read in, and the host moves its offset with the
 // edits made since (the edits of a text read before them do not
 // invalidate it: a table of contents read back from the .toc).
+//
+// The last entry grows as the lines that follow its bytes are read, in the
+// version of then: it is posted again with that version when it grew. Its
+// bytes read before are in it too: an edit is past what the engine read
+// (or it rolls back before it, the entry cut there), so it does not move
+// them.
 static void post_clock(void)
 {
   unsigned char buf[20 * 64];
+  if (clock_posted.log > 0 && clock_posted.log <= input_clock_log_len)
+  {
+    int last = clock_posted.log - 1;
+    uint32_t end = last + 1 < input_clock_log_len ? input_clock_log[last + 1].clock : input_clock;
+    if (end != clock_posted.end)
+      clock_posted.log = last;
+  }
   while (clock_posted.log < input_clock_log_len)
   {
     int n = input_clock_log_len - clock_posted.log;
@@ -2845,6 +2860,7 @@ static void post_clock(void)
     post_output(CHAN_CLOCK, 20 * clock_posted.log, buf, 20 * n, NULL, 0);
     clock_posted.log += n;
   }
+  clock_posted.end = input_clock;
   for (; clock_posted.files < input_clock_file_count; clock_posted.files++)
   {
     const char *name = input_clock_files[clock_posted.files];
@@ -2876,6 +2892,8 @@ static void truncate_clock(void)
 {
   if (clock_posted.log > clock_log_restored)
     clock_posted.log = clock_log_restored;
+  // (the last entry kept is read on in the version now)
+  clock_posted.end = UINT32_MAX;
   if (clock_posted.calls > input_clock_call_count)
     clock_posted.calls = input_clock_call_count;
   if (clock_posted.files > input_clock_file_count)

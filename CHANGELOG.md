@@ -89,6 +89,15 @@ wrong or new, and its consequences. Known problems are in
   by one. The conversions go through the text (`ui/tags.js`), the
   outline's column too.
 
+- **Places stay right after typing new lines.** The last entry of the
+  clock grows as the lines following its bytes are read, but it kept the
+  version it was posted with: the text read in later versions (after a
+  rollback into it, or past an edit not read yet) was moved again by the
+  edits it already had, and everything after the typing was placed
+  further down, by the length of the text typed (a line typed after
+  another: its glyphs at the line below). `post_clock` (rmain.c) posts the
+  last entry again, with the version of then, when it grew.
+
 ## 2026-11-08: outline
 
 - **Completion and go to definition, from the engine.** `tex_query`
