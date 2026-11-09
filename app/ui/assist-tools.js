@@ -16,9 +16,21 @@
 //                      (when the user does not type): changesOf(text) →
 //                      [{ from, to, insert }], offsets in the text then
 //   app.compiled()     resolves once TeX is done with the text as it is
+//   app.pages          the pages of the output (from 0; sizes and places in bp):
+//     count()          how many
+//     size(page)       → { width, height }
+//     image(page, width, region) → { width, height, media_type, data }: the
+//                      page drawn width px wide, region [x0, y0, x1, y1] of it
+//     sourceAt(page, x, y) → { path, line, column } or null (no tags)
+//     placesOf(path, line) → [{ page, rects: [{ x0, y0, x1, y1 }] }] or null
+//   app.bundle         the files of TeX Live:
+//     text(name)       → its text or null; names() → [names]
 //   app.where()        see whereText
 
 const MAX_LINES = 1500, MAX_CHARS = 60000;
+// The width of the images of the pages, in px: their coordinates are those
+// of source_at and place_of; a region at most ZOOM times as wide
+const PAGE_PX = 1000, ZOOM = 3;
 
 // Lines numbered as in the editor, from line from
 const numbered = (lines, from) => lines.map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join('\n');
@@ -56,6 +68,41 @@ function changesOf(path, text, edits) {
     return changes.filter(c => c.to > c.from || c.insert);
 }
 
+// Lines of a text: a range, or those matching a pattern (with some after)
+function linesOf(name, text, { from_line = 1, to_line, pattern, after = 3 }) {
+    const lines = text.split('\n');
+    if (pattern) {
+        const re = new RegExp(pattern);
+        const shown = new Set();
+        lines.forEach((l, i) => { if (re.test(l)) for (let j = i; j <= i + after && j < lines.length; j++) shown.add(j); });
+        if (!shown.size) return `${name}: no line matches.`;
+        const out = [];
+        let previous = -2;
+        for (const i of [...shown].sort((a, b) => a - b).slice(0, MAX_LINES)) {
+            if (i !== previous + 1) out.push('   …');
+            out.push(`${String(i + 1).padStart(5)}  ${lines[i]}`);
+            previous = i;
+        }
+        return `${name}: ${lines.length} lines\n${out.join('\n')}`;
+    }
+    const from = Math.max(1, from_line | 0 || 1);
+    let to = Math.min(lines.length, to_line ? to_line | 0 : lines.length, from + MAX_LINES - 1);
+    let out = lines.slice(from - 1, to);
+    // (long lines too)
+    while (out.length > 1 && out.join('\n').length > MAX_CHARS) out = out.slice(0, Math.ceil(out.length / 2));
+    to = from + out.length - 1;
+    return `${name}: lines ${from}–${to} of ${lines.length}\n${numbered(out, from)}`
+        + (to < lines.length && !to_line ? `\n[${lines.length - to} more lines: read from line ${to + 1}]` : '');
+}
+
+// A page number of the model (from 1), checked → the index
+function pageIndex(app, page) {
+    const count = app.pages.count();
+    if (!count) throw new Error('The document has no pages yet.');
+    if (!Number.isInteger(page) || page < 1 || page > count) throw new Error(`No page ${page}: the document has ${count}.`);
+    return page - 1;
+}
+
 const problemList = app => app.problems()
     .map(p => `${p.severity}\t${p.file ? `${p.file}${p.line ? ':' + p.line : ''}` : '-'}\t${p.message}`);
 
@@ -80,18 +127,10 @@ export function assistTools(app) {
                 from_line: { type: 'integer', description: 'First line (default 1)' },
                 to_line: { type: 'integer', description: 'Last line, included (default: the end, within the limit)' },
             }, required: ['path'] },
-            run({ path, from_line = 1, to_line }) {
+            run({ path, from_line, to_line }) {
                 const text = app.text(path);
                 if (text === null) throw new Error(`No text file ${path} in the project (see list_files).`);
-                const lines = text.split('\n');
-                const from = Math.max(1, from_line | 0 || 1);
-                let to = Math.min(lines.length, to_line ? to_line | 0 : lines.length, from + MAX_LINES - 1);
-                let out = lines.slice(from - 1, to);
-                // (long lines too)
-                while (out.length > 1 && out.join('\n').length > MAX_CHARS) out = out.slice(0, Math.ceil(out.length / 2));
-                to = from + out.length - 1;
-                const head = `${path}: lines ${from}–${to} of ${lines.length}`;
-                return `${head}\n${numbered(out, from)}${to < lines.length && !to_line ? `\n[${lines.length - to} more lines: read from line ${to + 1}]` : ''}`;
+                return linesOf(path, text, { from_line, to_line });
             },
         },
         {
@@ -152,20 +191,102 @@ export function assistTools(app) {
                 after: { type: 'integer', description: 'With pattern: lines shown after each match (default 4)' },
             } },
             run({ last = 150, pattern, after = 4 }) {
-                const lines = app.log().split('\n');
-                if (!pattern) return numbered(lines.slice(-Math.min(Math.max(1, last | 0), MAX_LINES)), Math.max(1, lines.length - last + 1));
-                const re = new RegExp(pattern);
-                const shown = new Set();
-                lines.forEach((l, i) => { if (re.test(l)) for (let j = i; j <= i + after && j < lines.length; j++) shown.add(j); });
-                if (!shown.size) return 'No line matches.';
-                const out = [];
-                let previous = -2;
-                for (const i of [...shown].sort((a, b) => a - b).slice(0, MAX_LINES)) {
-                    if (i !== previous + 1) out.push('   …');
-                    out.push(`${String(i + 1).padStart(5)}  ${lines[i]}`);
-                    previous = i;
+                const log = app.log(), lines = log.split('\n');
+                if (pattern) return linesOf('The log', log, { pattern, after });
+                const n = Math.min(Math.max(1, last | 0), MAX_LINES);
+                return numbered(lines.slice(-n), Math.max(1, lines.length - n + 1));
+            },
+        },
+        {
+            name: 'render_page',
+            description: `An image of a page of the output as the user sees it, ${PAGE_PX} px wide: to check the `
+                + 'layout (overfull lines, figures, a slide that overflows). With region, a part of it drawn larger, '
+                + `up to ${ZOOM} times. Coordinates, also those of source_at and place_of: px of the whole page's image, `
+                + 'from its top left corner.',
+            input_schema: { type: 'object', properties: {
+                page: { type: 'integer', description: 'From 1' },
+                region: { type: 'array', items: { type: 'number' }, description: '[x0, y0, x1, y1], to zoom in' },
+            }, required: ['page'] },
+            async run({ page, region }) {
+                const index = pageIndex(app, page);
+                const size = await app.pages.size(index);
+                const scale = PAGE_PX / size.width, fullHeight = Math.round(size.height * scale);
+                let bp = null, shown = `page ${page} of ${app.pages.count()}, ${PAGE_PX}×${fullHeight} px`;
+                if (region) {
+                    if (!Array.isArray(region) || region.length !== 4) throw new Error('region is [x0, y0, x1, y1].');
+                    let [x0, y0, x1, y1] = region.map(Number);
+                    x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(PAGE_PX, x1); y1 = Math.min(fullHeight, y1);
+                    if (!(x1 > x0 && y1 > y0)) throw new Error(`An empty region: the page is ${PAGE_PX}×${fullHeight} px.`);
+                    // (no smaller than 1/ZOOM of the page's width)
+                    const w = Math.max(x1 - x0, PAGE_PX / ZOOM), h = Math.max(y1 - y0, PAGE_PX / ZOOM * (y1 - y0) / (x1 - x0));
+                    x0 = Math.max(0, Math.min(x0, PAGE_PX - w)); y0 = Math.max(0, Math.min(y0, fullHeight - h));
+                    bp = [x0, y0, x0 + w, y0 + h].map(v => v / scale);
+                    shown = `page ${page}, its region [${[x0, y0, x0 + w, y0 + h].map(Math.round).join(', ')}] `
+                        + `(px of the page's ${PAGE_PX}×${fullHeight} image), drawn ${Math.round(PAGE_PX / w * 10) / 10} times larger`;
                 }
-                return out.join('\n');
+                const image = await app.pages.image(index, PAGE_PX, bp);
+                return { text: `The image of ${shown}.`, images: [{ media_type: image.media_type, data: image.data }] };
+            },
+        },
+        {
+            name: 'source_at',
+            description: 'The place in the sources (file, line, column) of what is drawn at a point of a page (or the text nearest it), '
+                + `in px of render_page's image of the whole page (${PAGE_PX} px wide). Exact, from the engine; `
+                + 'text made by a macro is placed at the macro call.',
+            input_schema: { type: 'object', properties: {
+                page: { type: 'integer', description: 'From 1' },
+                x: { type: 'number' }, y: { type: 'number' },
+            }, required: ['page', 'x', 'y'] },
+            async run({ page, x, y }) {
+                const index = pageIndex(app, page);
+                const scale = PAGE_PX / (await app.pages.size(index)).width;
+                const found = await app.pages.sourceAt(index, x / scale, y / scale);
+                if (found === undefined) throw new Error('The engine of this project does not tell the places (no tags).');
+                if (!found) return `Nothing of the sources at (${x}, ${y}) of page ${page}.`;
+                const line = app.text(found.path)?.split('\n')[found.line - 1];
+                return `${found.path}:${found.line}, column ${found.column + 1}` + (line === undefined ? '' : `:\n${numbered([line], found.line)}`);
+            },
+        },
+        {
+            name: 'place_of',
+            description: 'Where a line of the sources is in the output: the pages, and the boxes of its text on '
+                + `them, in px of render_page's images of the whole pages (${PAGE_PX} px wide).`,
+            input_schema: { type: 'object', properties: {
+                path: { type: 'string' },
+                line: { type: 'integer', description: 'From 1' },
+            }, required: ['path', 'line'] },
+            async run({ path, line }) {
+                if (app.text(path) === null) throw new Error(`No text file ${path} in the project (see list_files).`);
+                const places = await app.pages.placesOf(path, line);
+                if (places === null) throw new Error('The engine of this project does not tell the places (no tags).');
+                if (!places.length) return `${path}:${line} is on no page (not typeset, or not yet).`;
+                const out = [];
+                for (const { page, rects } of places) {
+                    const scale = PAGE_PX / (await app.pages.size(page)).width;
+                    const boxes = rects.slice(0, 8).map(r => `[${[r.x0, r.y0, r.x1, r.y1].map(v => Math.round(v * scale)).join(', ')}]`);
+                    out.push(`page ${page + 1}` + (boxes.length ? `: ${boxes.join(' ')}${rects.length > 8 ? ' …' : ''}`
+                                                   : ' (by a macro: no box of its own)'));
+                }
+                return `${path}:${line} is on ${out.join('; ')}`;
+            },
+        },
+        {
+            name: 'bundle_file',
+            description: 'A file of the TeX Live of the project (a package, a class, a font definition...), by its '
+                + 'name as TeX finds it (beamer.cls, amsmath.sty): a range of lines, or the lines matching a '
+                + 'regular expression (e.g. a \\def of a macro). Read only. A name not found lists those like it.',
+            input_schema: { type: 'object', properties: {
+                name: { type: 'string' },
+                from_line: { type: 'integer' }, to_line: { type: 'integer' },
+                pattern: { type: 'string', description: 'A JavaScript regular expression, instead of a range' },
+            }, required: ['name'] },
+            async run({ name, from_line, to_line, pattern }) {
+                const text = await app.bundle.text(name);
+                if (text !== null) return linesOf(name, text, { from_line, to_line, pattern });
+                const names = await app.bundle.names();
+                const stem = name.replace(/\.[^.]*$/, '').toLowerCase();
+                const like = names.filter(n => n.toLowerCase().includes(stem)).slice(0, 30);
+                throw new Error(`No ${name} in this TeX Live.` + (like.length ? ` Names like it: ${like.join(', ')}` : ''));
             },
         },
         {

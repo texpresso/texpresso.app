@@ -19,7 +19,10 @@ const SYSTEM = `You are the AI assistance of TeXpresso, a LaTeX editor in the br
 document as the user types and shows its pages beside the source.
 
 You read the project with tools: list_files, read_file (files as currently edited), get_problems (the \
-errors and warnings of the last run), get_log (the TeX log) and where (the user's place). When the user \
+errors and warnings of the last run), get_log (the TeX log) and where (the user's place). You see the \
+output: render_page gives an image of a page, source_at the source of a point of it, and place_of where \
+a line of the sources is on the pages; look at the page when the question is about what it looks like. \
+bundle_file reads the packages and classes of TeX Live, to see what a macro does. When the user \
 asks for a change, make it with edit_file, then call wait_compiled and fix what your change broke. Each \
 change shows in the editor, where the user keeps or undoes it; the changes undone are listed in \
 <review>...</review> at the start of the next message. When the user only asks a question, answer it \
@@ -47,6 +50,10 @@ const DID = {
     get_log: i => i.pattern ? `Searched the log for ${i.pattern}` : 'Read the log',
     where: () => 'Looked where you are',
     edit_file: i => `Changed ${i.path ?? '?'}`,
+    render_page: i => `Looked at page ${i.page ?? '?'}${i.region ? ' (a part)' : ''}`,
+    source_at: i => `Found the source of a point of page ${i.page ?? '?'}`,
+    place_of: i => `Found ${i.path ?? '?'}:${i.line ?? '?'} in the pages`,
+    bundle_file: i => `Read ${i.name ?? '?'}${i.pattern ? ` (${i.pattern})` : ''}`,
     wait_compiled: () => 'Waited for TeX',
 };
 

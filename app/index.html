@@ -1317,6 +1317,59 @@
             where: whereNow,
             edit: aiEdit,
             compiled: () => idle(),
+            pages: {
+                count: () => viewer.doc.pages.length,
+                async size(index) {
+                    const page = await viewer.layout(index);
+                    return { width: page.width, height: page.height };
+                },
+                // (as printed: not in the colors of a dark theme)
+                async image(index, width, region) {
+                    const size = await this.size(index), dpr = devicePixelRatio || 1;
+                    const pageWidth = region ? width * size.width / (region[2] - region[0]) : width;
+                    let canvas = document.createElement('canvas');
+                    await viewer.renderPage(index, canvas, w => pageWidth / (w * 96 / 72 * dpr));
+                    if (region) {
+                        const k = canvas.width / size.width, part = document.createElement('canvas');
+                        part.width = Math.round((region[2] - region[0]) * k);
+                        part.height = Math.round((region[3] - region[1]) * k);
+                        part.getContext('2d').drawImage(canvas, region[0] * k, region[1] * k, part.width, part.height,
+                                                        0, 0, part.width, part.height);
+                        canvas = part;
+                    }
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                    const url = await new Promise(resolve => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(reader.result);
+                        reader.readAsDataURL(blob);
+                    });
+                    return { width: canvas.width, height: canvas.height, media_type: 'image/png', data: url.slice(url.indexOf(',') + 1) };
+                },
+                async sourceAt(index, x, y) {
+                    const tags = tagIndex();
+                    if (!tags) return undefined;
+                    const found = tags.sourceAt(await pageGlyphs(index), x, y, textOf);
+                    return found && { path: projectFile(found.file), line: found.line, column: found.column };
+                },
+                async placesOf(path, line) {
+                    const tags = tagIndex();
+                    if (!tags) return null;
+                    const text = decodeText(textOf(path) ?? new Uint8Array()).split('\n')[line - 1] ?? '';
+                    const places = [];
+                    for (const page of pagesShowing(path, line, line))
+                        places.push({ page, rects: tags.rangeRects(await pageGlyphs(page), path, line, 0, line, [...text].length, textOf) });
+                    return places;
+                },
+            },
+            bundle: {
+                async text(name) {
+                    if (/\.(pfb|pfm|afm|otf|ttf|tfm|vf|fmt|png|jpe?g|pdf|eps|gz|zip|enc\.gz)$/i.test(name))
+                        throw new Error(`${name} is not a text file.`);
+                    const data = await bundleFiles.get(name).catch(() => null);
+                    return data ? decodeText(data) : null;
+                },
+                names: async () => [...(await listOfBundle())?.keys() ?? []],
+            },
         }),
         where: () => whereText(whereNow()),
         about: () => `The project "${project.name}" is compiled with ${ENGINES.get(engine)} and ${bundle.title}.`,
