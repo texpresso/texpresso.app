@@ -62,8 +62,10 @@ What changes:
   (`\"`) are placed between their neighbours, and those of the highlight
   (`\PYGZob{}`, a `\chardef` in the style the app writes, typeset at its
   token) by a loose run, not compared with the source. The code of
-  `\mintinline` and `\mint` is read again by `\scantokens`, which has no
-  places: not placed.
+  `\mintinline` and `\mint`, read again by `\scantokens`, is placed by
+  the clock (the lines of a pseudo file are logged where their text was
+  read). A lone character between spaces (the `x` of `int x = 42;`) is
+  accepted only when its neighbours confirm it, so some stay unplaced.
 - **BibTeX.** As in `dmain.c`, the driver runs Tectonic's BibTeX before
   each pass of the convergence, on the `.aux` files the pass wrote, and
   invalidates the run from the first read of a `.bbl` that changed. The
