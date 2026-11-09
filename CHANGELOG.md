@@ -7,11 +7,24 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **XeTeX: the places of characters of several bytes (xeCJK).** XeTeX's
+  buffer holds code points, and a character's tag was its line's base
+  plus its index in characters, while the offsets of the clock are bytes
+  (LuaTeX's buffer holds the bytes): in a line of Japanese, each kana
+  was placed at the byte of its index, so the cursor could not go
+  between them and drifted further along the line. The tags of XeTeX are
+  now bytes too: the line's base plus the UTF-8 bytes of the characters
+  before it (input_clock_char, counted from the last call; ASCII lines
+  as before), `^^` reductions and the runs of `\scantokens` lines counted
+  in bytes.
+- **minted works with tt2026 revision 3.** Its minted 3.8.0 requires
+  latexminted 0.7.0; the app's (`minted.js`) said 0.6.0, so every code
+  listing failed. It now speaks 0.7.0: the `range...stringline` options
+  and the check of minted.sty's version.
 - **Slides: a click on a slide leaves the focus in the editor.** It
   placed the cursor but took the keys to the preview (a drag or a double
   click did not), so typing at the place clicked needed a click in the
-  editor. PageUp/PageDown in the editor now move between slides after a
-  click on the preview, and by pages after a click in the editor.
+  editor. PageUp/PageDown in the editor now move between slides.
 - **Slides: a frame made by a macro shows its own slide.** Frames are
   found in the text (`\begin{frame}`...`\end{frame}`); the caret on a
   line between them, as a theme's `\calloutframe{...}`, showed the last
