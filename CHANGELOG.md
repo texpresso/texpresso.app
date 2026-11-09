@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Lua errors are shown.** LuaTeX reports an error of Lua code
+  (`\directlua`, a `luadraw` environment) by a warning that calls
+  error(), whose message the engine did not capture: the error was there
+  without a message, and the Problems pane showed nothing. The first line
+  of the message is captured now (`[\directlua]:1: attempt to index a
+  nil value (global 'graph')`: luadraw 3.7, of tt2026 revision 3, has
+  its API in the table luadraw, `luadraw.graph:new`, `luadraw.cpx.Z`).
+- **Trimmed and clipped pictures (graphicx).** A PNG or JPEG included
+  with `trim`, `viewport` or `clip` has a bbox and `clip 1` in its
+  special, which the renderer ignored for raster images: the whole
+  picture was drawn over its box. It is placed by its bbox and clipped
+  now, as a PDF is.
 - **XeTeX: the places of characters of several bytes (xeCJK).** XeTeX's
   buffer holds code points, and a character's tag was its line's base
   plus its index in characters, while the offsets of the clock are bytes
