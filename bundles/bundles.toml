@@ -23,6 +23,13 @@
 #                  on CTAN mirrors (systems/texlive/Source/), older ones in
 #                  the historic archive (https://tug.org/historic/)
 #   spec           the tectonic spec, in this directory (texlive only)
+#   tlnet          the archive updated to TeX Live's updates of that day
+#                  (YYYY/MM/DD): the packages changed since, from the dated
+#                  copies of tlnet at tlnet_url (default
+#                  https://texlive.info/tlnet-archive/), checked against the
+#                  package database of the day (tlnet_sha256: of its
+#                  texlive.tlpdb.xz). tlnet_base: the day the archive was
+#                  made at, the first of the release, and tlnet_base_sha256
 #   bundle_sha256  the SHA256SUM of the result: building again from the same
 #                  archive and spec gives the same bundle
 
@@ -42,7 +49,8 @@ urls = [
 [tt2026]
 title = "TeX Live 2026"
 # 2: with LuaLaTeX (the Lua files, tex/luatex and tex/lualatex)
-revision = 2
+# 3: TeX Live's updates to 2026-11-08 (luadraw...)
+revision = 3
 texlive = "texlive-20260301-texmf"
 sha256 = "349eb7c5c2c15333d77490a52934b053c6dcb88834f2224978f7a4edf67940e7"
 size_gb = 5.0
@@ -51,4 +59,8 @@ urls = [
     "https://mirrors.ctan.org/systems/texlive/Source/texlive-20260301-texmf.tar.xz",
 ]
 spec = "specs/texlive2024-0312"
-bundle_sha256 = "3abf723a01ffa956c2cbd12fdfa31b241daf0eb8e0510da728c5d3414be9318e"
+tlnet_base = "2026/03/02"
+tlnet_base_sha256 = "a331d7bb581657935a3a8f65c87452b341cc4ccd0966203d4eb81f5260456772"
+tlnet = "2026/11/08"
+tlnet_sha256 = "eab897a1c3e7081b2e11372e29afc10eadd822b920a9152b43c2077635de88f4"
+bundle_sha256 = "dd60fde4c6b074c974fab9c68df04148e93282fdcb7229d37a575c757ec1c2a5"

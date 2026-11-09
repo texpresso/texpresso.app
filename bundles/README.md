@@ -10,6 +10,17 @@ The TeX files the engine reads, from a TeX Live release:
   (`specs/`, from
   [tectonic-texlive-bundles](https://github.com/tectonic-typesetting/tectonic-texlive-bundles))
   saying which files to keep, in which order, and the patches;
+- the same, updated to TeX Live's updates of a day (`tlnet`, `tt2026`
+  from revision 3): a release's archive is made once, while packages keep
+  changing in tlnet, the repository of `tlmgr update`, until the next
+  release. [texlive.info](https://texlive.info/tlnet-archive/) keeps a copy
+  of tlnet of each day; the script takes its package database (pinned by
+  sha256), and the packages changed since the archive was made
+  (`tlnet_base`, the first day of the release) replace theirs in a copy of
+  its tree (hard links, `TEXLIVE+tlnet-DATE/`). Only their runfiles, the
+  bundle reads no others: about 600 MB to download instead of 5 GB, kept
+  in `bundles/tlnet/archive` for the next snapshot. A newer day is a new
+  revision;
 - `tt2022`: a bundle tectonic published (`tlextras-2022.0r0.tar`, its
   `default_bundle_v33`), used as it is.
 
