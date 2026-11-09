@@ -986,6 +986,15 @@
   </form>
 </dialog>
 
+<dialog id="folder-unavailable-dialog">
+  <form method="dialog">
+    <p class="dlg-title">Sync with a folder on disk</p>
+    <p class="dlg-note">Needs a desktop Chrome or a Chromium-based browser (Edge, Opera, Brave…), the only ones
+      with the File System Access API.</p>
+    <div class="buttons"><button value="ok" class="primary">OK</button></div>
+  </form>
+</dialog>
+
 <dialog id="dropbox-dialog">
   <form method="dialog">
     <p class="dlg-title account"><span id="dropbox-account">Dropbox</span>
@@ -6358,7 +6367,7 @@
     const FOLDER_UNAVAILABLE = 'Sync with a folder on disk.\nNeeds a desktop Chrome or a Chromium-based browser '
         + '(Edge, Opera, Brave…), the only ones with the File System Access API.';
     $('link-folder').addEventListener('click', async () => {
-        if (!folderSupported()) return notify(FOLDER_UNAVAILABLE);
+        if (!folderSupported()) return $('folder-unavailable-dialog').showModal();
         if (!await switchingFrom('folder')) return;
         let handle;
         try {
