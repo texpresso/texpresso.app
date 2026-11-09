@@ -764,6 +764,27 @@ EOF
     node "$DEPLOY/minify.mjs" "$dir" "$OUT/maps/$VERSION" || exit 1
   fi
 
+  # The Content-Security-Policy of the app's pages (deploy/csp.py: from the
+  # pages as deployed, their inline scripts by hash), after the other rules:
+  # report-only, enforced or none (CSP in the configuration)
+  page_rules() {
+    case "${CSP:-report-only}" in
+      off) return ;;
+      enforce) name=Content-Security-Policy ;;
+      *) name=Content-Security-Policy-Report-Only ;;
+    esac
+    policy=$(python3 "$DEPLOY/csp.py" "$dir") || exit 1
+    base="/${APP_PATH:+$APP_PATH/}"
+    for page in "$dir"/*.html; do
+      page=$(basename "$page" .html)
+      # (Cloudflare serves the pages without .html, index as the folder)
+      if [ "$page" = index ]; then paths="$base ${base}index.html"; else paths="$base$page $base$page.html"; fi
+      for path in $paths; do
+        printf '\n%s\n  %s: %s\n' "$path" "$name" "$policy"
+      done
+    done
+  }
+
   # The headers: SharedArrayBuffer and JSPI need a cross-origin isolated
   # page, and the app runs wasm and workers, and reads the bucket, which a
   # policy of the site (for its own pages) would forbid
@@ -781,6 +802,7 @@ EOF
       grep -v '^  !' "$OUT/app-headers"
       echo "  X-Content-Type-Options: nosniff"
       echo "  Referrer-Policy: strict-origin-when-cross-origin"
+      page_rules
     } > "$OUT/app/assets/_headers"
     if [ -n "$MOVED_PATH" ]; then
       printf '/%s %s 301
@@ -802,6 +824,7 @@ EOF
         echo "$path"
         echo "  Content-Security-Policy: frame-ancestors $SITE_ORIGIN"
       done
+      page_rules
     } > "$OUT/app/assets/_headers"
     # The app's former folder on its new host, and the site's addresses
     # sent there (/test...), lead to the app
@@ -822,6 +845,7 @@ EOF
     } | awk -v rule="$rule" -v app="$OUT/app-headers" '
       { print }
       $0 == rule { while ((getline line < app) > 0) print line }' > "$site/_headers"
+    page_rules >> "$site/_headers"
   fi
 
   # Runs for addresses that are not assets (nor redirects): signalling,
