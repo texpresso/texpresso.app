@@ -184,6 +184,20 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
         scroll();
     }
 
+    // While the model works and writes nothing (loading, thinking, calling a
+    // tool): three dots at the end, back after WAIT_MS without text
+    const WAIT_MS = 700;
+    const waiting = el('div', 'msg them waiting');
+    waiting.setAttribute('role', 'status');
+    waiting.setAttribute('aria-label', 'Waiting for the answer');
+    waiting.append(el('span'), el('span'), el('span'));
+    let waitTimer = 0;
+    function wait(on) {
+        clearTimeout(waitTimer);
+        if (on) add(waiting);
+        else waiting.remove();
+    }
+
     async function ask(text) {
         me(text);
         const p = provider();
@@ -194,10 +208,13 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
         }
         running = new AbortController();
         setRunning(true);
+        wait(true);
         let bubble = null, said = '', frame = 0;
         const draw = () => { frame = 0; render(bubble, said); };
         const on = {
             text(delta) {
+                wait(false);
+                waitTimer = setTimeout(() => wait(true), WAIT_MS);
                 if (!bubble) { bubble = add(el('div', 'msg them answer')); said = ''; }
                 said += delta;
                 const end = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -207,6 +224,7 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
                 if (frame) { cancelAnimationFrame(frame); draw(); }
                 bubble = null;
                 const line = add(el('div', 'tool running', (DID[name] ?? (() => name))(input ?? {})));
+                wait(true);
                 return {
                     done(result, error) {
                         line.classList.remove('running');
@@ -226,6 +244,7 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
             if (e.name === 'AbortError') note('Stopped.');
             else note(e.message, 'error');
         } finally {
+            wait(false);
             if (frame) { cancelAnimationFrame(frame); draw(); }
             running = null;
             setRunning(false);
