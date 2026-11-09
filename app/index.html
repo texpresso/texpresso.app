@@ -530,7 +530,11 @@
   body[data-layout=single] header:not(.more) .secondary, body[data-layout=single] header:not(.more) #help { display: none; }
   body[data-layout=single] header.more .secondary { order: 1; }
   body[data-layout=single] #notice { display: none; }
-  body[data-layout=single] #downloads { max-width: 7rem; }
+  /* (out of the header, which would wrap to two lines while it shows: a
+     tab below its right end) */
+  body[data-layout=single] #downloads { position: absolute; top: 100%; right: .6rem; z-index: 30; max-width: 12rem;
+    padding: .05rem .45rem; background: var(--bg); border: 1px solid var(--border); border-top: none;
+    border-radius: 0 0 4px 4px; }
   body[data-layout=single] #project { max-width: 9rem; }
   header { position: relative; }
   #status { cursor: pointer; }
