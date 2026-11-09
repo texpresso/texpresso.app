@@ -7,6 +7,16 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The cursor before a space of a listing (minted).** With LuaLaTeX, the
+  spaces of minted's code have no place in the sources (the code typeset
+  is that of minted's file): before a space, the cursor was placed by the
+  text read with it, which may be elsewhere, on the page before a float
+  (the preview jumping between the pages as the cursor moved), or not at
+  all. A blank placed nowhere puts the cursor after the character before
+  it, else before the next one.
+- **Narrow screens: the header stays one line while files download.** The
+  download indicator took room in the header, which wraps on a phone
+  (47 → 87 px, the page moving down and back); it hangs below it now.
 - **SSReflect in minted (ssrmint).** `\begin{minted}{ssr}` and
   `\usemintedstyle{ssr}`, as with ssrmint's Pygments lexer and style
   (https://github.com/affeldt-aist/ssrmint, BSD): a highlight.js grammar
