@@ -4,15 +4,17 @@
 // comes back): the text inserted is green, the text removed shown struck
 // out where it was.
 //
-//   const review = new Review({ Decoration, ViewPlugin, path, restore, changed })
+//   const review = new Review({ Decoration, ViewPlugin, path, restore, remove, changed })
 //     path() → the path of the file in the editor
 //     restore(path, from, to, text): put text back in place of from–to
+//     remove(path): delete a file created (its change undone)
 //     changed(): the changes under review changed (to show their count)
 //   review.extension                  for the editor's states
-//   review.add(path, hunks)           [{ from, to, deleted }] in the text now
+//   review.add(path, hunks)           [{ from, to, deleted, created }] in the text
+//                                     now (created: the file, all of it)
 //   review.accept(path, id) / review.reject(path, id) / acceptAll() / rejectAll()
 //   review.pending()                  [{ path, id, from }] in the order of the files
-//   review.takeRejected()             [{ path, line, deleted, inserted }]
+//   review.takeRejected()             [{ path, line, deleted, inserted, created }]
 //                                     rejected since last asked, for the model
 //
 // A change undone in the editor (undo) leaves the review.
@@ -61,17 +63,18 @@ class Widget {
             span.append(b);
         };
         button('✓', 'Keep this change', (p, id) => this.review.accept(p, id));
-        button('✕', 'Undo this change', (p, id) => this.review.reject(p, id));
+        button('✕', this.hunk.created ? 'Delete this file' : 'Undo this change', (p, id) => this.review.reject(p, id));
         return span;
     }
 }
 
 export class Review {
-    constructor({ Decoration, ViewPlugin, path, restore, changed }) {
+    constructor({ Decoration, ViewPlugin, path, restore, remove, changed }) {
         this.hunks = new Map(); // path → [{ id, from, to, deleted }]
         this.rejected = [];
         this.path = path;
         this.restore = restore;
+        this.remove = remove;
         this.changed = changed;
         const review = this;
         const build = view => {
@@ -129,6 +132,12 @@ export class Review {
     reject(path, id) {
         const h = this.hunks.get(path)?.find(h => h.id === id);
         if (!h) return;
+        if (h.created) {
+            // (with the changes made in it since)
+            this.set(path, []);
+            this.rejected.push({ path, line: 1, deleted: '', inserted: '', created: true });
+            return this.remove(path);
+        }
         this.set(path, this.hunks.get(path).filter(x => x !== h));
         const inserted = this.restore(path, h.from, h.to, h.deleted);
         this.rejected.push({ path, line: inserted.line, deleted: h.deleted, inserted: inserted.text });

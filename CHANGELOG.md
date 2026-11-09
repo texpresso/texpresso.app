@@ -31,7 +31,8 @@ wrong or new, and its consequences. Known problems are in
   also goes with each message, so that "this slide" is understood. See:
   `render_page`, an image of a page (or of a part, larger), and
   `source_at`/`place_of`, between the sources and the pages by the
-  engine's tags. Change: `edit_file` (texts found once, replaced), made
+  engine's tags. Change: `edit_file` (texts found once, replaced) and
+  `create_file` (a text file that does not exist; ✕ deletes it), made
   in the editor once the user stops typing, then `wait_compiled`. No
   network or shell: the text of a document may carry instructions.
 - **Changes reviewed in the editor.** A change compiles at once and
