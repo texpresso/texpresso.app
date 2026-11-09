@@ -412,6 +412,8 @@
   #problems .fix { margin-left: .6rem; color: var(--muted); white-space: nowrap; }
   #problems .fix button { font-size: .8rem; padding: 0 .4rem; }
   #problems .empty { color: var(--muted); }
+  body:not(.ai) .ai-only { display: none !important; }
+  #problems .ai-fix { margin-left: .6rem; font-size: .75rem; padding: 0 .4rem; color: var(--muted); }
   #problems .trace-link { margin-left: .6rem; font-size: .75rem; padding: 0 .4rem; color: var(--muted); }
   #problems li.trace { display: block; padding: 0 .6rem .3rem 2.1rem; color: var(--muted); }
   #problems li.trace ol { margin: 0; padding-left: 1.2rem; }
@@ -1385,12 +1387,18 @@
     });
     function enableAi() {
         panel.enable('ai', settings.ai.enabled);
+        document.body.classList.toggle('ai', settings.ai.enabled);
         $('ai-sidebar').hidden = !settings.ai.enabled;
         $('feedback-box').hidden = !FEEDBACK_URL && !settings.ai.enabled;
         assist.configured();
     }
     enableAi();
     $('ai-sidebar').addEventListener('click', () => panel.open('ai'));
+    // The quick actions: a question in the AI tab
+    function askAi(text) {
+        panel.open('ai');
+        assist.ask(text);
+    }
     // Open at first, as it was left since; not over the editor of a small
     // screen (not on a first visit: the welcome, then the panel at the next
     // one)
@@ -4032,6 +4040,7 @@
             li.querySelector('.msg').textContent = p.message;
             suggestPackages(li, p);
             if (p.error !== null && p.error !== undefined) traceLink(li, p);
+            if (p.severity !== 'info') aiFixLink(li, p);
             if (p.file && project.files.has(p.file)) {
                 li.classList.add('link');
                 li.title = 'Show in the editor';
@@ -4044,6 +4053,18 @@
         }));
         if (!problems.length) problemsEl.innerHTML = '<li class="empty">No problems</li>';
         showEngineFix();
+    }
+
+    // A problem fixed by AI assistance, when on
+    function aiFixLink(li, p) {
+        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'ai-fix ai-only', textContent: 'fix with AI' });
+        button.title = 'Ask AI assistance to fix it';
+        li.querySelector('.msg').append(button);
+        button.addEventListener('click', e => {
+            e.stopPropagation();
+            const at = p.file ? ` (${p.file}${p.line ? ':' + p.line : ''})` : '';
+            askAi(`Fix this ${p.severity}${at}: ${p.message}`);
+        });
     }
 
     // The trace of an error, asked of the engine when shown: the token at
@@ -5190,6 +5211,22 @@
         });
         previewMenu.append(b);
     }
+    // (AI assistance, when on: the page under the pointer, the selection)
+    let menuPage = 0;
+    previewMenu.append(Object.assign(document.createElement('hr'), { className: 'ai-only' }));
+    for (const [label, question] of [['Check the layout of this page with AI', () => `Check the layout of page ${menuPage + 1}: is anything wrong (overfull lines, overflowing content, bad breaks, misplaced figures)? Say what, and how to fix it.`],
+                                     ['Explain the selection with AI', () => 'Explain the selected text.']]) {
+        const b = document.createElement('button');
+        b.setAttribute('role', 'menuitem');
+        b.className = 'ai-only';
+        b.dataset.ai = label.startsWith('Explain') ? 'selection' : 'page';
+        b.append(label);
+        b.addEventListener('click', () => {
+            closePreviewMenu();
+            askAi(question());
+        });
+        previewMenu.append(b);
+    }
     document.body.append(previewMenu);
     function closePreviewMenu() { previewMenu.hidden = true; }
     // A right click outside the selection first puts the caret there, as in
@@ -5205,8 +5242,10 @@
                 editor.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select.preview' });
         }
         const text = !!selectedText(), readOnly = editor.state.readOnly;
+        menuPage = preview.pointAt(clientX, clientY)?.index ?? preview.current;
         for (const b of previewMenu.querySelectorAll('button'))
-            b.disabled = { cut: !text || readOnly, copy: !text, paste: readOnly }[b.dataset.action] ?? false;
+            b.disabled = { cut: !text || readOnly, copy: !text, paste: readOnly }[b.dataset.action]
+                ?? (b.dataset.ai === 'selection' ? !text : false);
         previewMenu.hidden = false;
         const { offsetWidth: w, offsetHeight: h } = previewMenu;
         previewMenu.style.left = `${Math.max(4, Math.min(clientX, innerWidth - w - 4))}px`;
@@ -6063,6 +6102,9 @@
                 null,
                 { label: 'Show the line in the preview', shortcut: altKey + 'Enter', disabled: off, hidden: showCursor(),
                   action: () => showInPreview() },
+                ...settings.ai.enabled ? [null,
+                    { label: 'Explain the selection with AI', disabled: !text, action: () => askAi('Explain the selected text.') },
+                    { label: 'Ask AI…', action: () => panel.open('ai') }] : [],
             ];
         } },
         { label: 'View', items: () => {
