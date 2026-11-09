@@ -5102,7 +5102,7 @@
             const ms = elapsed();
             const texError = firstError();
             if (failure)
-                report(`Failed after ${ms} ms: ${failure}${texError ? ' — ' + texError : ''}`, true);
+                report(`Failed after ${ms} ms: ${failure}${texError && texError !== failure ? ' — ' + texError : ''}`, true);
             else
                 report(`Stopped after ${ms} ms: ${texError ?? result.fatal}`, true);
         }
