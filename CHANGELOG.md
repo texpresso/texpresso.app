@@ -5,7 +5,7 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased
+## 2026-11-09: public-beta6
 
 - **Lean in minted.** highlight.js has no Lean: a grammar of our own
   (deploy/highlight-lean.js) highlights Pygments' `lean`, `lean3` and
@@ -69,6 +69,12 @@ wrong or new, and its consequences. Known problems are in
   latexminted 0.7.0; the app's (`minted.js`) said 0.6.0, so every code
   listing failed. It now speaks 0.7.0: the `range...stringline` options
   and the check of minted.sty's version.
+- **Bundle tt2026 revision 3.** TeX Live's updates to 2026-11-08 (tlnet,
+  pinned by the sha256 of its package database) over the release's
+  archive: luadraw 3.7, minted 3.8.0, among others. Its formats are made
+  anew (the LaTeX kernel changed).
+- **Problems/Output pane: collapsing folds it after a resize too.** The
+  splitter's inline height kept a collapsed pane at its size.
 - **Slides: a click on a slide leaves the focus in the editor.** It
   placed the cursor but took the keys to the preview (a drag or a double
   click did not), so typing at the place clicked needed a click in the
