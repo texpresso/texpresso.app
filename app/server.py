@@ -177,9 +177,20 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    # --csp: the Content-Security-Policy of the app (deploy/csp.py), from
+    # the pages of the first root that has index.html, computed again for
+    # each response (the pages may change); on its pages only, as deployed
+    # (csp.py: the workers have the policies of their own responses)
+    csp = None
+    csp_app = None
+
     def end_headers(self):
         for h, v in self.security_headers.items():
             self.send_header(h, v)
+        page = urlsplit(self.path).path
+        if self.csp and self.csp_app and (page.endswith('/') or page.endswith('.html')):
+            name = 'Content-Security-Policy' + ('-Report-Only' if self.csp == 'report-only' else '')
+            self.send_header(name, csp_policy(self.csp_app))
         super().end_headers()
 
 def parse_args():
@@ -195,6 +206,8 @@ def parse_args():
                         help="Interface to bind to (default: 127.0.0.1).")
     parser.add_argument("-p", "--port", type=int, default=8000,
                         help="Port number (default: 8000).")
+    parser.add_argument("--csp", choices=["report-only", "enforce"],
+                        help="Send the app's Content-Security-Policy (deploy/csp.py).")
     return parser.parse_args()
 
 
@@ -211,6 +224,13 @@ def main():
         absolute_roots.append(('/' + prefix.strip('/') if prefix.strip('/') else '', abs_r))
 
     MultiRootHTTPRequestHandler.roots = absolute_roots
+    if args.csp:
+        global csp_policy
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'deploy'))
+        from csp import policy as csp_policy
+        MultiRootHTTPRequestHandler.csp = args.csp
+        MultiRootHTTPRequestHandler.csp_app = next(
+            (r for _, r in absolute_roots if os.path.isfile(os.path.join(r, 'index.html'))), None)
 
     server_address = (args.bind, args.port)
     httpd = ReuseAddrHTTPServer(server_address, MultiRootHTTPRequestHandler)

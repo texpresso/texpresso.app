@@ -65,3 +65,8 @@ BUCKET=texpresso-data
 
 # Wrangler uses its login (npx wrangler@4 login) unless given a token, e.g.
 #export CLOUDFLARE_API_TOKEN="$(pass show texpresso/cloudflare-api-token)"
+
+# The Content-Security-Policy of the app's pages (deploy/csp.py): report-only
+# (the default: the browser reports what it would block, in its console),
+# enforce, or off
+#CSP=enforce
