@@ -50,13 +50,14 @@ export const CUSTOM = 'custom';
 export function providerConfig(ai = {}) {
     const preset = PROVIDERS.find(p => p.id === ai.provider);
     if (preset) return { url: preset.url, format: preset.format, needsKey: !preset.local, preset };
-    return { url: (ai.url ?? '').trim().replace(/\/+$/, ''), format: ai.format ?? 'openai', needsKey: true, preset: null };
+    // (a custom endpoint may need no key: a server of one's own)
+    return { url: (ai.url ?? '').trim().replace(/\/+$/, ''), format: ai.format ?? 'openai', needsKey: false, preset: null };
 }
 
 // The headers of a request to the endpoint
 export function authHeaders(config, key) {
     if (config.format === 'anthropic')
-        return { 'x-api-key': key, 'anthropic-version': '2023-06-01',
+        return { ...key && { 'x-api-key': key }, 'anthropic-version': '2023-06-01',
                  // (the API accepts calls from a browser only with this)
                  'anthropic-dangerous-direct-browser-access': 'true' };
     return key ? { Authorization: `Bearer ${key}` } : {};
@@ -74,7 +75,8 @@ export async function listModels(config, key) {
                         + 'that does not accept requests from a browser (CORS).');
     }
     if (response.status === 401 || response.status === 403)
-        throw new Error('The endpoint refused the key (HTTP ' + response.status + ').');
+        throw new Error(key ? `The endpoint refused the key (HTTP ${response.status}).`
+                        : `The endpoint asks for a key (HTTP ${response.status}).`);
     if (!response.ok) throw new Error(`The endpoint answered HTTP ${response.status}.`);
     const body = await response.json().catch(() => null);
     // (both formats list { data: [{ id }] })

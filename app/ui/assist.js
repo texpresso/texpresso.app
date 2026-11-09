@@ -4,12 +4,15 @@
 // message of the user goes with where the user is (whereText), so that
 // "this", "here" and "this slide" are understood.
 //
-//   setupAssist(pane, { provider, tools, where, about, settings, changed, review, show })
+//   setupAssist(pane, { provider, tools, where, about, settings, changed, review, show, store })
 //     provider() → { config, key, model } or { missing: why }
 //     tools: assistTools(app); where() → whereText(...); about() → a line
 //     on the project for the system prompt; settings() opens the settings
 //     at AI assistance; changed() when the subtitle (pane.dataset) changed;
-//     review: the changes made (ui/review.js), show({ path, from }) one
+//     review: the changes made (ui/review.js), show({ path, from }) one;
+//     store: { load() → data or null, save(data or null) }, the
+//     conversation of the project kept in this browser (without its
+//     images; its oldest turns left out past MAX_STORED characters)
 //   → { configured(), reviewed(), ask(text) }: the settings changed, the
 //     changes under review changed; a question asked (a quick action: in
 //     the message field while the model answers)
@@ -76,9 +79,25 @@ function render(target, text) {
     });
 }
 
+const MAX_STORED = 1000000;
+
+// The conversation as kept: the images left out, and the first turns while
+// too long (a turn starts at a message of the user)
+function stored(history) {
+    history = history.map(m => m.role !== 'user' ? m : { ...m, content: m.content.map(b =>
+        b.type !== 'tool_result' || !Array.isArray(b.content) ? b : { ...b, content: b.content.map(c =>
+            c.type === 'image' ? { type: 'text', text: '[an image, not kept]' } : c) }) });
+    while (JSON.stringify(history).length > MAX_STORED) {
+        const next = history.findIndex((m, i) => i > 0 && m.role === 'user' && m.content.some(b => b.type === 'text'));
+        if (next < 0) return [];
+        history = history.slice(next);
+    }
+    return history;
+}
+
 const tokens = n => n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
 
-export function setupAssist(pane, { provider, tools, where, about, settings, changed, review, show }) {
+export function setupAssist(pane, { provider, tools, where, about, settings, changed, review, show, store }) {
     const log = pane.querySelector('.log');
     const form = pane.querySelector('.compose');
     const input = form.elements.message;
@@ -129,6 +148,7 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
                 running?.abort();
                 agent.reset();
                 used.input = used.output = 0;
+                store.save(null);
                 greet();
                 showFoot();
                 input.focus();
@@ -144,12 +164,32 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
         scroll();
     }
 
+    // A conversation kept: shown again as it went, without what went with
+    // the messages of the user (where, review)
+    function replay() {
+        const failed = new Set(agent.history.flatMap(m => m.role !== 'user' ? []
+            : m.content.filter(b => b.type === 'tool_result' && b.is_error).map(b => b.tool_use_id)));
+        for (const m of agent.history)
+            for (const b of m.content) {
+                if (m.role === 'user' && b.type === 'text') {
+                    const text = b.text.replace(/^(?:<review>[\s\S]*?<\/review>\n)?<where>[\s\S]*?<\/where>\n\n/, '');
+                    if (text) log.append(el('div', 'msg me', text));
+                } else if (m.role === 'assistant' && b.type === 'text') {
+                    const bubble = el('div', 'msg them answer');
+                    render(bubble, b.text);
+                    log.append(bubble);
+                } else if (b.type === 'tool_use')
+                    log.append(el('div', `tool${failed.has(b.id) ? ' failed' : ''}`, (DID[b.name] ?? (() => b.name))(b.input ?? {})));
+            }
+        scroll();
+    }
+
     async function ask(text) {
         me(text);
         const p = provider();
         if (p.missing) {
             const m = note(`${p.missing} `);
-            m.append(settingsLink('Open the settings'), '.');
+            m.append(settingsLink('Settings'), '.');
             return;
         }
         running = new AbortController();
@@ -190,6 +230,7 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
             running = null;
             setRunning(false);
             showFoot();
+            store.save({ history: stored(agent.history), used });
         }
     }
 
@@ -264,12 +305,20 @@ export function setupAssist(pane, { provider, tools, where, about, settings, cha
     });
 
     greet();
+    const kept = store.load();
+    if (kept?.history?.length) {
+        agent.history = kept.history;
+        Object.assign(used, kept.used);
+        log.append(el('div', 'day', 'Earlier'));
+        replay();
+    }
     showFoot();
     // (about: the engine and TeX Live, known when asked)
     agent.system = `${SYSTEM}\n\n${about()}`;
     return {
         configured() {
             agent.system = `${SYSTEM}\n\n${about()}`;
+            agent.noImages = false;
             showFoot();
         },
         reviewed,

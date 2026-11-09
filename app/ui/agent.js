@@ -17,6 +17,9 @@
 //
 // No tool is called beyond MAX_STEPS rounds in a turn; the images of the
 // tools are sent again with the requests after, the last MAX_IMAGES only.
+// A model that takes no images (the endpoint refuses them): the request
+// again without, and agent.noImages from then on (reset it for another
+// model).
 
 import { authHeaders } from './ai.js';
 
@@ -29,6 +32,7 @@ export class Agent {
         this.system = system;
         this.tools = tools;
         this.history = [];
+        this.noImages = false;
     }
 
     reset() { this.history = []; }
@@ -46,7 +50,14 @@ export class Agent {
             const blocks = [];
             let whole = false;
             try {
-                await stream(config, key, this.request(config, model, step >= MAX_STEPS), signal, blocks, on);
+                try {
+                    await stream(config, key, this.request(config, model, step >= MAX_STEPS), signal, blocks, on);
+                } catch (e) {
+                    if (this.noImages || signal?.aborted || blocks.length || !/image|vision|multimodal|mmproj/i.test(e.message)
+                        || !JSON.stringify(this.history).includes('"type":"image"')) throw e;
+                    this.noImages = true;
+                    await stream(config, key, this.request(config, model, step >= MAX_STEPS), signal, blocks, on);
+                }
                 whole = true;
             } finally {
                 // What came, even stopped: the text (the calls of an answer
@@ -88,7 +99,7 @@ export class Agent {
     // The body of a request; noTools: the last round, an answer is due
     request(config, model, noTools) {
         const tools = this.tools;
-        const history = recentImages(this.history);
+        const history = recentImages(this.history, this.noImages ? 0 : MAX_IMAGES);
         if (config.format === 'anthropic') {
             // (cached: the system prompt and the tools, and the
             // conversation up to its last message)
@@ -113,12 +124,13 @@ export class Agent {
 
 // The conversation with the images of the tools but the last MAX_IMAGES
 // replaced by a word
-function recentImages(history) {
+function recentImages(history, max) {
     let kept = 0;
     return history.toReversed().map(m => m.role !== 'user' ? m : { ...m, content: m.content.map(b => {
         if (b.type !== 'tool_result' || !Array.isArray(b.content)) return b;
-        return { ...b, content: b.content.toReversed().map(c => c.type !== 'image' || ++kept <= MAX_IMAGES ? c
-            : { type: 'text', text: '[an image, no longer sent]' }).toReversed() };
+        return { ...b, content: b.content.toReversed().map(c => c.type !== 'image' || ++kept <= max ? c
+            : { type: 'text', text: max ? '[an image, no longer sent]'
+                : '[an image, which this model cannot see: use source_at, place_of and read_file instead]' }).toReversed() };
     }) }).toReversed();
 }
 
