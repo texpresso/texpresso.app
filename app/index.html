@@ -4318,7 +4318,13 @@
         const pagesOf = f => pagesShowing(openPath, f.from, f.to);
         if (frame) {
             const pages = pagesOf(frame);
-            if (pages.length) return pages.includes(preview.current) ? preview.current : pages[0];
+            if (pages.includes(preview.current)) return preview.current;
+            // The engine shipping the frame again an overlay at a time (a
+            // run after an edit), the slide shown later than those shipped
+            // yet: it stays, rather than go back to the first one meanwhile
+            if (pages.length && preview.current > pages.at(-1) && pages.at(-1) === viewer.doc.pages.length - 1 && !outputComplete())
+                return null;
+            if (pages.length) return pages[0];
         } else if (list.length) {
             // Between frames: the last slide of the frame before, if any
             const before = list.filter(f => f.to < line).at(-1);
@@ -4933,6 +4939,11 @@
     }
     const rendered = () => Promise.resolve(renderRequest).then(() => preview.rendering);
 
+    // The output drawn is that of a finished run (the pages after the
+    // last one are not those of a run going on)
+    function outputComplete() {
+        return !busy && !dirty && !debounce && !stopping && dvi.version === finished && drawnVersion === finished;
+    }
     const TRIM_QUIET = 1000;
     let lastEdit = -Infinity, trimTimer = null;
     function trimWhenQuiet() {
