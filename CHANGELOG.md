@@ -5,6 +5,59 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased (branch ai): AI assistance
+
+- **AI assistance, with the user's own provider.** Off until enabled in
+  Settings, AI assistance. A provider is an endpoint (a preset:
+  Anthropic, OpenAI, Gemini, Mistral, OpenRouter, Groq, DeepSeek, xAI,
+  Ollama, llama.cpp, LM Studio; or Custom: a URL and a format,
+  Anthropic Messages or OpenAI chat completions), a model and a key.
+  Requests go from the browser to the endpoint, never through our
+  servers. The key is per provider, for the tab unless remembered on the
+  device, never in the settings nor in crash reports; a custom endpoint
+  may need none. "List the models" asks the endpoint for its models,
+  which checks the URL and the key.
+- **The AI tab of the panel.** The feedback panel has tabs, Feedback and
+  AI, and moves by its header and is resized by a grip (a size per tab,
+  kept on screen; a double-click puts it back). The answers stream,
+  each tool call shown in a line; Stop keeps the conversation usable. The
+  conversation of each project is kept in this browser (without its
+  images, its oldest turns left out past 1 MB) and deleted with the
+  project.
+- **Its tools.** Read: the files as edited, the problems, the TeX log,
+  the files of TeX Live (`bundle_file`), and `where`, the user's place:
+  the file, the cursor, the selection, the pages of the cursor's line,
+  the pages on screen, the frame and slide, the slide window's slide; it
+  also goes with each message, so that "this slide" is understood. See:
+  `render_page`, an image of a page (or of a part, larger), and
+  `source_at`/`place_of`, between the sources and the pages by the
+  engine's tags. Change: `edit_file` (texts found once, replaced), made
+  in the editor once the user stops typing, then `wait_compiled`. No
+  network or shell: the text of a document may carry instructions.
+- **Changes reviewed in the editor.** A change compiles at once and
+  stays marked (inserted text green, removed text struck out) with ✓ and
+  ✕; the panel counts them, with Keep all and Undo all. Changes undone
+  are told to the model with the next message. (ui/review.js: the
+  CodeMirror bundle has no merge view.)
+- **Quick actions.** "fix with AI" on the problems, "Check the layout of
+  this page" and "Explain the selection" in the preview's menu,
+  "Explain the selection" and "Ask AI…" in the Edit menu.
+- **Tried on llama.cpp's router (OpenAI format, no key).** Gemma 4 E4B
+  (with mmproj) sees the pages: it describes page 1 from its image
+  alone, in seconds. Gemma 4 26B has no vision: the endpoint refuses
+  images (HTTP 500 "image input is not supported"), so the request is
+  sent again without them, and the conversation goes on without images.
+  Local models copy texts loosely for edit_file: the line numbers of
+  read_file are taken out, a text not found as is is looked for with its
+  spaces and line breaks aside, and else the error says where it stops
+  matching the file (before that, Gemma 26B failed 6 edits out of 9 on
+  "fix the overfull box"; after, none failed in 11).
+- **Content-Security-Policy.** The app's pages get a policy that runs
+  only the app's scripts (inline ones by their hash, no eval), which is
+  what keeps an injected script from the keys (deploy/csp.py; CSP=enforce
+  in deploy.conf, report-only by default; app/server.py --csp). Workers
+  are left out: the engine's evaluates minted's highlight.js.
+
 ## 2026-11-09: public-beta6
 
 - **Lean in minted.** highlight.js has no Lean: a grammar of our own
