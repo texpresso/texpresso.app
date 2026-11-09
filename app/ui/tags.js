@@ -34,6 +34,14 @@
 // are those of a page, pages [{ index, glyphs }] (caret) or the pages of
 // the scanner (pagesOf, renderer/xdv.js: page.tags).
 
+// The characters of a line of a text (UTF-8 bytes)
+function lineChars(data, line) {
+    const start = lineStart(data, line);
+    let end = start;
+    while (end < data.length && data[end] !== NL && data[end] !== 13) end++;
+    return Array.from(decoder.decode(data.subarray(start, end)));
+}
+
 const u32 = (b, i) => (b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24) >>> 0;
 const i32 = (b, i) => b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24;
 const decoder = new TextDecoder();
@@ -238,35 +246,82 @@ export class Tags {
     // one nearest hint ({ page, x, y }: where the caret was, or a click),
     // else the first. { page, rects } or null
     //
-    // A blank character placed nowhere exactly (a space of minted's code:
-    // the code typeset is that of minted's file, whose spaces may have no
-    // place in the sources): after the nearest character before it that is
-    // placed, else before the next one, over blanks only; not the text the
-    // stretch of the blank was read with, which may be on another page.
+    // A blank or the end of a line placed nowhere exactly (minted's code:
+    // the code typeset is that of minted's file, whose spaces and line
+    // ends may have no place in the sources): after the nearest character
+    // before it that is placed, else before the next one, over blanks only;
+    // at the start of a line, the end of the line before. Not the text the
+    // stretch was read with, which may be elsewhere (the end of the
+    // paragraph before the listing, the page before a float).
     caret(pages, file, line, column, textOf, hint = null) {
         const found = this.caretAt(pages, file, line, column, textOf, hint);
         if (found?.exact) return found;
         const data = textOf(file);
         if (!data) return found;
-        const start = lineStart(data, line);
-        let end = start;
-        while (end < data.length && data[end] !== NL && data[end] !== 13) end++;
-        const chars = Array.from(decoder.decode(data.subarray(start, end)));
-        const blank = c => c === ' ' || c === '\t';
-        if (!blank(chars[column])) return found;
-        for (let k = column - 1; k >= 0; k--) {
-            if (blank(chars[k])) continue;
-            const behind = this.caretAt(pages, file, line, k, textOf, hint, true);
-            if (behind?.exact) return behind;
-            break;
+        const chars = lineChars(data, line);
+        const blank = c => c === undefined || c === ' ' || c === '\t';
+        if (blank(chars[column])) {
+            for (let k = column - 1; k >= 0; k--) {
+                if (blank(chars[k])) continue;
+                const behind = this.caretAt(pages, file, line, k, textOf, hint, true);
+                if (behind?.exact) return behind;
+                break;
+            }
+            for (let k = column + 1; k < chars.length; k++) {
+                if (blank(chars[k])) continue;
+                const ahead = this.caretAt(pages, file, line, k, textOf, hint);
+                if (ahead?.exact) return ahead;
+                break;
+            }
         }
-        for (let k = column + 1; k < chars.length; k++) {
-            if (blank(chars[k])) continue;
-            const ahead = this.caretAt(pages, file, line, k, textOf, hint);
-            if (ahead?.exact) return ahead;
-            break;
+        // (\end{minted} after the code: just after it; not an empty line)
+        if (line > 1 && chars.length && chars.slice(0, column).every(blank)) {
+            const before = lineChars(data, line - 1);
+            for (let k = before.length - 1; k >= 0; k--) {
+                if (blank(before[k])) continue;
+                const behind = this.caretAt(pages, file, line - 1, k, textOf, hint, true);
+                if (behind?.exact) return behind;
+                break;
+            }
+        }
+        // Else the glyph nearest in the file, if nearer there than the one
+        // found in the stretch (the stretch of minted's environment has the
+        // text before it, not the code, read later from minted's file);
+        // none when none was found (the preamble: no caret)
+        if (!found?.g) return found;
+        const offset = byteAt(data, lineStart(data, line), column);
+        const near = this.nearestInFile(pages, file, offset);
+        const at = this.offsetInFile(found.g.tag, file);
+        if (near && (at === null || near.distance < Math.abs(at - offset))) {
+            const x = near.after ? near.g.x1 : near.g.x0;
+            return { page: near.page, rects: [{ x0: x, x1: x, y0: near.g.y0, y1: near.g.y1 }], exact: false };
         }
         return found;
+    }
+
+    // The offset in file (the text last sent) of the character of tag, or
+    // null (another file, replaced by an edit)
+    offsetInFile(tag, file) {
+        const i = this.entryOf(tag);
+        if (i < 0 || this.files[this.log[i].file] !== file) return null;
+        const b = this.offsetOf(i, tag);
+        return b < 0 ? null : b;
+    }
+
+    // The glyph of file nearest to offset there, on pages: before it
+    // rather than after at the same distance (the caret after it).
+    // { page, g, after, distance } or null
+    nearestInFile(pages, file, offset) {
+        let best = null;
+        for (const { index, glyphs } of pages)
+            for (const g of glyphs) {
+                const b = this.offsetInFile(g.tag, file);
+                if (b === null) continue;
+                const distance = Math.abs(b - offset) * 2 + (b >= offset ? 1 : 0);
+                if (!best || distance < best.d)
+                    best = { d: distance, page: index, g, after: b < offset, distance: Math.abs(b - offset) };
+            }
+        return best;
     }
 
     // The caret at line, column (behind: after the character there)
@@ -297,7 +352,7 @@ export class Tags {
         const { g, after } = best, x = after || (behind && best.shift === 0) ? g.x1 : g.x0, data = textOf(file);
         const shift = data ? shiftIn(data, byteAt(data, lineStart(data, line), column), best.shift) : best.shift;
         const exact = shift === 0 || shift === -1 || spacesOnly(data, line, column, shift);
-        return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact };
+        return { page: best.page, rects: [{ x0: x, x1: x, y0: g.y0, y1: g.y1 }], exact, g };
     }
 
     // The caret on the name of a macro called there (\testmacro{alpha}):
@@ -307,10 +362,7 @@ export class Tags {
     // made. { page, rects, exact } or null
     callCaret(pages, stretches, data, line, column) {
         if (!data) return null;
-        const start = lineStart(data, line);
-        let end = start;
-        while (end < data.length && data[end] !== NL && data[end] !== 13) end++;
-        const chars = Array.from(decoder.decode(data.subarray(start, end)));
+        const chars = lineChars(data, line);
         // The control sequence around column, [from, to) in columns: on its
         // backslash, in its name, or just after it
         const letter = c => /\p{L}|@/u.test(c ?? '');
