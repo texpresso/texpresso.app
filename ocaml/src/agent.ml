@@ -1,26 +1,4 @@
-(* The loop of AI assistance: the conversation with a model, which answers
-   or calls tools (assist_tools.ml), their results sent back until it
-   answers. Streams from the endpoint of the user's choice (ai.ml), in its
-   format: Anthropic Messages or OpenAI chat completions.
-
-     let agent = Agent.create ~system ~tools
-     send agent content ~config ~key ~model ?signal on
-       content: [{ type: 'text', text }] (Jv); config: Ai.config; model: its id
-       on.text delta           the answer, as it comes
-       on.tool name input      a tool called → done result error, once run
-       on.usage { input; output; cached }  the tokens of a request
-     → when the model answered; fails on errors (Error.message says), or
-       with an AbortError when signal aborted: the conversation stays valid
-     agent.history             the conversation, in the Anthropic format (Jv:
-                               JSON, sent and stored as it is)
-
-   No tool is called beyond max_steps rounds in a turn; the images of the
-   tools are sent again with the requests after, the last max_images only.
-   A model that takes no images (the endpoint refuses them): the request
-   again without, and agent.no_images from then on (reset it for another
-   model).
-
-   Malformed answers of an endpoint are read as the JavaScript did, but for
+(* Malformed answers of an endpoint are read as the JavaScript did, but for
    a few: a block index that is not an integer, a delta of a block not
    started (a TypeError then, its message the browser's), and token counts
    that are not numbers.
