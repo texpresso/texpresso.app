@@ -1,13 +1,7 @@
-(* Editor: one state per text file, keeping undo history and selection;
-   the view, its extensions (keys, completion, hints, the review of the
-   changes of AI assistance); the files of a shared project edited in
-   their Y.Text.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open App
 
-let new_ name args = Jv.new' (Jv.get Jv.global name) args
 let cm = Cm.get
 
 let is_tex_open () = App_definitions.is_tex_file (Js.nullable Jv.of_jstr (open_path ()))

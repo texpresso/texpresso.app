@@ -1,9 +1,4 @@
-(* Questions to the engine (tex_query, see worker.ml), and what they give
-   the editor: completion (complete.ml), the hints of control sequences
-   (hints.ml), going to definitions (in the project, or shown from the
-   distribution).
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

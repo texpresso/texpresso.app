@@ -1,16 +1,8 @@
-(* Tags (tags.ml): with the retcon engine, the exact places of the glyphs,
-   for the caret and the selection in the preview, and the character under
-   a click, the pages of a line. The engines without them have none of
-   this. Here too: the selection made from the preview, editing from the
-   preview (its keys and menu), the place of the cursor in the preview.
-
-   (A port of sections of the script of index.html.) *)
+(* (A port of sections of the script of index.html.) *)
 
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
 
 open App_index
 
@@ -250,14 +242,6 @@ let editing = [
   "undo", (fun () -> ignore (run_key [ "Mod-z" ]));
   "redo", (fun () -> ignore (run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ]));
   "selectAll", (fun () -> ignore (run_key [ "Mod-a" ])) ]
-(* (as the script's: cut, copy and paste give promises) *)
-let editing_js = Jv.obj (Array.of_list (List.map (fun (k, f) ->
-    k, Jv.callback ~arity:1 (fun _ ->
-        match k with
-        | "undo" -> Jv.of_bool (run_key [ "Mod-z" ])
-        | "redo" -> Jv.of_bool (run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ])
-        | "selectAll" -> Jv.of_bool (run_key [ "Mod-a" ])
-        | _ -> f (); Jv.call (Jv.get Jv.global "Promise") "resolve" [||])) editing))
 let mod_ = if platform = "mac" then "⌘" else "Ctrl+"
 
 let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 = r.y1 }

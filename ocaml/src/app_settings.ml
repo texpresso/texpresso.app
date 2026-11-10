@@ -1,14 +1,8 @@
-(* The settings (the ⚙ dialog): the theme, the keys of vim, the form that
-   shows the settings and applies them at a change, the provider of AI
-   assistance, the bundle and the engine of the project.
-
-   (A port of a section of the script of index.html; the place of the
-   cursor in the preview, at its end, stays in the script for now.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 let s () = settings ()

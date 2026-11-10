@@ -1,10 +1,5 @@
-(* Spell checking (spell.ml): off, by the browser, or by TeXpresso with the
-   dictionaries of vendor/dictionaries (in the languages of the document,
-   and those chosen). The prose of LaTeX sources, plain text files.
+(* (A port of a section of the script of index.html.) *)
 
-   (A port of a section of the script of index.html.) *)
-
-open Brr
 open App
 
 let spell_kinds = [ "tex", "latex"; "ltx", "latex"; "txt", "prose"; "md", "prose"; "markdown", "prose" ]

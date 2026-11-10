@@ -1,0 +1,37 @@
+(** The files pane: the files and folders of the project (folders closed per
+    project, in this browser), the hidden ones, the menu of a right-click,
+    drag and drop, uploads (archives: where their files go), the project as
+    a zip; the choice of the main file. Sets the hook render_files of
+    App. *)
+
+val render_main_select : unit -> unit
+(** The choice of the main file, from the files *)
+
+val render_files : unit -> unit
+(** The files pane *)
+
+val open_dirs_of : Jstr.t -> unit
+(** The folders of a path opened (it is shown) *)
+
+val open_file_menu : (string * (unit -> unit)) option list -> float -> float -> unit
+(** A menu at a point of the page (client coordinates): its items, title
+    and action, None for a separator *)
+
+val archive_kind : Jstr.t -> Jv.t -> bool
+(** Whether a file (path, bytes) is an archive (zip, tar, gzip) *)
+
+val replace_example : bool ref
+(** The upload replaces the example of a new project (see the welcome) *)
+
+val add_files : ?into:Jstr.t -> (Jstr.t * Jv.t) list -> unit Fut.or_error
+(** Uploads (path, bytes), from the file input or drag and drop
+    (with folders), into a folder ("" by default: the top). For an archive
+    at the top, the user chooses where its files go. *)
+
+val extract_zip : Jstr.t -> unit Fut.t
+(** An archive of the project expanded *)
+
+val project_zip : unit -> Brr.Blob.t Fut.or_error
+(** The project as a zip, with the latest edits *)
+
+val setup : unit -> unit

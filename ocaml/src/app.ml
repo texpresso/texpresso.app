@@ -1,9 +1,4 @@
-(* The state the sections of the page share (app_*.ml, set up in order by
-   app_main.ml): the project open, the editor, the outputs of the engine,
-   the preview, the compilation, the settings of this browser; and the
-   hooks through which a section calls one set up after it.
-
-   (A port of the script of index.html.) *)
+(* (A port of the variables of the script of index.html.) *)
 
 open Brr
 
@@ -300,11 +295,7 @@ let the_kept = ref Jv.null
 let kept () = !the_kept
 
 
-(* The tags of the run (tags.ml), or null *)
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
-
-(* The settings of this browser (the ⚙ dialog), JSON *)
-
 
 (* The viewer of the document, the pages in the preview, the overlay of the
    edits (set up by app_preview.ml) *)

@@ -1,0 +1,15 @@
+(** A GitHub repository the project is committed to and pulled from, on
+    demand (github.ml); independent of the sync of app_folder.ml. Its link
+    is JSON stored by Project. *)
+
+val github : Github.t option ref
+(** The repository, if linked *)
+
+val refresh : ?remote:bool -> unit -> unit Fut.t
+(** The status: changes to commit, commits to pull (remote: the branch
+    asked again) *)
+
+val start : Jv.t -> unit
+(** The repository of a link *)
+
+val setup : unit -> unit

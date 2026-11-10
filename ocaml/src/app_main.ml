@@ -1,21 +1,4 @@
-(* The main thread of the page: the sections of the app (app_*.ml) set up
-   in order, and the console API (window.texpresso). The state they share
-   is in app.ml.
-
-   Main thread – creates a module worker and talks to it. The project
-   files live here (and in IndexedDB, see project.ml); they are shared
-   with the worker, which resolves lookups in user files first, then in
-   the bundle.
-
-   Live preview: edits trigger a compilation, and pages are rendered as
-   soon as the engine outputs them. With the JSPI backend, compilation is
-   incremental: a single run lasts the whole session, changed files are
-   sent to the engine, which rolls back to a snapshot before the first
-   change. Otherwise each change starts a new run (at most one running,
-   plus one pending with the latest files).
-
-   (A port of what was left of the script of index.html: the order of its
-   sections, its variables.) *)
+(* (A port of what was left of the script of index.html: the order of its sections.) *)
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok

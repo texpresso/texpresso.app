@@ -1,7 +1,4 @@
-(* Slides (beamer): the preview shows one slide at a time, the one of the
-   frame being edited. On by default for beamer documents.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App
