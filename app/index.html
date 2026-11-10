@@ -1182,6 +1182,31 @@
         get outputComplete() { return outputComplete; },
         get sendCursor() { return sendCursor; },
         get slideWindow() { return slideWindow; },
+        get bundle() { return bundle; },
+        get isDark() { return isDark; },
+        set pageColors(f) { pageColors = f; },
+        get sendView() { return sendView; },
+        get waitingDraw() { return waitingDraw; },
+        get drawnPage() { return drawnPage; },
+        get drawnGlyphs() { return drawnGlyphs; },
+        get showCursor() { return showCursor; },
+        get markCursor() { return markCursor; },
+        get overlay() { return overlay; },
+        set overlay(o) { overlay = o; },
+        get textVersionOf() { return textVersionOf; },
+        get platform() { return platform; },
+        get mod() { return mod; },
+        get editable() { return editable; },
+        get selectedText() { return selectedText; },
+        get editing() { return editing; },
+        get runKey() { return runKey; },
+        get isTexFile() { return isTexFile; },
+        get goToDefinition() { return goToDefinition; },
+        get goBack() { return goBack; },
+        get definitionStack() { return definitionStack; },
+        get panel() { return panel; },
+        get changeSetting() { return changeSetting; },
+        get changeBundle() { return changeBundle; },
     });
 
     // -----------------------------------------------------------
@@ -3507,212 +3532,12 @@
     // -----------------------------------------------------------
     // Preview
     // -----------------------------------------------------------
-    // The project file with this name, or one whose name differs only by
-    // case (the engine falls back to it, see open_reader in engine/src/rmain.c)
-    function projectFileNocase(name) {
-        if (project.files.has(name)) return name;
-        const lower = name.toLowerCase();
-        for (const path of project.files.keys())
-            if (path.toLowerCase() === lower) return path;
-        return null;
-    }
-
-    // Bundle files of the renderer: downloaded ahead when the worker says
-    // they will be needed (see ui/prefetch.js)
-    // The list, loaded again at the next file if it could not be
-    let bundleList = null;
-    const listOfBundle = () => bundleList ??= loadList(bundle, STARTUP_DELAYS).catch(err => {
-        console.error(err);
-        bundleList = null;
-        return null;
-    });
-    const bundleFiles = new Prefetcher(async name => {
-        const list = await listOfBundle();
-        return list?.has(name) ? (await fetchRetrying(fileUrl(list, name), list.hashed)).data : null;
-    }, 6);
-
-    // Bundle files downloading, next to the status mark: those of the worker
-    // and of the renderer. The file waited for, or how many.
-    const downloadsEl = $('downloads');
-    const downloads = { worker: { name: null, count: 0 }, page: { name: null, count: 0 } };
-    function showDownloads() {
-        const { worker, page } = downloads;
-        const count = worker.count + page.count, name = worker.name ?? page.name;
-        downloadsEl.hidden = !count;
-        if (!count) return;
-        downloadsEl.textContent = name ? `↓ ${name}` : `↓ ${count} file${count > 1 ? 's' : ''}`;
-        downloadsEl.title = name
-            ? `Downloading ${name}` + (count > 1 ? ` (${count} files in all)` : '')
-            : `Downloading ${count} file${count > 1 ? 's' : ''} ahead`;
-    }
-    let pageReport = null;
-    bundleFiles.onChange = state => {
-        downloads.page = state;
-        pageReport ??= requestAnimationFrame(() => { pageReport = null; showDownloads(); });
-    };
-
-    async function loadFile(name) {
-        name = name.replace(/^(?:\.\/+)+/, '');
-        const path = projectFileNocase(name);
-        if (path) return project.files.get(path);
-        return bundleFiles.get(name);
-    }
-
-    const viewer = new XdvViewer(loadFile);
-
-    // The slide window: the page shown in the preview, drawn to fit a window
-    // of its own (on a projector, while the editor stays here). Keys move
-    // between slides as in the preview.
-    const slideWindow = {
-        win: null, canvas: null, index: -1, busy: false, again: false, waiting: false,
-        get open() { return !!this.win && !this.win.closed; },
-        toggle() {
-            if (this.open) return this.win.close();
-            const win = window.open('', 'texpresso-slides', 'popup,width=960,height=600');
-            if (!win) return notify('The slide window was blocked: allow pop-ups for this site.');
-            this.win = win;
-            const doc = win.document;
-            doc.title = `${project.name}: slides`;
-            doc.body.replaceChildren();
-            doc.head.append(Object.assign(doc.createElement('style'), { textContent:
-                'html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: default; }'
-                + ' body { display: flex; align-items: center; justify-content: center; }'
-                + ' canvas { display: block; background: #fff; }' }));
-            this.canvas = doc.createElement('canvas');
-            doc.body.append(this.canvas);
-            this.index = -1;
-            win.addEventListener('resize', () => this.draw());
-            win.addEventListener('keydown', e => {
-                if (e.key === 'f' || e.key === 'F') this.fullscreen();
-                else slideKey(e);
-            });
-            win.addEventListener('dblclick', () => this.fullscreen());
-            win.addEventListener('pagehide', () => setTimeout(() => this.closed()));
-            $('slide-window').setAttribute('aria-pressed', 'true');
-            $('slide-window').hidden = false;
-            this.show();
-        },
-        fullscreen() {
-            const doc = this.win.document;
-            if (doc.fullscreenElement) doc.exitFullscreen();
-            else doc.documentElement.requestFullscreen?.().catch(() => {});
-        },
-        closed() {
-            if (this.open) return;
-            this.win = this.canvas = null;
-            $('slide-window').setAttribute('aria-pressed', 'false');
-            $('slide-window').hidden = !ml.slides.on;
-        },
-        // The page shown in the preview, if it is not there yet
-        show() {
-            if (this.open && preview.current !== this.index) this.draw();
-        },
-        // The preview drew index again (the output changed)
-        drawn(index) {
-            if (this.open && index === this.index) this.draw();
-        },
-        // More of the output: the page can be drawn now, if it waited
-        updated() {
-            if (this.open && this.waiting) this.draw();
-        },
-        async draw() {
-            if (!this.open) return;
-            if (this.busy) return void (this.again = true);
-            this.busy = true;
-            try {
-                do {
-                    this.again = false;
-                    const win = this.win, index = preview.current, page = viewer.doc.pages[index];
-                    // (not output yet, as TeX runs again: the preview shows
-                    // the page of the last run)
-                    this.waiting = !page;
-                    if (!page) break;
-                    // (a window just opened may have no size yet)
-                    if (!win.innerWidth || !win.innerHeight) {
-                        setTimeout(() => this.draw(), 100);
-                        break;
-                    }
-                    const { width, height } = page.size;
-                    const scale = Math.min(win.innerWidth / width, win.innerHeight / height);
-                    const dpr = win.devicePixelRatio ?? 1;
-                    const css = { width: Math.floor(width * scale), height: Math.floor(height * scale) };
-                    const pixels = { width: Math.round(css.width * dpr), height: Math.round(css.height * dpr) };
-                    await viewer.renderPage(index, this.canvas, 1, pixels);
-                    this.canvas.style.width = `${css.width}px`;
-                    this.canvas.style.height = `${css.height}px`;
-                    this.index = index;
-                    win.document.title = `${project.name}: slide ${index + 1} / ${preview.count}`;
-                } while (this.again && this.open);
-            } catch (err) {
-                console.error('slide window:', err);
-            } finally {
-                this.busy = false;
-            }
-        },
-    };
-    $('slide-window').addEventListener('click', () => slideWindow.toggle());
-    addEventListener('pagehide', () => slideWindow.open && slideWindow.win.close());
-
+    // The viewer, the bundle files downloaded ahead, the pages, the
+    // overlay, the links, the slide window: ocaml/src/app_preview.ml
+    const listOfBundle = () => ml.preview.listOfBundle();
+    function showDownloads() { ml.preview.showDownloads(); }
     const zoomSelect = $('zoom'), pageInput = $('page-input');
-    // (the theme's colors, as rgb(): those of the body)
-    pageColors = () => {
-        const body = getComputedStyle(document.body);
-        preview.setColors(isDark() && settings.darkPages ? darkPalette(body.backgroundColor, body.color) : null);
-    };
-    const preview = new Preview($('pages'), viewer, {
-        onPage(current, count) {
-            if (document.activeElement !== pageInput) pageInput.value = current + 1;
-            $('page-count').textContent = count;
-            sendView();
-            slideWindow.show();
-        },
-        onDraw(index, page) {
-            if (index === waitingDraw) drawnPage();
-            if (page) slideWindow.drawn(index);
-            // The caret moves with the page drawn
-            if (page) {
-                drawnGlyphs(index, page);
-                if (showCursor() && tagIndex()) markCursor();
-                overlay.drawn(index, page);
-                overlay.update();
-            }
-        },
-        onZoom(mode, scale) {
-            const custom = zoomSelect.querySelector('option[value=custom]');
-            const known = [...zoomSelect.options].find(o => o !== custom && o.value === String(mode));
-            custom.hidden = !!known;
-            custom.textContent = `${Math.round(scale * 100)}%`;
-            zoomSelect.value = known ? known.value : 'custom';
-            if (!ml.slides.on && project.meta.zoom !== mode) project.setMeta({ zoom: mode });
-        },
-        onLink: followLink,
-    });
-    pageColors();
-    overlay = new Overlay(preview, viewer, {
-        tags: () => showCursor() ? tagIndex() : null,
-        path: () => openPath,
-        doc: () => openPath && !$('source').hidden ? editor.state.doc : null,
-        head: () => editor.state.selection.main.head,
-        versionOf: bytes => textVersionOf.get(bytes),
-        enabled: () => settings.predict ?? true,
-    });
-
-    // Links of the document (hyperref): web addresses open in a new tab,
-    // others go to their destination
-    async function followLink(action) {
-        if (action.uri) {
-            if (/^(https?|mailto|ftp):/i.test(action.uri)) window.open(action.uri, '_blank', 'noopener');
-            else notify(`Link to ${action.uri}`);
-            return;
-        }
-        const index = viewer.destPage(action.dest);
-        if (index < 0) return notify(`Destination not found: ${action.dest}`);
-        const page = await viewer.layout(index);
-        const dest = page.dests.get(action.dest);
-        // hyperref puts destinations a little above their material
-        preview.gotoPoint(index, dest ? Math.max(0, dest.y - 10) : 0);
-    }
-    if (project.meta.zoom) preview.mode = project.meta.zoom;
+    const { viewer, preview, slideWindow, bundleFiles, downloads } = ml.preview.setup();
 
     // -----------------------------------------------------------
     // Slides (beamer): the preview shows one slide at a time, the one of
@@ -4935,111 +4760,8 @@
     // The main menu (ui/menubar.js): the actions of the app, readable,
     // with their keys. Its items run the buttons' actions.
     // -----------------------------------------------------------
-    const click = id => () => $(id).click();
-    const shown = id => !$(id).hidden;
-    const altKey = platform === 'mac' ? '⌥' : 'Alt+';
-    const menus = [
-        { label: 'Project', items: () => [
-            { label: 'Open a project…', action: showProjects },
-            { label: 'New project…', action: click('new-project') },
-            { label: 'Duplicate…', action: () => duplicateProject(currentProject()) },
-            { label: 'Rename…', action: click('rename-project') },
-            { label: 'Delete…', action: click('delete-project') },
-            null,
-            { label: 'Share…', action: click('share') },
-            null,
-            { label: 'New file…', action: click('new-file') },
-            { label: 'Upload files…', action: click('upload') },
-            { label: 'Upload a folder…', action: click('upload-folder') },
-            { label: 'Export PDF', action: click('export-pdf'), disabled: $('export-pdf').disabled },
-            { label: 'Download as .zip', action: click('download') },
-            null,
-            { label: 'Sync with a folder…', action: click('link-folder'), hidden: !shown('link-folder'),
-              checked: $('link-folder').getAttribute('aria-pressed') === 'true' },
-            { label: 'Sync with Dropbox…', action: click('link-dropbox'), hidden: !shown('link-dropbox'),
-              checked: $('link-dropbox').getAttribute('aria-pressed') === 'true' },
-            { label: 'GitHub…', action: click('link-github'), hidden: !shown('link-github'),
-              checked: $('link-github').getAttribute('aria-pressed') === 'true' },
-            null,
-            { label: 'Settings…', action: click('settings') },
-        ] },
-        { label: 'Edit', items: () => {
-            const off = !editable(), readOnly = off || editor.state.readOnly, text = !off && !!selectedText();
-            const run = action => () => { editor.focus(); editing[action](); };
-            return [
-                { label: 'Undo', shortcut: mod + 'Z', action: run('undo'), disabled: readOnly },
-                { label: 'Redo', shortcut: mod + (platform === 'mac' ? '⇧Z' : 'Y'), action: run('redo'), disabled: readOnly },
-                null,
-                { label: 'Cut', shortcut: mod + 'X', action: run('cut'), disabled: readOnly || !text },
-                { label: 'Copy', shortcut: mod + 'C', action: run('copy'), disabled: !text },
-                { label: 'Paste', shortcut: mod + 'V', action: run('paste'), disabled: readOnly },
-                { label: 'Select all', shortcut: mod + 'A', action: run('selectAll'), disabled: off },
-                null,
-                { label: 'Find and replace', shortcut: mod + 'F', disabled: off,
-                  action: () => { editor.focus(); runKey('Mod-f'); } },
-                { label: 'Go to line…', shortcut: mod + altKey + 'G', disabled: off,
-                  action: () => { editor.focus(); runKey('Mod-Alt-g'); } },
-                { label: 'Go to the definition', shortcut: 'F12', disabled: off || !isTexFile(openPath),
-                  action: () => { editor.focus(); goToDefinition(); } },
-                { label: 'Back from the definition', shortcut: altKey + ',', disabled: !definitionStack.length,
-                  action: () => { editor.focus(); goBack(); } },
-                null,
-                { label: 'Show the line in the preview', shortcut: altKey + 'Enter', disabled: off, hidden: showCursor(),
-                  action: () => showInPreview() },
-                ...settings.ai.enabled ? [null,
-                    { label: 'Explain the selection with AI', disabled: !text, action: () => askAi('Explain the selected text.') },
-                    { label: 'Ask AI…', action: () => panel.open('ai') }] : [],
-            ];
-        } },
-        { label: 'View', items: () => {
-            const wide = ml.layout.mode() === 'wide';
-            return [
-                { label: 'Files', checked: wide ? !layout.filesHidden : document.body.classList.contains('drawer'),
-                  action: () => toggleFiles() },
-                { label: 'Editor only', checked: layout.panes === 'edit', hidden: !wide, action: () => setPanes('edit') },
-                { label: 'Editor and preview', checked: layout.panes === 'both', hidden: !wide, action: () => setPanes('both') },
-                { label: 'Preview only', checked: layout.panes === 'pdf', hidden: !wide, action: () => setPanes('pdf') },
-                { label: 'Preview on the left', checked: !!settings.swap, action: () => changeSetting('swap', !settings.swap) },
-                { label: 'Problems and output', checked: !$('bottom').classList.contains('collapsed'), action: click('toggle-bottom') },
-                { label: 'AI assistance', hidden: !settings.ai.enabled, action: () => panel.open('ai') },
-                null,
-                { label: 'Zoom in', action: click('zoom-in') },
-                { label: 'Zoom out', action: click('zoom-out') },
-                { label: 'Fit width', action: () => { preview.setZoom('fit-width'); project.setMeta({ zoom: 'fit-width' }); } },
-                { label: 'Fit page', action: () => { preview.setZoom('fit-page'); project.setMeta({ zoom: 'fit-page' }); } },
-                { label: 'Slides (one at a time)', checked: $('slides').getAttribute('aria-pressed') === 'true', action: click('slides') },
-                { label: 'Slide window', checked: slideWindow.open, action: click('slide-window') },
-                null,
-                { label: 'The cursor in the preview', checked: settings.cursor ?? true,
-                  action: () => changeSetting('cursor', !(settings.cursor ?? true)) },
-                { label: 'Theme', submenu: [['auto', 'Auto (as the system)'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) =>
-                    ({ label, checked: (settings.theme ?? 'auto') === value, action: () => changeSetting('theme', value) })) },
-                { label: 'Theme applies to the preview', checked: settings.darkPages,
-                  action: () => changeSetting('darkPages', !settings.darkPages) },
-            ];
-        } },
-        { label: 'Document', items: () => [
-            { label: 'Main file', disabled: !$('main').options.length, submenu: [...$('main').options].map(o =>
-                ({ label: o.textContent, checked: o.value === $('main').value, action: () => {
-                    $('main').value = o.value;
-                    $('main').dispatchEvent(new Event('change', { bubbles: true }));
-                } })) },
-            { label: 'Engine', submenu: engineItems() },
-            { label: 'TeX Live', submenu: [...BUNDLES.values()].map(b =>
-                ({ label: b.title, checked: b.name === bundle.name, action: () => b.name !== bundle.name && changeBundle(b.name) })) },
-            null,
-            { label: 'Rebuild from scratch', action: click('run'), disabled: $('run').disabled },
-        ] },
-    ];
-    // (the manual: the ? at the right, with the version)
-    if (VERSION) $('help').title = `Manual (TeXpresso ${VERSION})`;
-    const menuBar = new MenuBar($('menubar'), menus, { compact: () => ml.layout.mode() !== 'wide' });
-    let menuCompact = ml.layout.mode() !== 'wide';
-    window.addEventListener('resize', () => {
-        if ((ml.layout.mode() !== 'wide') !== menuCompact) { menuCompact = ml.layout.mode() !== 'wide'; menuBar.render(); }
-    });
-    // Installed: the projects are kept even when the device is short of space
-    if (matchMedia('(display-mode: standalone)').matches) navigator.storage?.persist?.();
+    // ocaml/src/app_menu.ml
+    ml.menu.setup();
 
     // -----------------------------------------------------------
     // A folder on disk, synced both ways while the project is open (Chrome,
