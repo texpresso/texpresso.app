@@ -97,5 +97,6 @@ same screenshots (compare the two runs, not the committed images).
    sharing, the files pane, the tags (the selection from the preview, the
    place of the cursor), spelling, the questions to the engine (completion,
    hints, definitions), the views of files, the compilation loop and the
-   worker (app_compile), the edits sent as patches (app_editor) (done);
-   left: AI assistance, the start, and the editor's view and states.
+   worker (app_compile), the edits sent as patches (app_editor), the panel
+   of feedback and AI assistance (app_assistance) (done); left: the start,
+   and the editor's view and states.
