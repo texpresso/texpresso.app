@@ -28,7 +28,6 @@ let new_promise f = Jv.new' (Jv.get Jv.global "Promise") [| Jv.callback ~arity:2
 let then_ p f = Jv.call p "then" [| Jv.callback ~arity:1 f |]
 let set_status state text = ignore (call "setStatus" [| Jv.of_string state; Jv.of_jstr text |])
 let notify_error text = ignore (call "notify" [| Jv.of_jstr text; Jv.true' |])
-let dvi () = get "dvi"
 
 (* The worker *)
 let worker = ref Jv.null
@@ -62,8 +61,7 @@ let run name =
   let id = !next_id in
   incr next_id;
   App_outline.set_engine_held false;
-  List.iter (fun output -> ignore (Jv.call output "truncate" [| Jv.of_int 0 |]))
-    (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "values" [| get "channels" |]));
+  List.iter (fun (_, output) -> Output.truncate output 0) channels;
   new_promise (fun resolve reject ->
       Hashtbl.replace pending id (resolve, reject);
       post_message (Jv.obj [| "cmd", Jv.of_string "start"; "id", Jv.of_int id; "name", name; "seeds", App_outputs.output_seeds () |]))
@@ -118,7 +116,7 @@ let dvi_version = ref Jv.(of_int 0)
 let text_version_of = Jv.new' (Jv.get Jv.global "WeakMap") [||]
 let trim_quiet = 1000.
 let last_edit = ref Float.neg_infinity and trim_timer = ref Jv.null
-let dvi_version_now () = Jv.to_int (Jv.get (dvi ()) "version")
+let dvi_version_now () = dvi.version
 
 let rec trim_when_quiet () =
   clear_timeout !trim_timer;
@@ -133,12 +131,12 @@ let schedule_render ?(delay = 16.) () =
     render_request := new_promise (fun resolve _ ->
         ignore (set_timeout (fun () ->
             render_request := Jv.null;
-            let d = dvi () in
-            let version = dvi_version_now () and bytes = Jv.call (Jv.get d "data") "slice" [||] in
+            let version = dvi_version_now () and bytes = Tarray.to_jv (Tarray.slice (Output.data dvi)) in
             ignore (Jv.call text_version_of "set" [| bytes; !dvi_version |]);
             let p = preview () in
-            let changed = Jv.call d "takeChanged" [||] in
-            let changed_from = if Jv.is_none changed then None else Some (Jv.to_int changed) in
+            let changed = Output.take_changed dvi in
+            (* (infinity: nothing changed) *)
+            let changed_from = if Float.is_integer changed then Some (int_of_float changed) else Some max_int in
             let bytes_ = Tarray.of_jv bytes in
             ignore (Jv.apply resolve [| then_ (Fut.to_promise ~ok:(fun () -> Jv.undefined)
                                                  (Fut.map (fun _ -> Ok ()) (Preview.update ?changed_from p bytes_))) (fun _ ->
@@ -398,8 +396,7 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
           let rec whole () =
             if !shown_at >= 0 then begin want_whole (); let* _ = Sync.await_js (idle ()) in whole () end else ok () in
           let* () = whole () in
-          let d = dvi () in
-          if Jv.to_int (Jv.get d "length") = 0 || not (Js.truthy !worker) then begin
+          if dvi.length = 0 || not (Js.truthy !worker) then begin
             notify_error (v "Nothing to download yet: no page");
             ok None
           end else begin
@@ -407,9 +404,8 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
             (* (without the tags of the retcon engine, the one with a clock:
                250 is another operation for xdvipdfmx, BEGIN_REFLECT, which
                the XDV of the other engines can have) *)
-            let data = Jv.get d "data" in
-            let xdv = Jv.call (if Jv.to_int (Jv.get (get "clockOut") "length") > 0
-                               then Tarray.to_jv (Xdv.strip_tags (Tarray.of_jv data)) else data) "slice" [||] in
+            let data = Output.data dvi in
+            let xdv = Tarray.to_jv (Tarray.slice (if clock_out.length > 0 then Xdv.strip_tags data else data)) in
             let* result = Sync.await_js (new_promise (fun resolve _ ->
                 exported := Some (fun r -> ignore (Jv.apply resolve [| r |]));
                 post_message ~transfer:[ Jv.get xdv "buffer" ]
@@ -497,17 +493,16 @@ let on_worker_message e =
   if not (Js.truthy data) then ()
   else if is "answer" then App_definitions.answered data
   else if strict (Jv.get data "command") (Jv.of_string "output") then begin
-    let output = Jv.get' (get "channels") (str (Jv.get data "channel")) in
-    if Js.truthy output then begin
-      let chunk = Jv.new' (Jv.get Jv.global "Uint8Array") [| Jv.get data "data" |] in
-      ignore (Jv.call output "write" [| Jv.get data "offset"; chunk |]);
+    match List.assoc_opt (Jv.to_int (Jv.get data "channel")) channels with
+    | None -> ()
+    | Some output ->
+      let chunk = Tarray.of_jv (Jv.new' (Jv.get Jv.global "Uint8Array") [| Jv.get data "data" |]) in
+      Output.write output (Jv.to_int (Jv.get data "offset")) chunk;
       (* The engine rolled back: it has the changes *)
-      if strict output (get "clockOut") && Jv.to_int (Jv.get chunk "byteLength") = 0 then App_tags.changes_untaken := false;
-      let d = dvi () in
-      if strict output d && not (Jv.is_undefined (Jv.get data "version")) then dvi_version := Jv.get data "version";
-      if strict output d && !busy then ignore (schedule_render ());
-      if List.exists (fun k -> strict output (get k)) [ "log"; "diag"; "terminal"; "callsOut" ] then App_runs.schedule_outputs ()
-    end
+      if output == clock_out && Tarray.byte_length chunk = 0 then App_tags.changes_untaken := false;
+      if output == dvi && not (Jv.is_undefined (Jv.get data "version")) then dvi_version := Jv.get data "version";
+      if output == dvi && !busy then ignore (schedule_render ());
+      if List.exists (( == ) output) [ log; diag; terminal; calls_out ] then App_runs.schedule_outputs ()
   end
   else if is "page" then begin
     (* The page shown is complete: draw it now. If it did not change,

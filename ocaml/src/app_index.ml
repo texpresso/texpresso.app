@@ -21,12 +21,10 @@ let tag_index () =
   match !tags with
   | None -> None
   | Some t ->
-    let version x = str (Jv.get (get x) "version") in
-    let version = Jstr.concat ~sep:(v " ") [ version "clockOut"; version "filesOut"; version "callsOut" ] in
+    let version = Jstr.v (Printf.sprintf "%d %d %d" clock_out.version files_out.version calls_out.version) in
     if not (Jstr.equal version !tags_version) then begin
       tags_version := version;
-      let data x = Tarray.of_jv (Jv.get (get x) "data") in
-      Tags.update t (data "clockOut") (data "filesOut") (data "callsOut")
+      Tags.update t (Output.data clock_out) (Output.data files_out) (Output.data calls_out)
     end;
     if Tags.empty t then None else Some t
 

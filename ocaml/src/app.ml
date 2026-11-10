@@ -42,7 +42,17 @@ let engine_names () = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") 
                                                 [| Jv.call (Config.get "ENGINES") "keys" [||] |])
 
 (* The TeX log of the run shown (bytes) *)
-let log_shown () = Jv.call (get "log") "shown" [||]
+(* The outputs of the engine for the current run (enum output_channel in
+   engine/src/rmain.c: 2, SyncTeX in the former driver, is not read: the
+   tags replace it) *)
+let newline = 10 and record_end = 0 (* records of the diagnostics, see diagnostics.ml *)
+let dvi = Output.create ()
+let log = Output.create ~separator:newline ()
+let terminal = Output.create ~separator:newline ()
+let diag = Output.create ~separator:record_end ()
+let clock_out = Output.create () and files_out = Output.create () and calls_out = Output.create ()
+let channels = [ 0, dvi; 1, log; 3, terminal; 4, diag; 5, clock_out; 6, files_out; 7, calls_out ]
+let log_shown () = Tarray.to_jv (Output.shown log)
 
 (* The problems of the run shown, with their index in the order of the
    diagnostics then the log (app_problems.ml) *)
@@ -53,7 +63,7 @@ let problems : (int * Diagnostics.problem) list ref = ref []
 let fatal_message () = let m = get "fatalMessage" in if Js.truthy m then Some (Jv.to_jstr m) else None
 
 (* The outputs of the engine (diagnostics, log): their bytes shown *)
-let diag_shown () = Jv.call (get "diag") "shown" [||]
+let diag_shown () = Tarray.to_jv (Output.shown diag)
 
 (* The editor (a CodeMirror EditorView) *)
 let editor () = get "editor"

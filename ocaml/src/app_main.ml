@@ -56,12 +56,12 @@ let variables = [
   "changesUntaken", App_tags.exports;
 ]
 
-(* The channels of the output of the engine (enum output_channel in
-   engine/src/rmain.c; 2, SyncTeX in the former driver, is not read: the
-   tags replace it) *)
-let chan_dvi = 0 and chan_log = 1 and chan_out = 3 and chan_diag = 4
-let chan_clock = 5 and chan_files = 6 and chan_calls = 7
-let newline = 10 and record_end = 0 (* records of the diagnostics, see diagnostics.ml *)
+(* An output for the tests (window.texpresso.outputs) *)
+let output_js (o : Output.t) =
+  let js = Jv.obj [| "shown", Jv.callback ~arity:1 (fun _ -> Brr.Tarray.to_jv (Output.shown o)) |] in
+  Js.getter js "data" (fun () -> Brr.Tarray.to_jv (Output.data o));
+  Js.getter js "version" (fun () -> Jv.of_int o.version);
+  js
 
 (* The preview for the tests (window.texpresso.preview) *)
 let preview_js () =
@@ -145,20 +145,6 @@ let main loaders : unit Fut.or_error =
   setup App_settings.exports;
   setup App_sharing.exports;
   setup App_outputs.exports;
-  (* Outputs of the current run, assembled from offset-tagged chunks *)
-  let output ?sep () = Jv.new' (Jv.get App_runs.exports "Output")
-      (match sep with Some s -> [| Jv.of_int s |] | None -> [||]) in
-  let dvi = output () and log = output ~sep:newline () and terminal = output ~sep:newline ()
-  and diag = output ~sep:record_end () in
-  let clock_out = output () and files_out = output () and calls_out = output () in
-  List.iter (fun (k, x) -> set k x)
-    [ "dvi", dvi; "log", log; "terminal", terminal; "diag", diag;
-      "clockOut", clock_out; "filesOut", files_out; "callsOut", calls_out ];
-  let channels = Jv.obj [||] in
-  List.iter (fun (c, x) -> Jv.set channels (string_of_int c) x)
-    [ chan_dvi, dvi; chan_log, log; chan_out, terminal; chan_diag, diag;
-      chan_clock, clock_out; chan_files, files_out; chan_calls, calls_out ];
-  set "channels" channels;
   setup App_outline.exports;
   setup App_engine.exports;
   set "layout" (Jv.call App_layout.exports "setup" [||]);
@@ -196,8 +182,9 @@ let main loaders : unit Fut.or_error =
       "shareLink", thunk (fun () ->
           let share = Jv.get project "share" in
           if Js.truthy share then Jv.call Collab.exports "shareLink" [| share |] else share);
-      "dvi", thunk (fun () -> Jv.get dvi "data");
-      "outputs", thunk (fun () -> Jv.obj [| "log", log; "terminal", terminal; "diag", diag |]);
+      "dvi", thunk (fun () -> Brr.Tarray.to_jv (Output.data App.dvi));
+      "outputs", thunk (fun () -> Jv.obj [| "log", output_js App.log; "terminal", output_js App.terminal;
+                                          "diag", output_js App.diag |]);
       "previewAt", Jv.callback ~arity:2 (fun path line ->
           Js.nullable Jv.of_int (if Js.truthy path then App_index.preview_at (Jv.to_jstr path) (Jv.to_int line) else None));
       "pagesShowing", Jv.callback ~arity:3 (fun path l0 l1 ->
