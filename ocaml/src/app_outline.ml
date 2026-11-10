@@ -84,10 +84,10 @@ let mark () =
       (El.children ~only_els:true (el "outline"))
   | _ -> ()
 
-let render ?(t = tag_index ()) () =
+let render ?(t = App_index.tag_index ()) () =
   let entries = !outline_shown in
   let key = Jstr.to_string (Jv.to_jstr (Jv.call Dom.json "stringify" [| Jv.of_list shown_js entries |]))
-            ^ (if Js.truthy t then "true" else "false") in
+            ^ (if t <> None then "true" else "false") in
   if key = !outline_key then mark ()
   else begin
     outline_key := key;
@@ -95,7 +95,7 @@ let render ?(t = tag_index ()) () =
     if entries = [] then begin
       Dom.set_prop list "innerHTML" (Jv.of_string "<li class=\"empty\"></li>");
       Dom.set_text (List.hd (El.children list))
-        (v (if not (Js.truthy t) then "The outline comes from the engine, once it has run."
+        (v (if t = None then "The outline comes from the engine, once it has run."
             else "No \\part, \\chapter, \\section… or frame in the document yet."))
     end else begin
       let top = List.fold_left (fun m s -> min m s.entry.level) max_int entries in
@@ -173,8 +173,8 @@ let rec update ?(done_ = false) () =
                     || Jv.to_int (Jv.get (get "edited") "size") > 0 || Js.truthy (get "changesUntaken") in
       if not done_ && pending then render ()
       else begin
-        let t = tag_index () in
-        let fresh = if Js.truthy t then Outline.entries outline (Tags.of_js t) (Tags.text_of_js (get "textOf")) else [] in
+        let t = App_index.tag_index () in
+        let fresh = match t with Some tags -> Outline.entries outline tags App_index.text_of | None -> [] in
         if done_ then outline_done := fresh;
         let entries =
           if not done_ && busy then
@@ -235,7 +235,7 @@ let exports =
       "whenIdle", Jv.callback ~arity:2 (fun key f -> when_idle (Jv.to_string key) (fun () -> ignore (Jv.apply f [||])); Jv.undefined);
       "setEngineHeld", Jv.callback ~arity:1 (fun h -> set_engine_held (Js.truthy h); Jv.undefined);
       "updateOutline", Jv.callback ~arity:1 (fun d -> update ~done_:(Js.truthy d) (); Jv.undefined);
-      "renderOutline", Jv.callback ~arity:1 (fun t -> (if Jv.is_undefined t then render () else render ~t ()); Jv.undefined);
+      "renderOutline", Jv.callback ~arity:1 (fun _ -> render (); Jv.undefined);
       "markOutline", Jv.callback ~arity:1 (fun _ -> mark (); Jv.undefined);
       "outlineEdited", Jv.callback ~arity:3 (fun p c b -> edited (Jv.to_jstr p) c b; Jv.undefined);
       "showSide", Jv.callback ~arity:1 (fun s -> show_side (Jv.to_jstr s); Jv.undefined);

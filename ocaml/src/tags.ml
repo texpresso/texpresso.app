@@ -55,7 +55,7 @@ type page = { index : int; glyphs : glyph array }
 type hint = { page : int; x : float; y : float }
 (* The tags of a page of the scanner: runs [first, end) of consecutive tags,
    flat, and the contexts of macro calls *)
-type page_tags = { runs : int array; contexts : int array }
+type page_tags = Xdv.page_tags = { runs : int array; contexts : int array }
 
 let nl = 10
 
@@ -622,98 +622,3 @@ let range_rects t (glyphs : glyph array) file line0 column0 line1 column1 text_o
 
 (* The JavaScript class of ui/tags.js: new Tags(resolve, edits), its OCaml
    value in _ml *)
-let of_js v : t = Obj.magic (Jv.get v "_ml")
-
-let int = Jv.to_int and num = Jv.to_float
-let inf_of v = Js.of_int_inf inf v
-
-(* The glyphs of a page (renderer/xdv.js: page.tagged), converted once per
-   array *)
-let glyph_cache = lazy (Jv.new' (Jv.get Jv.global "WeakMap") [||])
-let glyphs_of (v : Jv.t) : glyph array =
-  let cache = Lazy.force glyph_cache in
-  let cached = Jv.call cache "get" [| v |] in
-  if not (Jv.is_undefined cached) then Obj.magic cached
-  else begin
-    let g = Jv.to_array (fun g ->
-        { x0 = num (Jv.get g "x0"); x1 = num (Jv.get g "x1"); y0 = num (Jv.get g "y0");
-          y1 = num (Jv.get g "y1");
-          baseline = (let b = Jv.get g "baseline" in if Jv.is_undefined b then nan else num b);
-          tag = int (Jv.get g "tag"); context = int (Jv.get g "context") }) v in
-    ignore (Jv.call cache "set" [| v; Jv.repr g |]);
-    g
-  end
-
-let glyph_of v = { x0 = num (Jv.get v "x0"); x1 = num (Jv.get v "x1"); y0 = num (Jv.get v "y0");
-                   y1 = num (Jv.get v "y1"); baseline = nan;
-                   tag = int (Jv.get v "tag"); context = int (Jv.get v "context") }
-
-let text_of_js f path =
-  let v = Jv.apply f [| Jv.of_jstr path |] in
-  if Js.truthy v then Some (Brr.Tarray.of_jv v) else None
-
-let rect_to_js (r : rect) =
-  Jv.obj [| "x0", Jv.of_float r.x0; "x1", Jv.of_float r.x1; "y0", Jv.of_float r.y0; "y1", Jv.of_float r.y1 |]
-
-let place_to_js = Js.nullable (fun (p : place) ->
-    Jv.obj [| "file", Jv.of_jstr p.file; "line", Jv.of_int p.line; "column", Jv.of_int p.column |])
-
-let exports =
-  let constructor = Jv.callback ~arity:2 (fun resolve edits ->
-      let resolve = if Jv.is_undefined resolve then None
-        else Some (fun name -> Jv.to_jstr (Jv.apply resolve [| Jv.of_jstr name |])) in
-      let edits = if Js.truthy edits then Some (Edits.of_js edits) else None in
-      let t = create ?resolve ?edits () in
-      (* log, files and calls as JavaScript arrays, made once per update *)
-      let js = ref None in
-      let arrays () = match !js with
-        | Some a -> a
-        | None ->
-          let a = (Jv.of_array (fun (e : entry) ->
-              Jv.obj [| "clock", Jv.of_int e.clock; "file", Jv.of_int e.file; "offset", Jv.of_int e.offset;
-                        "parent", Jv.of_int e.parent; "version", Jv.of_int e.version |]) t.log,
-                   Jv.of_array Jv.of_jstr t.files,
-                   Jv.of_array (fun (c : call) -> Jv.obj [| "parent", Jv.of_int c.parent; "tag", Jv.of_int c.tag |]) t.calls) in
-          js := Some a; a in
-      let pages_js v = Jv.to_list (fun p ->
-          { index = int (Jv.get p "index"); glyphs = glyphs_of (Jv.get p "glyphs") }) v in
-      let hint_js v = if not (Js.truthy v) then None
-        else Some { page = int (Jv.get v "page"); x = num (Jv.get v "x"); y = num (Jv.get v "y") } in
-      let caret_js = Js.nullable (fun (c : caret) ->
-          Jv.obj [| "page", Jv.of_int c.page; "rects", Jv.of_list rect_to_js c.rects; "exact", Jv.of_bool c.exact |]) in
-      let o = Jv.obj [|
-          "_ml", Jv.repr t;
-          "update", Jv.callback ~arity:3 (fun clock files calls ->
-              update t (Brr.Tarray.of_jv clock) (Brr.Tarray.of_jv files) (Brr.Tarray.of_jv calls);
-              js := None; Jv.undefined);
-          "entryEnd", Jv.callback ~arity:1 (fun i -> inf_of (entry_end t (int i)));
-          "entryOf", Jv.callback ~arity:1 (fun tag -> Jv.of_int (entry_of t (int tag)));
-          "offsetOf", Jv.callback ~arity:3 (fun i tag target ->
-              let target = if Jv.is_undefined target then inf else Js.to_int_inf inf target in
-              inf_of (offset_of ~target t (int i) (int tag)));
-          "offsetIn", Jv.callback ~arity:2 (fun i offset -> inf_of (offset_in t (int i) (int offset)));
-          "place", Jv.callback ~arity:2 (fun tag f -> place_to_js (place t (int tag) (text_of_js f)));
-          "placeOfGlyph", Jv.callback ~arity:2 (fun g f -> place_to_js (place_of_glyph t (glyph_of g) (text_of_js f)));
-          "sourceAt", Jv.callback ~arity:5 (fun glyphs x y f opts ->
-              let caret = Js.truthy opts && Js.truthy (Jv.get opts "caret") in
-              place_to_js (source_at ~caret t (glyphs_of glyphs) (num x) (num y) (text_of_js f)));
-          "caret", Jv.callback ~arity:6 (fun pages file line column f hint ->
-              caret_js (caret ?hint:(hint_js hint) t (pages_js pages) (Jv.to_jstr file) (int line) (int column)
-                          (text_of_js f)));
-          "pagesOf", Jv.callback ~arity:5 (fun pages file line0 line1 f ->
-              let pages = Jv.to_array (fun p ->
-                  let tags = Jv.get p "tags" in
-                  if not (Js.truthy tags) then None
-                  else Some { runs = Jv.to_array int (Jv.get tags "runs");
-                              contexts = Jv.to_array int (Jv.get tags "contexts") }) pages in
-              Jv.of_list Jv.of_int (pages_of t pages (Jv.to_jstr file) (int line0) (int line1) (text_of_js f)));
-          "rangeRects", Jv.callback ~arity:7 (fun glyphs file line0 column0 line1 column1 f ->
-              Jv.of_list rect_to_js (range_rects t (glyphs_of glyphs) (Jv.to_jstr file) (int line0) (int column0)
-                                       (int line1) (int column1) (text_of_js f)));
-        |] in
-      Js.getter o "empty" (fun () -> Jv.of_bool (empty t));
-      Js.getter o "log" (fun () -> let l, _, _ = arrays () in l);
-      Js.getter o "files" (fun () -> let _, f, _ = arrays () in f);
-      Js.getter o "calls" (fun () -> let _, _, c = arrays () in c);
-      o) in
-  Jv.obj [| "Tags", constructor |]

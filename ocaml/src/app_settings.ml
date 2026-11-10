@@ -354,8 +354,7 @@ let changed e =
       if vim_changed then ignore (set_keys ());
       if spell_changed then ignore (call "setSpell" [||]);
       if power_changed then ignore (call "sendPower" [||]);
-      let overlay = get "overlay" in
-      if not (Jv.is_none overlay) then ignore (Jv.call overlay "update" [||]);
+      Option.iter Overlay.update !the_overlay;
       ignore (call "markCursor" [| Jv.obj [| "scroll", Jv.true' |] |])
     end
 

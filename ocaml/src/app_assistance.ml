@@ -122,12 +122,11 @@ let ai_provider () =
 
 (* Where the user is, for AI assistance (assist_tools.ml, whereText) *)
 let where_now () =
-  let preview = get "preview" and slide_window = get "slideWindow" in
-  let count = Jv.to_int (Jv.get preview "count") in
-  let visible = List.sort compare (List.filter (fun i -> i < count)
-                                     (Jv.to_list Jv.to_int (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.get preview "visible" |]))) in
+  let preview = preview () and slide_window = get "slideWindow" in
+  let count = Preview.count preview in
+  let visible = List.sort Int.compare (List.filter (fun i -> i < count) preview.visible) in
   let w = Jv.obj [| "file", Jv.null;
-                    "preview", Jv.obj [| "page", Jv.of_int (Jv.to_int (Jv.get preview "current") + 1); "count", Jv.of_int count;
+                    "preview", Jv.obj [| "page", Jv.of_int (preview.current + 1); "count", Jv.of_int count;
                                          "onScreen", Jv.of_list (fun i -> Jv.of_int (i + 1)) visible |] |] in
   let index = Jv.to_int (Jv.get slide_window "index") in
   let window_shows = if Js.truthy (Jv.get slide_window "open") && index >= 0 then Jv.of_int (index + 1) else Jv.null in
@@ -147,8 +146,8 @@ let where_now () =
       Jv.set w "selection" (Jv.obj [| "from", at (Jv.get sel "from"); "to", at (Jv.get sel "to"); "text", Jv.of_jstr text |])
     end;
     let line = Jv.to_int (Jv.get cursor "line") in
-    Jv.set w "cursorPages" (if Jv.is_null (App_tags.tag_index ()) then Jv.null
-                            else Jv.of_list (fun p -> Jv.of_int (p + 1)) (App_tags.pages_showing path line line));
+    Jv.set w "cursorPages" (if App_index.tag_index () = None then Jv.null
+                            else Jv.of_list (fun p -> Jv.of_int (p + 1)) (App_index.pages_showing (Jv.to_jstr path) line line));
     if !App_slides.slides then begin
       let list = Jv.to_list Fun.id (Jv.call Beamer.exports "frames" [| Jv.call doc "toString" [||] |]) in
       let rec find i = function
@@ -181,22 +180,26 @@ let bundle_binary = Js.re ~flags:"i" {|\.(pfb|pfm|afm|otf|ttf|tfm|vf|fmt|png|jpe
 let decode data = Jv.of_jstr (Project.decode_text (Tarray.of_jv data))
 let then_ p f = Jv.call p "then" [| Jv.callback ~arity:1 f |]
 
+let rect_js (r : Tags.rect) = Jv.obj [| "x0", Jv.of_float r.x0; "x1", Jv.of_float r.x1; "y0", Jv.of_float r.y0; "y1", Jv.of_float r.y1 |]
 let tools () =
-  let viewer () = get "viewer" in
-  let size index = then_ (Jv.call (viewer ()) "layout" [| index |]) (fun page ->
-      Jv.obj [| "width", Jv.get page "width"; "height", Jv.get page "height" |]) in
+  let layout index = Fut.map (function Ok r -> Ok r | Error e -> Error (Jv.Error.v (Jstr.v (Printexc.to_string e))))
+      (Render.layout (viewer ()) (Jv.to_int index)) in
+  let size index = Fut.to_promise ~ok:(fun (page : Xdv.result) ->
+      Jv.obj [| "width", Jv.of_float page.pwidth; "height", Jv.of_float page.pheight |]) (layout index) in
   let n x = Jv.to_float x in
   (* (as printed: not in the colors of a dark theme) *)
   let image index width region =
     promise (
       let* size = Sync.await_js (size index) in
+      let canvas_error = function Ok x -> Ok x | Error e -> Error (Jv.Error.v (Jstr.v (Printexc.to_string e))) in
       let dpr = let d = n (Jv.get Jv.global "devicePixelRatio") in if d = 0. || Float.is_nan d then 1. else d in
       let has_region = Js.truthy region in
       let r i = n (Jv.Jarray.get region i) in
       let page_width = if has_region then n width *. n (Jv.get size "width") /. (r 2 -. r 0) else n width in
       let canvas = Dom.el "canvas" in
-      let* _ = Sync.await_js (Jv.call (viewer ()) "renderPage" [| index; El.to_jv canvas; Jv.callback ~arity:1 (fun w ->
-          Jv.of_float (page_width /. (n w *. 96. /. 72. *. dpr))) |]) in
+      let* _ = Fut.map canvas_error
+          (Render.render_page ~zoom:(Render.Fit (fun w -> page_width /. (w *. 96. /. 72. *. dpr)))
+             (viewer ()) (Jv.to_int index) (El.to_jv canvas)) in
       let canvas =
         if not has_region then El.to_jv canvas
         else begin
@@ -242,24 +245,27 @@ let tools () =
       "create", Jv.callback ~arity:2 (fun path text -> promise (ai_create path text));
       "compiled", Jv.callback ~arity:1 (fun _ -> App_compile.idle ());
       "pages", Jv.obj [|
-        "count", Jv.callback ~arity:1 (fun _ -> Jv.get (Jv.get (Jv.get (viewer ()) "doc") "pages") "length");
+        "count", Jv.callback ~arity:1 (fun _ -> Jv.of_int (Array.length (viewer ()).doc.pages));
         "size", Jv.callback ~arity:1 size;
         "image", Jv.callback ~arity:3 image;
         "sourceAt", Jv.callback ~arity:3 (fun index x y ->
-            let tags = App_tags.tag_index () in
-            if Jv.is_null tags then Jv.call (Jv.get Jv.global "Promise") "resolve" [| Jv.undefined |]
-            else then_ (App_tags.page_glyphs (Jv.to_int index)) (fun glyphs ->
-                let found = Jv.call tags "sourceAt" [| glyphs; x; y; App_tags.text_of_js |] in
-                if not (Js.truthy found) then found
-                else Jv.obj [| "path", Jv.of_jstr (App_engine.project_file (Jv.to_jstr (Jv.get found "file")));
-                               "line", Jv.get found "line"; "column", Jv.get found "column" |]));
+            match App_index.tag_index () with
+            | None -> Jv.call (Jv.get Jv.global "Promise") "resolve" [| Jv.undefined |]
+            | Some tags ->
+              Fut.to_promise ~ok:Fun.id (Fut.map (fun glyphs ->
+                  match Tags.source_at tags glyphs (n x) (n y) App_index.text_of with
+                  | None -> Ok Jv.null
+                  | Some found ->
+                    Ok (Jv.obj [| "path", Jv.of_jstr (App_engine.project_file found.file);
+                                  "line", Jv.of_int found.line; "column", Jv.of_int found.column |]))
+                  (App_index.page_glyphs (Jv.to_int index))));
         "placesOf", Jv.callback ~arity:2 (fun path line ->
-            let tags = App_tags.tag_index () in
-            if Jv.is_null tags then Jv.call (Jv.get Jv.global "Promise") "resolve" [| Jv.null |]
-            else
-              let line = Jv.to_int line in
-              let bytes = App_tags.text_of path in
-              let text = Project.decode_text (Tarray.of_jv (if Jv.is_none bytes then Jv.new' (Jv.get Jv.global "Uint8Array") [||] else bytes)) in
+            match App_index.tag_index () with
+            | None -> Jv.call (Jv.get Jv.global "Promise") "resolve" [| Jv.null |]
+            | Some tags ->
+              let line = Jv.to_int line and path = Jv.to_jstr path in
+              let text = Project.decode_text (match App_index.text_of path with
+                  | Some b -> b | None -> Tarray.create Tarray.Uint8 0) in
               let lines = Jstr.cuts ~sep:(v "\n") text in
               let text = match List.nth_opt lines (line - 1) with Some t -> t | None -> Jstr.empty in
               let length = Jv.to_int (Jv.get (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.of_jstr text |]) "length") in
@@ -267,10 +273,10 @@ let tools () =
                 let rec go acc = function
                   | [] -> ok (Jv.of_list Fun.id (List.rev acc))
                   | page :: rest ->
-                    let* glyphs = Sync.await_js (App_tags.page_glyphs page) in
-                    let rects = Jv.call tags "rangeRects" [| glyphs; path; Jv.of_int line; Jv.of_int 0; Jv.of_int line; Jv.of_int length; App_tags.text_of_js |] in
-                    go (Jv.obj [| "page", Jv.of_int page; "rects", rects |] :: acc) rest in
-                go [] (App_tags.pages_showing path line line)));
+                    Fut.bind (App_index.page_glyphs page) (fun glyphs ->
+                        let rects = Tags.range_rects tags glyphs path line 0 line length App_index.text_of in
+                        go (Jv.obj [| "page", Jv.of_int page; "rects", Jv.of_list rect_js rects |] :: acc) rest) in
+                go [] (App_index.pages_showing path line line)));
       |];
       "bundle", Jv.obj [|
         "text", Jv.callback ~arity:1 (fun name ->

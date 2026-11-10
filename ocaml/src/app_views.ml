@@ -89,11 +89,11 @@ let show_binary path data =
       El.append_children box [ img ]
     | None ->
       if ext = "pdf" then
-        ignore (Jv.call (Jv.call (Jv.get (get "viewer") "images") "get" [| path; Jv.of_int 1; Jv.of_float 1.5 |]) "then" [|
-            Jv.callback ~arity:1 (fun drawable ->
-                if Js.truthy drawable && Jv.strict_equal (open_path ()) path then
-                  ignore (Jv.call (El.to_jv box) "append" [| Jv.get drawable "source" |]);
-                Jv.undefined) |])
+        ignore (Fut.map (function
+            | Some (drawable : Images.drawable) when Jv.strict_equal (open_path ()) path ->
+              ignore (Jv.call (El.to_jv box) "append" [| drawable.source |])
+            | _ -> ())
+            (Images.get (viewer ()).images (Jv.to_string path) 1 1.5))
       else if App_files.archive_kind p data then
         ignore (Fut.map (function
             | Error err ->

@@ -28,8 +28,6 @@ let new_promise f = Jv.new' (Jv.get Jv.global "Promise") [| Jv.callback ~arity:2
 let then_ p f = Jv.call p "then" [| Jv.callback ~arity:1 f |]
 let set_status state text = ignore (call "setStatus" [| Jv.of_string state; Jv.of_jstr text |])
 let notify_error text = ignore (call "notify" [| Jv.of_jstr text; Jv.true' |])
-let preview () = get "preview"
-let viewer () = get "viewer"
 let dvi () = get "dvi"
 
 (* The worker *)
@@ -74,7 +72,7 @@ let run name =
    before going on (see POLL_PAGE in engine/src/rmain.c); while the user
    types, it stops after the last page in the viewport (see TYPING_IDLE_MS
    in worker.ml) *)
-let view_sent = ref (-1) and last_sent = ref (-1) and waiting_draw = ref (-1)
+let view_sent = ref (-1) and last_sent = ref (-1.) and waiting_draw = ref (-1)
 
 (* Low power mode: the engine stops after the pages in the viewport
    ('shown', at shown_at), and goes on when a later one is shown, or the
@@ -88,12 +86,12 @@ let going_on () =
   set_status "busy" (v "Compiling…")
 let send_view () =
   let p = preview () in
-  let current = Jv.to_int (Jv.get p "current") and last = Jv.to_int (Jv.get p "last") in
+  let current = p.current and last = p.last in
   if Js.truthy !worker && not (current = !view_sent && last = !last_sent) then begin
     view_sent := current;
     last_sent := last;
-    post_message (Jv.obj [| "cmd", Jv.of_string "view"; "page", Jv.of_int current; "last", Jv.of_int last |]);
-    if !shown_at >= 0 && !last_sent > !shown_at then going_on ()
+    post_message (Jv.obj [| "cmd", Jv.of_string "view"; "page", Jv.of_int current; "last", Jv.of_float last |]);
+    if !shown_at >= 0 && !last_sent > float !shown_at then going_on ()
   end
 let send_power () =
   if Js.truthy !worker then post_message (Jv.obj [| "cmd", Jv.of_string "power"; "low", Jv.get (settings ()) "lowPower" |]);
@@ -128,7 +126,7 @@ let rec trim_when_quiet () =
   if wait > 0. then trim_timer := set_timeout trim_when_quiet wait
   (* A newer run trims when it finishes *)
   else if not (!busy || !dirty || Js.truthy !debounce || !stopping || dvi_version_now () <> !finished || !drawn_version <> !finished) then
-    ignore (Jv.call (preview ()) "trim" [||])
+    Preview.trim (preview ())
 
 let schedule_render ?(delay = 16.) () =
   if Jv.is_none !render_request then
@@ -139,17 +137,24 @@ let schedule_render ?(delay = 16.) () =
             let version = dvi_version_now () and bytes = Jv.call (Jv.get d "data") "slice" [||] in
             ignore (Jv.call text_version_of "set" [| bytes; !dvi_version |]);
             let p = preview () in
-            ignore (Jv.apply resolve [| then_ (Jv.call p "update" [| bytes; Jv.call d "takeChanged" [||] |]) (fun _ ->
+            let changed = Jv.call d "takeChanged" [||] in
+            let changed_from = if Jv.is_none changed then None else Some (Jv.to_int changed) in
+            let bytes_ = Tarray.of_jv bytes in
+            ignore (Jv.apply resolve [| then_ (Fut.to_promise ~ok:(fun () -> Jv.undefined)
+                                                 (Fut.map (fun _ -> Ok ()) (Preview.update ?changed_from p bytes_))) (fun _ ->
                 (* ... and not when a later update overtook this one *)
-                if strict (Jv.get p "bytes") bytes then drawn_version := version;
+                if p.bytes == bytes_ then drawn_version := version;
                 if version = !finished then trim_when_quiet ();
                 if !App_slides.follow_pending then App_slides.follow ();
                 if App_tags.show_cursor () then ignore (App_tags.mark_cursor ());
                 ignore (Jv.call (get "slideWindow") "updated" [||]);
-                Jv.get p "count") |]))
+                Jv.of_int (Preview.count p)) |]))
           delay));
   !render_request
-let rendered () = then_ (promise_resolve !render_request) (fun _ -> Jv.get (preview ()) "rendering")
+let rendered () = then_ (promise_resolve !render_request) (fun _ ->
+    match (preview ()).rendering with
+    | Some f -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Fut.map (fun _ -> Ok ()) f)
+    | None -> Jv.null)
 
 (* The output drawn is that of a finished run (the pages after the last one
    are not those of a run going on) *)
@@ -159,7 +164,8 @@ let output_complete () =
 
 let render_pages () =
   then_ (schedule_render ()) (fun _ ->
-      then_ (Jv.call (preview ()) "invalidate" [||]) (fun _ -> Jv.get (preview ()) "count"))
+      Fut.to_promise ~ok:(fun () -> Jv.of_int (Preview.count (preview ())))
+        (Fut.map (fun _ -> Ok ()) (Preview.invalidate (preview ()))))
 
 (* The compilation loop *)
 let report ?(error = false) text =
@@ -181,22 +187,22 @@ let send_files () =
   if Jv.to_int (Jv.get pending_put "size") = 0 && Jv.to_int (Jv.get pending_remove "size") = 0 then false
   else begin
     let put = Jv.obj [||] and pictures = ref false in
-    let images = Jv.get (viewer ()) "images" in
+    let images = (viewer ()).images in
     List.iter (fun path ->
         if Jv.to_bool (Jv.call (files ()) "has" [| path |]) then begin
           let data = Jv.call (files ()) "get" [| path |] in
           Jv.set' put (Jv.to_jstr path) data;
-          ignore (Jv.call images "forget" [| path |]);
+          Images.forget images (Jv.to_string path);
           if not (Project.is_text (Jv.to_jstr path) data) then pictures := true
         end)
       (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| pending_put |]));
     let removed = Jv.call (Jv.get Jv.global "Array") "from" [| pending_remove |] in
-    List.iter (fun path -> ignore (Jv.call images "forget" [| path |])) (Jv.to_list Fun.id removed);
+    List.iter (fun path -> Images.forget images (Jv.to_string path)) (Jv.to_list Fun.id removed);
     post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "remove", removed; "version", get "textVersion" |]);
     ignore (Jv.call pending_put "clear" [||]);
     ignore (Jv.call pending_remove "clear" [||]);
     (* Pages may show a changed picture with the same XDV *)
-    if !pictures then ignore (Jv.call (preview ()) "invalidate" [||]);
+    if !pictures then ignore (Preview.invalidate (preview ()));
     true
   end
 
@@ -319,7 +325,7 @@ let on_done () =
   (* A document with errors may have lost pages by mistake: keep them *)
   finished := (if App_engine.first_error () <> None then -1 else dvi_version_now ());
   ignore (Fut.map (fun _ ->
-      let count = Jv.to_int (Jv.get (Jv.get (Jv.get (viewer ()) "doc") "pages") "length") in (* not the pages kept *)
+      let count = Array.length (viewer ()).doc.pages in (* not the pages kept *)
       let ms = elapsed () in
       (match App_engine.first_error () with
        | Some e -> report ~error:true (Jstr.concat [ v (Printf.sprintf "%d page(s) in %d ms, with errors: " count (int_of_float ms)); e ])
@@ -603,7 +609,7 @@ let start_worker () =
   worker := Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_jstr (Jstr.append (v "worker.js?") (str params));
                                                   Jv.obj [| "type", Jv.of_string "module"; "name", Jv.of_string "TeXworker" |] |];
   Jv.set !worker "onmessage" (Jv.callback ~arity:1 (fun e -> on_worker_message e; Jv.undefined));
-  view_sent := -1; last_sent := -1; shown_at := -1;
+  view_sent := -1; last_sent := -1.; shown_at := -1;
   send_view ();
   send_power ();
   Jv.set !worker "onerror" (Jv.callback ~arity:1 (fun ev ->
@@ -621,11 +627,11 @@ let start_worker () =
   ignore (Jv.call (get "sentTexts") "clear" [||]);
   let open_path = get "openPath" in
   let open_state = if Js.truthy open_path then call "editorState" [| open_path |] else open_path in
-  let overlay = get "overlay" in
-  if Js.truthy open_state && not (Jv.is_none overlay) then begin
+  let overlay = !the_overlay in
+  if Js.truthy open_state && overlay <> None then begin
     let version = Jv.to_int (get "textVersion") + 1 in
     Jv.set !js "textVersion" (Jv.of_int version);
-    ignore (Jv.call overlay "sent" [| open_path; Jv.get open_state "doc"; Jv.of_int version |])
+    Overlay.sent (Option.get overlay) (Jv.to_jstr open_path) (Jv.get open_state "doc") version
   end;
   List.iter (fun path -> ignore (call "sentWhole" [| path; get "textVersion" |]))
     (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (files ()) "keys" [||] |]));

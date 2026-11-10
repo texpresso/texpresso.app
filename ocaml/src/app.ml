@@ -68,7 +68,6 @@ let ask_ai text = ignore (call "askAi" [| Jv.of_jstr text |])
 let ask_engine question = Sync.await_js (call "askEngine" [| question |])
 let show_bundle_file def = ignore (call "showBundleFile" [| def |])
 (* The bytes of a file as TeX sees it (the editor's text for the open one) *)
-let text_of path = call "textOf" [| Jv.of_jstr path |]
 let package_loaded name line path =
   Sync.await_js (call "packageLoaded" [| Jv.of_jstr name; Jv.of_int line; Jv.of_jstr path |])
 
@@ -129,16 +128,16 @@ let open_path () = let p = get "openPath" in if Jv.is_none p then None else Some
 (* path → EditorState of the files not open *)
 let states () = get "states"
 (* The tags of the run (tags.ml), or null *)
-let tag_index () = call "tagIndex" [||]
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
 
 (* The settings of this browser (the ⚙ dialog), JSON *)
 let settings () = get "settings"
 
-(* The preview (preview.ml, as its object of JavaScript) and the viewer of
-   the document (render.ml) *)
-let preview () = get "preview"
-let viewer () = get "viewer"
-(* The pages that show lines from–to of a file *)
-let pages_showing path from to_ =
-  Jv.to_list Jv.to_int (call "pagesShowing" [| Js.nullable Jv.of_jstr path; Jv.of_int from; Jv.of_int to_ |])
+
+(* The viewer of the document, the pages in the preview, the overlay of the
+   edits (set up by app_preview.ml) *)
+let the_viewer : Render.viewer option ref = ref None
+let viewer () = Option.get !the_viewer
+let the_preview : Preview.t option ref = ref None
+let preview () = Option.get !the_preview
+let the_overlay : Overlay.t option ref = ref None

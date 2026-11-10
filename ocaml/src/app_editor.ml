@@ -22,7 +22,6 @@ let set_has s x = Jv.to_bool (Jv.call s "has" [| x |])
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
 let list_of iterable = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| iterable |])
-let overlay () = get "overlay"
 let next_version () =
   let v = Jv.to_int (get "textVersion") + 1 in
   Jv.set !js "textVersion" (Jv.of_int v);
@@ -32,7 +31,8 @@ let next_version () =
 let sent_whole path version =
   let data = file path in
   if not (Jv.is_undefined data) && Project.is_text (Jv.to_jstr path) data then
-    ignore (Jv.call (get "sentEdits") "whole" [| path; Jv.of_int version; App_tags.text_of path |])
+    ignore (Jv.call (get "sentEdits") "whole" [| path; Jv.of_int version;
+                                                 Js.nullable Tarray.to_jv (App_index.text_of (Jv.to_jstr path)) |])
 
 let unsaved = Jv.new' (Jv.get Jv.global "Set") [||] (* paths sent as patches, not yet in the project *)
 let save_timer = ref Jv.null
@@ -108,8 +108,9 @@ let flush_edits () =
         ignore (Jv.call (project ()) "put" [| path; Jv.call (Jv.get state "doc") "toString" [||]; Jv.obj [| "silent", Jv.true' |] |]);
         ignore (Jv.call (get "pendingPut") "add" [| path |]);
         ignore (Jv.call (sent_texts ()) "set" [| path; sent_text_of path state |]);
-        let o = overlay () in
-        if not (Jv.is_none o) then ignore (Jv.call o "sent" [| path; Jv.get state "doc"; Jv.of_int (next_version ()) |]);
+        (match !the_overlay with
+         | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
+         | None -> ());
         sent_whole path (Jv.to_int (get "textVersion"))
       end)
     (list_of (edited ()));
@@ -126,8 +127,9 @@ let send_patches () =
           ignore (Jv.call (project ()) "put" [| path; Jv.call (Jv.get state "doc") "toString" [||]; Jv.obj [| "silent", Jv.true' |] |]);
           ignore (Jv.call (get "pendingPut") "add" [| path |]);
           ignore (Jv.call (sent_texts ()) "set" [| path; sent_text_of path state |]);
-          let o = overlay () in
-          if not (Jv.is_none o) then ignore (Jv.call o "sent" [| path; Jv.get state "doc"; Jv.of_int (next_version ()) |]);
+          (match !the_overlay with
+           | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
+           | None -> ());
           sent_whole path (Jv.to_int (get "textVersion"))
         end else if Js.truthy (Jv.get sent_text "changes") then begin
           let ranges = ref [] in
@@ -146,8 +148,7 @@ let send_patches () =
               Jv.of_list (fun (_, _, text) -> Jv.get text "buffer") ranges |]);
           Jv.set sent_text "doc" (Jv.get state "doc");
           Jv.set sent_text "changes" Jv.null;
-          let o = overlay () in
-          if not (Jv.is_none o) then ignore (Jv.call o "sent" [| path; Jv.get state "doc"; Jv.of_int version |]);
+          Option.iter (fun o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") version) !the_overlay;
           ignore (Jv.call unsaved "add" [| path |]);
           sent := true
         end
@@ -194,7 +195,7 @@ let on_cursor from_preview =
   App_outline.when_idle "outline-mark" App_outline.mark;
   (* The caret follows at once, kept on screen *)
   if not from_preview then App_tags.cursor_moved := true;
-  if App_tags.show_cursor () && not (Jv.is_null (App_tags.tag_index ())) then ignore (App_tags.mark_cursor ());
+  if App_tags.show_cursor () && App_index.tag_index () <> None then App_tags.mark_cursor ();
   clear_timeout !cursor_timer;
   cursor_timer := set_timeout (fun () -> send_cursor (); on_slides_edit ~from_preview ()) 300
 
@@ -218,8 +219,7 @@ let on_edit changes =
     end
   end;
   App_compile.request_compile ();
-  let o = overlay () in
-  if not (Jv.is_none o) then ignore (Jv.call o "update" [||])
+  Option.iter Overlay.update !the_overlay
 
 (* Changes made outside of the editor (uploads, renames...) *)
 let watch_project () =

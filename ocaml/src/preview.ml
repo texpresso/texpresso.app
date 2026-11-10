@@ -19,9 +19,9 @@
 
    Links of the drawn pages are followed on click with on_link action.
 
-   The viewer (render.ml's XdvViewer), the overrides ({ index, bytes, doc,
-   pageBytes, base, onDrawn, rebase } of ui/overlay.js), the rectangles, the
-   links and the layouts are JavaScript objects, as their users are.
+   The viewer is render.ml's, the layouts of the pages drawn and their
+   links those of xdv.ml; the overlay (overlay.ml) shows a page drawn from
+   other bytes by an override.
 
    Differences on malformed values: a mode other than a number, fit-width
    or fit-page is a scale (Number of it); the pinch zooms only once the
@@ -46,7 +46,7 @@ let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8) =
     let n = Tarray.length a in
     n = Tarray.length b && (let rec go i = i = n || (Js.byte a i = Js.byte b i && go (i + 1)) in go 0)
 
-type drawn = { bytes : Tarray.uint8; drawn_pixels : pixels; missing : Jv.t list; colors : Jv.t }
+type drawn = { bytes : Tarray.uint8; drawn_pixels : pixels; missing : Pdfobj.ref_key list; colors : string option }
 
 type page = {
   el : El.t;
@@ -54,22 +54,39 @@ type page = {
   mutable size : (float * float) option; (* width, height in bp *)
   mutable pixels : pixels option;
   mutable drawn : drawn option;
-  mutable links : Jv.t list;
+  mutable links : Xdv.link array;
+}
+
+(* The colors of dark pages (Color.dark_palette): css → css, and its key *)
+type recolor = (Jstr.t -> Jstr.t) * string
+
+(* A page drawn from other bytes than the output's (the overlay of the
+   edits), made on the bytes base of the page in the output: on_drawn
+   layout after it is drawn. When the output has another version of the
+   page, rebase index layout source gives the override on it, or None: the
+   page of the output is shown. *)
+type override = {
+  index : int;
+  obytes : Tarray.uint8;
+  odoc : Xdv.doc;
+  page_bytes : Tarray.uint8;
+  base : Tarray.uint8 option;
+  mutable on_drawn : (Xdv.result -> unit) option;
+  mutable rebase : (int -> Xdv.result -> Tarray.uint8 * Xdv.doc -> override option) option;
 }
 
 type mode = Fit_width | Fit_page | Scale of float
 
 type t = {
   container : El.t;
-  viewer : Jv.t;
+  viewer : Render.viewer;
   on_page : int -> int -> unit;
   on_zoom : mode -> float -> unit;
-  on_link : Jv.t -> unit;
-  (* after a page is drawn: on_draw index layout, the layout drawn
-     (renderer/render.js) if it is still that of the output (else null), in
-     the task that drew it: what on_draw shows comes with it, on the same
-     frame *)
-  on_draw : int -> Jv.t -> unit;
+  on_link : Xdv.action option -> unit;
+  (* after a page is drawn: on_draw index layout, the layout drawn if it is
+     still that of the output (else None), in the task that drew it: what
+     on_draw shows comes with it, on the same frame *)
+  on_draw : int -> Xdv.result option -> unit;
   mutable mode : mode;
   mutable scale : float; (* resolved zoom *)
   pages : page Dynarray.t;
@@ -81,14 +98,9 @@ type t = {
   mutable again : bool;
   mutable single : bool; (* only the current page is shown *)
   mutable pending : int option; (* (single) the page shown once drawn *)
-  mutable recolor : Jv.t; (* the colors of dark pages (darkPalette), null: as printed *)
+  mutable recolor : recolor option; (* the colors of dark pages, None: as printed *)
   mutable wheel_time : float;
-  (* A page drawn from other bytes than the output's (the overlay of the
-     edits): { index, bytes, doc, pageBytes, onDrawn(layout) }, made on the
-     bytes base of the page in the output. When the output has another
-     version of the page, rebase(index, layout, source) gives the override
-     on it, or null: the page of the output is shown. Or null. *)
-  mutable override : Jv.t;
+  mutable override : override option;
   mutable mark_index : int option; (* the page of the mark *)
   mutable hidden : bool;
   mutable scroll_place : (int * float) option; (* the page at the top, how far down *)
@@ -111,8 +123,7 @@ let add_visible t i = if not (List.mem i t.visible) then t.visible <- t.visible 
 let remove_visible t i = t.visible <- List.filter (( <> ) i) t.visible
 let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 let list v = if Jv.is_none v then [] else Jv.to_list Fun.id v
-(* recolor?.key ?? null *)
-let key recolor = let k = opt recolor "key" in if Jv.is_none k then Jv.null else k
+let key (recolor : recolor option) = Option.map snd recolor
 let device_pixel_ratio () = let d = Jv.get Jv.global "devicePixelRatio" in if Jv.is_none d then 1. else Jv.to_float d
 
 let mode_js = function
@@ -128,9 +139,8 @@ let mode_of v =
     | _ -> Scale (Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| v |]))
 
 (* The output: the pages of the viewer's document, the bytes of a page *)
-let doc_pages t = Jv.to_list Fun.id (Jv.get (Jv.get t.viewer "doc") "pages")
-let page_bytes bytes p = Tarray.sub ~start:(Jv.to_int (Jv.get p "start")) ~stop:(Jv.to_int (Jv.get p "end")) bytes
-let viewer_bytes t : Tarray.uint8 = Tarray.of_jv (Jv.get t.viewer "bytes")
+let doc_pages t = t.viewer.doc.pages
+let page_bytes bytes (p : Xdv.page) = Tarray.sub ~start:p.start ~stop:p.end_ bytes
 
 let show_page t index =
   t.pending <- None;
@@ -222,55 +232,46 @@ let rec schedule ?(resized = false) t : unit Fut.or_error =
 
 and draw_visible t : unit Fut.or_error =
   let bytes = t.bytes in
-  let doc_pages = Array.of_list (doc_pages t) in
+  let doc_pages = doc_pages t in
   let n_doc = Array.length doc_pages in
   (* Nearest pages first *)
-  let over_index = let i = opt t.override "index" in if Jv.is_none i then None else Some (Jv.to_float i) in
+  let over_index = Option.map (fun o -> o.index) t.override in
   let order =
-    List.filter (fun i -> i < n_doc || Some (float i) = over_index) t.visible
-    |> List.stable_sort (fun a b -> compare (abs (a - t.current)) (abs (b - t.current))) in
+    List.filter (fun i -> i < n_doc || Some i = over_index) t.visible
+    |> List.stable_sort (fun a b -> Int.compare (abs (a - t.current)) (abs (b - t.current))) in
   let rec go = function
     | [] -> finish (); Fut.return (Ok ())
     | i :: rest ->
       match page t i with
       | None -> go rest
       | Some page ->
-        let o = if Jv.strict_equal (opt t.override "index") (Jv.of_int i) then t.override else Jv.null in
-        let* o =
-          let base = opt o "base" in
-          if not (Jv.is_null o) && i < n_doc
-             && not (same_bytes (if Js.truthy base then Some (Tarray.of_jv base) else None) (page_bytes bytes doc_pages.(i)))
-          then begin
+        let o = match t.override with Some o when o.index = i -> Some o | _ -> None in
+        let* o = match o with
+          | Some o when i < n_doc && not (same_bytes o.base (page_bytes bytes doc_pages.(i))) ->
             (* laid out without drawing: the overlay is made again on it *)
-            let source_bytes = Jv.get t.viewer "bytes" and source_doc = Jv.get t.viewer "doc" in
+            let viewer = t.viewer in
+            let source_bytes = viewer.bytes and source_doc = viewer.doc in
             let layout =
-              if Jv.strict_equal source_bytes (Tarray.to_jv bytes) then
-                (try Js.await_js (Jv.call t.viewer "layout" [| Jv.of_int i |]) with Jv.Error e -> Fut.return (Error e))
-              else Fut.return (Ok Jv.null) in
-            Fut.bind layout (fun layout ->
-                guard (fun () ->
-                    let layout = match layout with Ok l -> l | Error _ -> Jv.null in
-                    let next =
-                      if Js.truthy layout && Jv.strict_equal (Jv.get t.viewer "bytes") source_bytes
-                         && not (Jv.is_none (Jv.get o "rebase")) then
-                        let source = Jv.obj [| "bytes", source_bytes; "doc", source_doc |] in
-                        let r = Jv.call o "rebase" [| Jv.of_int i; layout; source |] in
-                        if Jv.is_none r then Jv.null else r
-                      else Jv.null in
-                    if Jv.strict_equal t.override o then t.override <- next;
-                    Fut.return (Ok next)))
-          end else Fut.return (Ok o) in
-        let page_bytes : Tarray.uint8 =
-          if Jv.is_null o then page_bytes bytes doc_pages.(i) else Tarray.of_jv (Jv.get o "pageBytes") in
+              if source_bytes == bytes then Fut.map (function Ok l -> Some l | Error _ -> None) (Render.layout viewer i)
+              else Fut.return None in
+            Fut.map (fun layout ->
+                let next = match layout, o.rebase with
+                  | Some layout, Some rebase when viewer.bytes == source_bytes -> rebase i layout (source_bytes, source_doc)
+                  | _ -> None in
+                (match t.override with Some current when current == o -> t.override <- next | _ -> ());
+                Ok next)
+              layout
+          | o -> Fut.return (Ok o) in
+        let page_bytes = match o with None -> page_bytes bytes doc_pages.(i) | Some o -> o.page_bytes in
         let pixels = pixels_of page in
         (* (drawn again when objects it referred to are defined since: pgf's
            resources, at the end of a LuaTeX document) *)
-        let objects = Jv.get (Jv.get (Jv.get t.viewer "doc") "store") "objects" in
+        let objects = t.viewer.doc.store.objects in
+        let defined = function Pdfobj.Num_ref n -> Hashtbl.mem objects (Some n) | Text_ref _ -> false in
         let up_to_date = match page.drawn with
           | Some d ->
             same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes
-            && Jv.strict_equal d.colors (key t.recolor)
-            && not (List.exists (fun num -> Jv.to_bool (Jv.call objects "has" [| num |])) d.missing)
+            && d.colors = key t.recolor && not (List.exists defined d.missing)
           | None -> false in
         if up_to_date then go rest
         else begin
@@ -282,41 +283,33 @@ and draw_visible t : unit Fut.or_error =
               El.append_children page.el [ c ];
               c in
           let render =
-            try Js.await_js (Jv.call t.viewer "renderPage"
-                               [| Jv.of_int i; jv canvas; Jv.of_float t.scale;
-                                  Jv.obj [| "width", Jv.of_float pixels.pw; "height", Jv.of_float pixels.ph |];
-                                  o; t.recolor |])
-            with Jv.Error e -> Fut.return (Error e) in
+            try Render.render_page ~zoom:(Render.Zoom t.scale) ~pixels:(pixels.pw, pixels.ph)
+                  ?source:(Option.map (fun o -> o.obytes, o.odoc) o) ?recolor:t.recolor t.viewer i (jv canvas)
+            with e -> Fut.return (Error e) in
           Fut.bind render (fun result ->
               guard (fun () ->
-                  let failed layout err =
-                    page.links <- [];
-                    Console.error [ Jstr.v (Printf.sprintf "renderer: page %d:" (i + 1)); err ];
-                    layout in
-                  let layout = match result with
-                    | Ok layout when Jv.is_none layout ->
-                      failed layout (Jv.repr (Jv.Error.v (Jstr.v "Cannot read properties of undefined (reading 'links')")))
-                    | Ok layout -> page.links <- list (Jv.get layout "links"); layout
-                    | Error e -> failed Jv.null (Jv.repr e) in
-                  page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels;
-                                       missing = list (opt layout "missing"); colors = key t.recolor };
+                  let layout, missing = match result with
+                    | Ok (r : Render.rendered) -> page.links <- r.page.plinks; Some r.page, r.missing
+                    | Error e ->
+                      page.links <- [||];
+                      Console.error [ Jstr.v (Printf.sprintf "renderer: page %d:" (i + 1)); Render.error_value e ];
+                      None, [] in
+                  page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels; missing; colors = key t.recolor };
                   if t.pending = Some i then show_page t i;
-                  if not (Jv.is_null o) then begin
-                    if Js.truthy layout && not (Jv.is_none (Jv.get o "onDrawn")) then
-                      ignore (Jv.call o "onDrawn" [| layout |]);
-                    if t.again && not (Jv.strict_equal t.override o) then Fut.return (Ok ()) else go rest
-                  end else begin
+                  match o with
+                  | Some o ->
+                    (match layout, o.on_drawn with Some l, Some f -> f l | _ -> ());
+                    let still = match t.override with Some current -> current == o | None -> false in
+                    if t.again && not still then Fut.return (Ok ()) else go rest
+                  | None ->
                     (* the layout is that of the output now if the page did not change *)
-                    let current = match List.nth_opt (doc_pages_now ()) i with
-                      | Some now -> same_bytes (Some page_bytes) (page_bytes_of (viewer_bytes t) now)
-                      | None -> false in
-                    t.on_draw i (if current then layout else Jv.null);
-                    if t.again && not (Jv.strict_equal (Tarray.to_jv t.bytes) (Tarray.to_jv bytes))
+                    let now = t.viewer.doc.pages in
+                    let current = i < Array.length now && same_bytes (Some page_bytes) (page_bytes_of t.viewer.bytes now.(i)) in
+                    t.on_draw i (if current then layout else None);
+                    if t.again && t.bytes != bytes
                     then Fut.return (Ok ()) (* newer output *)
-                    else go rest
-                  end))
+                    else go rest))
         end
-  and doc_pages_now () = Jv.to_list Fun.id (Jv.get (Jv.get t.viewer "doc") "pages")
   and page_bytes_of b p = page_bytes b p
   and finish () =
     (* (a slide that could not be drawn: shown all the same) *)
@@ -418,17 +411,17 @@ let set_single t single =
   end
 
 (* The XDV changed: lay out the pages, then draw the visible ones.
-   changed_from (undefined: unknown) is the first offset that changed since
+   changed_from (None: unknown) is the first offset that changed since
    the last update. *)
-let update t (bytes : Tarray.uint8) changed_from =
+let update ?changed_from t (bytes : Tarray.uint8) =
   t.bytes <- bytes;
-  match Jv.call t.viewer "update" [| Tarray.to_jv bytes; changed_from |] with
-  | exception Jv.Error err ->
-    Console.error [ Jstr.v "renderer: invalid output:"; Jv.repr err ];
+  match Render.update ?changed_from t.viewer bytes with
+  | exception err ->
+    Console.error [ Jstr.v "renderer: invalid output:"; Render.error_value err ];
     schedule t
-  | _ ->
+  | () ->
     let resized = ref false in
-    List.iteri (fun i doc_page ->
+    Array.iteri (fun i (doc_page : Xdv.page) ->
         let page = match page t i with
           | Some page -> page
           | None ->
@@ -440,11 +433,10 @@ let update t (bytes : Tarray.uint8) changed_from =
             (try ignore (Jv.call t.pixel_observer "observe"
                            [| jv el; Jv.obj [| "box", Jv.of_string "device-pixel-content-box" |] |])
              with Jv.Error _ -> ()); (* Safari: estimated (see pixels_of) *)
-            let page = { el; canvas = None; size = None; pixels = None; drawn = None; links = [] } in
+            let page = { el; canvas = None; size = None; pixels = None; drawn = None; links = [||] } in
             Dynarray.add_last t.pages page;
             page in
-        let size = Jv.get doc_page "size" in
-        let size = Jv.to_float (Jv.get size "width"), Jv.to_float (Jv.get size "height") in
+        let size = doc_page.size.width, doc_page.size.height in
         if page.size <> Some size then begin
           page.size <- Some size;
           resized := true
@@ -454,7 +446,7 @@ let update t (bytes : Tarray.uint8) changed_from =
 
 (* Pages the output no longer has (the document is complete) *)
 let trim t =
-  let n = List.length (doc_pages t) in
+  let n = Array.length (doc_pages t) in
   while count t > n do
     let page = Dynarray.pop_last t.pages in
     ignore (Jv.call t.observer "unobserve" [| jv page.el |]);
@@ -486,11 +478,10 @@ let link_at t client_x client_y =
     let page = Dynarray.get t.pages index in
     if page.drawn = None then None
     else
-      List.find_opt (fun link ->
-          List.exists (fun r ->
-              let f k = Jv.to_float (Jv.get r k) in
-              x >= f "x0" -. 1. && x <= f "x1" +. 1. && y >= f "y0" -. 1. && y <= f "y1" +. 1.)
-            (list (Jv.get link "rects")))
+      Array.find_opt (fun (link : Xdv.link) ->
+          Dynarray.exists (fun (r : Xdv.rect) ->
+              x >= r.x0 -. 1. && x <= r.x1 +. 1. && y >= r.y0 -. 1. && y <= r.y1 +. 1.)
+            link.rects)
         page.links
 
 (* Scroll to a point of a page (a destination), near the top *)
@@ -512,14 +503,13 @@ let place ?(pad_x = 1.5) t page rects class_name =
   | Some page ->
     let width, height = Option.get page.size in
     let pct x = Js.num_str (x *. 100.) ^ "%" in
-    List.map (fun r ->
-        let f k = Jv.to_float (Jv.get r k) in
+    List.map (fun (r : Xdv.rect) ->
         let div = Dom.el ~cls:class_name "div" in
         let pad = 1.5 in (* bp *)
-        Dom.style div "left" (pct ((f "x0" -. pad_x) /. width));
-        Dom.style div "top" (pct ((f "y0" -. pad) /. height));
-        Dom.style div "width" (pct ((f "x1" -. f "x0" +. 2. *. pad_x) /. width));
-        Dom.style div "height" (pct ((Float.max (f "y1" -. f "y0") 6. +. 2. *. pad) /. height));
+        Dom.style div "left" (pct ((r.x0 -. pad_x) /. width));
+        Dom.style div "top" (pct ((r.y0 -. pad) /. height));
+        Dom.style div "width" (pct ((r.x1 -. r.x0 +. 2. *. pad_x) /. width));
+        Dom.style div "height" (pct ((Float.max (r.y1 -. r.y0) 6. +. 2. *. pad) /. height));
         El.append_children page.el [ div ];
         div)
       rects
@@ -530,9 +520,8 @@ let reveal t page rects margin =
   if rects <> [] then begin
     let c = t.container in
     let k = offset_height page.el /. snd (Option.get page.size) in
-    let ys key = List.map (fun r -> Jv.to_float (Jv.get r key)) rects in
-    let top = offset_top page.el +. List.fold_left Float.min Float.infinity (ys "y0") *. k in
-    let bottom = offset_top page.el +. List.fold_left Float.max Float.neg_infinity (ys "y1") *. k in
+    let top = offset_top page.el +. List.fold_left (fun m (r : Xdv.rect) -> Float.min m r.y0) Float.infinity rects *. k in
+    let bottom = offset_top page.el +. List.fold_left (fun m (r : Xdv.rect) -> Float.max m r.y1) Float.neg_infinity rects *. k in
     let scroll_top = num c "scrollTop" and client_height = num c "clientHeight" in
     if top < scroll_top +. margin || bottom > scroll_top +. client_height -. margin then
       set_num c "scrollTop" (Float.max 0. ((top +. bottom) /. 2. -. client_height /. 3.))
@@ -566,18 +555,18 @@ let mark ?(scroll = false) ?kind ?focus t index rects =
     ignore (place t None [] "cursor-mark")
 
 let set_override t override =
-  if not (Js.truthy override) && not (Js.truthy t.override) then None
+  if override = None && t.override = None then None
   else begin
-    t.override <- (if Jv.is_none override then Jv.null else override);
+    t.override <- override;
     Some (schedule t)
   end
 
 (* The colors of the pages (see color.ml dark_palette), drawn again with them *)
 let set_colors t recolor =
-  if Jv.strict_equal (key recolor) (key t.recolor) then None
+  if key recolor = key t.recolor then None
   else begin
-    t.recolor <- (if Jv.is_none recolor then Jv.null else recolor);
-    El.set_class (Jstr.v "dark-pages") (Js.truthy recolor) t.container;
+    t.recolor <- recolor;
+    El.set_class (Jstr.v "dark-pages") (recolor <> None) t.container;
     Some (schedule t)
   end
 
@@ -593,8 +582,8 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
   let t = {
     container; viewer; on_page; on_zoom; on_link; on_draw; mode = Fit_width; scale = 1.;
     pages = Dynarray.create (); bytes = Tarray.create Tarray.Uint8 0; visible = []; current = -1; last = -1.;
-    rendering = None; again = false; single = false; pending = None; recolor = Jv.null; wheel_time = 0.;
-    override = Jv.null; mark_index = None; hidden = false; scroll_place = None;
+    rendering = None; again = false; single = false; pending = None; recolor = None; wheel_time = 0.;
+    override = None; mark_index = None; hidden = false; scroll_place = None;
     observer = Jv.null; pixel_observer = Jv.null;
   } in
   let index_of target = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| opt (Jv.get target "dataset") "index" |]) in
@@ -684,21 +673,18 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
       Dom.style container "cursor" (if link = None then "" else "pointer");
       Jv.set (jv container) "title" (match link with
           | None -> Jv.of_string ""
-          | Some link ->
-            let uri = Jv.get (Jv.get link "action") "uri" in
-            if Js.truthy uri then
-              Jv.of_jstr (Jstr.append (Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| uri |]))
-                            (Jstr.v " (double-click to open)"))
-            else Jv.of_string "Double-click to follow"));
+          | Some { action = Some (Uri uri); _ } when not (Jstr.is_empty uri) ->
+            Jv.of_jstr (Jstr.append uri (Jstr.v " (double-click to open)"))
+          | Some _ -> Jv.of_string "Double-click to follow"));
   Dom.on' container Ev.click (fun e ->
       let ev = Ev.to_jv e in
       if Jv.strict_equal (Jv.get ev "pointerType") (Jv.of_string "touch")
       && Jv.strict_equal (Jv.get ev "detail") (Jv.of_int 1) then
         let x, y = client e in
-        Option.iter (fun link -> t.on_link (Jv.get link "action")) (link_at t x y));
+        Option.iter (fun (link : Xdv.link) -> t.on_link link.action) (link_at t x y));
   Dom.on' container Ev.dblclick (fun e ->
       let x, y = client e in
-      Option.iter (fun link -> t.on_link (Jv.get link "action")) (link_at t x y));
+      Option.iter (fun (link : Xdv.link) -> t.on_link link.action) (link_at t x y));
 
   (* Ctrl + wheel (and pinch on touchpads) zooms. With a single page that
      fits, the wheel moves between pages. *)
@@ -762,58 +748,3 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
   Dom.on' container (event "touchend") end_pinch;
   Dom.on' container (event "touchcancel") end_pinch;
   t
-
-(* new Preview(container, viewer, { onPage, onZoom, onLink, onDraw }): the
-   methods of preview.js and the fields its users read (mode is set too) *)
-let exports =
-  let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) f in
-  let constructor = Jv.callback ~arity:3 (fun container viewer opts ->
-      let call k args = let f = opt opts k in if not (Jv.is_none f) then ignore (Jv.apply f args) in
-      let t = create (El.of_jv container) viewer
-          ~on_page:(fun i n -> call "onPage" [| Jv.of_int i; Jv.of_int n |])
-          ~on_zoom:(fun m s -> call "onZoom" [| mode_js m; Jv.of_float s |])
-          ~on_link:(fun a -> call "onLink" [| a |])
-          ~on_draw:(fun i l -> call "onDraw" [| Jv.of_int i; l |]) in
-      let int v = Jv.to_int v in
-      let maybe = function Some f -> promise f | None -> Jv.undefined in
-      let o = Jv.obj [|
-          "_ml", Jv.repr t;
-          "update", Jv.callback ~arity:2 (fun bytes from -> promise (update t (Tarray.of_jv bytes) from));
-          "trim", Jv.callback ~arity:1 (fun _ -> trim t; Jv.undefined);
-          "setZoom", Jv.callback ~arity:2 (fun m e ->
-              (if Jv.is_none e then set_zoom t (mode_of m) else set_zoom ~anchor:e t (mode_of m));
-              Jv.undefined);
-          "zoomStep", Jv.callback ~arity:1 (fun d -> zoom_step t (Jv.to_float d); Jv.undefined);
-          "goto", Jv.callback ~arity:1 (fun i -> goto t (int i); Jv.undefined);
-          "setSingle", Jv.callback ~arity:1 (fun s -> set_single t (Js.truthy s); Jv.undefined);
-          "pointAt", Jv.callback ~arity:2 (fun x y ->
-              match point_at t (Jv.to_float x) (Jv.to_float y) with
-              | Some (index, x, y) -> Jv.obj [| "index", Jv.of_int index; "x", Jv.of_float x; "y", Jv.of_float y |]
-              | None -> Jv.null);
-          "linkAt", Jv.callback ~arity:2 (fun x y ->
-              Option.value (link_at t (Jv.to_float x) (Jv.to_float y)) ~default:Jv.null);
-          "gotoPoint", Jv.callback ~arity:2 (fun i y -> goto_point t (int i) (Jv.to_float y); Jv.undefined);
-          "highlight", Jv.callback ~arity:2 (fun i rects -> highlight t (int i) (list rects); Jv.undefined);
-          "mark", Jv.callback ~arity:3 (fun i rects options ->
-              let kind = let k = opt options "kind" in if Js.truthy k then Some (Jv.to_string k) else None in
-              let focus = let f = opt options "focus" in if Jv.is_undefined f then None else Some (list f) in
-              mark ~scroll:(Js.truthy (opt options "scroll")) ?kind ?focus t
-                (if Jv.is_none i then None else Some (int i)) (list rects);
-              Jv.undefined);
-          "setOverride", Jv.callback ~arity:1 (fun o -> maybe (set_override t o));
-          "setColors", Jv.callback ~arity:1 (fun r -> maybe (set_colors t r));
-          "invalidate", Jv.callback ~arity:1 (fun _ -> promise (invalidate t));
-        |] in
-      Js.getter o "count" (fun () -> Jv.of_int (count t));
-      Js.getter o "current" (fun () -> Jv.of_int t.current);
-      Js.getter o "last" (fun () -> Jv.of_float t.last);
-      Js.getter o "visible" (fun () -> Jv.new' (Jv.get Jv.global "Set") [| Jv.of_list Jv.of_int t.visible |]);
-      Js.property o "mode" ~get:(fun () -> mode_js t.mode) ~set:(fun m -> t.mode <- mode_of m; Jv.undefined);
-      Js.getter o "scale" (fun () -> Jv.of_float t.scale);
-      Js.getter o "bytes" (fun () -> Tarray.to_jv t.bytes);
-      Js.getter o "override" (fun () -> t.override);
-      Js.getter o "markIndex" (fun () -> match t.mark_index with Some i -> Jv.of_int i | None -> Jv.null);
-      (* (a promise of the draw under way, or null) *)
-      Js.getter o "rendering" (fun () -> match t.rendering with Some f -> promise f | None -> Jv.null);
-      o) in
-  Jv.obj [| "Preview", constructor; "ZOOM_STEPS", Jv.of_list Jv.of_float zoom_steps |]

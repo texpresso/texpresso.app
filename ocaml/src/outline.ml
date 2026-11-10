@@ -275,20 +275,3 @@ let entries t tags text_of =
       end)
     t.found;
   List.rev !out
-
-let exports =
-  let constructor = Jv.callback ~arity:1 (fun _ ->
-      let t = create () in
-      Jv.obj [|
-        "_ml", Jv.repr t;
-        "entries", Jv.callback ~arity:2 (fun tags text_of ->
-            Jv.of_list (fun e ->
-                Jv.obj [| "level", Jv.of_int e.level; "kind", Jv.of_string e.kind; "file", Jv.of_jstr e.file;
-                          "line", Jv.of_int e.line; "column", Jv.of_int e.column; "title", Jv.of_jstr e.title |])
-              (entries t (Tags.of_js tags) (Tags.text_of_js text_of)));
-      |]) in
-  Jv.obj [|
-    "Outline", constructor;
-    "LEVELS", Jv.obj (Array.of_list (List.map (fun (k, v) -> k, Jv.of_int v) levels));
-    "titleOf", Jv.callback ~arity:2 (fun text kind -> Jv.of_jstr (title_of (Jv.to_jstr text) (Jv.to_string kind)));
-  |]
