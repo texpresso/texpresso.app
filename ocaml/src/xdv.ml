@@ -1,7 +1,4 @@
-(* Scanning and interpretation of XDV (XeTeX) and DVI (LuaTeX) files, after
-   texpresso's dvi_interp.c and incdvi.c.
-
-   (A port of renderer/xdv.js.) *)
+(* (A port of renderer/xdv.js.) *)
 
 open Pdfcode
 
@@ -647,8 +644,6 @@ let strip_tags bytes =
         (List.rev !pointers);
       Brr.Tarray.sub ~start:0 ~stop:!n out
     end
-
-let parse_xdv bytes = update (create_scanner ()) bytes
 
 (* Size of a DVI unit in big points (1/72 in). *)
 let unit_in_bp doc = doc.num /. doc.den *. doc.mag /. 1000. *. 1e-7 /. 0.0254 *. 72.
