@@ -23,10 +23,9 @@ They are added to the lists.
 BUNDLE.deps: one line per list, `NAME FILE...`; NAME `*` is the startup
 set. Lines starting with # are comments.
 
-The engine is build/engine/release/dxetex-bin.exe with the format FORMAT
-(default build/txetex-release.fmt), made from BUNDLE by that engine (see
-build.py: the formats of the retcon engine, build/txetex.fmt, are not for
-it).
+The engine is build/engine/retcon/dxetex-bin.exe (READ_TRACE set: it
+prints the files it reads) with the format FORMAT (default
+build/txetex.fmt), made from BUNDLE by that engine (see build.py).
 It runs in build/prefetch; the whole takes a few minutes.
 """
 
@@ -36,8 +35,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 SHARE = 0.2
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXE = os.path.join(REPO, 'build/engine/release/dxetex-bin.exe')
-FORMAT = os.environ.get('FORMAT') or os.path.join(REPO, 'build/txetex-release.fmt')
+EXE = os.path.join(REPO, 'build/engine/retcon/dxetex-bin.exe')
+FORMAT = os.environ.get('FORMAT') or os.path.join(REPO, 'build/txetex.fmt')
 WORK = os.path.join(REPO, 'build/prefetch')
 
 BODY = '\\begin{document}\nText \\textbf{bold} \\emph{it} $x^2+\\alpha$\n\\end{document}\n'
@@ -50,6 +49,7 @@ def compile_reads(directory, name, timeout=60):
         # The reads are on stdout. Not with stderr: a line written there can
         # land in the middle of one of them, which is then lost
         r = subprocess.run([EXE, FORMAT, name], cwd=directory, timeout=timeout,
+                           env={**os.environ, 'READ_TRACE': '1'},
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         log = r.stdout.decode('utf-8', 'replace')
     except subprocess.TimeoutExpired as e:

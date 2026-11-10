@@ -25,8 +25,7 @@ Each step is skipped when its result is there:
   4. the format of the local app, by make -C engine: build/txetex.fmt for
      its default bundle (app/config.js), build/txetex-NAME.fmt for the
      others; deploy/deploy.sh makes its own formats, one per bundle
-  5. the prefetch lists (NAME.deps), by make-prefetch.py, with a format of
-     its engine (build/prefetch-NAME.fmt)
+  5. the prefetch lists (NAME.deps), by make-prefetch.py, with that format
 
 The local app reads NAME/, NAME.lst and NAME.deps where they are (see
 app/config.js).
@@ -370,15 +369,9 @@ def main(args):
 
     say(f'prefetch lists {name}.deps')
     if made or not os.path.exists(bundle + '.deps'):
-        # make-prefetch.py runs the release engine, which reads its own formats
-        # only: one made by it, for the prefetch lists
-        pfmt = f'build/prefetch-{name}.fmt'
-        if os.path.exists(os.path.join(REPO, pfmt)):
-            os.remove(os.path.join(REPO, pfmt))
-        run('make', '-C', os.path.join(REPO, 'engine'), f'../{pfmt}', f'FORMAT=../{pfmt}',
-            f'BUNDLE=../bundles/{name}', 'FORMAT_ENGINE=../build/engine/release/dxetex-bin.exe')
+        # make-prefetch.py runs the native engine with the format above
         run(sys.executable, os.path.join(HERE, 'make-prefetch.py'), bundle,
-            env={**os.environ, 'FORMAT': os.path.join(REPO, pfmt)})
+            env={**os.environ, 'FORMAT': os.path.join(REPO, fmt)})
     else:
         print('there')
 

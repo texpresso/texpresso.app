@@ -6,7 +6,7 @@
  *   complete_xdv), opened as "texput.xdv";
  * - the PDF, written in memory ("texput.pdf");
  * - the other files (fonts, maps, encodings, images...), looked up as the
- *   engine does (fs_lookup/fs_fetch, see dmain.c): from Module.host in the
+ *   engine does (fs_lookup/fs_fetch, see rmain.c): from Module.host in the
  *   browser (worker.js), in the working directory then ../bundle natively;
  * - messages, to a log in memory (and stderr natively).
  *
@@ -60,7 +60,7 @@ static void buf_quad(struct buf *b, uint32_t q)
 
 static struct buf xdv, pdf, log_text;
 
-/* Lookups, as in dmain.c */
+/* Lookups, as in rmain.c */
 
 #ifdef __EMSCRIPTEN__
 
