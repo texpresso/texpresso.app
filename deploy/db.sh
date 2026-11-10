@@ -8,9 +8,10 @@
 #   subscribers     the addresses of the waitlist, oldest first
 #   feedback [-a | -s STATUS] [-1] [N]
 #                   the last N messages (default 50), newest first: those
-#                   still open, all (-a), or those of a status (-s): those
-#                   with a message, a name or an e-mail (a contact
-#                   given alone); a line
+#                   still open, all (-a), or those of a status (-s), with
+#                   the name and e-mail of their browser (uid), even given
+#                   after them; a contact alone is listed only for a
+#                   browser without messages; a line
 #                   for each (its number, date, sender, version, status),
 #                   then a line of the message (-1: one line each)
 #   conversations [-a]
@@ -103,7 +104,8 @@ for r in rows:
         continue
     if mode == "conversations" and r["uid"] != uid:
         uid = r["uid"]
-        print(bold("== " + uid + (" <" + r["contact"] + ">" if r.get("contact") else "")))
+        c = who(r)
+        print(bold("== " + uid + ("" if c == "anonymous" else " " + c)))
     fields = [when(r["created_at"])]
     if mode != "conversations": fields.append(who(r))
     fields += [r.get("country") or "", " ".join(x for x in (r.get("version"), r.get("bundle")) if x), status(r)]
@@ -138,9 +140,15 @@ migrate() {
     fi
   done
 }
-# The entries listed: those with a message, a name or an e-mail (a contact
-# given without a message, see app/cloudflare/feedback.js)
-SHOWN="(message <> '' OR COALESCE(name, '') <> '' OR COALESCE(email, '') <> '')"
+# The entries listed: the messages, and the contacts given alone (a name or
+# an e-mail without a message, see app/cloudflare/feedback.js) of browsers
+# without messages; the app offers to give one after a first message, with
+# the same uid: it goes with the messages of the uid
+SHOWN="(message <> '' OR ((COALESCE(name, '') <> '' OR COALESCE(email, '') <> '')
+        AND NOT EXISTS (SELECT 1 FROM feedback m WHERE m.uid = f.uid AND m.message <> '')))"
+# The name and e-mail of an entry: its own, or the last its uid gave
+contact() { echo "COALESCE(NULLIF(f.$1, ''), (SELECT c.$1 FROM feedback c WHERE c.uid = f.uid AND COALESCE(c.$1, '') <> '' ORDER BY c.created_at DESC LIMIT 1)) AS $1"; }
+ENTRY="f.id, f.created_at, $(contact name), $(contact email), f.message, f.version, f.bundle, f.country, f.status, f.status_at, f.note"
 number() { case ${1:-x} in *[!0-9]*) echo "$0: $QUERY: not a number: $1" >&2; exit 2 ;; esac; }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 
@@ -165,14 +173,11 @@ case $QUERY in
     done
     shift $((OPTIND - 1))
     n=${1:-50}; number "$n"
-    rows "SELECT id, created_at, name, email, message, version, bundle, country, status, status_at, note
-          FROM feedback WHERE $SHOWN AND $which ORDER BY created_at DESC LIMIT $n" | show "$mode" ;;
+    rows "SELECT $ENTRY FROM feedback f WHERE $SHOWN AND $which ORDER BY f.created_at DESC LIMIT $n" | show "$mode" ;;
   conversations)
-    which="uid IN (SELECT uid FROM feedback WHERE $SHOWN AND status IS NULL)"
+    which="f.uid IN (SELECT f.uid FROM feedback f WHERE $SHOWN AND f.status IS NULL)"
     [ "${1:-}" != -a ] || which=1
-    rows "SELECT id, uid, created_at, message, version, bundle, country, status, status_at, note,
-            (SELECT email FROM feedback c WHERE c.uid = f.uid AND email IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS contact
-          FROM feedback f WHERE $SHOWN AND $which ORDER BY uid, created_at" | show conversations ;;
+    rows "SELECT $ENTRY, f.uid FROM feedback f WHERE $SHOWN AND $which ORDER BY f.uid, f.created_at" | show conversations ;;
   treat)
     status=done note= OPTIND=1
     while getopts s:n: opt; do
@@ -183,13 +188,11 @@ case $QUERY in
     where=$(ids "$@")
     run "UPDATE feedback SET status = $(quote "$status"), status_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
            note = $( [ -n "$note" ] && quote "$note" || echo NULL ) WHERE $where" > /dev/null
-    rows "SELECT id, created_at, name, email, message, version, bundle, country, status, status_at, note
-          FROM feedback WHERE $where ORDER BY created_at DESC" | show lines ;;
+    rows "SELECT $ENTRY FROM feedback f WHERE $where ORDER BY f.created_at DESC" | show lines ;;
   reopen)
     where=$(ids "$@")
     run "UPDATE feedback SET status = NULL, status_at = NULL, note = NULL WHERE $where" > /dev/null
-    rows "SELECT id, created_at, name, email, message, version, bundle, country, status, status_at, note
-          FROM feedback WHERE $where ORDER BY created_at DESC" | show lines ;;
+    rows "SELECT $ENTRY FROM feedback f WHERE $where ORDER BY f.created_at DESC" | show lines ;;
   migrate)
     migrate ;;
   crashes)
