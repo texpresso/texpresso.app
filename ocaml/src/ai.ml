@@ -159,28 +159,30 @@ let save_key provider k ~remember =
                 [| Jv.of_string (key provider); Jv.of_string k |])
   with Jv.Error _ -> ()
 
-(* The functions of ai.js; the presets, objects given once (the settings
-   find them in PROVIDERS) *)
+(* The presets as objects, given once (the settings find them in
+   PROVIDERS), and the configs of JavaScript (agent.ml takes them too) *)
+let provider_js (p : provider) =
+  let o = Jv.obj [| "id", Jv.of_string p.id; "name", Jv.of_string p.name; "format", Jv.of_string p.format;
+                    "url", Jv.of_string p.url |] in
+  Option.iter (fun k -> Jv.set o "keyUrl" (Jv.of_string k)) p.key_url;
+  if p.local then Jv.set o "local" Jv.true';
+  Option.iter (fun n -> Jv.set o "note" (Jv.of_string n)) p.note;
+  o
+let providers_js = List.map (fun p -> p, provider_js p) providers
+let config_js c =
+  Jv.obj [| "url", Jv.of_string c.url; "format", Jv.of_string c.format; "needsKey", Jv.of_bool c.needs_key;
+            "preset", (match c.preset with Some p -> List.assq p providers_js | None -> Jv.null) |]
+let config_of_js v =
+  let preset = Jv.get v "preset" in
+  { url = Jv.to_string (Jv.get v "url"); format = Jv.to_string (Jv.get v "format");
+    needs_key = Js.truthy (Jv.get v "needsKey");
+    preset = (if Jv.is_none preset then None
+              else List.find_map (fun (p, js) -> if Jv.strict_equal js preset then Some p else None) providers_js) }
+let key_of v = if Js.truthy v then Jv.to_string v else ""
+
+(* The functions of ai.js *)
 let exports =
   let str v = if Jv.is_none v then None else Some (Jv.to_string v) in
-  let provider_js (p : provider) =
-    let o = Jv.obj [| "id", Jv.of_string p.id; "name", Jv.of_string p.name; "format", Jv.of_string p.format;
-                      "url", Jv.of_string p.url |] in
-    Option.iter (fun k -> Jv.set o "keyUrl" (Jv.of_string k)) p.key_url;
-    if p.local then Jv.set o "local" Jv.true';
-    Option.iter (fun n -> Jv.set o "note" (Jv.of_string n)) p.note;
-    o in
-  let providers_js = List.map (fun p -> p, provider_js p) providers in
-  let config_js c =
-    Jv.obj [| "url", Jv.of_string c.url; "format", Jv.of_string c.format; "needsKey", Jv.of_bool c.needs_key;
-              "preset", (match c.preset with Some p -> List.assq p providers_js | None -> Jv.null) |] in
-  let config_of_js v =
-    let preset = Jv.get v "preset" in
-    { url = Jv.to_string (Jv.get v "url"); format = Jv.to_string (Jv.get v "format");
-      needs_key = Js.truthy (Jv.get v "needsKey");
-      preset = (if Jv.is_none preset then None
-                else List.find_map (fun (p, js) -> if Jv.strict_equal js preset then Some p else None) providers_js) } in
-  let key_of v = if Js.truthy v then Jv.to_string v else "" in
   Jv.obj [|
     "FORMATS", Jv.of_list (fun (f : format) -> Jv.obj [| "id", Jv.of_string f.id; "name", Jv.of_string f.name |]) formats;
     "PROVIDERS", Jv.of_list snd providers_js;

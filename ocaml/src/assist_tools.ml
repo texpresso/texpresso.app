@@ -604,7 +604,7 @@ let output_js = function
               "images", Jv.of_list (fun i -> Jv.obj [| "media_type", Jv.of_jstr i.media_type; "data", Jv.of_jstr i.data |]) images |]
 
 let tool_js t =
-  Jv.obj [| "name", Jv.of_string t.name; "description", Jv.of_string t.description;
+  Jv.obj [| "_ml", Jv.repr t; "name", Jv.of_string t.name; "description", Jv.of_string t.description;
             "input_schema", Jv.call (Jv.get Jv.global "JSON") "parse" [| Jv.of_string t.input_schema |];
             "run", Jv.callback ~arity:1 (fun input ->
                 Fut.to_promise ~ok:output_js (guard (fun () -> t.run input))) |]
