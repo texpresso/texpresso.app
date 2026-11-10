@@ -1087,38 +1087,26 @@
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
     import { darkPalette } from './renderer/color.js';
-    import { hoverHints, providersOf } from './ui/hints.js';
-    import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
-    import { folderSupported } from './ui/folder.js';
-    // Dropbox: only with an app key in config.js (read as a namespace: a
-    // config.js without it is fine); its code loaded then, and a failure
-    // there leaves the rest of the app as it is
-    import * as appConfig from './config.js';
-    const dropboxAvailable = () => !!appConfig.DROPBOX?.appKey;
+    import { providersOf } from './ui/hints.js';
+    import { Project, isText, normalizePath, extension, onReplaced } from './ui/project.js';
+    // Dropbox: only with an app key in config.js (see app_start.ml); its
+    // code loaded then, and a failure there leaves the rest of the app as
+    // it is
     let dropboxLoading = null;
     const loadDropbox = () => dropboxLoading ??= import('./ui/dropbox.js')
         .catch(err => { dropboxLoading = null; throw err; });
     // GitHub likewise (null in config.js: none)
-    const githubAvailable = () => appConfig.GITHUB !== null;
     let githubLoading = null;
     const loadGitHub = () => githubLoading ??= import('./ui/github.js')
         .catch(err => { githubLoading = null; throw err; });
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
-    import { Edits } from './ui/edits.js';
     import { Outline } from './ui/outline.js';
     import { Overlay } from './ui/overlay.js';
     import { isBeamer, frames } from './ui/beamer.js';
-    import { shareLink, parseJoin, forgetShare } from './ui/collab.js';
-    import { BUNDLES, DEFAULT_BUNDLE, ENGINES, FEEDBACK_URL, CRASH_URL, VERSION }
-        from './config.js';
-    import { PROVIDERS } from './ui/ai.js';
-    import { setupCrashes } from './ui/crashes.js';
+    import { shareLink } from './ui/collab.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
-    import { authorship } from './ui/authors.js';
     import { MenuBar } from './ui/menubar.js';
-    import { EditorView, EditorState, EditorSelection, Compartment, Prec, basicSetup, collabSetup, yCollab, keymap,
-        indentWithTab, StreamLanguage, stex, oneDark, Decoration, ViewPlugin } from './vendor/codemirror/codemirror.js';
     // The sections of this script moved to OCaml (ocaml/src/app*.ml), and
     // what they read of the rest: its variables and functions
     import './ocaml.js';
@@ -1153,12 +1141,12 @@
         get updateOutline() { return updateOutline; },
         get lastEdit() { return ml.compile.lastEdit; },
         get busy() { return ml.compile.busy; },
-        get openPath() { return openPath; }, set openPath(v) { openPath = v; }, get flushEdits() { return flushEdits; },
+        get openPath() { return ml.editorView.openPath; }, set openPath(v) { ml.editorView.openPath = v; }, get flushEdits() { return flushEdits; },
         get states() { return states; },
         get tagIndex() { return tagIndex; },
         get debounce() { return ml.compile.debounce; },
         get dirty() { return ml.compile.dirty; },
-        get edited() { return edited; }, get decoder() { return decoder; }, get markState() { return markState; }, get firstVisit() { return firstVisit; }, get stateOf() { return stateOf; }, get bundleFiles() { return bundleFiles; }, get worker() { return ml.compile.worker; }, get editorState() { return editorState; },
+        get edited() { return edited; }, get decoder() { return decoder; }, get markState() { return ml.start.markState; }, get firstVisit() { return ml.start.firstVisit; }, get stateOf() { return stateOf; }, get bundleFiles() { return bundleFiles; }, get worker() { return ml.compile.worker; }, get editorState() { return editorState; },
         get changesUntaken() { return ml.tags.changesUntaken; },
         set changesUntaken(value) { ml.tags.changesUntaken = value; },
         get clockOut() { return clockOut; }, get filesOut() { return filesOut; }, get callsOut() { return callsOut; },
@@ -1187,11 +1175,11 @@
         get drawnGlyphs() { return drawnGlyphs; },
         get showCursor() { return showCursor; },
         get markCursor() { return markCursor; },
-        get overlay() { return overlay; },
-        set overlay(o) { overlay = o; },
+        get overlay() { return ml.editorView.overlay; },
+        set overlay(o) { ml.editorView.overlay = o; },
         get textVersionOf() { return ml.compile.textVersionOf; },
         get dvi() { return dvi; }, get channels() { return channels; }, get pendingPut() { return pendingPut; }, get pendingRemove() { return pendingRemove; },
-        get textVersion() { return textVersion; }, set textVersion(v) { textVersion = v; }, get setStatus() { return setStatus; },
+        get textVersion() { return ml.editorView.textVersion; }, set textVersion(v) { ml.editorView.textVersion = v; }, get setStatus() { return setStatus; },
         get reportCrash() { return reportCrash; }, get sentWhole() { return sentWhole; }, get downloads() { return downloads; },
         get sendPatches() { return sendPatches; },
         get platform() { return platform; },
@@ -1225,104 +1213,23 @@
     // -----------------------------------------------------------
 
     const $ = id => document.getElementById(id);
-    const runBtn = $('run'), mainSelect = $('main'), statusEl = $('status'), noticeEl = $('notice');
-    const stdout = $('stdout'), problemsEl = $('problems');
-    const encoder = new TextEncoder(), decoder = new TextDecoder();
+    const decoder = new TextDecoder();
 
-    // The state of the document, as a mark that changes only when the state
-    // lasts, not at every keystroke: compiling shows after a second, errors
-    // after a moment (the time to finish typing a command), success at once.
-    // The details are its tooltip.
-    const MARKS = { busy: '⋯', ok: '✓', error: '✕' };
-    const MARK_DELAY = { busy: 1000, error: 1500, ok: 0 };
-    let markState = 'busy', markTimer = null;
-    function setStatus(state, text) {
-        statusEl.title = text;
-        statusEl.setAttribute('aria-label', text);
-        clearTimeout(markTimer);
-        if (state === markState) return;
-        const show = () => {
-            markState = state;
-            statusEl.textContent = MARKS[state];
-            statusEl.className = state;
-        };
-        if (MARK_DELAY[state]) markTimer = setTimeout(show, MARK_DELAY[state]);
-        else show();
-    }
-
-    // Messages about what the user did: shown for a while, then faded out
-    let noticeTimer = null;
-    function notify(text, isError = false) {
-        noticeEl.textContent = text;
-        noticeEl.classList.toggle('error', isError);
-        noticeEl.classList.add('shown');
-        clearTimeout(noticeTimer);
-        noticeTimer = setTimeout(() => noticeEl.classList.remove('shown'), isError ? 8000 : 4000);
-    }
-
-    // Settings of this browser (the ⚙ dialog): the place of the cursor in the
-    // preview (null until set: shown with the tags, see showCursor), the
-    // preview on the left, Vim keys, the theme (auto follows the system),
-    // crash reports, the topics open in the dialog, AI assistance (off
-    // until enabled; its provider, and the model chosen for each provider:
-    // see ui/ai.js, which keeps the keys)
-    const SETTINGS_KEY = 'texpresso.settings';
-    const settings = { cursor: null, swap: false, vim: false, theme: 'auto', darkPages: true, crashes: true, lowPower: false,
-                       open: ['editor'], ai: { enabled: false, provider: PROVIDERS[0].id, models: {} } };
-    try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {}); } catch {}
-    const saveSettings = () => {
-        try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
-    };
-    const systemDark = matchMedia('(prefers-color-scheme: dark)');
-    const isDark = () => settings.theme === 'dark' || (settings.theme === 'auto' && systemDark.matches);
-    document.body.classList.toggle('swap', settings.swap);
-
-    // The project in the address (#project=id), else the one used last. A
-    // link to a shared project (#join=room.key) opens the project of this
-    // room, or a new one that gets its files from the other peers.
-    const hashParams = () => new URLSearchParams(location.hash.slice(1));
-    const join = parseJoin(hashParams().get('join'));
-    const WELCOMED = 'texpresso.welcomed';
-    // A newer version of the app waits for the tabs of the former one to
-    // close the database (see onBlocked in ui/project.js)
-    onBlocked(() => {
-        $('lock-message').textContent = 'TeXpresso was updated: close its other tabs, which still run the '
-            + 'former version, to open it here.';
-        $('lock-claim').hidden = true;
-        $('lock').hidden = false;
-    });
-    // A first visit: no project yet, not by a link (see the welcome)
-    let firstVisit = false;
-    try { firstVisit = !join && !localStorage.getItem(WELCOMED) && !(await Project.list()).length; } catch {}
-    const project = await Project.open(join
-        ? (await Project.list()).find(p => p.share?.room === join.room)?.id
-            ?? await Project.create('Shared project', [], { share: join })
-        : hashParams().get('project'));
-    $('lock').hidden = true;
-    $('lock-claim').hidden = false;
-
+    // The state of the document (a mark in the header, see setStatus), the
+    // messages about what the user did, the settings of this browser, the
+    // project opened (from the address, a link to a shared project, or the
+    // one used last), its bundle and engine: ocaml/src/app_start.ml
+    function setStatus(state, text) { ml.start.setStatus(state, text); }
+    function notify(text, isError = false) { ml.start.notify(text, isError); }
+    const settings = ml.start.settings();
+    const saveSettings = () => ml.start.saveSettings();
+    const systemDark = ml.start.systemDark();
+    const isDark = () => ml.start.isDark();
     // Files written by TeX: those of the current run (path → contents), and
     // those kept for the next visit (see the outputs pane)
+    const { project, kept, bundle, engines, engine } = await ml.start.open();
     const outputs = new Map();
-    const kept = (await Project.outputs(project.id)) ?? { keep: {}, files: {}, over: {} };
-    kept.over ??= {};
-    {
-        const params = hashParams();
-        if (params.get('project') !== project.id || params.has('join')) {
-            params.delete('join');
-            params.set('project', project.id);
-            history.replaceState(null, '', '#' + params);
-        }
-    }
     let shared = null; // the Shared of the project while it is shared and this tab edits it
-
-    // The bundle of TeX Live files of the project (see config.js), or the
-    // default one when this version of the app does not have it
-    const bundle = BUNDLES.get(project.bundle) ?? BUNDLES.get(DEFAULT_BUNDLE);
-    // Its engine: LuaLaTeX with a bundle that has its format, XeLaTeX
-    // otherwise
-    const engines = [...ENGINES.keys()].filter(name => name !== 'luatex' || bundle.luatexFormat);
-    const engine = engines.includes(project.engine) ? project.engine : 'xetex';
 
     // The panel in a corner: feedback, AI assistance (its tools, the review
     // of its changes, where the user is): ocaml/src/app_assistance.ml
@@ -1331,93 +1238,26 @@
     function enableAi() { ml.assistance.enableAi(); }
     function askAi(text) { ml.assistance.askAi(text); }
 
-    // Crash reports (see ui/crashes.js), unless turned off in the settings
-    const crashes = CRASH_URL && setupCrashes({
-        url: CRASH_URL, version: VERSION, bundle: () => bundle.name,
-        backend: () => ml.compile.ready ? (ml.compile.incremental ? 'jspi' : 'sync') : null, enabled: () => settings.crashes,
-    });
-    const reportCrash = (kind, message, stack) => crashes?.report(kind, message, stack);
+    // Crash reports (see ocaml/src/crashes.ml), unless turned off in the
+    // settings
+    ml.start.setupCrashes();
+    const reportCrash = (kind, message, stack) => ml.start.reportCrash(kind, message, stack);
 
     // -----------------------------------------------------------
     // Editor: one state per text file, keeping undo history and selection
     // -----------------------------------------------------------
-    const states = new Map(); // path → EditorState
-    let openPath = null;
-    // The edits shown before the engine has them (ui/overlay.js), and the
-    // version of the texts sent to the worker (the output says which it
-    // is made of)
-    let overlay = null, textVersion = 0;
-    // The edits sent, by version: the places of the clock read before them
-    // move with them (ui/edits.js, ui/tags.js)
-    const sentEdits = new Edits();
+    // The states of the files, the file open, the edits shown before the
+    // engine has them (ui/overlay.js) and the version of the texts sent to
+    // the worker, the edits sent (ui/edits.js), the files edited; the view
+    // and its extensions; the files of a shared project edited in their
+    // Y.Text: ocaml/src/app_editor_view.ml
+    const { states, sentEdits, edited, editorTheme, editorKeys, editorSpell, editor, stateTexts, sentTexts }
+        = ml.editorView.setup();
+    function stateOf(path) { return ml.editorView.stateOf(path); }
+    const editorState = path => ml.editorView.editorState(path);
     // A text sent whole (after it is the text last sent: textOf)
     function sentWhole(path, version) { ml.editor.sentWhole(path, version); }
-    const edited = new Set(); // paths edited, not yet saved in the project
-
-    const editorTheme = new Compartment(); // see setTheme
-    const editorKeys = new Compartment();  // see setKeys
-    const editorSpell = new Compartment(); // see spellFor
-    const TEX_COMPLETION = [{ autocomplete: context => isTexFile(openPath) ? texComplete(context) : null }];
-    const common = [
-        editorTheme.of([]),
-        review.extension,
-        // (before the keys of vim, which move by pages too)
-        Prec.highest(keymap.of([{ key: 'PageDown', run: () => slidePage(1) },
-                                { key: 'PageUp', run: () => slidePage(-1) }])),
-        editorKeys.of([]),
-        editorSpell.of([]),
-        keymap.of([indentWithTab, { key: 'Alt-Enter', run: () => { showInPreview(); return true; } },
-                   { key: 'F12', run: () => { goToDefinition(); return true; } },
-                   { key: 'Alt-.', run: () => { goToDefinition(); return true; } },
-                   { key: 'Alt-,', run: () => goBack() }]),
-        // the completions of the engine, in TeX files (one source: the
-        // completion goes on while it is the same)
-        EditorState.languageData.of(() => TEX_COMPLETION),
-        // what a command does, the mouse staying on it
-        hoverHints((view, target) => isTexFile(openPath) ? hintAt(view.state, target) : null),
-        StreamLanguage.define(stex),
-        EditorView.lineWrapping,
-        EditorView.updateListener.of(update => {
-            if (update.docChanged) {
-                if (openPath) overlay?.edited(openPath, update.changes, update.startState.doc, update.state.doc);
-                onEdit(update.changes);
-                // (after onEdit: the outline waits from this edit)
-                if (openPath) outlineEdited(openPath, update.changes, update.startState.doc);
-            }
-            else if (update.selectionSet)
-                onCursor(update.transactions.some(t => t.isUserEvent('select.preview')));
-        }),
-    ];
-    const extensions = [basicSetup, ...common];
-    const editor = new EditorView({ parent: $('source'), state: EditorState.create({ extensions }) });
-
-    // The files of a shared project are edited in their Y.Text, with an
-    // undo history of the edits made here (see ui/collab.js)
-    const stateTexts = new Map(); // path → the Y.Text of its state
-    function stateOf(path) {
-        let state = states.get(path);
-        const ytext = shared?.text(path) ?? null;
-        if (state && (stateTexts.get(path) ?? null) !== ytext) state = null;
-        if (!state) {
-            state = ytext
-                ? EditorState.create({ doc: ytext.toString(), extensions: [
-                    collabSetup, yCollab(ytext, shared.awareness, { undoManager: shared.undoManager(path) }),
-                    authorship(ytext, shared, () => ml.sharing.showAuthors()), ...common] })
-                : EditorState.create({ doc: decodeText(project.files.get(path)), extensions });
-            states.set(path, state);
-            stateTexts.set(path, ytext);
-        }
-        return state;
-    }
-
-    // The text of an edited file that the worker has, so that changes can
-    // be sent as patches: path → { doc, ascii, changes } where changes go
-    // from doc to the text of the editor (null if none), and ascii tells
-    // that both are ASCII (byte offsets are character offsets).
-    const sentTexts = new Map();
     function byteOffsets(doc, positions, ascii) { return ml.editor.byteOffsets(doc, positions, ascii); }
-
-    const editorState = path => path === openPath ? editor.state : states.get(path);
 
     // Save the texts sent as patches in the project, and those not sent
     // yet; save the edited texts in the project; send the edits of files the
@@ -1459,9 +1299,8 @@
     function openFile(path, line = null, column = null) { ml.views.openFile(path, line, column); }
     ml.views.setup();
 
-    const getText = () => editor.state.doc.toString();
-    const setText = text =>
-        editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } });
+    const getText = () => ml.editorView.getText();
+    const setText = text => ml.editorView.setText(text);
 
     // -----------------------------------------------------------
     // Files
@@ -1713,7 +1552,7 @@
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         previewAt, pagesShowing, showInPreview, askEngine, goToDefinition, goBack,
-        tags: () => tagIndex(), textOf, outline: () => ml.outline.shown(), pageGlyphs, goToSource, overlay: () => overlay,
+        tags: () => tagIndex(), textOf, outline: () => ml.outline.shown(), pageGlyphs, goToSource, overlay: () => ml.editorView.overlay,
         problems: () => ml.problems.list(),
         worker: () => ml.compile.worker,
         folderSync: () => folderSync,
@@ -1728,75 +1567,11 @@
     function startWorker() { ml.compile.startWorker(); }
 
     // -----------------------------------------------------------
-    // The welcome of a first visit: what TeXpresso is, and how to start: the
-    // example (already open, compiling behind), a new document, or one's
-    // own files. Once per browser.
+    // The welcome of a first visit, the start (a shared project gets its
+    // files from its document, a new one from the example), an installable
+    // app: ocaml/src/app_start.ml
     // -----------------------------------------------------------
-    const BLANK = `\\documentclass{article}
-
-\\title{Untitled}
-\\author{}
-
-\\begin{document}
-\\maketitle
-
-\\end{document}
-`;
-    function welcome() {
-        try { localStorage.setItem(WELCOMED, '1'); } catch {}
-        if (!firstVisit) return;
-        const dialog = $('welcome-dialog');
-        dialog.addEventListener('close', async () => {
-            if (dialog.returnValue === 'blank')
-                openProject(await Project.create('Untitled', [['main.tex', encoder.encode(BLANK)]]));
-        }, { once: true });
-        dialog.showModal();
-    }
-    $('welcome-open').addEventListener('click', () => {
-        $('welcome-dialog').close('open');
-        ml.files.setReplaceExample(true);
-        $('upload-input').click();
-    });
-    $('upload-input').addEventListener('cancel', () => ml.files.setReplaceExample(false));
-
-    // -----------------------------------------------------------
-    // Start
-    // -----------------------------------------------------------
-    // A shared project gets its files from its document, a new one from
-    // the example
-    if (project.share && ml.lock.held()) await startShared();
-    else if (!project.share) await seed();
-    welcome();
-    renderShare();
-    renderProjects();
-    renderMainSelect();
-    renderOutputs();
-    updateSlides();
-    openFile(project.meta.open ?? project.main ?? project.paths()[0] ?? null);
-    startWorker();
-    try {
-        const why = sessionStorage.getItem('texpresso.notice');
-        sessionStorage.removeItem('texpresso.notice');
-        if (why) notify(why);
-    } catch {}
-    if (bundle.name !== project.bundle)
-        notify(`This project used ${project.bundle}, which this version of the app does not have: `
-               + `it is compiled with ${bundle.title}.`, true);
-
-    // An installable app (manifest.webmanifest) that works offline (sw.js)
-    navigator.serviceWorker?.register('sw.js').catch(err => console.warn('service worker:', err));
-    let installPrompt = null;
-    window.addEventListener('beforeinstallprompt', e => {
-        e.preventDefault();
-        installPrompt = e;
-        $('install').hidden = false;
-    });
-    $('install').addEventListener('click', async () => {
-        $('install').hidden = true;
-        await installPrompt?.prompt();
-        installPrompt = null;
-    });
-    window.addEventListener('appinstalled', () => $('install').hidden = true);
+    await ml.start.start();
 
     // -----------------------------------------------------------
     // The main menu (ui/menubar.js): the actions of the app, readable,
@@ -1822,47 +1597,9 @@
     function githubRefresh(options) { return ml.github.refresh(options); }
     ml.github.setup();
 
-    if ($('lock').hidden) {
-        if (githubAvailable()) {
-            $('link-github').hidden = false;
-            try {
-                const link = await Project.state('github:' + project.id);
-                if (link) {
-                    await startGitHub(link);
-                    githubRefresh({ remote: true });
-                }
-            } catch (err) {
-                console.warn('github:', err);
-            }
-        }
-    }
-
-    if ($('lock').hidden) {
-        if (folderSupported()) $('link-folder').hidden = false;
-        else {
-            // Shown greyed, to say why it is not there (a click on a greyed
-            // button tells it too, for touch screens)
-            const button = $('link-folder');
-            button.hidden = false;
-            button.classList.add('unavailable');
-            button.setAttribute('aria-disabled', 'true');
-            button.title = FOLDER_UNAVAILABLE;
-        }
-        $('link-dropbox').hidden = !dropboxAvailable();
-        try {
-            const link = await Project.folder(project.id);
-            if (link && (link.kind === 'dropbox' ? dropboxAvailable() : folderSupported())) await startFolder(link);
-        } catch (err) {
-            console.warn('sync:', err);
-        }
-    }
-
-    mainSelect.addEventListener('change', () => project.setMain(mainSelect.value || null));
-    // Start again: the auxiliary files of the run are forgotten
-    runBtn.addEventListener('click', () => {
-        ml.compile.needRestart = true;
-        compile();
-    });
+    // The links of the project to GitHub and to a folder, restored; the main
+    // file, the run button: ocaml/src/app_start.ml
+    await ml.start.links();
 </script>
 </body>
 </html>

@@ -98,5 +98,8 @@ same screenshots (compare the two runs, not the committed images).
    place of the cursor), spelling, the questions to the engine (completion,
    hints, definitions), the views of files, the compilation loop and the
    worker (app_compile), the edits sent as patches (app_editor), the panel
-   of feedback and AI assistance (app_assistance) (done); left: the start,
-   and the editor's view and states.
+   of feedback and AI assistance (app_assistance), the start and the end
+   of the script (app_start), the editor's view and states
+   (app_editor_view) (done); left: the glue (the getters of ml.init, the
+   wrappers, the outputs of the runs, window.texpresso), to fold into one
+   main in OCaml.
