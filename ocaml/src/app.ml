@@ -1,0 +1,123 @@
+(* The page of the app: the script of index.html, moving to OCaml one
+   section at a time (app_*.ml, in the order of the script; see the
+   README). A section moved has its setup called where it was, and the
+   script keeps a function of one line for each of its functions that the
+   rest calls, so that nothing else changes.
+
+   What a section moved uses of the parts still in the script, it reads
+   here, through [js]: an object of the script with getters for its
+   variables and its functions. These go from here to OCaml as the parts
+   that own them move.
+
+   (A port of the script of index.html.) *)
+
+open Brr
+
+let js = ref Jv.undefined
+let get k = Jv.get !js k
+let call k args = Jv.apply (get k) args
+
+let v = Jstr.v
+(* String(x), `${x}` *)
+let str x = Jv.to_jstr (Jv.call Jv.global "String" [| x |])
+
+(* $(id): document.getElementById (null when missing, as in JavaScript) *)
+let el id = El.of_jv (Jv.call (Jv.get Jv.global "document") "getElementById" [| Jv.of_string id |])
+
+let decoder = lazy (Jv.new' (Jv.get Jv.global "TextDecoder") [||])
+let decode bytes = Jv.to_jstr (Jv.call (Lazy.force decoder) "decode" [| bytes |])
+
+(* The project (ui/project.js), its files (a Map) *)
+let project () = get "project"
+let files () = Jv.get (project ()) "files"
+let has_file path = Jv.to_bool (Jv.call (files ()) "has" [| Jv.of_jstr path |])
+let file path = Jv.call (files ()) "get" [| Jv.of_jstr path |]
+
+(* The engine of the project, and those its bundle allows *)
+let engine () = Jv.to_jstr (get "engine")
+let engines () = Jv.to_list Jv.to_jstr (get "engines")
+(* ENGINES of config.js: name → title *)
+let engine_title name = str (Jv.call (Config.get "ENGINES") "get" [| Jv.of_jstr name |])
+let engine_names () = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") "from"
+                                                [| Jv.call (Config.get "ENGINES") "keys" [||] |])
+
+(* The TeX log of the run shown (bytes) *)
+let log_shown () = Jv.call (get "log") "shown" [||]
+
+(* The problems of the run shown, with their index in the order of the
+   diagnostics then the log (app_problems.ml) *)
+let problems : (int * Diagnostics.problem) list ref = ref []
+
+(* The message of a run that failed, shown as a problem when TeX left no
+   error *)
+let fatal_message () = let m = get "fatalMessage" in if Js.truthy m then Some (Jv.to_jstr m) else None
+
+(* The outputs of the engine (diagnostics, log): their bytes shown *)
+let diag_shown () = Jv.call (get "diag") "shown" [||]
+
+(* The editor (a CodeMirror EditorView) *)
+let editor () = get "editor"
+
+let notify text = ignore (call "notify" [| Jv.of_jstr text |])
+let reveal pane = ignore (call "reveal" [| Jv.of_string pane |])
+let open_file ?line ?column path =
+  ignore (call "openFile" [| Jv.of_jstr path; Js.nullable Jv.of_int line; Js.nullable Jv.of_int column |])
+let ask_ai text = ignore (call "askAi" [| Jv.of_jstr text |])
+(* A question to the engine (see QUERY in complete.ml): its answer, the
+   fields, or null *)
+let ask_engine question = Sync.await_js (call "askEngine" [| question |])
+let show_bundle_file def = ignore (call "showBundleFile" [| def |])
+(* The bytes of a file as TeX sees it (the editor's text for the open one) *)
+let text_of path = call "textOf" [| Jv.of_jstr path |]
+let package_loaded name line path =
+  Sync.await_js (call "packageLoaded" [| Jv.of_jstr name; Jv.of_int line; Jv.of_jstr path |])
+
+let change_engine name = ignore (call "changeEngine" [| Jv.of_jstr name |])
+
+(* The project, as OCaml has it (project.ml) *)
+let project_ml () = Project.of_js (project ())
+
+(* The Shared of the project while it is shared and this tab edits it
+   (collab.ml), or null *)
+let shared () = get "shared"
+let set_shared x = Jv.set !js "shared" x
+
+(* The page opens again (another project, bundle or engine): nothing more
+   is saved from it *)
+let leaving = ref false
+
+(* The editor's texts into the project *)
+let save_edits () = ignore (call "saveEdits" [||])
+
+(* The parameters of the address after #, as URLSearchParams *)
+let hash_params () =
+  let hash = Jv.to_jstr (Jv.get (Jv.get Jv.global "location") "hash") in
+  Jv.new' (Jv.get Jv.global "URLSearchParams") [| Jv.of_jstr (Jstr.slice ~start:1 hash) |]
+
+(* The key of the conversation of AI assistance about a project, kept in
+   this browser *)
+let ai_conversation_key id = Jstr.append (v "texpresso.ai.conversation.") id
+
+(* BUNDLES of config.js: name → { title, ... } *)
+let bundle_title name =
+  let b = Jv.call (Config.get "BUNDLES") "get" [| Jv.of_jstr name |] in
+  let t = if Jv.is_none b then Jv.undefined else Jv.get b "title" in
+  if Jv.is_none t then name else str t
+
+let session_set key value =
+  try ignore (Jv.call (Jv.get Jv.global "sessionStorage") "setItem" [| Jv.of_string key; Jv.of_jstr value |])
+  with Jv.Error _ -> ()
+let reload () = ignore (Jv.call (Jv.get Jv.global "location") "reload" [||])
+
+(* The folder on disk the project is synced with (folder.ml), or null *)
+let folder_sync () = get "folderSync"
+
+(* Files written by TeX: those of the current run (a Map: path → bytes),
+   and those kept for the next visit ({ keep, files, over }, JSON) *)
+let outputs () = get "outputs"
+let kept () = get "kept"
+
+(* The run must start again (main file changed...) *)
+let set_need_restart b = Jv.set !js "needRestart" (Jv.of_bool b)
+let compile () = ignore (call "compile" [||])
+let render_files () = ignore (call "renderFiles" [||])

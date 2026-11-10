@@ -1,0 +1,14 @@
+(* The sections of the script of index.html moved to OCaml, for the
+   script: globalThis.texpresso_ocaml.app (see app.ml) *)
+
+let exports =
+  let o = Jv.obj [|
+      "init", Jv.callback ~arity:1 (fun o -> App.js := o; Jv.undefined);
+      "engine", App_engine.exports;
+      "problems", App_problems.exports;
+      "projects", App_projects.exports;
+      "lock", App_lock.exports;
+    |] in
+  Js.property o "leaving" ~get:(fun () -> Jv.of_bool !App.leaving)
+    ~set:(fun x -> App.leaving := Js.truthy x; Jv.undefined);
+  o

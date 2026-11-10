@@ -257,6 +257,20 @@ let create ?(compact = fun () -> false) ?(f10 = true) nav menus =
   t
 
 (* The class of menubar.js: new MenuBar(nav, menus, { compact, f10 }) *)
+(* An item as the JavaScript makes them (null: a separator) *)
+let rec item_js = function
+  | Separator -> Jv.null
+  | Heading h -> Jv.obj [| "heading", Jv.of_jstr h |]
+  | Item i ->
+    let o = Jv.obj [| "label", Jv.of_jstr i.label |] in
+    Option.iter (fun a -> Jv.set o "action" (Jv.callback ~arity:1 (fun _ -> a (); Jv.undefined))) i.action;
+    Option.iter (fun s -> Jv.set o "shortcut" (Jv.of_jstr s)) i.shortcut;
+    Option.iter (fun c -> Jv.set o "checked" (Jv.of_bool c)) i.checked;
+    if i.disabled then Jv.set o "disabled" Jv.true';
+    if i.hidden then Jv.set o "hidden" Jv.true';
+    Option.iter (fun l -> Jv.set o "submenu" (Jv.of_list item_js l)) i.submenu;
+    o
+
 let exports =
   let rec item_of_js v =
     if Jv.is_null v then Separator

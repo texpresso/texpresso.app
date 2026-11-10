@@ -89,4 +89,9 @@ same screenshots (compare the two runs, not the committed images).
    assist-tools, feedback, crashes, preview, authors, project, sync,
    folder, dropbox, github, hints, complete, spell, overlay, mailbox,
    agent, assist, collab (done).
-4. The script of `index.html`.
+4. The script of `index.html`, a section at a time (app_*.ml; app.ml has
+   the state they share, read through accessors of the script until the
+   sections that own it move): the engine, problems, projects, the lock of
+   the tab (done); the rest, from the sections the others use least to
+   the core (the editor, the compilation loop, the messages of the
+   worker).
