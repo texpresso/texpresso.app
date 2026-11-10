@@ -23,7 +23,7 @@ let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
 let list_of iterable = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| iterable |])
 let next_version () =
-  let v = Jv.to_int ((Jv.of_int !text_version)) + 1 in
+  let v = !text_version + 1 in
   text_version := v;
   v
 
@@ -111,7 +111,7 @@ let flush_edits () =
         (match !the_overlay with
          | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
          | None -> ());
-        sent_whole path (Jv.to_int ((Jv.of_int !text_version)))
+        sent_whole path (!text_version)
       end)
     (list_of edited);
   ignore (Jv.call edited "clear" [||])
@@ -130,7 +130,7 @@ let send_patches () =
           (match !the_overlay with
            | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
            | None -> ());
-          sent_whole path (Jv.to_int ((Jv.of_int !text_version)))
+          sent_whole path (!text_version)
         end else if Js.truthy (Jv.get sent_text "changes") then begin
           let ranges = ref [] in
           ignore (Jv.call (Jv.get sent_text "changes") "iterChanges" [| Jv.callback ~arity:5 (fun from_a to_a _ _ inserted ->

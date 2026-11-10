@@ -35,7 +35,7 @@ let text_of (path : Jstr.t) : Tarray.uint8 option =
   match file path with
   | None -> None
   | Some data ->
-    let sent = Jv.call (sent_texts) "get" [| key |] in
+    let sent = Jv.call sent_texts "get" [| key |] in
     let doc = if Jv.is_none sent then Jv.undefined else Jv.get sent "doc" in
     let source = if Jv.is_none doc then Tarray.to_jv data else doc in
     match Js.Tbl.find_opt sent_bytes path with

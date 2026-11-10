@@ -26,7 +26,7 @@ let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let promise_resolve x = Jv.call (Jv.get Jv.global "Promise") "resolve" [| x |]
 let new_promise f = Jv.new' (Jv.get Jv.global "Promise") [| Jv.callback ~arity:2 (fun resolve reject -> f resolve reject; Jv.undefined) |]
 let then_ p f = Jv.call p "then" [| Jv.callback ~arity:1 f |]
-let notify_error text = notify ~is_error:true (text)
+let notify_error text = notify ~is_error:true text
 
 (* The worker *)
 let ready = ref false
@@ -187,7 +187,7 @@ let send_files () =
       (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| pending_put |]));
     let removed = Jv.call (Jv.get Jv.global "Array") "from" [| pending_remove |] in
     List.iter (fun path -> Images.forget images (Jv.to_string path)) (Jv.to_list Fun.id removed);
-    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "remove", removed; "version", (Jv.of_int !text_version) |]);
+    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "remove", removed; "version", Jv.of_int !text_version |]);
     ignore (Jv.call pending_put "clear" [||]);
     ignore (Jv.call pending_remove "clear" [||]);
     (* Pages may show a changed picture with the same XDV *)
@@ -613,21 +613,21 @@ let start_worker () =
   flush_edits ();
   ignore (Jv.call pending_put "clear" [||]);
   ignore (Jv.call pending_remove "clear" [||]);
-  ignore (Jv.call (sent_texts) "clear" [||]);
-  let open_path = (Js.nullable Jv.of_jstr (open_path ())) in
-  let open_state = if Js.truthy open_path then editor_state (Jv.to_jstr open_path) else open_path in
-  let overlay = !the_overlay in
-  if Js.truthy open_state && overlay <> None then begin
-    let version = Jv.to_int ((Jv.of_int !text_version)) + 1 in
-    text_version := version;
-    Overlay.sent (Option.get overlay) (Jv.to_jstr open_path) (Jv.get open_state "doc") version
-  end;
+  ignore (Jv.call sent_texts "clear" [||]);
+  (match open_path (), !the_overlay with
+   | Some path, Some overlay ->
+     let state = editor_state path in
+     if Js.truthy state then begin
+       incr text_version;
+       Overlay.sent overlay path (Jv.get state "doc") !text_version
+     end
+   | _ -> ());
   let files = Project.entries (project ()) in
   List.iter (fun (path, _) -> hooks.sent_whole path !text_version) files;
   if files <> [] then begin
     let put = Jv.obj [||] in
     List.iter (fun (path, data) -> Jv.set' put path (Tarray.to_jv data)) files;
-    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "version", (Jv.of_int !text_version) |])
+    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "version", Jv.of_int !text_version |])
   end
 
 (* The engine cannot be interrupted: terminate the worker, and start a new

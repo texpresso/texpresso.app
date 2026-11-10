@@ -170,7 +170,7 @@ let rec update ?(done_ = false) () =
       let busy = !busy in
       if not busy then changes_untaken := false;
       let pending = Js.truthy !debounce || !dirty
-                    || Jv.to_int (Jv.get (edited) "size") > 0 || !changes_untaken in
+                    || Jv.to_int (Jv.get edited "size") > 0 || !changes_untaken in
       if not done_ && pending then render ()
       else begin
         let t = App_index.tag_index () in
