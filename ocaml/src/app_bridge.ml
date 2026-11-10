@@ -13,6 +13,8 @@ let exports =
       "outline", App_outline.exports;
       "layout", App_layout.exports;
       "slides", App_slides.exports;
+      "preview", App_preview.exports;
+      "menu", App_menu.exports;
     |] in
   Js.property o "leaving" ~get:(fun () -> Jv.of_bool !App.leaving)
     ~set:(fun x -> App.leaving := Js.truthy x; Jv.undefined);
