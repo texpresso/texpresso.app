@@ -94,5 +94,6 @@ same screenshots (compare the two runs, not the committed images).
    sections that own it move): the engine, problems, projects, the lock of
    the tab, TeX's outputs, the outputs of runs, the outline, the layout, the
    slides, the preview, the menus, the folder sync, GitHub, the settings,
-   sharing (done); the rest, from the sections the others use least to the
-   core (the editor, the compilation loop, the messages of the worker).
+   sharing, the files pane (done); the rest, from the sections the others
+   use least to the core (the editor, the compilation loop, the messages of
+   the worker).
