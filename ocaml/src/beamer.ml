@@ -10,8 +10,9 @@ type frame = { from : int; mutable to_ : int; mutable title : Jstr.t option }
 let beamer_class = Js.re ~flags:"m" {|^[^%\n]*\\documentclass\s*(\[[^\]]*\])?\s*\{beamer\}|}
 let is_beamer text = Js.test beamer_class text
 
+let comment_re = Js.re {|(^|[^\\])%.*$|}
 (* The text of a line before its comment *)
-let code line = Js.replace (Js.re {|(^|[^\\])%.*$|}) ~by:"$1" line
+let code line = Js.replace comment_re ~by:"$1" line
 
 (* text[i], "" out of it *)
 let ch = Js.char_at
@@ -54,12 +55,15 @@ let clean title =
   |> Js.replace (Js.re ~flags:"g" {|\s+|}) ~by:" "
   |> Jstr.trim
 
+let begin_frame_re = Js.re {|\\begin\s*\{frame\}|}
+let frametitle_re = Js.re {|\\frametitle\s*(?:<[^>]*>)?\s*(?:\[[^\]]*\])?\s*\{|}
+let end_frame_re = Js.re {|\\end\s*\{frame\}|}
 let frames text =
   let lines = Array.of_list (Jstr.cuts ~sep:Jstr.nl text) in
   let result = ref [] and current = ref None in
   Array.iteri (fun n line ->
       let line = code line in
-      let begin_ = Js.exec (Js.re {|\\begin\s*\{frame\}|}) line in
+      let begin_ = Js.exec begin_frame_re line in
       (match begin_, !current with
        | Some b, None ->
          let title = title_after_begin (Jstr.slice ~start:(Brr.Regexp.Result.stop_index b) line) in
@@ -69,14 +73,14 @@ let frames text =
        | _ -> ());
       (match !current with
        | Some ({ title = None; _ } as f) ->
-         (match Js.exec (Js.re {|\\frametitle\s*(?:<[^>]*>)?\s*(?:\[[^\]]*\])?\s*\{|}) line with
+         (match Js.exec frametitle_re line with
           | Some m ->
             let g = group line (Brr.Regexp.Result.stop_index m - 1) "{" "}" in
             f.title <- Some (clean (match g with Some (t, _) -> t | None -> Jstr.empty))
           | None -> ())
        | _ -> ());
       match !current with
-      | Some f when Js.test (Js.re {|\\end\s*\{frame\}|}) line
+      | Some f when Js.test end_frame_re line
                  && not (match begin_ with
                      | Some b -> n + 1 = f.from
                                  && Jstr.find_sub ~sub:(Jstr.v "\\end") line

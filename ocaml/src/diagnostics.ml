@@ -29,9 +29,14 @@ type problem = {
   of_log : bool;
 }
 
+let dot_slashes_re = Js.re {|^(?:\.\/+)+|}
 (* "./name" → "name" *)
-let clean_file name = Js.replace (Js.re {|^(?:\.\/+)+|}) ~by:"" name
+let clean_file name = Js.replace dot_slashes_re ~by:"" name
 
+let count_re = Js.re {|^#(\d+)#|}
+let location_re = Js.re ~flags:"s" {|^(.*?):(\d+)(?::(\d+))?: |}
+let bangs_re = Js.re {|^(?:!\s*)+|}
+let lowercase_re = Js.re "^[a-z]"
 let parse_diagnostics (bytes : Brr.Tarray.uint8) =
   let text = Js.decode bytes in
   let problems = ref [] in
@@ -41,12 +46,12 @@ let parse_diagnostics (bytes : Brr.Tarray.uint8) =
         if Jstr.equal (Js.char_at record 0) (Jstr.v "E") then Error else Warning in
       let text = ref (Jstr.slice ~start:1 record) in
       let file = ref None and line = ref None and column = ref None and error = ref None in
-      (match Js.exec (Js.re {|^#(\d+)#|}) !text with
+      (match Js.exec count_re !text with
        | Some n ->
          error := Option.map Js.int_of (Js.group n 1);
          text := Jstr.slice ~start:(Jstr.length (Brr.Regexp.Result.match' n)) !text
        | None -> ());
-      let m = Js.exec (Js.re ~flags:"s" {|^(.*?):(\d+)(?::(\d+))?: |}) !text in
+      let m = Js.exec location_re !text in
       (match m with
        | Some m ->
          file := Option.map clean_file (Js.group m 1);
@@ -55,11 +60,11 @@ let parse_diagnostics (bytes : Brr.Tarray.uint8) =
          text := Jstr.slice ~start:(Jstr.length (Brr.Regexp.Result.match' m)) !text
        | None -> ());
       (* The "! " of the terminal, should a message start with it *)
-      let text = Jstr.trim (Js.replace (Js.re {|^(?:!\s*)+|}) ~by:"" (Jstr.trim !text)) in
+      let text = Jstr.trim (Js.replace bangs_re ~by:"" (Jstr.trim !text)) in
       (* Explanations of a warning come as more warnings, without location *)
       match !problems with
       | last :: _ when m = None && severity = Warning && last.severity = Warning
-                       && Js.test (Js.re "^[a-z]") text ->
+                       && Js.test lowercase_re text ->
         last.message <- Jstr.concat [last.message; Jstr.sp; text]
       | _ ->
         if not (Jstr.is_empty text) then
@@ -71,6 +76,16 @@ let parse_diagnostics (bytes : Brr.Tarray.uint8) =
 let warning_start =
   Js.re {|^(?:(LaTeX|Package|Class|Module)\s*(\S*)\s+Warning:|LaTeX Font Warning:|(Overfull|Underfull) \\[hv]box)|}
 
+let file_like_re = Js.re "[./]"
+let digit_re = Js.re {|^\d|}
+let paren_prefix_re = Js.re {|^\([^)]*\)\s*|}
+let input_line_re = Js.re {|on input line (\d+)\.?|}
+let at_lines_re = Js.re {|at lines? (\d+)|}
+let detected_re = Js.re {|\s+detected at line.*$|}
+let in_paragraph_re = Js.re {|\s+in (paragraph|alignment) at lines?.*$|}
+let package_warning_re = Js.re {|^(?:Package|Class|Module)\s+(\S+)\s+Warning:\s*|}
+let latex_warning_re = Js.re {|^LaTeX(?: Font)? Warning:\s*|}
+let on_input_line_re = Js.re {|\s*on input line \d+\.?|}
 (* Warnings of the log text *)
 let parse_log log =
   let problems = ref [] in
@@ -89,7 +104,7 @@ let parse_log log =
           let name = match Js.group m 1 with Some n -> n | None -> Option.get (Js.group m 2) in
           (* Something that looks like a file name; otherwise a parenthesis
              of the text, which is closed by its ")" *)
-          stack := (if Js.test (Js.re "[./]") name && not (Js.test (Js.re {|^\d|}) name)
+          stack := (if Js.test file_like_re name && not (Js.test digit_re name)
                     then Some (clean_file name) else None) :: !stack
         end;
         loop ()
@@ -112,26 +127,26 @@ let parse_log log =
          while !j < n && not (Jstr.is_empty (Jstr.trim lines.(!j)))
                && not (Js.test warning_start lines.(!j)) do
            message := Jstr.concat [!message; Jstr.sp;
-                                   Jstr.trim (Js.replace (Js.re {|^\([^)]*\)\s*|}) ~by:"" lines.(!j))];
+                                   Jstr.trim (Js.replace paren_prefix_re ~by:"" lines.(!j))];
            incr j
          done;
        i := !j - 1;
        let line = ref None and severity = ref Warning in
-       (match Js.exec (Js.re {|on input line (\d+)\.?|}) !message with
+       (match Js.exec input_line_re !message with
         | Some lm -> line := Option.map Js.int_of (Js.group lm 1)
         | None -> ());
        if bad_box then begin
          severity := Info;
-         (match Js.exec (Js.re {|at lines? (\d+)|}) !message with
+         (match Js.exec at_lines_re !message with
           | Some lm -> line := Option.map Js.int_of (Js.group lm 1)
           | None -> ());
-         message := Js.replace (Js.re {|\s+detected at line.*$|}) ~by:""
-             (Js.replace (Js.re {|\s+in (paragraph|alignment) at lines?.*$|}) ~by:"" !message)
+         message := Js.replace detected_re ~by:""
+             (Js.replace in_paragraph_re ~by:"" !message)
        end;
-       message := Js.replace (Js.re {|^(?:Package|Class|Module)\s+(\S+)\s+Warning:\s*|}) ~by:"$1: "
-           (Js.replace (Js.re {|^LaTeX(?: Font)? Warning:\s*|}) ~by:"" !message);
+       message := Js.replace package_warning_re ~by:"$1: "
+           (Js.replace latex_warning_re ~by:"" !message);
        message := Jstr.trim (Js.replace (Js.re ~flags:"g" {|\s+|}) ~by:" "
-                               (Js.replace (Js.re {|\s*on input line \d+\.?|}) ~by:"" !message));
+                               (Js.replace on_input_line_re ~by:"" !message));
        problems := { severity = !severity; file = current_file (); line = !line; column = None;
                      message = !message; error = None; of_log = true } :: !problems);
     incr i
