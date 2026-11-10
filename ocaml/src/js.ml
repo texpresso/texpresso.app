@@ -167,3 +167,6 @@ module Str = struct
   external upper : Jstr.t -> Jstr.t = "texpresso_str_upper"
   external append : Jstr.t -> Jstr.t -> Jstr.t = "texpresso_str_append"
 end
+
+(* [x | 0] of a value of JavaScript (ToInt32) *)
+external to_int32 : Jv.t -> int = "texpresso_int32"
