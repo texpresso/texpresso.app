@@ -168,5 +168,15 @@ module Str = struct
   external append : Jstr.t -> Jstr.t -> Jstr.t = "texpresso_str_append"
 end
 
+(* Hash tables of strings of JavaScript *)
+module Tbl = Hashtbl.Make (struct
+    type t = Jstr.t
+    let equal = Str.equal
+    let hash = Str.hash
+  end)
+
 (* [x | 0] of a value of JavaScript (ToInt32) *)
 external to_int32 : Jv.t -> int = "texpresso_int32"
+
+(* [{ ...a, ...b }] *)
+let merge a b = Jv.call (Jv.get Jv.global "Object") "assign" [| Jv.obj [||]; a; b |]

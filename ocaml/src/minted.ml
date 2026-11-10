@@ -102,7 +102,11 @@ let truthy = function Some (Str s) -> not (Jstr.is_empty s) | Some _ -> true | N
 let rec to_jv = function
   | Str s -> Jv.of_jstr s
   | List l -> Jv.of_list to_jv l
-  | Dict d -> Jv.obj (Array.of_list (List.map (fun (k, x) -> Jstr.to_string k, to_jv x) (entries (Dict d))))
+  | Dict d ->
+    (* (keys set as strings of JavaScript: any text) *)
+    let o = Jv.obj [||] in
+    List.iter (fun (k, x) -> Jv.set' o k (to_jv x)) (entries (Dict d));
+    o
 let json ?indent x =
   let args = match indent with Some n -> [| x; Jv.null; Jv.of_int n |] | None -> [| x |] in
   Jv.to_jstr (Jv.call (Jv.get Jv.global "JSON") "stringify" args)

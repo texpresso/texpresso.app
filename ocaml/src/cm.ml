@@ -1,7 +1,12 @@
 (* CodeMirror 6, as the bundle of vendor/codemirror exports it: typed views
    of its values, for the modules of the editor. The values of the bundle
-   are given by the callers (index.html imports it); the views grow with the
-   modules ported. *)
+   are given by the callers (index.html imports it), or set once in [bundle]
+   by the shims of the modules that use it (texpresso_ocaml.codemirror(cm));
+   the views grow with the modules ported. *)
+
+let bundle = ref Jv.undefined
+let get name = Jv.get !bundle name
+let set_bundle = Jv.callback ~arity:1 (fun cm -> bundle := cm; Jv.undefined)
 
 (* The text of a state (Text) *)
 module Text = struct
@@ -15,9 +20,21 @@ module State = struct
   let doc (s : t) : Text.t = Jv.get s "doc"
 end
 
+(* A StateEffect type: define () (StateEffect.define()), its effects of
+   values, is effect type *)
+module Effect = struct
+  type t = Jv.t
+  type type_ = Jv.t
+  let define () : type_ = Jv.call (get "StateEffect") "define" [||]
+  let of_ (ty : type_) v : t = Jv.call ty "of" [| v |]
+  let is (e : t) (ty : type_) = Jv.to_bool (Jv.call e "is" [| ty |])
+end
+
 module View = struct
   type t = Jv.t
   let state (v : t) : State.t = Jv.get v "state"
+  let dispatch_effects (v : t) (effects : Effect.t list) =
+    ignore (Jv.call v "dispatch" [| Jv.obj [| "effects", Jv.of_list Fun.id effects |] |])
 end
 
 (* The changes of a transaction (ChangeSet) *)
@@ -33,6 +50,7 @@ end
 module Transaction = struct
   type t = Jv.t
   let is_user_event (t : t) event = Jv.to_bool (Jv.call t "isUserEvent" [| Jv.of_string event |])
+  let effects (t : t) : Effect.t list = Jv.to_list Fun.id (Jv.get t "effects")
 end
 
 (* A ViewUpdate *)
@@ -75,7 +93,13 @@ module Decoration = struct
   type t = Jv.t
   type range = Jv.t
   type set = Jv.t
-  let mark (api : api) ~class_ : t = Jv.call api "mark" [| Jv.obj [| "class", Jv.of_string class_ |] |]
+  let mark ?attributes (api : api) ~class_ : t =
+    Jv.call api "mark" [| Jv.obj (Array.append [| "class", Jv.of_string class_ |]
+                                    (match attributes with
+                                     | Some a -> [| "attributes", Jv.obj (Array.of_list (List.map (fun (k, v) -> k, Jv.of_jstr v) a)) |]
+                                     | None -> [||])) |]
+  let none (api : api) : set = Jv.get api "none"
+  let map (s : set) (changes : Changes.t) : set = Jv.call s "map" [| changes |]
   let widget (api : api) ~(widget : Widget.t) ~side : t =
     Jv.call api "widget" [| Jv.obj [| "widget", widget; "side", Jv.of_int side |] |]
   let range ?to_ (d : t) from : range =
@@ -89,13 +113,14 @@ end
    state → those it shows now *)
 module View_plugin = struct
   type api = Jv.t (* ViewPlugin *)
-  let with_decorations (api : api) ~(create : View.t -> 'a) ~(update : 'a -> Update.t -> unit)
+  let with_decorations ?(destroy = ignore) (api : api) ~(create : View.t -> 'a) ~(update : 'a -> Update.t -> unit)
       ~(decorations : 'a -> Decoration.set) : Jv.t =
     (* (a constructor: ViewPlugin.fromClass makes its instances with new) *)
     let cls = Jv.callback ~arity:1 (fun view ->
         let state = create view in
         Jv.obj [| "_ml", Jv.repr state;
-                  "update", Jv.callback ~arity:1 (fun u -> update state u; Jv.undefined) |]) in
+                  "update", Jv.callback ~arity:1 (fun u -> update state u; Jv.undefined);
+                  "destroy", Jv.callback ~arity:1 (fun _ -> destroy state; Jv.undefined) |]) in
     Jv.call api "fromClass" [| cls; Jv.obj [| "decorations", Jv.callback ~arity:1 (fun v ->
         decorations (Obj.magic (Jv.get v "_ml"))) |] |]
 end

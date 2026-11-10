@@ -59,7 +59,7 @@ let setup ~url ~version ~bundle ~backend ~enabled =
       let stack = clean stack in
       let sig_ = signature kind message stack in
       let log = Dom.load sent_key (Jv.obj [||]) in
-      let last = Jv.get log (Jstr.to_string sig_) in
+      let last = Jv.get' log sig_ in
       let last = if Js.truthy last then Some last else None in
       let now = now () in
       if (match last with Some l -> now -. Jv.to_float (Jv.get l "at") < day | None -> false) || !sent >= per_page then begin
@@ -69,7 +69,7 @@ let setup ~url ~version ~bundle ~backend ~enabled =
         save log
       end else begin
         incr sent;
-        Jv.set log (Jstr.to_string sig_) (Jv.obj [| "at", Jv.of_float now; "repeats", Jv.of_int 0 |]);
+        Jv.set' log sig_ (Jv.obj [| "at", Jv.of_float now; "repeats", Jv.of_int 0 |]);
         save log;
         Brr.Console.warn [ Jstr.concat [ v "Crash report ("; v kind; v "): "; message ] ];
         let repeats = match last with
