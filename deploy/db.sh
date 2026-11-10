@@ -8,9 +8,9 @@
 #   subscribers     the addresses of the waitlist, oldest first
 #   feedback [-a | -s STATUS] [-1] [N]
 #                   the last N messages (default 50), newest first: those
-#                   still open, all (-a), or those of a status (-s); of the
-#                   treated ones, only those with a message, a name or an
-#                   e-mail; a line
+#                   still open, all (-a), or those of a status (-s): those
+#                   with a message, a name or an e-mail (a contact
+#                   given alone); a line
 #                   for each (its number, date, sender, version, status),
 #                   then a line of the message (-1: one line each)
 #   conversations [-a]
@@ -84,6 +84,7 @@ dim = (lambda s: "\033[2m" + s + "\033[0m") if tty else (lambda s: s)
 width = shutil.get_terminal_size((10**6, 24)).columns if tty else 10**6
 def when(t): return (t or "")[:16].replace("T", " ")
 def text(m): return " ".join((m or "").split())
+def body(r): return text(r["message"]) or "(no message: the contact only)"
 def status(r):
     if not r.get("status"): return ""
     s = "[" + r["status"] + (" " + when(r.get("status_at"))[:10] if r.get("status_at") else "")
@@ -96,7 +97,7 @@ uid = None
 for r in rows:
     head = "#%s" % r["id"]
     if mode == "lines":
-        rest = "%s %s: %s" % (when(r["created_at"]), who(r), text(r["message"]))
+        rest = "%s %s: %s" % (when(r["created_at"]), who(r), body(r))
         st = status(r)
         print(bold(head), cut(rest + (" " + st if st else ""), width - len(head) - 1))
         continue
@@ -107,7 +108,7 @@ for r in rows:
     if mode != "conversations": fields.append(who(r))
     fields += [r.get("country") or "", " ".join(x for x in (r.get("version"), r.get("bundle")) if x), status(r)]
     print(bold(head), dim("  ".join(f for f in fields if f)))
-    print("   ", text(r["message"]))
+    print("   ", body(r))
 '
 # The numbers of messages, from ID... (12 or 12-15): an SQL condition
 ids() {
@@ -137,9 +138,9 @@ migrate() {
     fi
   done
 }
-# The entries listed: open ones with a message; treated ones with a
-# message, a name or an e-mail
-SHOWN="(message <> '' OR (status IS NOT NULL AND (COALESCE(name, '') <> '' OR COALESCE(email, '') <> '')))"
+# The entries listed: those with a message, a name or an e-mail (a contact
+# given without a message, see app/cloudflare/feedback.js)
+SHOWN="(message <> '' OR COALESCE(name, '') <> '' OR COALESCE(email, '') <> '')"
 number() { case ${1:-x} in *[!0-9]*) echo "$0: $QUERY: not a number: $1" >&2; exit 2 ;; esac; }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 
@@ -167,7 +168,7 @@ case $QUERY in
     rows "SELECT id, created_at, name, email, message, version, bundle, country, status, status_at, note
           FROM feedback WHERE $SHOWN AND $which ORDER BY created_at DESC LIMIT $n" | show "$mode" ;;
   conversations)
-    which="uid IN (SELECT uid FROM feedback WHERE message <> '' AND status IS NULL)"
+    which="uid IN (SELECT uid FROM feedback WHERE $SHOWN AND status IS NULL)"
     [ "${1:-}" != -a ] || which=1
     rows "SELECT id, uid, created_at, message, version, bundle, country, status, status_at, note,
             (SELECT email FROM feedback c WHERE c.uid = f.uid AND email IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS contact
