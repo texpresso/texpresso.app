@@ -9,11 +9,13 @@
 open Brr
 open App
 
+(* The path of the file open, or null *)
+let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
+
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 let review : Review.t option ref = ref None
-let open_path () = get "openPath"
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 let has_file p = has_file (Jv.to_jstr p)
 let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
@@ -27,7 +29,7 @@ let line_number doc pos = Jv.to_int (Jv.get (Jv.call doc "lineAt" [| Jv.of_int p
 (* A file shown in the editor for AI assistance, the focus left where it
    was (the panel) *)
 let show_file_keeping_focus path =
-  if not (Jv.strict_equal (open_path ()) path && not (source_hidden ())) then begin
+  if not (Jv.strict_equal (open_path_js ()) path && not (source_hidden ())) then begin
     let focused = Jv.get (Jv.get Jv.global "document") "activeElement" in
     ignore (call "openFile" [| path |]);
     if Js.truthy focused && Jv.to_bool (Jv.call (El.to_jv (el "feedback-dialog")) "contains" [| focused |]) then
@@ -127,7 +129,7 @@ let where_now () : Assist_tools.where =
     file = None; cursor = { line = 0; column = 0 }; selection = None; cursor_pages = None;
     preview = (preview.current + 1, List.map (fun i -> i + 1) on_screen, count);
     slides = slides None None } in
-  let path = open_path () in
+  let path = open_path_js () in
   if not (Js.truthy path && not (source_hidden ())) then w
   else begin
     let state = Jv.get (editor ()) "state" in
@@ -240,9 +242,9 @@ let tools_app : Assist_tools.app = {
   text = (fun path ->
       match file (str path) with
       | Some data when Project.is_text (str path) (Some data) ->
-        if Jv.strict_equal path (open_path ()) then Some (Jv.to_jstr (Jv.call (doc ()) "toString" [||]))
+        if Jv.strict_equal path (open_path_js ()) then Some (Jv.to_jstr (Jv.call (doc ()) "toString" [||]))
         else
-          let st = Jv.call (get "states") "get" [| path |] in
+          let st = Jv.call (states) "get" [| path |] in
           Some (if not (Jv.is_none st) then Jv.to_jstr (Jv.call (Jv.get st "doc") "toString" [||])
                 else Project.decode_text data)
       | _ -> None);
@@ -293,7 +295,7 @@ let conversation_store : Assist.store =
 let setup () =
   let ed () = editor () in
   let r = Review.create ~decoration:(Cm.get "Decoration") ~view_plugin:(Cm.get "ViewPlugin")
-      ~path:(fun () -> Jv.to_jstr (open_path ()))
+      ~path:(fun () -> Jv.to_jstr (open_path_js ()))
       ~restore:(fun path from to_ text ->
           show_file_keeping_focus (Jv.of_jstr path);
           let doc = doc () in

@@ -12,10 +12,9 @@
 open Brr
 open App
 
-let open_path () = get "openPath"
-let edited () = get "edited"
-let sent_texts () = get "sentTexts"
-let states () = get "states"
+(* The path of the file open, or null *)
+let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
+
 let has_file p = has_file (Jv.to_jstr p)
 let file_jv p = match file (Jv.to_jstr p) with Some d -> Tarray.to_jv d | None -> Jv.undefined
 let put_silent path text = Project.put_text ~silent:true (project ()) (Jv.to_jstr path) (Jv.to_jstr text)
@@ -24,8 +23,8 @@ let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
 let list_of iterable = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| iterable |])
 let next_version () =
-  let v = Jv.to_int (get "textVersion") + 1 in
-  Jv.set !js "textVersion" (Jv.of_int v);
+  let v = Jv.to_int ((Jv.of_int !text_version)) + 1 in
+  text_version := v;
   v
 
 (* A text sent whole (after it is the text last sent: textOf) *)
@@ -79,14 +78,14 @@ let byte_offsets doc positions ascii =
     List.rev !result @ List.map (fun _ -> !bytes) !rest
   end
 
-let editor_state path = call "editorState" [| path |]
+let editor_state path = editor_state (Jv.to_jstr path)
 
 (* Save the texts sent as patches in the project, and those not sent yet
    (they stay to be sent: edited is kept), as the page leaves *)
 let save_edits () =
   clear_timeout !save_timer;
   save_timer := Jv.null;
-  let paths = Jv.new' (Jv.get Jv.global "Set") [| Jv.call (Jv.of_list Fun.id (list_of unsaved)) "concat" [| Jv.call (Jv.get Jv.global "Array") "from" [| edited () |] |] |] in
+  let paths = Jv.new' (Jv.get Jv.global "Set") [| Jv.call (Jv.of_list Fun.id (list_of unsaved)) "concat" [| Jv.call (Jv.get Jv.global "Array") "from" [| edited |] |] |] in
   List.iter (fun path ->
       let state = editor_state path in
       if Js.truthy state && has_file path then
@@ -101,37 +100,37 @@ let sent_text_of path state =
    sendFiles. *)
 let flush_edits () =
   save_edits ();
-  let path = open_path () and states = states () in
+  let path = open_path_js () and states = states in
   if Js.truthy path && set_has states path then ignore (Jv.call states "set" [| path; Jv.get (editor ()) "state" |]);
   List.iter (fun path ->
       let state = Jv.call states "get" [| path |] in
       if Js.truthy state && has_file path then begin
         put_silent path (Jv.call (Jv.get state "doc") "toString" [||]);
         ignore (Jv.call (get "pendingPut") "add" [| path |]);
-        ignore (Jv.call (sent_texts ()) "set" [| path; sent_text_of path state |]);
+        ignore (Jv.call sent_texts "set" [| path; sent_text_of path state |]);
         (match !the_overlay with
          | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
          | None -> ());
-        sent_whole path (Jv.to_int (get "textVersion"))
+        sent_whole path (Jv.to_int ((Jv.of_int !text_version)))
       end)
-    (list_of (edited ()));
-  ignore (Jv.call (edited ()) "clear" [||])
+    (list_of edited);
+  ignore (Jv.call edited "clear" [||])
 
 (* Send the edits of files the worker has as patches, the others in full
    (with the next sendFiles). Returns true if a patch was sent. *)
 let send_patches () =
   let sent = ref false in
   List.iter (fun path ->
-      let state = editor_state path and sent_text = Jv.call (sent_texts ()) "get" [| path |] in
+      let state = editor_state path and sent_text = Jv.call sent_texts "get" [| path |] in
       if Js.truthy state && has_file path then begin
         if Jv.is_none sent_text then begin
           put_silent path (Jv.call (Jv.get state "doc") "toString" [||]);
           ignore (Jv.call (get "pendingPut") "add" [| path |]);
-          ignore (Jv.call (sent_texts ()) "set" [| path; sent_text_of path state |]);
+          ignore (Jv.call sent_texts "set" [| path; sent_text_of path state |]);
           (match !the_overlay with
            | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
            | None -> ());
-          sent_whole path (Jv.to_int (get "textVersion"))
+          sent_whole path (Jv.to_int ((Jv.of_int !text_version)))
         end else if Js.truthy (Jv.get sent_text "changes") then begin
           let ranges = ref [] in
           ignore (Jv.call (Jv.get sent_text "changes") "iterChanges" [| Jv.callback ~arity:5 (fun from_a to_a _ _ inserted ->
@@ -155,8 +154,8 @@ let send_patches () =
           sent := true
         end
       end)
-    (list_of (edited ()));
-  ignore (Jv.call (edited ()) "clear" [||]);
+    (list_of edited);
+  ignore (Jv.call edited "clear" [||]);
   if !sent then begin
     clear_timeout !save_timer;
     save_timer := set_timeout save_edits 1000
@@ -167,13 +166,13 @@ let send_patches () =
 let cursor_timer = ref Jv.null
 let send_cursor () =
   clear_timeout !cursor_timer;
-  let path = open_path () in
+  let path = open_path_js () in
   if Js.truthy !App_compile.worker && Js.truthy path && not (Js.truthy (Dom.get_prop (el "source") "hidden")) then begin
     let state = Jv.get (editor ()) "state" in
     let head = Jv.to_int (Jv.get (Jv.get (Jv.get state "selection") "main") "head") in
     (* The sent text is ASCII if the current one is: patches are sent just
        after *)
-    let sent_text = Jv.call (sent_texts ()) "get" [| path |] in
+    let sent_text = Jv.call sent_texts "get" [| path |] in
     let ascii = not (Jv.is_none sent_text) && Js.truthy (Jv.get sent_text "ascii") in
     let offset = List.hd (byte_offsets (Jv.get state "doc") [ head ] ascii) in
     ignore (Jv.call !App_compile.worker "postMessage" [| Jv.obj [| "cmd", Jv.of_string "cursor"; "path", path; "offset", Jv.of_int offset |] |])
@@ -185,7 +184,7 @@ let on_slides_edit ?(from_preview = false) () =
   clear_timeout !slides_timer;
   if not from_preview then App_tags.cursor_moved := true;
   slides_timer := set_timeout (fun () ->
-      if (match main () with Some m -> Jv.strict_equal (open_path ()) (Jv.of_jstr m) | None -> Jv.is_null (open_path ())) then App_slides.update_slides ();
+      if (match main () with Some m -> Jv.strict_equal (open_path_js ()) (Jv.of_jstr m) | None -> Jv.is_null (open_path_js ())) then App_slides.update_slides ();
       App_slides.update_frames ();
       App_slides.follow ();
       ignore (App_tags.mark_cursor ())) 300
@@ -207,10 +206,10 @@ let on_edit changes =
   App_slides.paged := false;
   App_slides.follow_pending := true;
   on_slides_edit ();
-  let path = open_path () in
+  let path = open_path_js () in
   if Js.truthy path then begin
-    ignore (Jv.call (edited ()) "add" [| path |]);
-    let sent_text = Jv.call (sent_texts ()) "get" [| path |] in
+    ignore (Jv.call edited "add" [| path |]);
+    let sent_text = Jv.call sent_texts "get" [| path |] in
     if Js.truthy sent_text then begin
       let before = Jv.get sent_text "changes" in
       Jv.set sent_text "changes" (if Js.truthy before then Jv.call before "compose" [| changes |] else changes);
@@ -229,27 +228,27 @@ let watch_project () =
       let put = List.map Jv.of_jstr change.put and remove = List.map Jv.of_jstr change.remove in
       let pending_put = get "pendingPut" and pending_remove = get "pendingRemove" in
       let forget path =
-        ignore (Jv.call (edited ()) "delete" [| path |]);
-        ignore (Jv.call (sent_texts ()) "delete" [| path |]);
+        ignore (Jv.call edited "delete" [| path |]);
+        ignore (Jv.call sent_texts "delete" [| path |]);
         ignore (Jv.call unsaved "delete" [| path |]) in
       List.iter (fun path ->
           ignore (Jv.call pending_put "add" [| path |]);
           ignore (Jv.call pending_remove "delete" [| path |]);
           forget path;
           sent_whole path (next_version ());
-          if Jv.strict_equal path (open_path ()) then App_views.save_view ();
-          if Jv.to_bool (Jv.call (states ()) "delete" [| path |]) && Jv.strict_equal path (open_path ()) then
+          if Jv.strict_equal path (open_path_js ()) then App_views.save_view ();
+          if Jv.to_bool (Jv.call states "delete" [| path |]) && Jv.strict_equal path (open_path_js ()) then
             App_views.open_file path Jv.null Jv.null)
         put;
       List.iter (fun path ->
           ignore (Jv.call pending_remove "add" [| path |]);
           ignore (Jv.call pending_put "delete" [| path |]);
-          ignore (Jv.call (states ()) "delete" [| path |]);
+          ignore (Jv.call states "delete" [| path |]);
           forget path)
         remove;
       (* The engine cannot forget a file: start again *)
       if remove <> [] || change.main_changed then App_compile.need_restart := true;
-      let open_ = open_path () in
+      let open_ = open_path_js () in
       if List.exists (Jv.strict_equal open_) remove || (not (Js.truthy open_) && put <> []) then begin
         let p = project () in
         let target = match Project.main p with Some m -> Some m | None -> List.nth_opt (Project.paths p) 0 in

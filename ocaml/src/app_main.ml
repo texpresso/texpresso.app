@@ -40,7 +40,6 @@ let functions = [
   "sendView", App_compile.exports; "drawnPage", App_compile.exports;
   "renderFiles", App_files.exports;
   "updateOutline", App_outline.exports;
-  "stateOf", App_editor_view.exports; "editorState", App_editor_view.exports;
   "spellMode", App_spelling.exports; "dictionaryList", App_spelling.exports; "setSpell", App_spelling.exports;
 ]
 
@@ -50,7 +49,6 @@ let variables = [
   "fatalMessage", App_compile.exports; "needRestart", App_compile.exports; "lastEdit", App_compile.exports;
   "busy", App_compile.exports; "debounce", App_compile.exports; "dirty", App_compile.exports;
   "worker", App_compile.exports; "waitingDraw", App_compile.exports;
-  "openPath", App_editor_view.exports; "textVersion", App_editor_view.exports;
   "markState", App_start.exports; "firstVisit", App_start.exports;
   "changesUntaken", App_tags.exports;
 ]
@@ -114,9 +112,7 @@ let main () : unit Fut.or_error =
   (* Crash reports, unless turned off in the settings *)
   App_start.setup_crashes ();
   (* Editor: one state per text file, the view: app_editor_view.ml *)
-  let view = Jv.call App_editor_view.exports "setup" [||] in
-  List.iter (fun k -> set k (Jv.get view k))
-    [ "states"; "edited"; "editorTheme"; "editorKeys"; "editorSpell"; "editor"; "stateTexts"; "sentTexts" ];
+  App_editor_view.setup ();
   setup App_editor.exports;
   setup App_spelling.exports;
   set "definitionStack" (Jv.get App_definitions.exports "definitionStack");
@@ -154,7 +150,7 @@ let main () : unit Fut.or_error =
   Jv.set Jv.global "texpresso" (Jv.obj [|
       "project", project; "openFile", get "openFile"; "compile", get "compile";
       "idle", fn App_compile.exports "idle"; "getText", fn App_editor_view.exports "getText";
-      "setText", fn App_editor_view.exports "setText"; "editor", get "editor"; "preview", preview_js ();
+      "setText", fn App_editor_view.exports "setText"; "editor", App.editor (); "preview", preview_js ();
       "renderPages", fn App_compile.exports "renderPages"; "run", fn App_compile.exports "run";
       "setFile", Jv.callback ~arity:2 (fun path contents -> Jv.call project "put" [| path; contents |]);
       "removeFile", Jv.callback ~arity:1 (fun path -> Jv.call project "remove" [| path |]);

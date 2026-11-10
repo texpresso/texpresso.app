@@ -68,8 +68,37 @@ let fatal_message () = let m = get "fatalMessage" in if Js.truthy m then Some (J
 (* The outputs of the engine (diagnostics, log): their bytes shown *)
 let diag_shown () = Tarray.to_jv (Output.shown diag)
 
-(* The editor (a CodeMirror EditorView) *)
-let editor () = get "editor"
+(* The editor (app_editor_view.ml): the CodeMirror EditorView, the file
+   open in it *)
+let the_editor : Jv.t option ref = ref None
+let editor () = Option.get !the_editor
+let the_open_path : Jstr.t option ref = ref None
+let open_path () = !the_open_path
+let is_open path = match !the_open_path with Some p -> Jstr.equal p path | None -> false
+(* path → EditorState of the text files (a Map) *)
+let states = Jv.new' (Jv.get Jv.global "Map") [||]
+(* path → the Y.Text of the state of a file of a shared project (a Map) *)
+let state_texts = Jv.new' (Jv.get Jv.global "Map") [||]
+(* The paths edited, not yet saved in the project (a Set) *)
+let edited = Jv.new' (Jv.get Jv.global "Set") [||]
+(* The texts of the edited files that the worker has, so that changes can
+   be sent as patches: path → { doc, ascii, changes } (see app_editor.ml) *)
+let sent_texts = Jv.new' (Jv.get Jv.global "Map") [||]
+(* The version of the texts sent to the worker (the output says which it
+   is made of) *)
+let text_version = ref 0
+(* The parts of the editor's configuration that change: the theme, the
+   keys, the spelling *)
+let compartment = lazy (fun () -> Jv.new' (Cm.get "Compartment") [||])
+let editor_theme = lazy (Lazy.force compartment ())
+let editor_keys = lazy (Lazy.force compartment ())
+let editor_spell = lazy (Lazy.force compartment ())
+(* The state of a file: the editor's for the file open *)
+let editor_state path =
+  if is_open path then Jv.get (editor ()) "state" else Jv.call states "get" [| Jv.of_jstr path |]
+(* The state of a text file, made if need be (app_editor_view.ml) *)
+let state_of_ref : (Jstr.t -> Jv.t) ref = ref (fun _ -> Jv.undefined)
+let state_of path = !state_of_ref path
 
 let notify text = ignore (call "notify" [| Jv.of_jstr text |])
 let reveal pane = ignore (call "reveal" [| Jv.of_string pane |])
@@ -149,9 +178,6 @@ let render_files () = ignore (call "renderFiles" [||])
 (* The editing state, of the editor and compilation sections *)
 let last_edit () = Jv.to_float (get "lastEdit")
 let busy () = Js.truthy (get "busy")
-let open_path () = let p = get "openPath" in if Jv.is_none p then None else Some (Jv.to_jstr p)
-(* path → EditorState of the files not open *)
-let states () = get "states"
 (* The tags of the run (tags.ml), or null *)
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
 

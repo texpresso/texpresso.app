@@ -35,7 +35,7 @@ let main_source () =
   match Option.bind (main ()) (fun m -> Option.map (fun d -> m, d) (file m)) with
   | None -> Jstr.empty
   | Some (main, data) ->
-    if Jv.strict_equal (Jv.of_jstr main) (get "openPath") then
+    if Jv.strict_equal (Jv.of_jstr main) ((Js.nullable Jv.of_jstr (open_path ()))) then
       Jv.to_jstr (Jv.call (Jv.get (Jv.get (editor ()) "state") "doc") "toString" [||])
     else Project.decode_text data
 
@@ -94,7 +94,7 @@ let spell_for path =
     Spell.custom_spelling (Lazy.force speller) kind
 
 let set_spell () =
-  ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Jv.call (get "editorSpell") "reconfigure" [| spell_for (get "openPath") |] |] |])
+  ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Jv.call ((Lazy.force editor_spell)) "reconfigure" [| spell_for ((Js.nullable Jv.of_jstr (open_path ()))) |] |] |])
 
 let setup () =
   (* Suggestions for the word under the pointer *)

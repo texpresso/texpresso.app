@@ -302,9 +302,9 @@ let setup () =
   let editor_state () = Jv.get (editor ()) "state" in
   let overlay = Overlay.create preview viewer
       ~tags:(fun () -> if App_tags.show_cursor () then App_index.tag_index () else None)
-      ~path:(fun () -> let p = get "openPath" in if Js.truthy p then Some (Jv.to_jstr p) else None)
+      ~path:(fun () -> let p = (Js.nullable Jv.of_jstr (open_path ())) in if Js.truthy p then Some (Jv.to_jstr p) else None)
       ~doc:(fun () ->
-          let p = get "openPath" in
+          let p = (Js.nullable Jv.of_jstr (open_path ())) in
           if not (Js.truthy p) then p
           else if Js.truthy (Dom.get_prop (el "source") "hidden") then Jv.null
           else Jv.get (editor_state ()) "doc")

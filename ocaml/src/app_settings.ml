@@ -34,7 +34,7 @@ let set_theme () =
   Jv.set (Jv.call (Jv.get Jv.global "document") "querySelector" [| Jv.of_string "meta[name=theme-color]" |])
     "content" (Jv.of_string (if dark then "#1c1d20" else "#ffffff"));
   ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [|
-      "effects", Jv.call (get "editorTheme") "reconfigure" [| (if dark then Cm.get "oneDark" else Jv.of_list Fun.id []) |] |] |]);
+      "effects", Jv.call ((Lazy.force editor_theme)) "reconfigure" [| (if dark then Cm.get "oneDark" else Jv.of_list Fun.id []) |] |] |]);
   ignore (call "pageColors" [||])
 
 (* Vim keys (vendor/codemirror/vim.js, loaded the first time they are
@@ -54,8 +54,8 @@ let vim_shared_undo m =
     vim_undo_set := true;
     let undo = Jv.get commands "undo" and redo = Jv.get commands "redo" in
     let shared_file () =
-      let path = get "openPath" in
-      Js.truthy path && Js.truthy (Jv.call (get "stateTexts") "get" [| path |]) in
+      let path = (Js.nullable Jv.of_jstr (open_path ())) in
+      Js.truthy path && Js.truthy (Jv.call (state_texts) "get" [| path |]) in
     let run_key ks = call "runKey" [| Jv.of_list Jv.of_string ks |] in
     Jv.set commands "undo" (Jv.callback ~arity:1 (fun cm ->
         if shared_file () then run_key [ "Mod-z" ] else Jv.apply undo [| cm |]));
@@ -88,7 +88,7 @@ let set_keys () : unit Fut.t =
                    let m = Option.get !vim_module in
                    Jv.call (Cm.get "Prec") "highest" [| Jv.call m "vim" [| Jv.obj [| "status", Jv.true' |] |] |]
                  else Jv.of_list Fun.id []);
-        ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Jv.call (get "editorKeys") "reconfigure" [| !keys |] |] |]);
+        ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Jv.call ((Lazy.force editor_keys)) "reconfigure" [| !keys |] |] |]);
         if vim then vim_shared_undo (Option.get !vim_module)
       end)
     loaded
