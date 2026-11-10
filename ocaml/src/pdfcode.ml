@@ -1,13 +1,4 @@
-(* Graphic state and interpretation of PDF code (pdf:code, pdf:literal...,
-   form XObjects, patterns), producing display list items. Port of
-   dvi_gstate.c, dvi_pdfcode.c, dvi_paint.c and dvi_xobject.c of texpresso.
-
-   Matrices are [|a; b; c; d; e; f|]: (x, y) → (a x + c y + e, b x + d y + f);
-   compose m1 m2 applies m1 first (fz_concat). The ctm of the graphic state
-   maps user space (bp, y up) to the page (bp, y down, origin at the
-   top-left).
-
-   (A port of renderer/pdfcode.js.) *)
+(* (A port of renderer/pdfcode.js.) *)
 
 open Pdfobj
 
