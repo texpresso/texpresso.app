@@ -2,7 +2,7 @@
 
    commode redirects the stdio calls of the compartment to retcon_io_*
    (boundary -io), and its kpathsea's checked file functions to kpse_io_*
-   (tools/luatex/kpse-io.c in commode, replaced here). They are implemented on
+   (luatex/kpse-io.c in the engines, replaced here). They are implemented on
    the handles and the VFS of the bridge above, as the ttstub_* calls of
    XeTeX: the reads are tracked for the invalidation and the marks, the files
    written are new versions of their entries, the DVI and the log go to their

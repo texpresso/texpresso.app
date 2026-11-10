@@ -1,10 +1,33 @@
 # retcon.mk
 # ------------------------------------------------------------------
 # The retcon profile: src/rmain.c driving the XeTeX of TeXpresso transformed
-# by commode, with tags (see doc/RETCON.md). The retcon comes as libraries
-# made by commode's tools/check-texpresso-retcon (LIB=DIR TRAIL=1 TAGS=1,
-# with WASM=... for wasm): RETCON_native and RETCON_wasm are their
-# directories, each with the library, include/ and libs (its link flags).
+# by commode, with tags (see doc/RETCON.md). The engines come as libraries
+# made by the submodule ../engines (texpresso-engines, make lib: its
+# build-retcon with LIB=DIR TRAIL=1 TAGS=1, and WASM=... for wasm), with an
+# installed commode: RETCON_native and RETCON_wasm are the directories of
+# XeTeX's, LUATEX_native and LUATEX_wasm those of LuaTeX's, each with the
+# library, include/ and libs (its link flags). By default, those of
+# ../engines/build/lib, made again by its Makefile when they change; others
+# given (DIR) are used as they are.
+
+ENGINES_DIR := ../engines
+ENGINES_LIB := $(ENGINES_DIR)/build/lib
+RETCON_native ?= $(ENGINES_LIB)/xetex-native
+RETCON_wasm ?= $(ENGINES_LIB)/xetex-wasm
+LUATEX_native ?= $(ENGINES_LIB)/luatex-native
+LUATEX_wasm ?= $(ENGINES_LIB)/luatex-wasm
+
+# (the files of a library depend on its make, which updates them only when
+# they change: what is linked with them is linked again then)
+ENGINES_LIBS_USED := $(filter $(ENGINES_LIB)/%,$(if $(NO_NATIVE),,$(RETCON_native) $(LUATEX_native)) \
+  $(if $(NO_WASM),,$(RETCON_wasm) $(LUATEX_wasm)))
+define engines_lib
+$(1)/%: engines-$(notdir $(1)) ;
+.PHONY: engines-$(notdir $(1))
+engines-$(notdir $(1)):
+	$$(MAKE) -C $(ENGINES_DIR) build/lib/$(notdir $(1))/exports.txt
+endef
+$(foreach l,$(ENGINES_LIBS_USED),$(eval $(call engines_lib,$(l))))
 
 CONFIG := retcon
 CONFIGS := $(CONFIGS) $(CONFIG)
@@ -78,7 +101,7 @@ endif
 endif
 
 # The LuaTeX engine: rmain.c driving the LuaTeX of commode
-# (tools/luatex/build-retcon TAGS=1 LIB=DIR, with WASM=... for wasm), whose
+# (the engines' luatex/build-retcon TAGS=1 LIB=DIR, with WASM=... for wasm), whose
 # stdio and kpathsea are lio.c and lkpse.c; LUATEX_native and LUATEX_wasm are
 # the directories of the libraries. Its primitives (prims.c, the outside
 # calls of the compartment) are compiled here, the calls of the files of the

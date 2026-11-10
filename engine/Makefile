@@ -85,8 +85,8 @@ default:
 	@echo "  NO_NATIVE=y                 # Disable native builds"
 	@echo "  NO_WASM=y                   # Disable wasm builds"
 	@echo "  NATIVE_DCE=y                # Build a "dce" native variant with dead-code elimination"
-	@echo "  RETCON_native=DIR RETCON_wasm=DIR  # The retcon libraries of PROFILE=retcon (retcon.mk)"
-	@echo "  LUATEX_native=DIR LUATEX_wasm=DIR  # The LuaTeX libraries of PROFILE=retcon (retcon.mk)"
+	@echo "  RETCON_native=DIR RETCON_wasm=DIR  # The retcon libraries of PROFILE=retcon (retcon.mk;"
+	@echo "  LUATEX_native=DIR LUATEX_wasm=DIR  #   by default, made by ../engines)"
 	@echo
 endif
 
