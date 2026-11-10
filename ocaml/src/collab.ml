@@ -1,31 +1,10 @@
-(* Shared projects: the files of a project, edited by several browsers at
-   once. Peers connect directly to each other (WebRTC); the signalling
-   server (cloudflare/worker.js) only relays the messages that set up these
-   connections, encrypted with a key that only the peers have.
-
-     let share = new_share ()                   { room, key }
-     share_link share                           the address that joins it
+(*   let share = new_share ()                   { room, key }
      let shared = create project share ~is_open ...
-     start shared ~seed                         seed: put the project's files in
-     text shared path                           Y.Text of a text file, or null
+     start shared ~seed
      connect shared / destroy shared
-     kept shared, keep shared, stop_keeping shared   the mailbox (below)
 
-   The files are a Yjs document: files (path → Y.Text for text, Uint8Array
-   otherwise) and meta (main, name, bundle). It is kept in IndexedDB, next
-   to the project, which mirrors it: changes from other peers are put in
-   the project, and changes of the project made outside of the editor are
-   put in the document. The editor edits the Y.Text of the open file
-   directly (see yCollab in index.html).
-
-   With a mailbox (mailbox.ml), the changes can be kept on a server,
-   encrypted, for those who come back after the others have left: kept is
-   the state of the room there, or null. Peers tell the others when their
-   room is kept (awareness: kept), who then read it.
-
-   Yjs, its protocols, WebRTC and WebSocket are those of JavaScript (Jv),
-   as are the project, the share and the user (JSON). A peer is known to
-   Yjs (the origin of its updates) by an object of JavaScript of its own.
+   A peer is known to Yjs (the origin of its updates) by an object of
+   JavaScript of its own.
 
    (A port of ui/collab.js.) *)
 
@@ -768,12 +747,6 @@ let clear t : unit Fut.or_error =
   ignore (Jv.call t.sdoc "destroy" [||]);
   ok ()
 
-(* isOpen path: the file is in the editor, bound to its Y.Text (whose
-   changes the editor receives itself); on_name, on_bundle, on_engine:
-   another peer renamed the project, or changed its bundle or its engine;
-   mailbox: the addresses of the mailboxes, that of new rooms first (see
-   mailbox.ml), or none; on_kept state when the room is kept or not,
-   on_away users when changes of others were read there *)
 let create project share ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on_bundle ~on_engine ~mailbox ~on_kept
     ~on_away =
   let doc = Jv.new' (Jv.get (y ()) "Doc") [||] in
