@@ -10,7 +10,7 @@
        about () → a line on the project for the system prompt; settings ()
        opens the settings at AI assistance; changed () when the subtitle
        (pane.dataset) changed; review: the changes made (review.ml), show
-       { path, id, from } one; store: load () → data or null, save data or
+       (path, id, from) one; store: load () → data or null, save data or
        null, the conversation of the project kept in this browser (without
        its images; its oldest turns left out past max_stored characters)
      → configured (), reviewed (), ask text: the settings changed, the
@@ -151,14 +151,7 @@ let tokens n =
   else if n >= 1000. then Jstr.append (Jv.to_jstr (Jv.call (Jv.of_float (n /. 1000.)) "toFixed" [| Jv.of_int 1 |])) (v "k")
   else str (Jv.of_float n)
 
-type provider = Missing of Jstr.t | Ready of { config : Ai.config; key : string; model : Jv.t }
-
-type review = {
-  take_rejected : unit -> Review.rejected list;
-  pending : unit -> Jv.t list; (* { path, id, from } *)
-  accept_all : unit -> unit;
-  reject_all : unit -> unit;
-}
+type provider = Missing of Jstr.t | Ready of { config : Ai.config; key : string; model : string }
 
 type store = { load : unit -> Jv.t; save : Jv.t -> unit }
 
@@ -239,7 +232,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
     Jv.set (Dom.get_prop pane "dataset") "subtitle"
       (Jv.of_jstr (match p with
            | Missing _ -> v "not set up"
-           | Ready p -> cat [ str p.model; v " · "; host p.config.url ]));
+           | Ready p -> cat [ v p.model; v " · "; host p.config.url ]));
     changed () in
 
   let me text =
@@ -286,7 +279,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
 
   (* The changes undone since the last message, for the model *)
   let review_note () =
-    match review.take_rejected () with
+    match Review.take_rejected review with
     | [] -> Jstr.empty
     | rejected ->
       let quote t =
@@ -304,24 +297,22 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
   Dom.set_prop bar "hidden" Jv.true';
   El.insert_siblings `Before form [ bar ];
   let reviewed () =
-    let pending = review.pending () in
+    let pending = Review.pending review in
     Dom.set_prop bar "hidden" (Jv.of_bool (pending = []));
     match pending with
     | [] -> ()
-    | first :: _ ->
-      let paths = List.fold_left (fun acc p ->
-          let path = Jv.get p "path" in
-          if List.exists (Jv.strict_equal path) acc then acc else path :: acc) [] pending in
+    | (first, _, _) :: _ ->
+      let paths = List.sort_uniq Jstr.compare (List.map (fun (path, _, _) -> path) pending) in
       let n = List.length pending and files = List.length paths in
       let next = el "a" ~text:(txt (cat [ str (Jv.of_int n); v " change"; (if n > 1 then v "s" else Jstr.empty);
                                          (if files > 1 then cat [ v " in "; str (Jv.of_int files); v " files" ]
-                                          else Jstr.append (v " in ") (str (Jv.get first "path"))) ])) in
+                                          else Jstr.append (v " in ") first) ])) in
       Dom.set_prop next "href" (Jv.of_string "#");
       Dom.set_prop next "title" (Jv.of_string "Show the next change in the editor");
       let shown = ref (-1) in
       Dom.on' next Ev.click (fun e ->
           prevent e;
-          let list = review.pending () in
+          let list = Review.pending review in
           if list <> [] then begin
             shown := (!shown + 1) mod List.length list;
             show (List.nth list !shown)
@@ -332,8 +323,8 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
         Dom.set_prop b "title" (Jv.of_string title);
         Dom.on' b Ev.click (fun _ -> action ());
         b in
-      El.set_children bar [ next; El.txt' " to review"; button "Keep all" "Keep every change" review.accept_all;
-                            button "Undo all" "Undo every change" review.reject_all ] in
+      El.set_children bar [ next; El.txt' " to review"; button "Keep all" "Keep every change" (fun () -> Review.accept_all review);
+                            button "Undo all" "Undo every change" (fun () -> Review.reject_all review) ] in
 
   let fit () =
     Dom.style input "height" "auto";
@@ -456,53 +447,3 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
           El.set_has_focus true input;
           None
         end) }
-
-let exports =
-  Jv.obj [|
-    "setupAssist", Jv.callback ~arity:2 (fun pane o ->
-        let f k = Jv.get o k in
-        let review = f "review" in
-        let review =
-          let ml = Jv.get review "_ml" in
-          if not (Jv.is_undefined ml) then begin
-            let r : Review.t = Obj.magic ml in
-            { take_rejected = (fun () -> Review.take_rejected r);
-              pending = (fun () -> list (Jv.call review "pending" [||]));
-              accept_all = (fun () -> Review.accept_all r);
-              reject_all = (fun () -> Review.reject_all r) }
-          end else
-            { take_rejected = (fun () ->
-                  List.map (fun r ->
-                      (* (a text: empty when falsy, as quoted) *)
-                      let s k = let x = Jv.get r k in if Js.truthy x then str x else Jstr.empty in
-                      { Review.path = str (Jv.get r "path"); line = Jv.to_int (Jv.get r "line"); deleted = s "deleted";
-                        inserted = s "inserted"; created = Js.truthy (Jv.get r "created") })
-                    (list (Jv.call review "takeRejected" [||])));
-              pending = (fun () -> list (Jv.call review "pending" [||]));
-              accept_all = (fun () -> ignore (Jv.call review "acceptAll" [||]));
-              reject_all = (fun () -> ignore (Jv.call review "rejectAll" [||])) } in
-        let store = f "store" in
-        let changed = f "changed" in
-        let t = setup (El.of_jv pane)
-            ~provider:(fun () ->
-                let p = Jv.apply (f "provider") [||] in
-                let missing = Jv.get p "missing" in
-                if Js.truthy missing then Missing (str missing)
-                else Ready { config = Ai.config_of_js (Jv.get p "config"); key = Ai.key_of (Jv.get p "key");
-                             model = Jv.get p "model" })
-            ~tools:(List.map Agent.tool_of_js (list (f "tools")))
-            ~where:(fun () -> str (Jv.apply (f "where") [||]))
-            ~about:(fun () -> str (Jv.apply (f "about") [||]))
-            ~settings:(fun () -> ignore (Jv.apply (f "settings") [||]))
-            ~changed:(fun () -> if not (Jv.is_none changed) then ignore (Jv.apply changed [||]))
-            ~review ~show:(fun x -> ignore (Jv.apply (f "show") [| x |]))
-            ~store:{ load = (fun () -> Jv.call store "load" [||]); save = (fun d -> ignore (Jv.call store "save" [| d |])) } in
-        Jv.obj [|
-          "configured", Jv.callback ~arity:1 (fun _ -> t.configured (); Jv.undefined);
-          "reviewed", Jv.callback ~arity:1 (fun _ -> t.reviewed (); Jv.undefined);
-          "ask", Jv.callback ~arity:1 (fun text ->
-              match t.ask (Jv.to_jstr text) with
-              | Some f -> Fut.to_promise ~ok:(fun () -> Jv.undefined) f
-              | None -> Jv.undefined);
-        |]);
-  |]

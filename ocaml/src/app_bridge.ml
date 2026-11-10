@@ -26,7 +26,6 @@ let exports =
       "views", App_views.exports;
       "compile", App_compile.exports;
       "editor", App_editor.exports;
-      "assistance", App_assistance.exports;
       "start", App_start.exports;
       "editorView", App_editor_view.exports;
       "main", App_main.exports;

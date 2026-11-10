@@ -1,4 +1,4 @@
-// POST <app path>/feedback: a message of the feedback form (ui/feedback.js),
+// POST <app path>/feedback: a message of the feedback form (ocaml/src/feedback.ml),
 // saved in the table feedback of the D1 database DB (schema.sql).
 //
 // The body is JSON: { message, name?, email?, uid, version?, bundle?,

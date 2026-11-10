@@ -73,7 +73,7 @@ let menus () =
     @ (if ai_enabled () then
          [ Menubar.Separator;
            item "Explain the selection with AI" ~disabled:(not text) ~action:(fun () -> ask_ai (v "Explain the selected text."));
-           item "Ask AI…" ~action:(fun () -> ignore (Jv.call (get "panel") "open" [| Jv.of_string "ai" |])) ]
+           item "Ask AI…" ~action:(fun () -> open_panel "ai") ]
        else []) in
   let view_menu () =
     let wide = !App_layout.mode = "wide" in
@@ -92,7 +92,7 @@ let menus () =
       item "Preview only" ~checked:(panes "pdf") ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "pdf");
       item "Preview on the left" ~checked:(flag (s "swap")) ~action:(fun () -> change_setting "swap" (Jv.of_bool (not (flag (s "swap")))));
       item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:(click "toggle-bottom");
-      item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> ignore (Jv.call (get "panel") "open" [| Jv.of_string "ai" |]));
+      item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> open_panel "ai");
       Menubar.Separator;
       item "Zoom in" ~action:(click "zoom-in");
       item "Zoom out" ~action:(click "zoom-out");

@@ -114,13 +114,3 @@ let setup ~url ~version ~bundle ~backend ~enabled =
         report "page" (let m = opt reason "message" in if Jv.is_none m then text reason else text m) stack);
   report
 
-(* setupCrashes({ url, version, bundle, backend, enabled }) → { report } *)
-let exports =
-  Jv.obj [| "setupCrashes", Jv.callback ~arity:1 (fun o ->
-      let f k () = Jv.apply (Jv.get o k) [||] in
-      let report = setup ~url:(Jv.to_string (Jv.get o "url")) ~version:(Jv.to_string (Jv.call Jv.global "String" [| Jv.get o "version" |]))
-          ~bundle:(fun () -> Jv.to_jstr (Jv.call Jv.global "String" [| f "bundle" () |])) ~backend:(f "backend")
-          ~enabled:(fun () -> Js.truthy (f "enabled" ())) in
-      let text x = if Jv.is_none x then Jstr.empty else Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |]) in
-      Jv.obj [| "report", Jv.callback ~arity:3 (fun kind message stack ->
-          report (Jv.to_string kind) (text message) (text stack); Jv.undefined) |]) |]

@@ -92,12 +92,3 @@ let frames text =
     lines;
   (match !current with Some f -> f.to_ <- Array.length lines | None -> ());
   List.rev !result
-
-let exports =
-  Jv.obj [|
-    "isBeamer", Jv.callback ~arity:1 (fun text -> Jv.of_bool (is_beamer (Jv.to_jstr text)));
-    "frames", Jv.callback ~arity:1 (fun text ->
-        Jv.of_list (fun f -> Jv.obj [| "from", Jv.of_int f.from; "to", Jv.of_int f.to_;
-                                       "title", Js.nullable Jv.of_jstr f.title |])
-          (frames (Jv.to_jstr text)));
-  |]
