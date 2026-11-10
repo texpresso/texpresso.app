@@ -82,23 +82,22 @@ let state_of path =
   let states = Lazy.force states and state_texts = Lazy.force state_texts in
   let state = Jv.call states "get" [| path |] in
   let shared = shared () in
-  let ytext = if Jv.is_none shared then Jv.null else Jv.call shared "text" [| path |] in
-  let ytext = if Jv.is_none ytext then Jv.null else ytext in
+  let ytext = match shared with Some sh -> Collab.text sh (Jv.to_jstr path) | None -> Jv.null in
   let known = Jv.call state_texts "get" [| path |] in
   let known = if Jv.is_none known then Jv.null else known in
   let state = if Js.truthy state && not (Jv.strict_equal known ytext) then Jv.null else state in
   if Js.truthy state then state
   else begin
     let state =
-      if Js.truthy ytext then
+      match shared with
+      | Some sh when Js.truthy ytext ->
         create_state (Jv.call ytext "toString" [||]) (Jv.of_list Fun.id (
             cm "collabSetup"
-            :: Jv.apply (cm "yCollab") [| ytext; Jv.get shared "awareness";
-                                         Jv.obj [| "undoManager", Jv.call shared "undoManager" [| path |] |] |]
-            :: Jv.call Authors.exports "authorship" [| ytext; shared; Jv.callback ~arity:1 (fun _ ->
-                Jv.of_bool !App_sharing.show_authors) |]
+            :: Jv.apply (cm "yCollab") [| ytext; sh.sawareness;
+                                         Jv.obj [| "undoManager", Collab.undo_manager sh (Jv.to_jstr path) |] |]
+            :: Authors.authorship ytext sh (fun () -> !App_sharing.show_authors)
             :: Lazy.force common))
-      else
+      | _ ->
         create_state (Jv.call Project.exports "decodeText" [| Jv.call (files ()) "get" [| path |] |])
           (Lazy.force extensions) in
     ignore (Jv.call states "set" [| path; state |]);

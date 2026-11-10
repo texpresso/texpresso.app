@@ -19,9 +19,8 @@ let release_lock : (unit -> unit) option ref = ref None
 let held () = !release_lock <> None
 
 let destroy_shared () =
-  let shared = shared () in
-  let r = if Jv.is_none shared then Jv.undefined else Jv.call shared "destroy" [||] in
-  set_shared Jv.null;
+  let r = match shared () with Some sh -> Sync.guard (fun () -> Collab.destroy sh) | None -> Sync.ok () in
+  set_shared None;
   r
 
 (* Rather than taking this project from the other tab, another one *)
@@ -94,9 +93,8 @@ let give_way () : unit Fut.or_error =
     let t = project_ml () in
     let* () = Project.flush t in
     Project.discard t;
-    let shared = shared () in
-    let* _ = if Jv.is_none shared then ok Jv.undefined else Sync.await_js (Jv.call shared "destroy" [||]) in
-    set_shared Jv.null;
+    let* () = match shared () with Some sh -> Sync.guard (fun () -> Collab.destroy sh) | None -> ok () in
+    set_shared None;
     release_lock := None;
     locked_out taken;
     release ();

@@ -173,7 +173,7 @@ let engine_title name = Jv.call (Config.get "ENGINES") "get" [| name |]
 let render_bundles () =
   let bundles = Config.get "BUNDLES" in
   let size = Jv.to_int (Jv.get bundles "size") in
-  let bundle = get "bundle" and project = project () and shared = Js.truthy (shared ()) in
+  let bundle = get "bundle" and project = project () and shared = Option.is_some (shared ()) in
   let select = field "bundle" in
   ignore (Jv.call select "replaceChildren" (Array.of_list (List.map (fun b -> option (Jv.get b "title") ~value:(Jv.get b "name"))
       (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call bundles "values" [||] |])))));
@@ -300,8 +300,7 @@ let change_engine name : unit Fut.or_error =
                                  v "? The document may change; you can come back to "; str (engine_title (get "engine")); v " here." ]))
   then (render_bundles (); ok ())
   else begin
-    let sh = shared () in
-    if not (Jv.is_none sh) then ignore (Jv.call sh "setEngine" [| name |]);
+    Option.iter (fun sh -> Collab.set_engine sh name) (shared ());
     App_projects.use_engine name (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; str (engine_title name); v "." ])
   end
 
@@ -311,8 +310,7 @@ let change_bundle name : unit Fut.or_error =
                                  v "? The document may change; you can come back to "; str (Jv.get (get "bundle") "title"); v " here." ]))
   then (render_bundles (); ok ())
   else begin
-    let sh = shared () in
-    if not (Jv.is_none sh) then ignore (Jv.call sh "setBundle" [| name |]);
+    Option.iter (fun sh -> Collab.set_bundle sh name) (shared ());
     App_projects.use_bundle (str name) (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; title; v "." ])
   end
 

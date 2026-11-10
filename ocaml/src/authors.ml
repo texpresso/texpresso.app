@@ -7,8 +7,8 @@
      authorship ytext shared enabled   (* an editor extension *)
      refresh_authors view               (* after enabled () changed *)
 
-   The Y.Text (its items), the shared project (its awareness and authors)
-   and the views are those of JavaScript.
+   The shared project is that of collab.ml (its awareness and authors); the
+   Y.Text (its items) and the views are those of JavaScript.
 
    (A port of ui/authors.js.) *)
 
@@ -52,9 +52,9 @@ type plugin = {
   mutable on_awareness : Jv.t;
 }
 
-let authorship ytext shared enabled =
-  let authors () = Jv.get shared "authors" in
-  let awareness = Jv.get shared "awareness" in
+let authorship ytext (shared : Collab.shared) enabled =
+  let authors () = shared.authors in
+  let awareness = shared.sawareness in
   let build p view =
     p.known <- Jv.to_int (Jv.get (authors ()) "size");
     let decoration = Cm.get "Decoration" in
@@ -94,10 +94,3 @@ let authorship ytext shared enabled =
     ~destroy:(fun p ->
         Brr.G.stop_timer p.timer;
         ignore (Jv.call awareness "off" [| Jv.of_string "change"; p.on_awareness |]))
-
-let exports =
-  Jv.obj [|
-    "authorship", Jv.callback ~arity:3 (fun ytext shared enabled ->
-        authorship ytext shared (fun () -> Js.truthy (Jv.apply enabled [||])));
-    "refreshAuthors", Jv.callback ~arity:1 (fun view -> refresh_authors view; Jv.undefined);
-  |]
