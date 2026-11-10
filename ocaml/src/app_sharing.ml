@@ -21,7 +21,7 @@ let is_shared () = Option.is_some (shared ())
 let users () = match shared () with Some sh -> Collab.users sh | None -> []
 let name u = str (Jv.get u "name")
 let self u = Js.truthy (Jv.get u "self")
-let notify_error text = notify ~is_error:true (text)
+let notify_error text = notify ~is_error:true text
 let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_string text |])
 let share_dialog () = el "share-dialog"
 let refresh_authors () = Authors.refresh_authors (editor ())
@@ -108,10 +108,9 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   let run f = ignore (Sync.guard f) in
   let sh = Collab.create project project.share
       ~is_open:(fun path ->
-          let texts = state_texts and path = Jv.of_jstr path in
-          let text = Jv.call texts "get" [| path |] in
-          Jv.strict_equal path ((Js.nullable Jv.of_jstr (open_path ()))) && Js.truthy text
-          && (match shared () with Some sh -> Jv.strict_equal text (Collab.text sh (Jv.to_jstr path)) | None -> false))
+          let text = Jv.call state_texts "get" [| Jv.of_jstr path |] in
+          is_open path && Js.truthy text
+          && (match shared () with Some sh -> Jv.strict_equal text (Collab.text sh path) | None -> false))
       ~signaling:(Config.get "SIGNALING_URL") ~ice_servers:(Config.get "ICE_SERVERS")
       ~on_peers:(fun count -> offer_keep count; render_share ())
       ~mailbox:(let urls = Config.get "MAILBOX_URLS" in
@@ -142,8 +141,8 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
 (* The editor states, made again (shared or not) *)
 let rebind_states () =
   flush_edits ();
-  ignore (Jv.call (states) "clear" [||]);
-  ignore (Jv.call (state_texts) "clear" [||]);
+  ignore (Jv.call states "clear" [||]);
+  ignore (Jv.call state_texts "clear" [||]);
   let path = open_path () in
   the_open_path := None;
   hooks.open_file path None None

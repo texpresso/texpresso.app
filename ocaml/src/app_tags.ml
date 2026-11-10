@@ -306,7 +306,7 @@ let show_cursor () =
 (* The mark with the pages laid out, or the pages it needs *)
 let mark_tags_now scroll =
   if not (!busy) then changes_untaken := false;
-  if Js.truthy !debounce || !dirty || Jv.to_int (Jv.get (edited) "size") > 0 || !changes_untaken then None
+  if Js.truthy !debounce || !dirty || Jv.to_int (Jv.get edited "size") > 0 || !changes_untaken then None
   else match !tags with
     | None -> None
     | Some tags ->

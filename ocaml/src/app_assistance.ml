@@ -244,7 +244,7 @@ let tools_app : Assist_tools.app = {
       | Some data when Project.is_text (str path) (Some data) ->
         if Jv.strict_equal path (open_path_js ()) then Some (Jv.to_jstr (Jv.call (doc ()) "toString" [||]))
         else
-          let st = Jv.call (states) "get" [| path |] in
+          let st = Jv.call states "get" [| path |] in
           Some (if not (Jv.is_none st) then Jv.to_jstr (Jv.call (Jv.get st "doc") "toString" [||])
                 else Project.decode_text data)
       | _ -> None);

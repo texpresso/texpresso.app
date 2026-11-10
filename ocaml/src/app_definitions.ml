@@ -54,7 +54,7 @@ let document_labels () =
         let text =
           if Jv.strict_equal path (open_path_js ()) then Jv.call (doc ()) "toString" [||]
           else
-            let st = Jv.call (states) "get" [| path |] in
+            let st = Jv.call states "get" [| path |] in
             if not (Jv.is_none st) then Jv.call (Jv.get st "doc") "toString" [||]
             else if Project.is_text p (Some data) then Jv.of_jstr (Project.decode_text data)
             else Jv.of_string "" in

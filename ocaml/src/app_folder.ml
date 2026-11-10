@@ -54,7 +54,7 @@ let linked link =
 let apply entries =
   let rest = List.filter (fun (path, data) ->
       let text =
-        if Jv.strict_equal (Jv.of_jstr path) ((Js.nullable Jv.of_jstr (open_path ()))) && not (source_hidden ())
+        if is_open path && not (source_hidden ())
            && Project.is_text path (Some data)
         then Some (Project.decode_text data) else None in
       match text with
@@ -91,7 +91,7 @@ let hooks : Sync.hooks = {
       Dom.set_prop (el "folder-status") "title" (Jv.of_jstr text);
       Dom.set_prop (el "folder-reconnect") "hidden" (Jv.of_bool (state <> "permission"));
       match state with
-      | "error" -> notify ~is_error:true (text)
+      | "error" -> notify ~is_error:true text
       | "conflict" -> notify text
       | "stopped" ->
         folder_sync := None;
@@ -202,7 +202,7 @@ let switching_from kind : bool Fut.or_error =
     then ok false
     else let* () = unlink ~quiet:true () in ok true
 
-let notify_error text = notify ~is_error:true (text)
+let notify_error text = notify ~is_error:true text
 let li ~text = let l = Dom.el "li" in Dom.set_prop l "className" (Jv.of_string "muted"); Dom.set_text l text; l
 
 (* The Dropbox folder to sync with, chosen in a dialog: its path, or null *)
