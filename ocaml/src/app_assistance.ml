@@ -237,7 +237,7 @@ let tools () =
             let st = Jv.call (get "states") "get" [| path |] in
             if not (Jv.is_none st) then Jv.call (Jv.get st "doc") "toString" [||] else decode data);
       "problems", Jv.callback ~arity:1 (fun _ -> Jv.call App_problems.exports "list" [||]);
-      "log", Jv.callback ~arity:1 (fun _ -> Jv.call (get "decoder") "decode" [| Jv.call (get "log") "shown" [||] |]);
+      "log", Jv.callback ~arity:1 (fun _ -> Jv.call (get "decoder") "decode" [| log_shown () |]);
       "status", Jv.callback ~arity:1 (fun _ -> match Jv.to_string (get "markState") with
         | "busy" -> Jv.of_string "compiling" | "ok" -> Jv.of_string "compiled" | "error" -> Jv.of_string "failed" | _ -> Jv.undefined);
       "where", Jv.callback ~arity:1 (fun _ -> where_now ());
