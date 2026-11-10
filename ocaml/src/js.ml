@@ -86,3 +86,23 @@ let slice ?start ?stop a =
 
 (* [s.split(re)] *)
 let split re s = Brr.Regexp.split re s
+
+(* [String.fromCharCode(...bytes)]: the bytes as a latin-1 string, one
+   UTF-16 unit each *)
+let latin1 (bytes : Brr.Tarray.uint8) : Jstr.t =
+  let from = Jv.get (Jv.get Jv.global "String") "fromCharCode" in
+  let n = Brr.Tarray.length bytes and parts = ref [] and i = ref 0 in
+  while !i < n do
+    let chunk = Brr.Tarray.sub ~start:!i ~stop:(min n (!i + 8192)) bytes in
+    parts := Jv.to_jstr (Jv.call from "apply" [| Jv.null; Brr.Tarray.to_jv chunk |]) :: !parts;
+    i := !i + 8192
+  done;
+  Jstr.concat (List.rev !parts)
+
+(* ToIntegerOrInfinity, for the indices of JavaScript: NaN 0, truncated *)
+let to_integer f = if Float.is_nan f then 0. else Float.trunc f
+
+(* [s.charCodeAt(i)], -1 out of the string (NaN) *)
+let char_code (s : Jstr.t) i =
+  let c = Jv.to_float (Jv.call (Jv.of_jstr s) "charCodeAt" [| Jv.of_int i |]) in
+  if Float.is_nan c then -1 else int_of_float c
