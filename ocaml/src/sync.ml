@@ -1,45 +1,5 @@
-(* A project synced with a remote copy, both ways: a folder on disk
-   (folder.ml) or a folder of Dropbox (dropbox.ml).
-
-     let t = Sync.create project link remote hooks  (* link: see Project.folder *)
+(*   let t = Sync.create project link remote hooks
      start t, stop t, request t                     (* request: a pass soon *)
-
-   A pass compares each file with the version last synced (link.base: path →
-   { hash, stamp }, kept with the project; stamp: what the remote says of its
-   version, that changes with it): a file changed on one side only goes to
-   the other, deleted or not. Changed on both: the same contents are fine;
-   otherwise, on the first pass, link.prefer ('folder' or 'project')
-   decides, and after it the remote's version wins and the project's is
-   written next to it as NAME.conflict.EXT. Passes run every remote.poll_ms
-   while the page is visible, when the remote says it changed
-   (remote.watch), when the page gets the focus, and soon after a change in
-   the project.
-
-   A pass removing more than a few files, and most of those synced, asks
-   first (a project reset, a folder emptied or moved away).
-
-   The remote ([remote]):
-     name, where              its name ('proj'); 'the folder proj', in sentences
-     poll_ms                  between passes
-     permitted prompt → bool  access granted (prompt: may ask, from a click)
-     list () → files          path → { stamp, size, read () → bytes } (all files)
-     write path bytes listed → stamp, or None if it changed there meanwhile
-                              (listed: { stamp } of the version it replaces, if any)
-     remove path known        (known: its base entry; gone already: fine)
-     failure err              'permission', 'gone', or None (other errors)
-     watch f / unwatch ()     optional: f () when the remote changes
-
-   Hooks, from the page:
-     before ()                the edits of the editor into the project
-     apply entries            (path, bytes) changed there, into the project
-                              (the open file through the editor)
-     remove paths             deleted there
-     confirm text → bool      before removing many files
-     status state text        'synced', 'syncing', 'conflict', 'error',
-                              'permission' (to reconnect, from a click), 'stopped'
-
-   The link and its base are those stored by Project (objects of
-   JavaScript); stamps are compared as JavaScript does (===).
 
    (A port of ui/sync.js.) *)
 
