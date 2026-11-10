@@ -134,3 +134,11 @@ let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "
 
 (* The settings of this browser (the ⚙ dialog), JSON *)
 let settings () = get "settings"
+
+(* The preview (preview.ml, as its object of JavaScript) and the viewer of
+   the document (render.ml) *)
+let preview () = get "preview"
+let viewer () = get "viewer"
+(* The pages that show lines from–to of a file *)
+let pages_showing path from to_ =
+  Jv.to_list Jv.to_int (call "pagesShowing" [| Js.nullable Jv.of_jstr path; Jv.of_int from; Jv.of_int to_ |])
