@@ -1129,6 +1129,32 @@
     import { MenuBar } from './ui/menubar.js';
     import { EditorView, EditorState, EditorSelection, Compartment, Prec, basicSetup, collabSetup, yCollab, keymap,
         indentWithTab, StreamLanguage, stex, oneDark, Decoration, ViewPlugin } from './vendor/codemirror/codemirror.js';
+    // The sections of this script moved to OCaml (ocaml/src/app*.ml), and
+    // what they read of the rest: its variables and functions
+    import './ocaml.js';
+    const ml = globalThis.texpresso_ocaml.app;
+    ml.init({
+        get project() { return project; },
+        get engine() { return engine; },
+        get engines() { return engines; },
+        get log() { return log; },
+        get changeEngine() { return changeEngine; },
+        get fatalMessage() { return fatalMessage; },
+        get diag() { return diag; },
+        get editor() { return editor; },
+        get notify() { return notify; },
+        get reveal() { return reveal; },
+        get openFile() { return openFile; },
+        get askAi() { return askAi; },
+        get askEngine() { return askEngine; },
+        get showBundleFile() { return showBundleFile; },
+        get textOf() { return textOf; },
+        get packageLoaded() { return packageLoaded; },
+        get shared() { return shared; },
+        set shared(value) { shared = value; },
+        get saveEdits() { return saveEdits; },
+        get folderSync() { return folderSync; },
+    });
 
     // -----------------------------------------------------------
     // Main thread – creates a module worker and talks to it.
@@ -1361,7 +1387,7 @@
                 if (data === undefined || !isText(path, data)) return null;
                 return path === openPath ? editor.state.doc.toString() : states.get(path)?.doc.toString() ?? decodeText(data);
             },
-            problems: () => problems,
+            problems: () => ml.problems.list(),
             log: () => decoder.decode(log.shown()),
             status: () => ({ busy: 'compiling', ok: 'compiled', error: 'failed' })[markState],
             where: whereNow,
@@ -1645,7 +1671,7 @@
         unsaved.clear();
     }
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden' && !leaving) { saveEdits(); project.flush(); }
+        if (document.visibilityState === 'hidden' && !ml.leaving) { saveEdits(); project.flush(); }
     });
 
     // Save the edited texts in the project; the engine gets them with the
@@ -2779,248 +2805,26 @@
     });
 
     // -----------------------------------------------------------
-    // Projects: switching opens the page again on the other one
+    // Projects: switching opens the page again on the other one:
+    // ocaml/src/app_projects.ml
     // -----------------------------------------------------------
-    function renderProjects() {
-        $('project-name').textContent = project.name;
-        document.title = `${project.name} — TeXpresso`;
-        if ($('projects-dialog').open) renderProjectList();
-    }
-    // The projects, the last edited first: open one, rename, duplicate or
-    // delete it (changing project is rare: a dialog, not the header)
-    const ago = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-    function editedAgo(time) {
-        const s = (time - Date.now()) / 1000;
-        for (const [unit, n] of [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]])
-            if (Math.abs(s) >= n) return ago.format(Math.round(s / n), unit);
-        return 'just now';
-    }
-    async function renderProjectList() {
-        const list = (await Project.list()).sort((a, b) => (b.id === project.id) - (a.id === project.id) || b.modified - a.modified);
-        if (!list.some(p => p.id === project.id)) list.unshift({ id: project.id, name: project.name, engine: project.engine, modified: Date.now() });
-        $('projects-list').replaceChildren(...list.map(p => {
-            const li = document.createElement('li'), current = p.id === project.id;
-            li.classList.toggle('current', current);
-            const open = document.createElement('button');
-            open.type = 'button';
-            open.className = 'open';
-            open.textContent = p.name;
-            open.title = current ? 'The project open' : `Open ${p.name}`;
-            const info = document.createElement('small');
-            info.textContent = [current ? 'open' : null, ENGINES.get(p.engine) ?? ENGINES.get('xetex'),
-                                `edited ${editedAgo(p.modified)}`, p.share ? 'shared' : null].filter(Boolean).join(' · ');
-            open.append(info);
-            if (!current) open.addEventListener('click', () => openProject(p.id));
-            const actions = document.createElement('span');
-            actions.className = 'actions';
-            for (const [label, run] of [['Rename', () => renameProject(p)], ['Duplicate', () => duplicateProject(p)],
-                                        ['Delete', () => deleteProject(p)]]) {
-                const b = document.createElement('button');
-                b.type = 'button';
-                b.textContent = label;
-                b.title = `${label} ${p.name}`;
-                b.addEventListener('click', run);
-                actions.append(b);
-            }
-            li.append(open, actions);
-            return li;
-        }));
-    }
-    function showProjects() {
-        renderProjectList();
-        $('projects-dialog').showModal();
-    }
-    $('project').addEventListener('click', showProjects);
-    $('projects-new').addEventListener('click', () => $('new-project').click());
-    async function renameProject(p) {
-        const name = prompt('New name of the project:', p.name)?.trim();
-        if (!name || name === p.name) return;
-        if (p.id === project.id) {
-            await project.setName(name);
-            shared?.setName(name);
-        } else await Project.setName(p.id, name);
-        renderProjects();
-        renderProjectList();
-    }
-    async function duplicateProject(p) {
-        const name = prompt('Name of the copy:', `${p.name} (copy)`)?.trim();
-        if (!name) return;
-        if (p.id === project.id) {
-            saveEdits();
-            await project.flush();
-        }
-        const id = await Project.copy(p.id, name);
-        if (id) openProject(id);
-    }
-    async function deleteProject(p) {
-        if (!confirm(`Delete the project "${p.name}" and all its files? This cannot be undone.`)) return;
-        try { localStorage.removeItem(aiConversationKey(p.id)); } catch {}
-        if (p.id !== project.id) {
-            if (p.share) await forgetShare(p.share);
-            await Project.delete(p.id);
-            return renderProjectList();
-        }
-        project.discard();
-        await shared?.clear();
-        shared = null;
-        if (project.share) await forgetShare(project.share);
-        await Project.delete(project.id);
-        const others = (await Project.list()).sort((a, b) => b.modified - a.modified);
-        openProject(others[0]?.id ?? await Project.create('My project'));
-    }
-    function openProject(id) {
-        const params = hashParams();
-        params.set('project', id);
-        location.hash = '#' + params; // see hashchange
-    }
-    let leaving = false;
-    window.addEventListener('hashchange', async () => {
-        const id = hashParams().get('project');
-        // A link to a shared project: see the start
-        if (leaving || (!hashParams().has('join') && (!id || id === project.id))) return;
-        leaving = true;
-        saveEdits();
-        await project.flush();
-        location.reload();
-    });
-    // Another bundle for the project: the page opens again with it, and
-    // says why
-    async function useBundle(name, why) {
-        if (leaving) return;
-        leaving = true;
-        saveEdits();
-        await project.setBundle(name);
-        await project.flush();
-        try { sessionStorage.setItem('texpresso.notice', why); } catch {}
-        location.reload();
-    }
-    async function useEngine(name, why) {
-        if (leaving) return;
-        leaving = true;
-        saveEdits();
-        await project.setEngine(name);
-        await project.flush();
-        try { sessionStorage.setItem('texpresso.notice', why); } catch {}
-        location.reload();
-    }
-    const bundleTitle = name => BUNDLES.get(name)?.title ?? name;
-    $('new-project').addEventListener('click', async () => {
-        const name = prompt('Name of the new project:', 'Untitled')?.trim();
-        if (name) openProject(await Project.create(name));
-    });
-    const currentProject = () => ({ id: project.id, name: project.name, share: project.share });
-    $('rename-project').addEventListener('click', () => renameProject(currentProject()));
-    $('delete-project').addEventListener('click', () => deleteProject(currentProject()));
+    function renderProjects() { ml.projects.renderProjects(); }
+    function showProjects() { ml.projects.showProjects(); }
+    function duplicateProject(p) { return ml.projects.duplicateProject(p); }
+    function openProject(id) { ml.projects.openProject(id); }
+    function useBundle(name, why) { return ml.projects.useBundle(name, why); }
+    function useEngine(name, why) { return ml.projects.useEngine(name, why); }
+    const bundleTitle = name => ml.projects.bundleTitle(name);
+    const currentProject = () => ml.projects.currentProject();
+    ml.projects.setup();
 
     // -----------------------------------------------------------
     // One tab at a time edits a project: the others show an overlay, with a
-    // button to take over. The tab that gives way saves its edits first.
+    // button to take over. The tab that gives way saves its edits first:
+    // ocaml/src/app_lock.ml
     // -----------------------------------------------------------
-    const lockName = `texpresso-project-${project.id}`;
-    const lockChannel = globalThis.BroadcastChannel && new BroadcastChannel('texpresso-locks');
-    let releaseLock = null; // set while this tab holds the lock
     let folderSync = null;  // the folder on disk the project is synced with, if any (see the end)
-
-    function holdLock(options) {
-        return new Promise(granted => {
-            navigator.locks.request(lockName, options, lock => {
-                if (!lock) return granted(false); // ifAvailable, and taken
-                granted(true);
-                return new Promise(resolve => releaseLock = resolve);
-            }).catch(() => {
-                // Stolen by a tab that could not wait: save nothing more
-                releaseLock = null;
-                project.discard();
-                shared?.destroy();
-                shared = null;
-                lockedOut('This project was opened in another tab.');
-            });
-        });
-    }
-
-    async function giveWay() {
-        if (!releaseLock) return;
-        saveEdits();
-        await project.flush();
-        project.discard();
-        await shared?.destroy();
-        shared = null;
-        const release = releaseLock;
-        releaseLock = null;
-        lockedOut('This project was opened in another tab.');
-        release();
-    }
-
-    // reload: the page must be reloaded (a newer version of the app has the
-    // database), rather than taking the project back
-    function lockedOut(message, reload = false) {
-        $('lock-message').textContent = reload ? message
-            : `${message} To avoid conflicting changes, a project is edited in one tab at a time.`;
-        $('lock-claim').hidden = reload;
-        $('lock-reload').hidden = !reload;
-        $('lock-others').hidden = reload;
-        if (!reload) lockOthers();
-        $('lock').style.top = `${document.querySelector('header').offsetHeight}px`;
-        $('lock').hidden = false;
-        folderSync?.stop();
-        $('share').disabled = true;
-        document.querySelector('main').inert = true;
-        document.activeElement?.blur();
-    }
-
-    // Rather than taking this project from the other tab, another one
-    async function lockOthers() {
-        const list = (await Project.list()).filter(p => p.id !== project.id)
-            .sort((a, b) => b.modified - a.modified);
-        $('lock-project').replaceChildren(...list.map(p => new Option(p.name, p.id)));
-        $('lock-project').hidden = $('lock-open').hidden = !list.length;
-        $('lock-others').querySelector('label').textContent = list.length
-            ? 'Or open another project:' : 'Or work on another project:';
-    }
-    $('lock-open').addEventListener('click', () => openProject($('lock-project').value));
-    $('lock-new').addEventListener('click', () => $('new-project').click());
-
-    lockChannel?.addEventListener('message', e => {
-        if (e.data.claim === lockName) giveWay();
-    });
-
-    // Take the lock from the tab holding it, then start again with the files
-    // it saved
-    $('lock-claim').addEventListener('click', async () => {
-        $('lock-claim').disabled = true;
-        lockChannel?.postMessage({ claim: lockName });
-        const waited = await Promise.race([
-            holdLock({}).then(() => true),
-            new Promise(resolve => setTimeout(() => resolve(false), 2000)),
-        ]);
-        if (!waited) await holdLock({ steal: true });
-        leaving = true;
-        location.reload();
-    });
-
-    // Another tab runs a newer version of the app, which changed the
-    // database: this one saves its edits, gives the project up, and asks to
-    // be reloaded (see onReplaced in ui/project.js)
-    onReplaced(() => {
-        if (leaving) return;
-        leaving = true;
-        saveEdits();
-        project.flush(false); // its transaction starts now, before the database closes
-        project.discard();
-        shared?.destroy();
-        shared = null;
-        releaseLock?.();
-        releaseLock = null;
-        lockedOut('TeXpresso was updated in another tab: reload this one to keep editing. '
-            + 'Your edits were saved.', true);
-    });
-    $('lock-reload').addEventListener('click', () => location.reload());
-
-    // Without the lock, nothing is saved: the other tab has the latest files
-    if (!leaving && navigator.locks && !await holdLock({ ifAvailable: true })) {
-        project.discard();
-        lockedOut('This project is open in another tab.');
-    }
+    await ml.lock.setup();
 
     // -----------------------------------------------------------
     // Settings
@@ -3407,7 +3211,7 @@
     }
 
     async function startSharing() {
-        if (shared || !releaseLock) return;
+        if (shared || !ml.lock.held()) return;
         flushEdits();
         await project.setShare(newShare());
         await startShared(true);
@@ -4065,247 +3869,24 @@
     for (const tab of document.querySelectorAll('.side-tab')) tab.addEventListener('click', () => showSide(tab.dataset.side));
 
     // -----------------------------------------------------------
-    // Problems
+    // Problems: ocaml/src/app_problems.ml
     // -----------------------------------------------------------
-    let problems = [], fatalMessage = null;
-
-    function updateProblems() {
-        problems = collectProblems(diag.shown(), decoder.decode(log.shown()), fatalMessage)
-            .map(p => ({ ...p, file: projectFile(p.file) }));
-        const errors = problems.filter(p => p.severity === 'error').length;
-        const warnings = problems.length - errors;
-        const count = $('problem-count');
-        count.replaceChildren();
-        const badge = (cls, text) => {
-            const span = document.createElement('span');
-            span.className = cls;
-            span.textContent = text + ' ';
-            count.append(span);
-        };
-        if (errors) badge('e', `${errors} ✕`);
-        if (warnings) badge('w', `${warnings} ⚠`);
-        const icons = { error: '✕', warning: '⚠', info: 'ⓘ' };
-        // The rows that stay are kept as they are
-        const rows = new Map([...problemsEl.children].map(li => [li.dataset.key, li]));
-        problemsEl.replaceChildren(...problems.map(p => {
-            const key = `${p.severity}\n${p.file}\n${p.line}\n${p.column}\n${p.message}\n${p.error}`;
-            const row = rows.get(key);
-            if (row) {
-                rows.delete(key);
-                return row;
-            }
-            const li = document.createElement('li');
-            li.dataset.key = key;
-            li.className = p.severity;
-            li.innerHTML = '<span class="sev"></span><span class="loc"></span><span class="msg"></span>';
-            li.querySelector('.sev').textContent = icons[p.severity];
-            li.querySelector('.loc').textContent = p.file ? `${p.file}${p.line ? ':' + p.line : ''}${p.column ? ':' + p.column : ''}` : '';
-            li.querySelector('.msg').textContent = p.message;
-            suggestPackages(li, p);
-            if (p.error !== null && p.error !== undefined) traceLink(li, p);
-            if (p.severity !== 'info') aiFixLink(li, p);
-            if (p.file && project.files.has(p.file)) {
-                li.classList.add('link');
-                li.title = 'Show in the editor';
-                li.addEventListener('click', () => {
-                    openFile(p.file, p.line, p.column);
-                    reveal('edit');
-                });
-            }
-            return li;
-        }));
-        if (!problems.length) problemsEl.innerHTML = '<li class="empty">No problems</li>';
-        showEngineFix();
-    }
-
-    // A problem fixed by AI assistance, when on
-    function aiFixLink(li, p) {
-        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'ai-fix ai-only', textContent: 'fix with AI' });
-        button.title = 'Ask AI assistance to fix it';
-        li.querySelector('.msg').append(button);
-        button.addEventListener('click', e => {
-            e.stopPropagation();
-            const at = p.file ? ` (${p.file}${p.line ? ':' + p.line : ''})` : '';
-            askAi(`Fix this ${p.severity}${at}: ${p.message}`);
-        });
-    }
-
-    // The trace of an error, asked of the engine when shown: the token at
-    // fault, the macro calls it was in, innermost first, and the place TeX
-    // was reading, each opening its place (a file of the distribution: read
-    // only)
-    function traceLink(li, p) {
-        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'trace-link', textContent: 'trace' });
-        button.title = 'The token at fault, and the macro calls it was in';
-        li.querySelector('.msg').append(button);
-        button.addEventListener('click', async e => {
-            e.stopPropagation();
-            const shown = li.nextElementSibling?.classList.contains('trace') ? li.nextElementSibling : null;
-            if (shown) return shown.remove();
-            const fields = await askEngine({ kind: QUERY.trace, path: p.file ?? '', line: 0, column: 0, flag: p.error });
-            const box = document.createElement('li');
-            box.className = 'trace';
-            const list = box.appendChild(document.createElement('ol'));
-            let last = null;
-            for (let i = 0; i + 4 <= (fields ?? []).length; i += 4) {
-                const [path, line, column, text] = [fields[i], +fields[i + 1], +fields[i + 2], fields[i + 3]];
-                if (`${path}:${line}:${column}` === last) continue;
-                last = `${path}:${line}:${column}`;
-                const bundle = path.startsWith('bundle://');
-                const at = fromBytes(text, column - 1);
-                const name = /^\\(?:[A-Za-z@]+|.)/.exec(text.slice(at))?.[0] ?? '';
-                const item = list.appendChild(document.createElement('li'));
-                const loc = item.appendChild(document.createElement('span'));
-                loc.className = 'loc';
-                loc.textContent = `${bundle ? path.slice('bundle://'.length) : path}:${line}:${column}`;
-                const code = item.appendChild(document.createElement('code'));
-                code.append(text.slice(0, at).trimStart().slice(-60));
-                code.appendChild(document.createElement('mark')).textContent = name || text.slice(at, at + 1);
-                code.append(text.slice(at + (name.length || 1)).slice(0, 60));
-                if (bundle || project.files.has(path)) {
-                    item.classList.add('link');
-                    item.title = bundle ? 'Show in the distribution' : 'Show in the editor';
-                    item.addEventListener('click', () => {
-                        if (bundle) return showBundleFile({ name, path, line, column: column - 1 });
-                        openFile(path, line, column);
-                        reveal('edit');
-                    });
-                }
-            }
-            if (!list.children.length) box.textContent = 'The engine does not have this error any more: compile again.';
-            li.after(box);
-        });
-    }
-
-    // An undefined command: the package defining it (ui/hints.js), with a
-    // button adding it to the preamble
-    async function suggestPackages(li, p) {
-        if (!/^Undefined control sequence/.test(p.message) || !p.file || !p.line) return;
-        const bytes = textOf(p.file);
-        const text = bytes ? decoder.decode(bytes).split('\n')[p.line - 1] ?? '' : '';
-        const seen = new Set();
-        // (the command at the column of the error, else those of its line)
-        const at = p.column ? fromBytes(text, p.column - 1) : null;
-        for (const m of text.matchAll(/\\([A-Za-z@]+)/g)) {
-            if (at !== null && m.index !== at) continue;
-            const names = await providersOf(m[1]);
-            if (!names.length || seen.has(m[1])) continue;
-            seen.add(m[1]);
-            const def = await askEngine({ kind: QUERY.definition, path: p.file, line: p.line,
-                                          column: [...text.slice(0, m.index + 1)].length, arg: text });
-            if (!def || def[1] || def[2] !== 'undefined') continue;
-            if ((await Promise.all(names.map(n => packageLoaded(n, p.line, p.file)))).some(Boolean)) continue;
-            const fix = document.createElement('span');
-            fix.className = 'fix';
-            const add = Object.assign(document.createElement('button'), { type: 'button', textContent: `Add \\usepackage{${names[0]}}` });
-            add.title = `\\${m[1]} is defined by ${names.join(', ')}`;
-            add.addEventListener('click', e => { e.stopPropagation(); addPackage(names[0]); });
-            fix.append(`\\${m[1]}: `, add);
-            li.querySelector('.msg').append(fix);
-        }
-    }
-    // \usepackage{name} in the preamble of the main file: after its last
-    // \usepackage, else before \begin{document}
-    function addPackage(name) {
-        if (!project.main) return notify('No main file to add the package to.');
-        openFile(project.main);
-        reveal('edit');
-        const doc = editor.state.doc, text = doc.toString();
-        const end = text.search(/^[ \t]*\\begin\{document\}/m);
-        const preamble = end < 0 ? text : text.slice(0, end);
-        const last = [...preamble.matchAll(/^[ \t]*\\usepackage\b.*$/gm)].at(-1);
-        const at = last ? last.index + last[0].length + 1 : end < 0 ? 0 : end;
-        const insert = `\\usepackage{${name}}\n`;
-        const pos = Math.min(at, doc.length);
-        editor.dispatch({ changes: { from: pos, insert: pos === doc.length && last ? `\n${insert}` : insert },
-                          selection: { anchor: pos + insert.length - 1 }, scrollIntoView: true });
-        editor.focus();
-    }
+    let fatalMessage = null; // the message of a run that failed (see updateProblems)
+    function updateProblems() { ml.problems.updateProblems(); }
+    function addPackage(name) { ml.problems.addPackage(name); }
 
     // -----------------------------------------------------------
     // The engine: a menu in the header, and the other engine offered when
-    // the document seems to need it: its main file asks for it (a magic
-    // comment), or the errors of TeX are those of the other engine
+    // the document seems to need it; the files as TeX names them, the
+    // first error, the tabs of the bottom pane: ocaml/src/app_engine.ml
     // -----------------------------------------------------------
-    // The engine a document asks for: "% !TEX program = lualatex" (or
-    // TS-program, of TeXShop) in its first lines, else null
-    function magicEngine(text) {
-        const m = /^%\s*!TEX\s+(?:TS-)?program\s*=\s*(\w+)/im.exec(text.split('\n', 20).join('\n'));
-        const name = m?.[1].toLowerCase();
-        return ['lualatex', 'luatex'].includes(name) ? 'luatex' : ['xelatex', 'xetex'].includes(name) ? 'xetex' : null;
-    }
-    const textOfData = data => typeof data === 'string' ? data : data instanceof Uint8Array ? decoder.decode(data) : String(data ?? '');
-    // In the error messages of the log ("! ..." and the lines after it):
-    // the commands or the words of the packages that need an engine
-    const NEEDS = {
-        luatex: /\\(?:directlua|luaexec|luadirect|luaescapestring|latelua|luafunction)\b|LuaTeX is required|requires LuaTeX|(?:works|runs) only (?:with|under) LuaTeX|only (?:works|runs) (?:with|under) LuaTeX|with LuaLaTeX/i,
-        xetex: /\\XeTeX[a-zA-Z]+|XeTeX is required|requires XeTeX|(?:works|runs) only (?:with|under) XeTeX|only (?:works|runs) (?:with|under) XeTeX|with XeLaTeX/i,
-    };
-    let engineFixDismissed = false;
-    // { engine, why } or null
-    function engineSuggestion() {
-        const other = engine === 'xetex' ? 'luatex' : 'xetex';
-        if (engineFixDismissed || !engines.includes(other)) return null;
-        const main = project.main && project.files.get(project.main);
-        if (main !== undefined && magicEngine(textOfData(main)) === other)
-            return { engine: other, why: `${project.main} asks for it (% !TEX program)` };
-        for (const [block] of decoder.decode(log.shown()).matchAll(/^! .*(?:\n.+){0,8}/gm)) {
-            const m = NEEDS[other].exec(block);
-            if (m) return { engine: other, why: `${m[0].trim()} in an error, which ${ENGINES.get(engine)} does not know` };
-        }
-        return null;
-    }
-    function showEngineFix() {
-        const fix = engineSuggestion();
-        $('engine-menu').classList.toggle('suggest', !!fix);
-        $('engine-menu').title = fix ? `This document seems to need ${ENGINES.get(fix.engine)}` : '';
-        problemsEl.querySelector('.engine-fix')?.remove();
-        if (!fix) return;
-        problemsEl.querySelector('.empty')?.remove();
-        const li = document.createElement('li');
-        li.className = 'engine-fix info';
-        li.innerHTML = '<span class="sev">ⓘ</span><span class="msg"></span><button class="switch"></button><button class="icon" title="Not now">✕</button>';
-        li.querySelector('.msg').textContent = `This document seems to need ${ENGINES.get(fix.engine)}: ${fix.why}.`;
-        li.querySelector('.switch').textContent = `Switch to ${ENGINES.get(fix.engine)}`;
-        li.querySelector('.switch').addEventListener('click', () => changeEngine(fix.engine));
-        li.querySelector('.icon').addEventListener('click', () => { engineFixDismissed = true; showEngineFix(); });
-        problemsEl.prepend(li);
-    }
-    function engineItems() {
-        return [...ENGINES.keys()].map(name => ({
-            label: ENGINES.get(name), checked: name === engine, disabled: !engines.includes(name),
-            action: () => name !== engine && changeEngine(name) }));
-    }
-    new MenuBar($('engine-menu'), [{ label: ENGINES.get(engine), title: `${ENGINES.get(engine)}: the engine of this project`,
-                                     items: () => [{ heading: 'Engine' }, ...engineItems()] }], { f10: false });
-
-    // File names as TeX opened them: "chapter" for "chapter.tex"
-    function projectFile(name) {
-        if (!name || project.files.has(name)) return name;
-        for (const ext of ['.tex', '.sty', '.cls', '.bib'])
-            if (project.files.has(name + ext)) return name + ext;
-        return name;
-    }
-
-    const firstError = () => {
-        const p = problems.find(p => p.severity === 'error');
-        if (!p) return null;
-        const where = p.line ? ` (${p.file && p.file !== project.main ? p.file + ', ' : ''}line ${p.line})` : '';
-        return p.message + where;
-    };
-
-    for (const tab of document.querySelectorAll('#bottom .tab'))
-        tab.addEventListener('click', () => {
-            for (const t of document.querySelectorAll('#bottom .tab')) t.classList.toggle('active', t === tab);
-            problemsEl.hidden = tab.dataset.tab !== 'problems';
-            stdout.hidden = tab.dataset.tab !== 'stdout';
-            $('bottom').classList.remove('collapsed');
-            $('toggle-bottom').textContent = '▾';
-        });
-    $('toggle-bottom').addEventListener('click', () => {
-        const collapsed = $('bottom').classList.toggle('collapsed');
-        $('toggle-bottom').textContent = collapsed ? '▴' : '▾';
-    });
+    function magicEngine(text) { return ml.engine.magicEngine(text); }
+    const textOfData = data => ml.engine.textOfData(data);
+    function showEngineFix() { ml.engine.showEngineFix(); }
+    function engineItems() { return ml.engine.engineItems(); }
+    function projectFile(name) { return ml.engine.projectFile(name); }
+    const firstError = () => ml.engine.firstError();
+    ml.engine.setup();
 
     // -----------------------------------------------------------
     // Pane sizes: the file list and the problems in px, the editor as a
@@ -5827,7 +5408,7 @@
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         previewAt, pagesShowing, showInPreview, askEngine, goToDefinition, goBack,
         tags: () => tagIndex(), textOf, outline: () => outlineShown, pageGlyphs, goToSource, overlay: () => overlay,
-        problems: () => problems,
+        problems: () => ml.problems.list(),
         worker: () => worker,
         folderSync: () => folderSync,
         github: () => github,
@@ -6076,7 +5657,7 @@
     // -----------------------------------------------------------
     // A shared project gets its files from its document, a new one from
     // the example
-    if (project.share && releaseLock) await startShared();
+    if (project.share && ml.lock.held()) await startShared();
     else if (!project.share) await seed();
     welcome();
     renderShare();
