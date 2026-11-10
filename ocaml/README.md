@@ -49,7 +49,7 @@ browser tests run (`tests/cursor/run.sh`...).
 ## Order
 
 1. The logic without the DOM: diagnostics, edits, tags, beamer, outline,
-   sha256, zip (done), prefetch.
+   sha256, zip, prefetch (done).
 2. The renderer (pdfobj, color, xdv..., minted) and the worker.
 3. The modules of the interface (CodeMirror).
 4. The script of `index.html`.
