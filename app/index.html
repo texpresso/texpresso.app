@@ -1114,17 +1114,17 @@
     import { makeZip, archiveKind, readArchive, archiveBase } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { spellChecking, languageOf, languagesOf, Speller, customSpelling, misspelledAt, recheck } from './ui/spell.js';
-    import { Shared, newShare, shareLink, parseJoin, getUser, forgetShare } from './ui/collab.js';
-    import { BUNDLES, DEFAULT_BUNDLE, ENGINES, SIGNALING_URL, ICE_SERVERS, FEEDBACK_URL, CRASH_URL, MAILBOX_URLS, VERSION }
+    import { shareLink, parseJoin, forgetShare } from './ui/collab.js';
+    import { BUNDLES, DEFAULT_BUNDLE, ENGINES, FEEDBACK_URL, CRASH_URL, VERSION }
         from './config.js';
     import { setupFeedback, setupPanel } from './ui/feedback.js';
     import { setupAssist } from './ui/assist.js';
     import { assistTools, whereText } from './ui/assist-tools.js';
     import { Review } from './ui/review.js';
-    import { PROVIDERS, FORMATS, CUSTOM, providerConfig, listModels, loadKey, keyRemembered, saveKey } from './ui/ai.js';
+    import { PROVIDERS, providerConfig, loadKey } from './ui/ai.js';
     import { setupCrashes } from './ui/crashes.js';
     import { Prefetcher, fetchRetrying, loadList, fileUrl, STARTUP_DELAYS } from './ui/prefetch.js';
-    import { authorship, refreshAuthors } from './ui/authors.js';
+    import { authorship } from './ui/authors.js';
     import { MenuBar } from './ui/menubar.js';
     import { EditorView, EditorState, EditorSelection, Compartment, Prec, basicSetup, collabSetup, yCollab, keymap,
         indentWithTab, StreamLanguage, stex, oneDark, Decoration, ViewPlugin } from './vendor/codemirror/codemirror.js';
@@ -1162,7 +1162,7 @@
         get updateOutline() { return updateOutline; },
         get lastEdit() { return lastEdit; },
         get busy() { return busy; },
-        get openPath() { return openPath; },
+        get openPath() { return openPath; }, set openPath(v) { openPath = v; }, get flushEdits() { return flushEdits; },
         get states() { return states; },
         get tagIndex() { return tagIndex; },
         get debounce() { return debounce; },
@@ -1183,7 +1183,11 @@
         get slideWindow() { return slideWindow; },
         get bundle() { return bundle; },
         get isDark() { return isDark; },
-        set pageColors(f) { pageColors = f; },
+        get pageColors() { return pageColors; }, set pageColors(f) { pageColors = f; },
+        get saveSettings() { return saveSettings; }, get systemDark() { return systemDark; }, get editorTheme() { return editorTheme; },
+        get editorKeys() { return editorKeys; }, get stateTexts() { return stateTexts; }, get spellMode() { return spellMode; },
+        get dictionaryList() { return dictionaryList; }, get assist() { return assist; }, get enableAi() { return enableAi; },
+        get setSpell() { return setSpell; }, get sendPower() { return sendPower; },
         get sendView() { return sendView; },
         get waitingDraw() { return waitingDraw; },
         get drawnPage() { return drawnPage; },
@@ -1315,7 +1319,6 @@
         }
     }
     let shared = null; // the Shared of the project while it is shared and this tab edits it
-    let peersBefore = 0, othersBefore = [], keepDeclined = false; // see offerKeep
 
     // The bundle of TeX Live files of the project (see config.js), or the
     // default one when this version of the app does not have it
@@ -1659,7 +1662,7 @@
             state = ytext
                 ? EditorState.create({ doc: ytext.toString(), extensions: [
                     collabSetup, yCollab(ytext, shared.awareness, { undoManager: shared.undoManager(path) }),
-                    authorship(ytext, shared, () => showAuthors), ...common] })
+                    authorship(ytext, shared, () => ml.sharing.showAuthors()), ...common] })
                 : EditorState.create({ doc: decodeText(project.files.get(path)), extensions });
             states.set(path, state);
             stateTexts.set(path, ytext);
@@ -2074,7 +2077,7 @@
             const fresh = !states.has(path);
             editor.setState(stateOf(path));
             editor.dispatch({ effects: [editorTheme.reconfigure(isDark() ? oneDark : []),
-                                        editorKeys.reconfigure(keys), editorSpell.reconfigure(spellFor(path))] });
+                                        editorKeys.reconfigure(ml.settings.keys()), editorSpell.reconfigure(spellFor(path))] });
             if (line) {
                 const doc = editor.state.doc;
                 const at = doc.line(Math.max(1, Math.min(line, doc.lines)));
@@ -2740,8 +2743,8 @@
         if (!confirmReplace(entries)) return;
         // (the files of the welcome's "Open my files" replace the example,
         // when untouched)
-        const replacing = replaceExample && example !== null && project.paths().join() === 'manual.tex'
-            && decodeText(project.files.get('manual.tex')) === example;
+        const replacing = replaceExample && ml.sharing.example() !== null && project.paths().join() === 'manual.tex'
+            && decodeText(project.files.get('manual.tex')) === ml.sharing.example();
         replaceExample = false;
         if (replacing) project.remove('manual.tex');
         project.putAll(entries);
@@ -2881,265 +2884,18 @@
     // -----------------------------------------------------------
     // Settings
     // -----------------------------------------------------------
-    function setTheme() {
-        const dark = isDark();
-        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-        document.querySelector('meta[name=theme-color]').content = dark ? '#1c1d20' : '#ffffff';
-        editor.dispatch({ effects: editorTheme.reconfigure(dark ? oneDark : []) });
-        pageColors();
-    }
+    // The theme, the keys of vim, the form, the provider of AI assistance,
+    // the bundle and the engine: ocaml/src/app_settings.ml
+    function setTheme() { ml.settings.setTheme(); }
     // The colors of the pages of the preview: dark with the theme, if
     // chosen (set once the preview is made)
     let pageColors = () => {};
-    systemDark.addEventListener('change', () => settings.theme === 'auto' && setTheme());
-
-    // Vim keys (vendor/codemirror/vim.js, loaded the first time they are
-    // turned on), before the other keys of the editor. :w saves the edits.
-    let keys = [], vimModule = null;
-    async function setKeys() {
-        if (settings.vim && !vimModule) {
-            try {
-                vimModule = await import('./vendor/codemirror/vim.js');
-            } catch (err) {
-                console.warn(err);
-                return notify('Vim keys could not be loaded: check the connection.', true);
-            }
-            vimModule.Vim.defineEx('write', 'w', () => { saveEdits(); project.flush(); notify('Saved.'); });
-        }
-        keys = settings.vim ? Prec.highest(vimModule.vim({ status: true })) : [];
-        editor.dispatch({ effects: editorKeys.reconfigure(keys) });
-        if (settings.vim) vimSharedUndo();
-    }
-    // u, Ctrl-R, :undo and :redo use the history of CodeMirror, which the
-    // files of a shared project do not have (their undo history is a
-    // Y.UndoManager, see ui/collab.js): there, those of the keys (Ctrl-Z),
-    // as the Edit menu does
-    let vimUndoSet = false;
-    function vimSharedUndo() {
-        const commands = vimModule.getCM(editor)?.constructor.commands;
-        if (vimUndoSet || !commands) return;
-        vimUndoSet = true;
-        const { undo, redo } = commands;
-        const sharedFile = () => !!(openPath && stateTexts.get(openPath));
-        commands.undo = cm => sharedFile() ? runKey('Mod-z') : undo(cm);
-        commands.redo = cm => sharedFile() ? runKey('Mod-y', 'Mod-Shift-z', 'Ctrl-Shift-z') : redo(cm);
-    }
-    if (settings.vim) setKeys();
-
-    const settingsForm = $('settings-dialog').querySelector('form');
-    // The form shows the settings (it applies them all at a change)
-    // Licenses whose works come with their sources
-    const COPYLEFT = /GPL|MPL|EPL|EUPL|CC-BY-SA|OFL/;
-    function spellLangsEnabled() {
-        for (const input of $('spell-langs').querySelectorAll('input')) input.disabled = spellMode() !== 'custom';
-    }
-    function fillSettingsForm() {
-        settingsForm.cursor.checked = settings.cursor ?? true;
-        settingsForm.predict.checked = settings.predict ?? true;
-        settingsForm.predict.disabled = !settingsForm.cursor.checked;
-        settingsForm.swap.checked = settings.swap;
-        settingsForm.vim.checked = settings.vim;
-        settingsForm.spell.value = spellMode();
-        settingsForm.spellAuto.checked = settings.spellAuto ?? true;
-        dictionaryList().then(dicts => {
-            const chosen = d => (settings.spellLangs ?? []).includes(d.file) ? 0 : 1;
-            $('spell-dicts').replaceChildren(...[...dicts].sort((a, b) => chosen(a) - chosen(b)).map(d => {
-                const row = document.createElement('div');
-                row.className = 'dict';
-                row.innerHTML = '<label><input type="checkbox" name="spellLang"> </label><small></small>';
-                const input = row.querySelector('input');
-                input.value = d.file;
-                input.checked = (settings.spellLangs ?? []).includes(d.file);
-                row.querySelector('label').append(d.name);
-                // Its license, and its sources when the license asks for them
-                const link = (text, href, title) => Object.assign(document.createElement('a'),
-                    { textContent: text, href, title, target: '_blank', rel: 'noopener' });
-                const small = row.querySelector('small');
-                small.append(link(d.license || 'license', `vendor/dictionaries/${d.file}.license.txt`,
-                    `The license of the dictionary${d.homepage ? ` (${d.homepage})` : ''}`));
-                if (d.source && COPYLEFT.test(d.license ?? ''))
-                    small.append(' · ', link('sources', d.source, 'The sources of the dictionary'));
-                return row;
-            }));
-            spellLangsEnabled();
-        });
-        settingsForm.crashes.checked = settings.crashes;
-        settingsForm.lowPower.checked = settings.lowPower;
-        settingsForm.crashes.closest('label').hidden = $('crashes-hint').hidden = !CRASH_URL;
-        settingsForm.theme.value = settings.theme;
-        settingsForm.darkPages.checked = settings.darkPages;
-        renderBundles();
-        fillAi();
-        for (const topic of settingsForm.querySelectorAll('details'))
-            topic.open = settings.open.includes(topic.dataset.topic);
-    }
-    // The topics open stay open
-    for (const topic of settingsForm.querySelectorAll('details')) topic.addEventListener('toggle', () => {
-        settings.open = [...settingsForm.querySelectorAll('details[open]')].map(d => d.dataset.topic);
-        saveSettings();
-    });
-    function showSettings(topic) {
-        fillSettingsForm();
-        if (topic) settingsForm.querySelector(`details[data-topic=${topic}]`).open = true;
-        $('settings-dialog').showModal();
-    }
-
-    // The provider of AI assistance: a preset, or a custom endpoint (its URL
-    // and format); the key and the model of each provider are kept apart,
-    // so that coming back to one finds them
-    function fillAi() {
-        const form = settingsForm;
-        form.aiEnabled.checked = settings.ai.enabled;
-        form.aiProvider.replaceChildren(...PROVIDERS.map(p => new Option(p.name, p.id)), new Option('Custom…', CUSTOM));
-        form.aiProvider.value = settings.ai.provider;
-        if (!form.aiProvider.value) form.aiProvider.value = settings.ai.provider = PROVIDERS[0].id;
-        form.aiFormat.replaceChildren(...FORMATS.map(f => new Option(f.name, f.id)));
-        form.aiFormat.value = settings.ai.format ?? 'openai';
-        form.aiUrl.value = settings.ai.url ?? '';
-        fillAiProvider();
-    }
-    function fillAiProvider() {
-        const form = settingsForm, provider = form.aiProvider.value;
-        const { preset } = providerConfig(settings.ai);
-        $('ai-custom').hidden = provider !== CUSTOM;
-        form.aiKey.value = loadKey(provider);
-        form.aiKey.placeholder = preset?.local ? 'None needed' : preset ? '' : 'If the endpoint asks for one';
-        form.aiRemember.checked = keyRemembered(provider);
-        form.aiModel.value = settings.ai.models?.[provider] ?? '';
-        const hint = $('ai-key-hint');
-        hint.replaceChildren();
-        if (preset?.note) hint.append(preset.note);
-        if (preset?.keyUrl) hint.append('From ', Object.assign(document.createElement('a'),
-            { textContent: new URL(preset.keyUrl).host, href: preset.keyUrl, target: '_blank', rel: 'noopener' }),
-            '; it may cost per use.');
-        hint.hidden = !hint.childNodes.length;
-        $('ai-models').replaceChildren();
-        aiStatus('');
-        for (const input of $('ai-options').querySelectorAll('input, select, button'))
-            input.disabled = !settings.ai.enabled;
-    }
-    function aiStatus(text, error = false) {
-        $('ai-status').textContent = text;
-        $('ai-status').classList.toggle('error', error);
-    }
-    function changeAi(target) {
-        const form = settingsForm, ai = settings.ai, provider = form.aiProvider.value;
-        if (target === form.aiKey || target === form.aiRemember) {
-            saveKey(provider, form.aiKey.value.trim(), form.aiRemember.checked);
-            assist.configured();
-            return aiStatus('');
-        }
-        // (the model field is still that of the provider before)
-        ai.models = { ...ai.models, [ai.provider]: form.aiModel.value.trim() };
-        ai.enabled = form.aiEnabled.checked;
-        ai.provider = provider;
-        ai.url = form.aiUrl.value.trim();
-        ai.format = form.aiFormat.value;
-        saveSettings();
-        enableAi();
-        if (target === form.aiModel) return;
-        fillAiProvider();
-    }
-    // (Enter in a field would close the dialog)
-    for (const name of ['aiUrl', 'aiKey', 'aiModel']) settingsForm[name].addEventListener('keydown', e => {
-        if (e.key !== 'Enter') return;
-        e.preventDefault();
-        e.target.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    // The models of the endpoint, to choose from: tells whether the URL,
-    // the format and the key work
-    $('ai-test').addEventListener('click', async () => {
-        const provider = settingsForm.aiProvider.value;
-        aiStatus('Asking…');
-        try {
-            const models = await listModels(providerConfig(settings.ai), loadKey(provider));
-            if (settingsForm.aiProvider.value !== provider) return;
-            $('ai-models').replaceChildren(...models.map(id => new Option(id)));
-            aiStatus(models.length ? `${models.length} models: choose one in the Model field.`
-                     : 'It works, but lists no models: type the name of one.');
-            if (models.length) settingsForm.aiModel.focus();
-        } catch (e) {
-            if (settingsForm.aiProvider.value === provider) aiStatus(e.message, true);
-        }
-    });
-    $('settings').addEventListener('click', () => showSettings());
-    // A setting changed elsewhere (the main menu): as from the form
-    function changeSetting(name, value) {
-        fillSettingsForm();
-        const field = settingsForm[name];
-        const input = field instanceof RadioNodeList ? [...field].find(r => r.value === value) : field;
-        if (input.type === 'checkbox') input.checked = value;
-        else if (input.type === 'radio') input.checked = true;
-        else input.value = value;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    // The bundle of the project: compiling with another one may change the
-    // document, so it is asked first, and can be undone the same way
-    function renderBundles() {
-        const select = settingsForm.bundle;
-        select.replaceChildren(...[...BUNDLES.values()].map(b => new Option(b.title, b.name)));
-        select.value = bundle.name;
-        select.disabled = BUNDLES.size < 2;
-        $('bundle-hint').textContent = bundle.name !== project.bundle
-            ? `This project used ${project.bundle}, which this version of the app does not have.`
-            : BUNDLES.size < 2 ? 'The only version of TeX Live of this version of the app.'
-            : 'Another version of TeX Live may typeset the document differently.'
-              + (shared ? ' Changed for everyone editing the project.' : '');
-        const engineSelect = settingsForm.engine;
-        engineSelect.replaceChildren(...engines.map(name => new Option(ENGINES.get(name), name)));
-        engineSelect.value = engine;
-        engineSelect.disabled = engines.length < 2;
-        $('engine-hint').textContent = engine !== project.engine
-            ? `This project used ${ENGINES.get(project.engine)}, which ${bundle.title} does not have here.`
-            : engines.length < 2 ? `${bundle.title} has only ${ENGINES.get(engine)} here.`
-            : 'LuaLaTeX and XeLaTeX may typeset the document differently.'
-              + (shared ? ' Changed for everyone editing the project.' : '');
-    }
-    async function changeEngine(name) {
-        if (!confirm(`Compile "${project.name}" with ${ENGINES.get(name)}? The document may change; `
-                     + `you can come back to ${ENGINES.get(engine)} here.`)) return renderBundles();
-        shared?.setEngine(name);
-        await useEngine(name, `"${project.name}" is now compiled with ${ENGINES.get(name)}.`);
-    }
-    async function changeBundle(name) {
-        if (!confirm(`Compile "${project.name}" with ${bundleTitle(name)}? The document may change; `
-                     + `you can come back to ${bundle.title} here.`)) return renderBundles();
-        shared?.setBundle(name);
-        await useBundle(name, `"${project.name}" is now compiled with ${bundleTitle(name)}.`);
-    }
-    // Changes apply at once
-    settingsForm.addEventListener('change', e => {
-        if (e.target === settingsForm.bundle) return changeBundle(e.target.value);
-        if (e.target === settingsForm.engine) return changeEngine(e.target.value);
-        if (e.target.name?.startsWith('ai')) return changeAi(e.target);
-        if (e.target === settingsForm.cursor) settings.cursor = settingsForm.cursor.checked;
-        // (typing is shown at the cursor)
-        settingsForm.predict.disabled = !settingsForm.cursor.checked;
-        if (e.target === settingsForm.predict) settings.predict = settingsForm.predict.checked;
-        settings.swap = settingsForm.swap.checked;
-        const vimChanged = settings.vim !== settingsForm.vim.checked;
-        settings.vim = settingsForm.vim.checked;
-        const spell = JSON.stringify([spellMode(), settings.spellAuto, settings.spellLangs]);
-        settings.spell = settingsForm.spell.value;
-        settings.spellAuto = settingsForm.spellAuto.checked;
-        settings.spellLangs = [...settingsForm.querySelectorAll('[name=spellLang]:checked')].map(i => i.value);
-        spellLangsEnabled();
-        const spellChanged = spell !== JSON.stringify([spellMode(), settings.spellAuto, settings.spellLangs]);
-        settings.crashes = settingsForm.crashes.checked;
-        const powerChanged = settings.lowPower !== settingsForm.lowPower.checked;
-        settings.lowPower = settingsForm.lowPower.checked;
-        settings.theme = settingsForm.theme.value;
-        settings.darkPages = settingsForm.darkPages.checked;
-        saveSettings();
-        document.body.classList.toggle('swap', settings.swap);
-        applyLayout();
-        setTheme();
-        if (vimChanged) setKeys();
-        if (spellChanged) setSpell();
-        if (powerChanged) sendPower();
-        overlay?.update();
-        markCursor({ scroll: true });
-    });
+    function setKeys() { return ml.settings.setKeys(); }
+    function showSettings(topic) { ml.settings.showSettings(topic); }
+    function changeSetting(name, value) { ml.settings.changeSetting(name, value); }
+    function changeEngine(name) { return ml.settings.changeEngine(name); }
+    function changeBundle(name) { return ml.settings.changeBundle(name); }
+    ml.settings.setup();
 
     // The place of the cursor in the preview, kept on screen when the
     // cursor moves or the text changes (not when the preview scrolls)
@@ -3221,214 +2977,15 @@
     // Sharing (see ui/collab.js): while this tab edits a shared project, it
     // is connected to the other peers, and the editor edits the shared texts
     // -----------------------------------------------------------
-    async function startShared(seed = false) {
-        peersBefore = 0;
-        keepDeclined = false;
-        shared = new Shared(project, project.share, {
-            isOpen: path => path === openPath && !!stateTexts.get(path) && stateTexts.get(path) === shared.text(path),
-            signaling: SIGNALING_URL, iceServers: ICE_SERVERS,
-            onPeers: count => { offerKeep(count); renderShare(); },
-            mailbox: MAILBOX_URLS,
-            onKept: state => {
-                if (state) $('keep-offer').hidden = true;
-                if (state?.full) notify('This shared project is too big for its changes to be kept on the server.', true);
-                renderShare();
-            },
-            onAway: users => {
-                notify(`Changes made by ${users.map(u => u.name).join(', ')} while you were away are in.`);
-                refreshAuthors(editor);
-            },
-            onName: async name => {
-                await project.setName(name);
-                renderProjects();
-            },
-            onBundle: name => useBundle(name, `"${project.name}" is now compiled with ${bundleTitle(name)}, `
-                                               + 'chosen by another person editing it.'),
-            onEngine: name => useEngine(name, `"${project.name}" is now compiled with ${ENGINES.get(name)}, `
-                                               + 'chosen by another person editing it.'),
-        });
-        shared.awareness.on('change', renderShare);
-        await shared.start(seed);
-        shared.connect();
-    }
-
-    // The editor states, made again (shared or not)
-    function rebindStates() {
-        flushEdits();
-        states.clear();
-        stateTexts.clear();
-        const path = openPath;
-        openPath = null;
-        openFile(path);
-    }
-
-    async function startSharing() {
-        if (shared || !ml.lock.held()) return;
-        flushEdits();
-        await project.setShare(newShare());
-        await startShared(true);
-        rebindStates();
-        renderShare();
-    }
-
-    // The project stays here as it is; the others keep their copy
-    async function stopSharing() {
-        if (!shared) return;
-        flushEdits();
-        const old = shared;
-        shared = null;
-        await old.clear();
-        await project.setShare(null);
-        rebindStates();
-        renderShare();
-    }
-
-    // Who wrote what: the text of the others underlined with their color
-    let showAuthors = true;
-    try { showAuthors = localStorage.getItem('texpresso.authors') !== 'off'; } catch {}
-    $('authors').setAttribute('aria-pressed', String(showAuthors));
-    $('authors').addEventListener('click', () => {
-        showAuthors = !showAuthors;
-        try { localStorage.setItem('texpresso.authors', showAuthors ? 'on' : 'off'); } catch {}
-        $('authors').setAttribute('aria-pressed', String(showAuthors));
-        refreshAuthors(editor);
-    });
-
-    // Without a pointer to hover the text, a tap shows its author's name
-    let authorTipTimer = null;
-    const hideAuthorTip = () => {
-        clearTimeout(authorTipTimer);
-        $('author-tip').hidden = true;
-    };
-    $('source').addEventListener('pointerup', e => {
-        hideAuthorTip();
-        const mark = e.pointerType !== 'mouse' && e.target.closest?.('.cm-author');
-        if (!mark) return;
-        const rects = [...mark.getClientRects()];
-        const rect = rects.find(r => e.clientY >= r.top && e.clientY <= r.bottom) ?? rects[0];
-        const tip = $('author-tip');
-        tip.textContent = mark.title;
-        tip.style.setProperty('--author', mark.style.getPropertyValue('--author'));
-        tip.style.left = `${Math.min(Math.max(e.clientX, 60), innerWidth - 60)}px`;
-        tip.style.top = `${rect.top - 4}px`;
-        tip.hidden = false;
-        authorTipTimer = setTimeout(hideAuthorTip, 2000);
-    });
-    $('source').addEventListener('scroll', hideAuthorTip, { capture: true, passive: true });
-
-    const shareDialog = $('share-dialog');
-    async function confirmStopSharing() {
-        if (confirm('Stop sharing this project? It stays in this browser as it is now, and the others keep their copy.'))
-            await stopSharing();
-    }
-    function renderShare() {
-        const button = $('share'), users = shared?.users() ?? [], peers = shared?.peers ?? 0;
-        if (!shared) $('keep-offer').hidden = true;
-        $('authors').hidden = !shared;
-        button.classList.toggle('on', !!shared);
-        button.textContent = !shared ? 'Share' : peers ? `Shared · ${peers + 1}` : 'Shared';
-        button.title = !shared ? 'Edit this project with others'
-            : peers ? `Editing with ${users.filter(u => !u.self).map(u => u.name).join(', ') || `${peers} other(s)`}`
-            : 'Shared: nobody else has it open';
-        if (!shareDialog.open) return;
-        shareDialog.classList.toggle('on', !!shared);
-        if (!shared) return;
-        $('share-link').value = shareLink(project.share);
-        if (document.activeElement !== $('share-name')) $('share-name').value = getUser().name;
-        renderKept();
-        $('share-users').replaceChildren(peers ? 'Here: ' : 'Nobody else has the project open.', ...users.map(user => {
-            const el = document.createElement('span');
-            el.className = 'user';
-            el.style.setProperty('--color', user.color);
-            el.textContent = user.self ? `${user.name} (you)` : user.name;
-            return el;
-        }).filter(() => peers));
-    }
-    // The changes kept on the server for those who come back (the mailbox,
-    // see ui/mailbox.js): offered when the last other person leaves, and in
-    // the Share dialog
-    const keptUntil = state => new Date(state.expires).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
-    function renderKept() {
-        $('share-keep').hidden = !shared?.canKeep;
-        if (!shared?.canKeep) return;
-        const kept = shared.kept, button = $('share-keep-button');
-        $('share-keep-text').textContent = !kept
-            ? 'Changes go from browser to browser only while both are open. Keep them on the server, encrypted, '
-              + 'for those who come back while nobody else is online?'
-            : kept.full ? 'This project is too big for its changes to be kept on the server.'
-            : `Changes are kept on the server, encrypted, until ${keptUntil(kept)} (7 days after the last one), `
-              + 'without guarantee: the copy in each browser stays the reference.';
-        button.textContent = kept ? 'Stop keeping' : 'Keep changes';
-        button.className = kept ? '' : 'primary';
-    }
-    async function keepChanges() {
-        $('keep-offer').hidden = true;
-        try {
-            await shared.keep();
-            notify(`Changes are kept until ${keptUntil(shared.kept)}.`);
-        } catch (err) {
-            notify(`The changes cannot be kept: ${err.message}.`, true);
-        }
-        renderShare();
-    }
-    $('share-keep-button').addEventListener('click', async () => {
-        if (!shared) return;
-        if (!shared.kept) return keepChanges();
-        if (!confirm('Stop keeping the changes on the server? They are deleted there for everyone; '
-                     + 'the copy in each browser stays as it is.')) return;
-        try { await shared.stopKeeping(); } catch (err) { notify(`Not stopped: ${err.message}.`, true); }
-        renderShare();
-    });
-    // The others left this one alone: offered once a page, while online
-    function offerKeep(peers) {
-        if (peers) othersBefore = shared.users().filter(u => !u.self).map(u => u.name);
-        else if (peersBefore && shared?.canKeep && !shared.kept && !keepDeclined && navigator.onLine) {
-            const who = othersBefore.length ? othersBefore.join(', ') : 'The others';
-            $('keep-offer-text').textContent = `${who} left. Keep your changes for them on the server?`;
-            $('keep-offer').hidden = false;
-        }
-        if (peers) $('keep-offer').hidden = true;
-        peersBefore = peers;
-    }
-    $('keep-yes').addEventListener('click', keepChanges);
-    $('keep-no').addEventListener('click', () => { keepDeclined = true; $('keep-offer').hidden = true; });
-
-    function openShareDialog() {
-        shareDialog.returnValue = '';
-        shareDialog.showModal();
-        renderShare();
-    }
-    $('share').addEventListener('click', openShareDialog);
-    shareDialog.addEventListener('close', async () => {
-        if (shareDialog.returnValue === 'share') {
-            await startSharing();
-            openShareDialog();
-        } else if (shareDialog.returnValue === 'stop') await confirmStopSharing();
-    });
-    $('share-copy').addEventListener('click', async () => {
-        $('share-link').select();
-        try {
-            await navigator.clipboard.writeText($('share-link').value);
-            notify('Link copied');
-        } catch {
-            document.execCommand('copy');
-        }
-    });
-    $('share-name').addEventListener('change', e => {
-        const name = e.target.value.trim();
-        if (name) shared?.setUserName(name);
-        renderShare();
-    });
-
-    // A new project starts with the example document
-    let example = null; // the text of the example, as seeded
-    async function seed() {
-        if (project.files.size) return;
-        const text = await (await fetch('manual.tex')).text();
-        if (project.files.size) return;
-        project.put('manual.tex', example = text);
-        openFile('manual.tex');
-    }
+    // The authors of the text, the Share dialog, the changes kept on the
+    // server; the example a new project starts with:
+    // ocaml/src/app_sharing.ml (ml.sharing.showAuthors(), .example())
+    function startShared(seed = false) { return ml.sharing.startShared(seed); }
+    function startSharing() { return ml.sharing.startSharing(); }
+    function stopSharing() { return ml.sharing.stopSharing(); }
+    function renderShare() { ml.sharing.renderShare(); }
+    function seed() { return ml.sharing.seed(); }
+    ml.sharing.setup();
 
     // -----------------------------------------------------------
     // Files written by TeX (.aux, .toc, .out...), listed under the files,

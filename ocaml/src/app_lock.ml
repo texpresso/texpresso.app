@@ -16,6 +16,7 @@ let channel = lazy (
 
 (* Set while this tab holds the lock *)
 let release_lock : (unit -> unit) option ref = ref None
+let held () = !release_lock <> None
 
 let destroy_shared () =
   let shared = shared () in
@@ -157,5 +158,5 @@ let setup () : unit Fut.or_error =
 let exports =
   Jv.obj [|
     "setup", Jv.callback ~arity:1 (fun _ -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard setup));
-    "held", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (!release_lock <> None));
+    "held", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (held ()));
   |]
