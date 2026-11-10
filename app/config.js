@@ -44,7 +44,7 @@ const config = {
     // build/feedback.jsonl), null for no form; and the version sent with them
     feedback: 'feedback',
     // Where crash reports go (POST, see cloudflare/crashes.js and
-    // ui/crashes.js; locally build/crashes.jsonl), null for none
+    // ocaml/src/crashes.ml; locally build/crashes.jsonl), null for none
     crashes: 'crash',
     // The mailbox of shared projects: their changes kept, encrypted, for
     // those who come back (deploy/MAILBOX.md; locally server.py keeps them

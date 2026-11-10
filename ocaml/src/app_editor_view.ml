@@ -30,9 +30,9 @@ let key k run = Jv.obj [| "key", Jv.of_string k; "run", Jv.callback ~arity:1 (fu
 let keymap keys = Jv.call (cm "keymap") "of" [| Jv.of_list Fun.id keys |]
 
 let common = lazy (
-  let review = !App_assistance.review in
+  let review = Option.get !App_assistance.review in
   [ Jv.call (Lazy.force editor_theme) "of" [| Jv.of_list Fun.id [] |];
-    Jv.get review "extension";
+    review.extension;
     (* (before the keys of vim, which move by pages too) *)
     Jv.call (cm "Prec") "highest" [| keymap [ key "PageDown" (fun () -> App_slides.slide_page 1);
                                               key "PageUp" (fun () -> App_slides.slide_page (-1)) ] |];

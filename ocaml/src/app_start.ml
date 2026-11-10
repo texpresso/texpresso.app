@@ -147,7 +147,6 @@ let open_project () : Jv.t Fut.or_error =
                 "engines", Jv.of_list Fun.id engines; "engine", engine |])
 
 (* Crash reports (see crashes.ml), unless turned off in the settings *)
-let report_crash = ref (fun _ _ _ -> ())
 let setup_crashes () =
   let url = Config.get "CRASH_URL" in
   if Js.truthy url then begin
@@ -158,7 +157,7 @@ let setup_crashes () =
     let report = Crashes.setup ~url:(Jv.to_string url) ~version:(Jv.to_string (Jv.call Jv.global "String" [| Config.get "VERSION" |]))
         ~bundle:(fun () -> str (Jv.get (get "bundle") "name")) ~backend
         ~enabled:(fun () -> Js.truthy (Jv.get (Lazy.force settings) "crashes")) in
-    report_crash := report
+    App.report_crash := report
   end
 
 (* The welcome of a first visit: what TeXpresso is, and how to start: the
@@ -318,10 +317,6 @@ let exports =
       "systemDark", Jv.callback ~arity:1 (fun _ -> Lazy.force system_dark);
       "isDark", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (is_dark ()));
       "open", Jv.callback ~arity:1 (fun _ -> promise Fun.id open_project);
-      "setupCrashes", Jv.callback ~arity:1 (fun _ -> setup_crashes (); Jv.undefined);
-      "reportCrash", Jv.callback ~arity:3 (fun kind message stack ->
-          let text x = if Jv.is_none x then Jstr.empty else str x in
-          !report_crash (Jv.to_string kind) (text message) (text stack); Jv.undefined);
       "start", Jv.callback ~arity:1 (fun _ -> promise (fun () -> Jv.undefined) start);
       "links", Jv.callback ~arity:1 (fun _ -> promise (fun () -> Jv.undefined) links);
     |] in

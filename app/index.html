@@ -299,7 +299,7 @@
   #feedback-open { display: none; }
   body:not([data-layout=wide]) #feedback-open:not([hidden]) { display: inline-block; }
   body[data-layout=single] header:not(.more) #feedback-open { display: none; }
-  /* The feedback chat (ui/feedback.js): a panel in a corner, the editor
+  /* The feedback chat (ocaml/src/feedback.ml): a panel in a corner, the editor
      usable beside it */
   #feedback-dialog { position: fixed; inset: auto 1rem 1rem auto; margin: 0; padding: 0; z-index: 50;
     width: min(22rem, calc(100vw - 2rem)); height: min(30rem, calc(100vh - 5rem)); max-width: none; overflow: hidden; }
@@ -336,7 +336,7 @@
   #feedback-dialog .foot { margin: 0; padding: 0 .8rem .45rem; color: var(--muted); font-size: .72rem; }
   #feedback-dialog .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
   @media (max-width: 600px) { #feedback-dialog { inset: auto .5rem .5rem .5rem; width: auto; } }
-  /* Moved by the header, resized by the grips at its corners (ui/feedback.js,
+  /* Moved by the header, resized by the grips at its corners (ocaml/src/feedback.ml,
      setupPanel) */
   #feedback-dialog { box-sizing: border-box; }
   #feedback-dialog.collapsed { height: auto !important; }
@@ -352,7 +352,7 @@
   #feedback-dialog > header, #feedback-dialog .grip { touch-action: none; }
   #feedback-dialog.moving > header { cursor: grabbing; }
   @media (max-width: 600px) { #feedback-dialog .grip { display: none; } #feedback-dialog > header { touch-action: auto; } }
-  /* Its tabs (ui/feedback.js, setupPanel): feedback, AI assistance */
+  /* Its tabs (ocaml/src/feedback.ml, setup_panel): feedback, AI assistance */
   #feedback-dialog:not(.collapsed) .pane:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   #feedback-dialog .tabs { display: flex; gap: .2rem; }
   #feedback-dialog .tabs[hidden], #feedback-dialog .tabs button[hidden] { display: none; }
@@ -360,7 +360,7 @@
   #feedback-dialog > header .tabs button[aria-selected=true] { background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
   #feedback-dialog[data-tab=ai] { width: min(30rem, calc(100vw - 2rem)); height: min(40rem, calc(100vh - 5rem)); }
   #feedback-dialog[data-tab=ai] > header { background: var(--hover); }
-  /* (ui/assist.js) the answers as markdown, the tools called */
+  /* (ocaml/src/assist.ml) the answers as markdown, the tools called */
   #feedback-dialog .answer { max-width: 100%; box-sizing: border-box; }
   #feedback-dialog .answer pre { margin: .3rem 0; padding: .35rem .5rem; background: var(--bg); border-radius: 4px;
     overflow-x: auto; white-space: pre; font-size: .82rem; }
@@ -370,7 +370,7 @@
   #feedback-dialog .tool.running::before { content: '⋯ '; }
   #feedback-dialog .tool.failed::before { content: '✕ '; color: var(--error); }
   #feedback-dialog .note.error { color: var(--error); }
-  /* (ui/assist.js) the model works: three dots */
+  /* (ocaml/src/assist.ml) the model works: three dots */
   #feedback-dialog .waiting { display: flex; gap: 4px; padding: .6rem .75rem; }
   #feedback-dialog .waiting span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted);
     animation: ai-waiting 1.2s ease-in-out infinite; }
@@ -378,7 +378,7 @@
   #feedback-dialog .waiting span:nth-child(3) { animation-delay: .3s; }
   @keyframes ai-waiting { 0%, 60%, 100% { opacity: .3; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
   @media (prefers-reduced-motion: reduce) { #feedback-dialog .waiting span { animation: none; opacity: .6; } }
-  /* (ui/review.js) the changes of AI assistance in the editor, and their count */
+  /* (ocaml/src/review.ml) the changes of AI assistance in the editor, and their count */
   .cm-ai-inserted { background: rgba(46, 160, 67, .22); }
   .cm-ai-deleted { background: rgba(218, 54, 51, .16); text-decoration: line-through; color: var(--muted); white-space: pre-wrap; }
   .cm-ai-review { display: inline-flex; gap: 2px; margin: 0 2px; vertical-align: middle; }
@@ -1094,7 +1094,6 @@
     import './ui/hints.js';
     import './ui/project.js';
     import './ui/diagnostics.js';
-    import './ui/beamer.js';
     import './ui/menubar.js';
     import './ocaml.js';
     globalThis.texpresso_ocaml.codemirror(cm);

@@ -72,7 +72,20 @@ let notify text = ignore (call "notify" [| Jv.of_jstr text |])
 let reveal pane = ignore (call "reveal" [| Jv.of_string pane |])
 let open_file ?line ?column path =
   ignore (call "openFile" [| Jv.of_jstr path; Js.nullable Jv.of_int line; Js.nullable Jv.of_int column |])
-let ask_ai text = ignore (call "askAi" [| Jv.of_jstr text |])
+
+(* The panel in a corner and AI assistance in it (app_assistance.ml), once
+   set up *)
+let the_panel : Feedback.panel option ref = ref None
+let the_assist : Assist.t option ref = ref None
+let open_panel tab = Option.iter (fun (p : Feedback.panel) -> p.open_ (Some tab)) !the_panel
+(* A question in the AI tab (the quick actions) *)
+let ask_ai text =
+  open_panel "ai";
+  Option.iter (fun (a : Assist.t) -> ignore (a.ask text)) !the_assist
+
+(* A crash of the page, the engine or the worker, reported unless turned
+   off (crashes.ml, set up in app_start.ml): kind, message, stack *)
+let report_crash : (string -> Jstr.t -> Jstr.t -> unit) ref = ref (fun _ _ _ -> ())
 (* A question to the engine (see QUERY in complete.ml): its answer, the
    fields, or null *)
 let ask_engine question = Sync.await_js (call "askEngine" [| question |])

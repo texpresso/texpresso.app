@@ -1,4 +1,4 @@
-// POST <app path>/crash: a crash report of the app (ui/crashes.js), saved
+// POST <app path>/crash: a crash report of the app (ocaml/src/crashes.ml), saved
 // in the table crashes of the D1 database DB (schema.sql).
 //
 // The body is JSON: { kind, message, stack?, repeats?, uid, version?,
