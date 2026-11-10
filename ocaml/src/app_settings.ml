@@ -57,7 +57,7 @@ let vim_shared_undo m =
     let shared_file () =
       let path = get "openPath" in
       Js.truthy path && Js.truthy (Jv.call (get "stateTexts") "get" [| path |]) in
-    let run_key ks = call "runKey" (Array.of_list (List.map Jv.of_string ks)) in
+    let run_key ks = call "runKey" [| Jv.of_list Jv.of_string ks |] in
     Jv.set commands "undo" (Jv.callback ~arity:1 (fun cm ->
         if shared_file () then run_key [ "Mod-z" ] else Jv.apply undo [| cm |]));
     Jv.set commands "redo" (Jv.callback ~arity:1 (fun cm ->

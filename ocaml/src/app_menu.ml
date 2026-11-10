@@ -50,7 +50,7 @@ let menus () =
     let read_only = off || flag (Jv.get (Jv.get (editor ()) "state") "readOnly") in
     let text = not off && flag (call "selectedText" [||]) in
     let run action () = ignore (Jv.call (editor ()) "focus" [||]); ignore (Jv.call (get "editing") action [||]) in
-    let run_key key () = ignore (Jv.call (editor ()) "focus" [||]); ignore (call "runKey" [| Jv.of_string key |]) in
+    let run_key key () = ignore (Jv.call (editor ()) "focus" [||]); ignore (call "runKey" [| Jv.of_list Jv.of_string [ key ] |]) in
     [ item "Undo" ~shortcut:(mod_ ^ "Z") ~action:(run "undo") ~disabled:read_only;
       item "Redo" ~shortcut:(mod_ ^ if platform = "mac" then "⇧Z" else "Y") ~action:(run "redo") ~disabled:read_only;
       Menubar.Separator;

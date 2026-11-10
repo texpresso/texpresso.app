@@ -280,8 +280,8 @@ After `setup`, once:
    commit deployed, and what is left to do for each bundle: whether it has
    to be uploaded (compressing a whole bundle takes 15–20 minutes), whether
    its format has to be made again.
-2. It checks, before changing anything: the tools (`emcc`, `rclone`,
-   `brotli`, `python3`, wrangler...), that wrangler is logged in, that
+2. It checks, before changing anything: the tools (`emcc`, `dune`,
+   `rclone`, `brotli`, `python3`, wrangler...), that wrangler is logged in, that
    rclone reads the bucket, that each bundle is in `bundles.toml` and made
    by `make-bundle.py`, and is not another bundle of the same name than
    the one in the bucket. A failure stops here. Uncommitted changes, and a
