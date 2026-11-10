@@ -75,10 +75,9 @@ let use_spell_languages () =
         Fut.return ()
       end else
         Fut.map (fun missing ->
-            let missing = Jv.to_list Jv.to_jstr missing in
             if missing <> [] then
               ignore (call "notify" [| Jv.of_jstr (Jstr.concat [ v "Spelling: could not load "; Jstr.concat ~sep:(v ", ") missing; v "." ]); Jv.true' |]))
-          (Spell.use (Lazy.force speller) (Jv.of_list Jv.of_jstr files))))
+          (Spell.use (Lazy.force speller) files)))
 
 let spell_for path =
   let kind = if Jv.is_none path || not (Js.truthy path) then None
@@ -109,7 +108,6 @@ let setup () =
           ignore (Jv.call e "preventDefault" [||]);
           let speller = Lazy.force speller in
           ignore (Fut.map (fun words ->
-              let words = Jv.to_list Jv.to_jstr words in
               let replace word () =
                 let state = Jv.get ed "state" in
                 if Jstr.equal (Jv.to_jstr (Jv.call state "sliceDoc" [| Jv.of_int hit.from; Jv.of_int hit.to_ |])) hit.word then

@@ -48,8 +48,9 @@ let common = lazy (
     Jv.call (Jv.get (cm "EditorState") "languageData") "of"
       [| Jv.callback ~arity:3 (fun _ _ _ -> Lazy.force tex_completion) |];
     (* what a command does, the mouse staying on it *)
-    Jv.call Hints.exports "hoverHints" [| Jv.callback ~arity:2 (fun view target ->
-        if is_tex_open () then App_definitions.hint_at (Jv.get view "state") target else Jv.null); Jv.undefined |];
+    Hints.hover_hints (fun view target ->
+        if not (is_tex_open ()) then Fut.return None
+        else Fut.map (function Ok h -> h | Error _ -> None) (App_definitions.hint_at (Jv.get view "state") (Some target)));
     Jv.call (cm "StreamLanguage") "define" [| cm "stex" |];
     Jv.get (cm "EditorView") "lineWrapping";
     Jv.call (Jv.get (cm "EditorView") "updateListener") "of" [| Jv.callback ~arity:1 (fun update ->
