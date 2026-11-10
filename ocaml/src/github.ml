@@ -1,38 +1,12 @@
-(* A project committed to a GitHub repository and pulled from it, on demand
-   (not as it changes, like sync.ml: a commit is a step of its own), and
-   the GitHub account of this browser.
-
-     connect token                     (* a personal access token *)
+(*   connect token                     (* a personal access token *)
      let repo = Github.make project link hooks
      changes repo                      (* [{ path, kind: 'added' | 'modified' | 'deleted' }] *)
      behind repo                       (* the branch moved since the last pull or commit *)
      pull repo                         (* { applied, removed, conflicts } *)
      commit repo message               (* { sha, files, pulled } *)
 
-   link: { repo: 'owner/name', branch, dir, head, tree, base, prefer }, kept
-   with the project (Project.set_state ('github:' ^ id)). dir: the folder of
-   the repository the project is ('' for all of it). head: the commit last
-   pulled or made (null before the first), tree its tree. base: path (in
-   the project) → { sha, mode? } of the files of head, sha their git blob
-   SHA-1: computed here for the project's files too, a file has changed
-   when its sha has.
-
-   A pull takes what changed in the repository since head; a file changed
-   on both sides, the repository's (the project's saved next to it as
-   NAME.conflict.EXT, in the project only); on the first pull, link.prefer
-   ('folder' or 'project') decides, with no copy. A commit sends what
-   changed in the project as one commit, after a pull if the branch moved
-   (with a conflict: no commit, to resolve first).
-
-   Access is a personal access token (fine-grained: Contents read and
-   write, on the repositories of the projects), kept in this browser (the
-   state store), for all its projects: GitHub's OAuth needs a secret, and
-   its token exchange has no CORS: a server.
-
-   Hooks, from the page (as those of sync.ml): before, apply, remove.
-
-   The link (stored), the answers of the API and the errors (GitHubError:
-   an Error with status) are JavaScript values.
+   GitHub's OAuth needs a secret, and its token exchange has no CORS (a
+   server): the account is a personal access token.
 
    (A port of ui/github.js.) *)
 
@@ -50,7 +24,6 @@ let api () =
   Js.replace trailing_slashes ~by:"" (if Jv.is_none g then v "https://api.github.com" else Jv.to_jstr g)
 let max_size = 50. *. 1024. *. 1024. (* larger files of the repository are left out *)
 
-let available () = not (Jv.is_null (Config.get "GITHUB"))
 
 let text x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
 
