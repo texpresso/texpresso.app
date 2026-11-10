@@ -25,7 +25,6 @@ let option ?value text = match value with
   | Some v -> Jv.new' (Jv.get Jv.global "Option") [| text; v |]
   | None -> Jv.new' (Jv.get Jv.global "Option") [| text |]
 let replace_children e children = ignore (Jv.call (El.to_jv e) "replaceChildren" (Array.of_list children))
-let ai_js k = Jv.get Ai.exports k
 let strict = Jv.strict_equal
 
 let set_theme () =
@@ -111,31 +110,44 @@ let ai_status ?(error = false) text =
   Dom.set_text (el "ai-status") text;
   El.set_class (v "error") error (el "ai-status")
 
+(* AI assistance on or off (Settings): its tab in the panel, its button in
+   the sidebar *)
+let enable_ai () =
+  let enabled = Js.truthy (Jv.get (Jv.get (settings ()) "ai") "enabled") in
+  Option.iter (fun (p : Feedback.panel) -> p.enable "ai" enabled) !the_panel;
+  El.set_class (v "ai") enabled (Document.body G.document);
+  Dom.set_prop (el "ai-sidebar") "hidden" (Jv.of_bool (not enabled));
+  Dom.set_prop (el "feedback-box") "hidden" (Jv.of_bool (not (Js.truthy (Config.get "FEEDBACK_URL")) && not enabled));
+  Option.iter (fun (a : Assist.t) -> a.configured ()) !the_assist
+
 let fill_ai_provider () =
-  let provider = value (field "aiProvider") in
+  let provider = Jv.to_string (value (field "aiProvider")) in
   let ai = setting "ai" in
-  let preset = Jv.get (Jv.call Ai.exports "providerConfig" [| ai |]) "preset" in
-  let pget k = if Jv.is_none preset then Jv.undefined else Jv.get preset k in
-  Dom.set_prop (el "ai-custom") "hidden" (Jv.of_bool (not (strict provider (ai_js "CUSTOM"))));
-  Jv.set (field "aiKey") "value" (Jv.call Ai.exports "loadKey" [| provider |]);
-  Jv.set (field "aiKey") "placeholder" (Jv.of_string (if Js.truthy (pget "local") then "None needed"
-                                                     else if Js.truthy preset then "" else "If the endpoint asks for one"));
-  set_checked (field "aiRemember") (Jv.to_bool (Jv.call Ai.exports "keyRemembered" [| provider |]));
+  let preset = (Ai.settings_config ai).preset in
+  Dom.set_prop (el "ai-custom") "hidden" (Jv.of_bool (provider <> Ai.custom));
+  Jv.set (field "aiKey") "value" (Jv.of_string (Ai.load_key provider));
+  Jv.set (field "aiKey") "placeholder" (Jv.of_string (match preset with
+      | Some p when p.local -> "None needed"
+      | Some _ -> ""
+      | None -> "If the endpoint asks for one"));
+  set_checked (field "aiRemember") (Ai.key_remembered provider);
   let models = Jv.get ai "models" in
-  let model = if Jv.is_none models then Jv.undefined else Jv.get' models (Jv.to_jstr provider) in
+  let model = if Jv.is_none models then Jv.undefined else Jv.get models provider in
   Jv.set (field "aiModel") "value" (if Jv.is_none model then Jv.of_string "" else model);
   let hint = el "ai-key-hint" in
   replace_children hint [];
-  if Js.truthy (pget "note") then ignore (Jv.call (El.to_jv hint) "append" [| pget "note" |]);
-  if Js.truthy (pget "keyUrl") then begin
-    let url = pget "keyUrl" in
-    let a = Dom.el "a" in
-    Dom.set_prop a "textContent" (Jv.get (Jv.new' (Jv.get Jv.global "URL") [| url |]) "host");
-    Dom.set_prop a "href" url;
-    Dom.set_prop a "target" (Jv.of_string "_blank");
-    Dom.set_prop a "rel" (Jv.of_string "noopener");
-    ignore (Jv.call (El.to_jv hint) "append" [| Jv.of_string "From "; El.to_jv a; Jv.of_string "; it may cost per use." |])
-  end;
+  Option.iter (fun (p : Ai.provider) ->
+      Option.iter (fun note -> if note <> "" then El.append_children hint [ El.txt' note ]) p.note;
+      Option.iter (fun url ->
+          if url <> "" then begin
+            let a = Dom.el "a" in
+            Dom.set_prop a "textContent" (Jv.get (Jv.new' (Jv.get Jv.global "URL") [| Jv.of_string url |]) "host");
+            Dom.set_prop a "href" (Jv.of_string url);
+            Dom.set_prop a "target" (Jv.of_string "_blank");
+            Dom.set_prop a "rel" (Jv.of_string "noopener");
+            El.append_children hint [ El.txt' "From "; a; El.txt' "; it may cost per use." ]
+          end) p.key_url)
+    preset;
   Dom.set_prop hint "hidden" (Jv.of_bool (Jv.to_int (Jv.get (Dom.get_prop hint "childNodes") "length") = 0));
   replace_children (el "ai-models") [];
   ai_status Jstr.empty;
@@ -148,19 +160,18 @@ let fill_ai_provider () =
 let fill_ai () =
   let ai = setting "ai" in
   set_checked (field "aiEnabled") (Js.truthy (Jv.get ai "enabled"));
-  let providers = Jv.to_list Fun.id (ai_js "PROVIDERS") in
   let select = field "aiProvider" in
+  let choice name id = option (Jv.of_string name) ~value:(Jv.of_string id) in
   ignore (Jv.call select "replaceChildren" (Array.of_list (
-      List.map (fun p -> option (Jv.get p "name") ~value:(Jv.get p "id")) providers
-      @ [ option (Jv.of_string "Custom…") ~value:(ai_js "CUSTOM") ])));
+      List.map (fun (p : Ai.provider) -> choice p.name p.id) Ai.providers @ [ choice "Custom…" Ai.custom ])));
   Jv.set select "value" (Jv.get ai "provider");
   if not (Js.truthy (value select)) then begin
-    let id = Jv.get (List.hd providers) "id" in
+    let id = Jv.of_string (List.hd Ai.providers).id in
     Jv.set ai "provider" id;
     Jv.set select "value" id
   end;
   ignore (Jv.call (field "aiFormat") "replaceChildren"
-            (Array.of_list (List.map (fun f -> option (Jv.get f "name") ~value:(Jv.get f "id")) (Jv.to_list Fun.id (ai_js "FORMATS")))));
+            (Array.of_list (List.map (fun (f : Ai.format) -> choice f.name f.id) Ai.formats)));
   let or_ k d = let x = Jv.get ai k in if Jv.is_none x then Jv.of_string d else x in
   Jv.set (field "aiFormat") "value" (or_ "format" "openai");
   Jv.set (field "aiUrl") "value" (or_ "url" "");
@@ -261,8 +272,8 @@ let change_ai target =
   let f = field in
   let ai = setting "ai" and provider = value (f "aiProvider") in
   if strict target (f "aiKey") || strict target (f "aiRemember") then begin
-    ignore (Jv.call Ai.exports "saveKey" [| provider; trimmed (f "aiKey"); Jv.of_bool (checked (f "aiRemember")) |]);
-    ignore (Jv.call (get "assist") "configured" [||]);
+    Ai.save_key (Jv.to_string provider) (Jv.to_string (trimmed (f "aiKey"))) ~remember:(checked (f "aiRemember"));
+    Option.iter (fun (a : Assist.t) -> a.configured ()) !the_assist;
     ai_status Jstr.empty
   end else begin
     (* (the model field is still that of the provider before) *)
@@ -274,7 +285,7 @@ let change_ai target =
     Jv.set ai "url" (trimmed (f "aiUrl"));
     Jv.set ai "format" (value (f "aiFormat"));
     save_settings ();
-    ignore (call "enableAi" [||]);
+    enable_ai ();
     if not (strict target (f "aiModel")) then fill_ai_provider ()
   end
 
@@ -383,16 +394,14 @@ let setup () =
       ignore (Fut.map (function
           | Ok models ->
             if same () then begin
-              let models = Jv.to_list Fun.id models in
               let n = List.length models in
-              replace_children (el "ai-models") (List.map (fun id -> option id) models);
+              replace_children (el "ai-models") (List.map (fun id -> option (Jv.of_string id)) models);
               ai_status (if n > 0 then v (Printf.sprintf "%d models: choose one in the Model field." n)
                          else v "It works, but lists no models: type the name of one.");
               if n > 0 then ignore (Jv.call (field "aiModel") "focus" [||])
             end
-          | Error err -> if same () then ai_status ~error:true (str (Jv.get (Jv.repr err) "message")))
-          (Sync.await_js (Jv.call Ai.exports "listModels"
-                            [| Jv.call Ai.exports "providerConfig" [| setting "ai" |]; Jv.call Ai.exports "loadKey" [| provider |] |]))));
+          | Error message -> if same () then ai_status ~error:true (v message))
+          (Ai.list_models (Ai.settings_config (setting "ai")) (Ai.load_key (Jv.to_string provider)))));
   Dom.on' (el "settings") Ev.click (fun _ -> show_settings Jv.undefined);
   ignore (Jv.call (El.to_jv (form ())) "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun e -> changed e; Jv.undefined) |])
 
