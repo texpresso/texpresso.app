@@ -1,20 +1,4 @@
-(* Crash reports: the engine failing (a wasm trap, an exception of the
-   worker), failing to load, and the uncaught errors of the app's own
-   scripts, sent to the crash url (config.js; saved by cloudflare/crashes.js).
-   TeX's errors are the document's, not crashes. A report has the error and
-   its stack, the version of the app, the bundle, the engine's backend, the
-   browser (user agent) and the id of this browser (as feedback), never the
-   document.
-
-   Throttled: a crash (same kind, message and first frame) is sent once a day
-   from a browser, with how many times it happened since; at most per_page
-   reports from a page. The server merges repeats too.
-
-     let report = Crashes.setup ~url ~version ~bundle ~backend ~enabled
-       bundle (), backend (), enabled () → the current values
-     report kind message stack
-
-   (A port of ui/crashes.js.) *)
+(* (A port of ui/crashes.js.) *)
 
 let sent_key = "texpresso.crash.sent" (* signature → { at, repeats } *)
 let sent_max = 100
