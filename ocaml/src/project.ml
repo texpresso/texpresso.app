@@ -1,29 +1,6 @@
-(* The projects, kept in IndexedDB so that they survive reloads.
-
-     let* t = Project.open_ (Some id)   (* or the last one used *)
-     t.id, t.name
-     t.share                (* { room, key } if shared (see collab.js), else null *)
-     t.bundle               (* the name of its bundle (see config.js) *)
-     t.engine               (* the engine it is compiled with (ENGINES of config.js) *)
-     t.files                (* path → Uint8Array *)
-     main t                 (* the file to compile *)
-     put t path data, remove t path, rename t from to_, set_main t path
-     flush t                (* write pending changes *)
-
-     list (), create name entries, set_name id name, delete id,
-     folder id, set_folder id link  (* see folder.ml *)
-
-   Listeners registered with on_change t f are called as f { put, remove }
-   with the paths that changed; meta changes (main file...) call f {}.
-
-   Stores: projects (id → { id, name, created, modified, share, bundle,
-   engine }), files ([id, path] → bytes), meta (id → { main, open, ... }),
-   state ('current' → id).
-
-   What IndexedDB keeps is JavaScript: the records, the meta of a project
-   (its fields are those of the page), the values of the state store; the
-   files of a project are a Map, which the page reads. The changes given to
-   the listeners are objects.
+(* Listeners registered with on_change t f are called as f { put, remove,
+   main_changed } with the paths that changed. The files of a project are a
+   Map of JavaScript, which the page reads.
 
    (A port of ui/project.js.) *)
 
