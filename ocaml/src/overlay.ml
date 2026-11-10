@@ -1,38 +1,10 @@
-(* The overlay of the edits: the text typed shown in the preview at once,
-   before the engine has typeset it.
-
-   Each page of the output is made of a version of the texts: those sent to
-   the engine are numbered (textVersion, index.html), and the engine says
-   which it has with its output (rmain.c: post_output). The page of the
-   caret is drawn with the edits made in the editor since its version (the
-   change log of the editor, composed): its DVI edited, word by word. Each
-   version of the page that the output gets (the engine lags behind the
-   typing, and holds edits in bursts) is edited again with the changes
-   since its own version, until it has the text of the editor.
-
-   A changed place is widened to the words around it; their glyphs are
-   replaced by the characters of the words in the editor (without ligatures
-   or kerns, for the moment the engine takes), and a move keeps the rest of
-   the line after them where the new words end. In TFM fonts, and the
-   OpenType fonts of LuaTeX, a character is an operation set_char (its
-   code, or its glyph); in the native fonts of XeTeX, the words are an
-   operation of glyphs. The glyphs of characters come from the cmap of the
-   font.
+(* In TFM fonts, and the OpenType fonts of LuaTeX, a character is an
+   operation set_char (its code, or its glyph); in the native fonts of
+   XeTeX, the words are an operation of glyphs. The glyphs of characters
+   come from the cmap of the font.
 
    The words are found by the tags of the glyphs (tags.ml, xdv.ml): their
-   places in the text of the version. Words with a command, a group, math
-   or a comment, on two lines, or whose characters the font does not have
-   are not shown before the engine: nor are the other edits of the page,
-   then.
-
-     let t = Overlay.create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled
-     edited t path changes before after   (* an edit of the editor *)
-     sent t path doc version              (* a version of a file sent to the engine *)
-     drawn t index page                   (* a page of the output drawn (its layout) *)
-     update t                             (* after an edit, or a page drawn *)
-     move_caret t                         (* the caret, if the overlay is shown *)
-
-   The texts and changes are CodeMirror's (values of JavaScript).
+   places in the text of the version.
 
    (A port of ui/overlay.js.) *)
 
@@ -54,9 +26,7 @@ let lookback = 20000 (* characters of the text searched for them *)
 let max_lines = 12 (* lines of the page searched for spaces kept or not *)
 let checkable code = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
 
-let num x = Jv.to_float x
 let int x = Jv.to_int x
-let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 
 (* What the overlay needs of a font, in DVI units *)
 type font = {
