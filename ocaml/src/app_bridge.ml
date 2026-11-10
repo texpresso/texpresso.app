@@ -27,6 +27,8 @@ let exports =
       "compile", App_compile.exports;
       "editor", App_editor.exports;
       "assistance", App_assistance.exports;
+      "start", App_start.exports;
+      "editorView", App_editor_view.exports;
     |] in
   Js.property o "leaving" ~get:(fun () -> Jv.of_bool !App.leaving)
     ~set:(fun x -> App.leaving := Js.truthy x; Jv.undefined);
