@@ -149,3 +149,21 @@ let match_all (re : Brr.Regexp.t) (s : Jstr.t) : Brr.Regexp.Result.t array =
 (* [parseInt(s, radix)]: NaN if none *)
 let parse_int ?(radix = 10) (s : Jstr.t) =
   Jv.to_float (Jv.apply (Jv.get Jv.global "parseInt") [| Jv.of_jstr s; Jv.of_int radix |])
+
+(* The operations of strings of JavaScript, as direct calls: for code
+   that makes many (runtime.js) *)
+module Str = struct
+  external length : Jstr.t -> int = "texpresso_str_length"
+  external equal : Jstr.t -> Jstr.t -> bool = "texpresso_str_equal"
+  external hash : Jstr.t -> int = "texpresso_str_hash"
+  external slice : Jstr.t -> int -> int -> Jstr.t = "texpresso_str_slice"
+  external slice_from : Jstr.t -> int -> Jstr.t = "texpresso_str_slice_from"
+  (* s[i], "" out of it *)
+  external char_at : Jstr.t -> int -> Jstr.t = "texpresso_str_char_at"
+  (* s.charCodeAt(i), -1 out of it *)
+  external code_at : Jstr.t -> int -> int = "texpresso_str_code_at"
+  external index_of : Jstr.t -> Jstr.t -> int -> int = "texpresso_str_index_of"
+  external lower : Jstr.t -> Jstr.t = "texpresso_str_lower"
+  external upper : Jstr.t -> Jstr.t = "texpresso_str_upper"
+  external append : Jstr.t -> Jstr.t -> Jstr.t = "texpresso_str_append"
+end

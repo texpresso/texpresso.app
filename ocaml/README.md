@@ -51,6 +51,12 @@ is a top-level value (`let pdf_keyword_re = Js.re ...`, before its
 function), except with the flags g or y, whose state (lastIndex) a fresh
 one starts with. (Compiling per call made xdv.ml 3 times slower.)
 
+Brr calls the methods of JavaScript by name (`Jv.call s "slice"`: the
+name converted at each call), and `Jstr.equal` is OCaml's structural
+equality. Code making many operations on strings (hunspell.ml) uses
+`Js.Str`, direct calls of `runtime.js`, and hashes strings of JavaScript
+with `Js.Str.hash`.
+
 ## Testing
 
 Each port is compared with the original JavaScript (`git show
