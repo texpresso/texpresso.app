@@ -58,3 +58,12 @@ let char_at (s : Jstr.t) i : Jstr.t = Jv.to_jstr (Jv.call (Jv.of_jstr s) "charAt
    module *)
 external import' : Jv.t -> Jv.t = "texpresso_import"
 let import path : Jv.Promise.t = import' (Jv.of_string path)
+
+(* [Object.defineProperty(o, name, { get, set })] *)
+let property o name ~get ~set =
+  ignore (Jv.call (Jv.get Jv.global "Object") "defineProperty"
+            [| o; Jv.of_string name; Jv.obj [| "get", Jv.callback ~arity:1 (fun _ -> get ());
+                                               "set", Jv.callback ~arity:1 set |] |])
+
+(* A future of a promise of JavaScript: its value, or its rejection *)
+let await_js p : Jv.t Fut.or_error = Fut.of_promise ~ok:Fun.id p
