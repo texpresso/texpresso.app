@@ -1,14 +1,5 @@
-(* Who wrote what, in a shared file: the text inserted by the other peers is
-   underlined with their color. Yjs keeps the client that inserted each
-   character, and the awareness of the peers tells whose client it is
-   (Shared.authors). A client lasts as long as the page: only what the peers
-   wrote since they opened the project is marked, and nothing is stored.
-
-     authorship ytext shared enabled   (* an editor extension *)
-     refresh_authors view               (* after enabled () changed *)
-
-   The shared project is that of collab.ml (its awareness and authors); the
-   Y.Text (its items) and the views are those of JavaScript.
+(* The marks are computed again a while after the edits; the Y.Text (its
+   items) and the views are those of JavaScript.
 
    (A port of ui/authors.js.) *)
 

@@ -1,7 +1,3 @@
-(* The page with the hot paths exposed to the benchmarks
-   (globalThis.texpresso_bench), timed from JavaScript with the same inputs
-   as those of the former JavaScript modules. Not part of the app: built
-   with `dune build ./src/bench.bc.js` and served in place of ocaml.js. *)
 let promise f = Fut.to_promise ~ok:Fun.id (Fut.map (fun x -> Ok x) f)
 let bytes = Brr.Tarray.of_jv
 let str = Jv.to_jstr

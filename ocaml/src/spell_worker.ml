@@ -1,13 +1,4 @@
-(* The spell checker of the editor (spell.ml), away from the page, in
-   spell-worker.js: it loads the Hunspell dictionaries of
-   vendor/dictionaries (hunspell.ml), and checks words against all those in
-   use: a word is right when one of the languages has it.
-
-   Messages: { id, type: 'use', files } → { id, missing: [file] }
-             { id, type: 'check', words } → { id, bad: [word] }
-             { id, type: 'suggest', word } → { id, words: [word] }
-
-   (A port of spell-worker.js.) *)
+(* (A port of spell-worker.js.) *)
 
 let v = Jstr.v
 let global = Jv.global

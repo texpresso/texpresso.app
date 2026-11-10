@@ -1,4 +1,4 @@
-(* The engine's worker (a module worker, loaded with type "module")
+(* (A module worker, loaded with type "module".)
 
    File lookups are resolved here, without involving the main thread:
    1. user files, pushed by the driver with 'files' messages;
@@ -461,7 +461,7 @@ let wait_shown s page =
       let said = ref false and idle_since = ref None in
       Later (Jv.Promise.create (fun resolve _ ->
           s.wake <- Some (fun v -> resolve (Jv.of_int v));
-          let rec recheck () =
+          let recheck () =
             Brr.G.stop_timer s.recheck_timer;
             let left = typing () in
             if left > 0. then begin
