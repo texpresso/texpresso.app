@@ -217,3 +217,9 @@ a new bundle, with a new name (see
   incrementally, and `RANDOM_WALK=n` checks that rolling back gives the
   same output (run `dxetex` for the details).
 - **Engine development tools**: see [engine/README.md](engine/README.md).
+
+## License
+
+texpresso.app is free software under the GNU Affero General Public License,
+version 3 (LICENSE). Its engines, the submodule `engines`, keep their own
+licenses (texpresso-engines: its LICENSE and NOTICE).
