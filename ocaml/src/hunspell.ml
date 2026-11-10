@@ -23,12 +23,7 @@
 
 let max_suggestions = 8
 
-(* Tables of strings of JavaScript *)
-module Tbl = Hashtbl.Make (struct
-    type t = Jstr.t
-    let equal = Js.Str.equal
-    let hash = Js.Str.hash
-  end)
+module Tbl = Js.Tbl
 
 let v = Jstr.v
 let len = Js.Str.length
@@ -350,7 +345,8 @@ let entries t word = match Tbl.find_opt t.words word with Some l -> l | None -> 
    Checking *)
 
 let convert t word =
-  let word = List.fold_left (fun w (from, to_) -> Jstr.concat ~sep:to_ (Jstr.cuts ~sep:from w)) word t.iconv in
+  let word = List.fold_left (fun w (from, to_) ->
+      if Js.Str.index_of w from 0 < 0 then w else Jstr.concat ~sep:to_ (Jstr.cuts ~sep:from w)) word t.iconv in
   strip_ignored t word
 
 let forbidden_word t word = t.forbidden <> undefined && List.exists (fun s -> has s t.forbidden) (entries t word)

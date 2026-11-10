@@ -49,6 +49,11 @@ let () =
       "readZip", Jv.callback ~arity:1 (fun b -> promise (Fut.map (fun _ -> Jv.undefined) (Zip.read_zip (bytes b))));
       "hunspell", Jv.callback ~arity:2 (fun aff dic -> Jv.repr (Hunspell.create (str aff) (str dic)));
       "check", Jv.callback ~arity:2 (fun h w -> Jv.of_bool (Hunspell.check (Obj.magic h) (str w)));
+      (* (words checked from OCaml, as the spell worker does) *)
+      "checkAll", Jv.callback ~arity:3 (fun h words rounds ->
+          let h = Obj.magic h and words = Array.map str (Jv.to_jv_array words) and ok = ref 0 in
+          for _ = 1 to Jv.to_int rounds do Array.iter (fun w -> if Hunspell.check h w then incr ok) words done;
+          Jv.of_int !ok);
       "suggest", Jv.callback ~arity:2 (fun h w -> ignore (Hunspell.suggest (Obj.magic h) (str w)); Jv.undefined);
       (* A file of the project, else of the bundle (as the preview has them) *)
       "load", Jv.callback ~arity:1 (fun name ->

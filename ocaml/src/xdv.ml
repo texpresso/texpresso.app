@@ -36,23 +36,28 @@ exception Error of string
 
 type bytes = Brr.Tarray.uint8
 
-type reader = { bytes : bytes; view : Brr.Tarray.Data_view.t; mutable pos : int }
+type reader = { bytes : bytes; view : Brr.Tarray.Data_view.t; len : int; mutable pos : int }
 
 let reader ?(pos = 0) bytes =
-  { bytes; pos; view = Brr.Tarray.Data_view.of_buffer ~byte_offset:(Brr.Tarray.byte_offset bytes)
-                         ~byte_length:(Brr.Tarray.byte_length bytes) (Brr.Tarray.buffer bytes) }
+  { bytes; pos; len = Brr.Tarray.length bytes;
+    view = Brr.Tarray.Data_view.of_buffer ~byte_offset:(Brr.Tarray.byte_offset bytes)
+        ~byte_length:(Brr.Tarray.byte_length bytes) (Brr.Tarray.buffer bytes) }
 
-let need r n = if n < 0 || n > Brr.Tarray.length r.bytes - r.pos then raise Truncated
-let u8 r = need r 1; let v = Js.byte r.bytes r.pos in r.pos <- r.pos + 1; v
-let u16 r = need r 2; let v = Brr.Tarray.Data_view.get_uint16_be r.view r.pos in r.pos <- r.pos + 2; v
-let s16 r = need r 2; let v = Brr.Tarray.Data_view.get_int16_be r.view r.pos in r.pos <- r.pos + 2; v
+external get_u8 : bytes -> int -> int = "texpresso_u8_get"
+external dv_u16 : Brr.Tarray.Data_view.t -> int -> int = "texpresso_dv_u16"
+external dv_s16 : Brr.Tarray.Data_view.t -> int -> int = "texpresso_dv_s16"
+external dv_u32f : Brr.Tarray.Data_view.t -> int -> float = "texpresso_dv_u32f"
+external dv_s32 : Brr.Tarray.Data_view.t -> int -> int = "texpresso_dv_s32"
+
+let need r n = if n < 0 || n > r.len - r.pos then raise Truncated
+let u8 r = let p = r.pos in if p >= r.len then raise Truncated; r.pos <- p + 1; get_u8 r.bytes p
+let u16 r = need r 2; let v = dv_u16 r.view r.pos in r.pos <- r.pos + 2; v
+let s16 r = need r 2; let v = dv_s16 r.view r.pos in r.pos <- r.pos + 2; v
 (* (as a float: up to 2^32) *)
-let u32f r =
-  need r 4; let v = Brr.Tarray.Data_view.get_uint32_be r.view r.pos in r.pos <- r.pos + 4;
-  let f = Int32.to_float v in if f < 0. then f +. 4294967296. else f
+let u32f r = need r 4; let v = dv_u32f r.view r.pos in r.pos <- r.pos + 4; v
 let u32 r = int_of_float (u32f r)  (* (lengths beyond 2^31 are truncations) *)
 let u32_int32 r = need r 4; let v = Brr.Tarray.Data_view.get_uint32_be r.view r.pos in r.pos <- r.pos + 4; v
-let s32 r = need r 4; let v = Brr.Tarray.Data_view.get_int32_be r.view r.pos in r.pos <- r.pos + 4; Int32.to_int v
+let s32 r = need r 4; let v = dv_s32 r.view r.pos in r.pos <- r.pos + 4; v
 (* Unsigned / signed big-endian integer of n bytes (1 to 4). *)
 let uN_f r n =
   if n = 4 then u32f r
@@ -352,7 +357,7 @@ let common_prefix (a : bytes) (b : bytes) =
     while !i < m && Jv.strict_equal (Jv.Jarray.get a32 !i) (Jv.Jarray.get b32 !i) do incr i done;
     i := !i lsl 2
   end;
-  while !i < n && Js.byte a !i = Js.byte b !i do incr i done;
+  while !i < n && get_u8 a !i = get_u8 b !i do incr i done;
   !i
 
 (* The tags of a page (operation 250): runs [first, end) of consecutive
@@ -455,6 +460,10 @@ let scan s pos state =
   (* The arguments of the link open (pdf:bann without pdf:eann yet), which
      continues on the next page *)
   let link = ref (match state with Some st -> st.slink | None -> None) in
+  let tags = has_tags version in
+  (* The runs of the page: pairs first, end in the first n_runs ints of a
+     growable array, shared by the pages *)
+  let runs = ref (Array.make 256 0) and n_runs = ref 0 in
   let rec pages () =
     let op = u8 r in
     if op = nop then pages ()
@@ -470,20 +479,28 @@ let scan s pos state =
       let page_link = !link in
       let page_size = ref !size in
       let specials = Dynarray.create () and dests = ref [] in
-      let runs = Dynarray.create () and contexts = Dynarray.create () and seen = Hashtbl.create 8 in
+      n_runs := 0;
+      let contexts = Dynarray.create () and seen = Fonts.Ints.create 8 and last_context = ref 0 in
       let tfm = ref (-1) in
       let add_run first end_ =
-        let n = Dynarray.length runs in
-        if n > 0 && Dynarray.get runs (n - 1) = first then Dynarray.set runs (n - 1) end_
-        else (Dynarray.add_last runs first; Dynarray.add_last runs end_) in
+        let n = !n_runs and a = !runs in
+        if n > 0 && Array.unsafe_get a (n - 1) = first then Array.unsafe_set a (n - 1) end_
+        else begin
+          let a = if n + 2 <= Array.length a then a
+            else (let b = Array.make (2 * Array.length a) 0 in Array.blit a 0 b 0 n; runs := b; b) in
+          Array.unsafe_set a n first; Array.unsafe_set a (n + 1) end_; n_runs := n + 2
+        end in
       let rec body () =
         let pos = r.pos in
         let op = u8 r in
         if op = eop then ()
-        else if op = begin_reflect && has_tags version then begin
+        else if op = begin_reflect && tags then begin
           let context = u32 r in
           let n = u16 r in
-          if context <> 0 && not (Hashtbl.mem seen context) then (Hashtbl.replace seen context (); Dynarray.add_last contexts context);
+          if context <> 0 && context <> !last_context then begin
+            last_context := context;
+            if not (Fonts.Ints.mem seen context) then (Fonts.Ints.replace seen context (); Dynarray.add_last contexts context)
+          end;
           tfm := -1;
           for _ = 1 to n do
             let first = u32 r in
@@ -499,7 +516,7 @@ let scan s pos state =
             let len = uN r (op - xxx1 + 1) in
             need r len;
             (* Only "color", "pdf:", "pdfcolorstack" and "papersize" matter here *)
-            let c = Js.byte bytes r.pos in
+            let c = get_u8 bytes r.pos in
             if c = 0x63 || c = 0x70 || c = 0x20 then begin
               let text = latin1 r len in
               if not (Color.special colors (Js.of_bytes text)) then
@@ -530,7 +547,7 @@ let scan s pos state =
         specials;
       Dynarray.add_last s.pages { start; end_ = r.pos; counts; colors = page_colors; size = !page_size;
                                   dests = List.rev !dests; link = page_link;
-                                  tags = { runs = Dynarray.to_array runs; contexts = Dynarray.to_array contexts } };
+                                  tags = { runs = Array.sub !runs 0 !n_runs; contexts = Dynarray.to_array contexts } };
       Dynarray.add_last s.states { scolors = Color.clone colors; ssize = !size; sfont = !font;
                                    sforms = List.length s.store.forms; slink = !link };
       pages ()

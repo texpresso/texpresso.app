@@ -63,3 +63,30 @@ function texpresso_ctx_set_fill_style(c, s) { c.fillStyle = s; return 0; }
 function texpresso_ctx_set_global_alpha(c, a) { c.globalAlpha = a; return 0; }
 //Provides: texpresso_ctx_set_composite
 function texpresso_ctx_set_composite(c, op) { c.globalCompositeOperation = op; return 0; }
+
+// JavaScript Maps keyed by strings: see Js.Tbl
+
+//Provides: texpresso_map_create
+function texpresso_map_create() { return new Map(); }
+//Provides: texpresso_map_get
+function texpresso_map_get(m, k) { return m.get(k); }
+//Provides: texpresso_map_has
+function texpresso_map_has(m, k) { return m.has(k) ? 1 : 0; }
+//Provides: texpresso_map_set
+function texpresso_map_set(m, k, v) { m.set(k, v); return 0; }
+//Provides: texpresso_map_delete
+function texpresso_map_delete(m, k) { m.delete(k); return 0; }
+//Provides: texpresso_map_size
+function texpresso_map_size(m) { return m.size; }
+//Provides: texpresso_map_clear
+function texpresso_map_clear(m) { m.clear(); return 0; }
+//Provides: texpresso_dv_u16
+function texpresso_dv_u16(v, i) { return v.getUint16(i); }
+//Provides: texpresso_dv_s16
+function texpresso_dv_s16(v, i) { return v.getInt16(i); }
+//Provides: texpresso_dv_u32f
+function texpresso_dv_u32f(v, i) { return v.getUint32(i); }
+//Provides: texpresso_dv_s32
+function texpresso_dv_s32(v, i) { return v.getInt32(i); }
+//Provides: texpresso_u8_get
+function texpresso_u8_get(a, i) { return a[i]; }
