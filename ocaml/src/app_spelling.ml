@@ -71,13 +71,13 @@ let no_dictionaries = ref false
 let use_spell_languages () =
   ignore (Fut.bind (spell_files ()) (fun files ->
       if files = [] then begin
-        if not !no_dictionaries then ignore (call "notify" [| Jv.of_string "Spelling: this version has no dictionaries."; Jv.true' |]);
+        if not !no_dictionaries then notify ~is_error:true ((v "Spelling: this version has no dictionaries."));
         no_dictionaries := true;
         Fut.return ()
       end else
         Fut.map (fun missing ->
             if missing <> [] then
-              ignore (call "notify" [| Jv.of_jstr (Jstr.concat [ v "Spelling: could not load "; Jstr.concat ~sep:(v ", ") missing; v "." ]); Jv.true' |]))
+              notify ~is_error:true ((Jstr.concat [ v "Spelling: could not load "; Jstr.concat ~sep:(v ", ") missing; v "." ])))
           (Spell.use (Lazy.force speller) files)))
 
 let spell_for path =

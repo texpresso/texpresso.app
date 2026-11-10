@@ -37,8 +37,14 @@ let main () = Project.main (project ())
 let is_main path = match main () with Some m -> Jstr.equal m path | None -> false
 
 (* The engine of the project, and those its bundle allows *)
-let engine () = Jv.to_jstr (get "engine")
-let engines () = Jv.to_list Jv.to_jstr (get "engines")
+(* The bundle of the project (BUNDLES of config.js: { name, title, ... }),
+   its engine and those the bundle allows (set by app_start.ml) *)
+let the_bundle = ref Jv.undefined
+let bundle () = !the_bundle
+let the_engine = ref Jstr.empty
+let engine () = !the_engine
+let the_engines : Jstr.t list ref = ref []
+let engines () = !the_engines
 (* ENGINES of config.js: name → title *)
 let engine_title name = str (Jv.call (Config.get "ENGINES") "get" [| Jv.of_jstr name |])
 let engine_names () = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") "from"
@@ -67,6 +73,75 @@ let fatal_message () = let m = get "fatalMessage" in if Js.truthy m then Some (J
 
 (* The outputs of the engine (diagnostics, log): their bytes shown *)
 let diag_shown () = Tarray.to_jv (Output.shown diag)
+
+let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
+let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
+
+(* The state of the document, as a mark that changes only when the state
+   lasts, not at every keystroke: compiling shows after a second, errors
+   after a moment (the time to finish typing a command), success at once.
+   The details are its tooltip. *)
+let mark = function "busy" -> "⋯" | "ok" -> "✓" | _ -> "✕"
+let mark_delay = function "busy" -> 1000 | "error" -> 1500 | _ -> 0
+let mark_state = ref "busy"
+let mark_timer = ref Jv.null
+let set_status state text =
+  let status = el "status" in
+  Dom.set_prop status "title" (Jv.of_jstr text);
+  El.set_at (v "aria-label") (Some text) status;
+  clear_timeout !mark_timer;
+  if state <> !mark_state then begin
+    let show () =
+      mark_state := state;
+      Dom.set_text status (v (mark state));
+      Dom.set_prop status "className" (Jv.of_string state) in
+    if mark_delay state <> 0 then mark_timer := set_timeout show (mark_delay state)
+    else show ()
+  end
+
+(* Messages about what the user did: shown for a while, then faded out *)
+let notice_timer = ref Jv.null
+let notify ?(is_error = false) text =
+  let notice = el "notice" in
+  Dom.set_text notice text;
+  El.set_class (v "error") is_error notice;
+  El.set_class (v "shown") true notice;
+  clear_timeout !notice_timer;
+  notice_timer := set_timeout (fun () -> El.set_class (v "shown") false notice) (if is_error then 8000 else 4000)
+
+(* Settings of this browser (the ⚙ dialog): the place of the cursor in the
+   preview (null until set: shown with the tags, see showCursor), the
+   preview on the left, Vim keys, the theme (auto follows the system),
+   crash reports, the topics open in the dialog, AI assistance (off
+   until enabled; its provider, and the model chosen for each provider:
+   see ai.ml, which keeps the keys) *)
+let settings_key = "texpresso.settings"
+let the_settings = lazy (
+  let s = Jv.obj [|
+      "cursor", Jv.null; "swap", Jv.false'; "vim", Jv.false'; "theme", Jv.of_string "auto"; "darkPages", Jv.true';
+      "crashes", Jv.true'; "lowPower", Jv.false'; "open", Jv.of_list Jv.of_string [ "editor" ];
+      "ai", Jv.obj [| "enabled", Jv.false'; "provider", Jv.of_string (List.hd Ai.providers).id; "models", Jv.obj [||] |] |] in
+  (try
+     let saved = match Jv.call (Dom.storage ()) "getItem" [| Jv.of_string settings_key |] with
+       | s when Jv.is_null s -> Jv.null
+       | s -> Jv.call Dom.json "parse" [| s |] in
+     ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| s; if Jv.is_none saved then Jv.obj [||] else saved |])
+   with Jv.Error _ -> ());
+  s)
+let settings () = Lazy.force the_settings
+let save_settings () =
+  try ignore (Jv.call (Dom.storage ()) "setItem"
+                [| Jv.of_string settings_key; Jv.call Dom.json "stringify" [| Lazy.force the_settings |] |])
+  with Jv.Error _ -> ()
+let system_dark = lazy (Jv.call Jv.global "matchMedia" [| Jv.of_string "(prefers-color-scheme: dark)" |])
+let is_dark () =
+  let theme = Jv.get (Lazy.force the_settings) "theme" in
+  Jv.strict_equal theme (Jv.of_string "dark")
+  || (Jv.strict_equal theme (Jv.of_string "auto") && Js.truthy (Jv.get (Lazy.force system_dark) "matches"))
+
+(* A first visit: no project yet, not by a link (see the welcome in
+   app_start.ml) *)
+let first_visit = ref false
 
 (* The editor (app_editor_view.ml): the CodeMirror EditorView, the file
    open in it *)
@@ -100,7 +175,6 @@ let editor_state path =
 let state_of_ref : (Jstr.t -> Jv.t) ref = ref (fun _ -> Jv.undefined)
 let state_of path = !state_of_ref path
 
-let notify text = ignore (call "notify" [| Jv.of_jstr text |])
 let reveal pane = ignore (call "reveal" [| Jv.of_string pane |])
 let open_file ?line ?column path =
   ignore (call "openFile" [| Jv.of_jstr path; Js.nullable Jv.of_int line; Js.nullable Jv.of_int column |])
@@ -167,8 +241,10 @@ let folder_sync : Sync.t option ref = ref None
 
 (* Files written by TeX: those of the current run (a Map: path → bytes),
    and those kept for the next visit ({ keep, files, over }, JSON) *)
-let outputs () = get "outputs"
-let kept () = get "kept"
+let written = Jv.new' (Jv.get Jv.global "Map") [||]
+let outputs () = written
+let the_kept = ref Jv.null
+let kept () = !the_kept
 
 (* The run must start again (main file changed...) *)
 let set_need_restart b = Jv.set !js "needRestart" (Jv.of_bool b)
@@ -182,7 +258,6 @@ let busy () = Js.truthy (get "busy")
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
 
 (* The settings of this browser (the ⚙ dialog), JSON *)
-let settings () = get "settings"
 
 
 (* The viewer of the document, the pages in the preview, the overlay of the

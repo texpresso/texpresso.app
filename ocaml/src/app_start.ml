@@ -13,82 +13,16 @@ open App
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
-let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
-let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
-
-(* The state of the document, as a mark that changes only when the state
-   lasts, not at every keystroke: compiling shows after a second, errors
-   after a moment (the time to finish typing a command), success at once.
-   The details are its tooltip. *)
-let mark = function "busy" -> "⋯" | "ok" -> "✓" | _ -> "✕"
-let mark_delay = function "busy" -> 1000 | "error" -> 1500 | _ -> 0
-let mark_state = ref "busy"
-let mark_timer = ref Jv.null
-let set_status state text =
-  let status = el "status" in
-  Dom.set_prop status "title" text;
-  El.set_at (v "aria-label") (Some (str text)) status;
-  clear_timeout !mark_timer;
-  if state <> !mark_state then begin
-    let show () =
-      mark_state := state;
-      Dom.set_text status (v (mark state));
-      Dom.set_prop status "className" (Jv.of_string state) in
-    if mark_delay state <> 0 then mark_timer := set_timeout show (mark_delay state)
-    else show ()
-  end
-
-(* Messages about what the user did: shown for a while, then faded out *)
-let notice_timer = ref Jv.null
-let notify ?(is_error = false) text =
-  let notice = el "notice" in
-  Dom.set_text notice text;
-  El.set_class (v "error") is_error notice;
-  El.set_class (v "shown") true notice;
-  clear_timeout !notice_timer;
-  notice_timer := set_timeout (fun () -> El.set_class (v "shown") false notice) (if is_error then 8000 else 4000)
-
-(* Settings of this browser (the ⚙ dialog): the place of the cursor in the
-   preview (null until set: shown with the tags, see showCursor), the
-   preview on the left, Vim keys, the theme (auto follows the system),
-   crash reports, the topics open in the dialog, AI assistance (off
-   until enabled; its provider, and the model chosen for each provider:
-   see ai.ml, which keeps the keys) *)
-let settings_key = "texpresso.settings"
-let settings = lazy (
-  let s = Jv.obj [|
-      "cursor", Jv.null; "swap", Jv.false'; "vim", Jv.false'; "theme", Jv.of_string "auto"; "darkPages", Jv.true';
-      "crashes", Jv.true'; "lowPower", Jv.false'; "open", Jv.of_list Jv.of_string [ "editor" ];
-      "ai", Jv.obj [| "enabled", Jv.false'; "provider", Jv.of_string (List.hd Ai.providers).id; "models", Jv.obj [||] |] |] in
-  (try
-     let saved = match Jv.call (Dom.storage ()) "getItem" [| Jv.of_string settings_key |] with
-       | s when Jv.is_null s -> Jv.null
-       | s -> Jv.call Dom.json "parse" [| s |] in
-     ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| s; if Jv.is_none saved then Jv.obj [||] else saved |])
-   with Jv.Error _ -> ());
-  s)
-let save_settings () =
-  try ignore (Jv.call (Dom.storage ()) "setItem"
-                [| Jv.of_string settings_key; Jv.call Dom.json "stringify" [| Lazy.force settings |] |])
-  with Jv.Error _ -> ()
-let system_dark = lazy (Jv.call Jv.global "matchMedia" [| Jv.of_string "(prefers-color-scheme: dark)" |])
-let is_dark () =
-  let theme = Jv.get (Lazy.force settings) "theme" in
-  Jv.strict_equal theme (Jv.of_string "dark")
-  || (Jv.strict_equal theme (Jv.of_string "auto") && Js.truthy (Jv.get (Lazy.force system_dark) "matches"))
-
 (* The project in the address (#project=id), else the one used last. A
    link to a shared project (#join=room.key) opens the project of this
    room, or a new one that gets its files from the other peers. *)
 let welcomed = "texpresso.welcomed"
-(* A first visit: no project yet, not by a link (see the welcome) *)
-let first_visit = ref false
 
 let param params k = Jv.call params "get" [| Jv.of_string k |]
 
-(* The project opened (App.the_project), and { kept, bundle, engines,
-   engine } *)
-let open_project () : Jv.t Fut.or_error =
+(* The project opened (App.the_project), the outputs it keeps, its bundle
+   and engine *)
+let open_project () : unit Fut.or_error =
   let join = Collab.parse_join (param (hash_params ()) "join") in
   (* A newer version of the app waits for the tabs of the former one to
      close the database (see on_blocked in project.ml) *)
@@ -144,8 +78,14 @@ let open_project () : Jv.t Fut.or_error =
       not (Jv.strict_equal name (Jv.of_string "luatex")) || Js.truthy (Jv.get bundle "luatexFormat")) names in
   let asked = Jv.of_jstr t.engine in
   let engine = if List.exists (Jv.strict_equal asked) engines then asked else Jv.of_string "xetex" in
-  ok (Jv.obj [| "kept", kept; "bundle", bundle;
-                "engines", Jv.of_list Fun.id engines; "engine", engine |])
+  the_kept := kept;
+  the_bundle := bundle;
+  the_engines := List.map Jv.to_jstr engines;
+  the_engine := Jv.to_jstr engine;
+  ok ()
+
+(* The settings of this browser, applied to the page *)
+let apply_settings () = El.set_class (v "swap") (Js.truthy (Jv.get (settings ()) "swap")) (Document.body G.document)
 
 (* Crash reports (see crashes.ml), unless turned off in the settings *)
 let setup_crashes () =
@@ -156,8 +96,8 @@ let setup_crashes () =
         Jv.of_string (if Js.truthy (Jv.get App_compile.exports "incremental") then "jspi" else "sync")
       else Jv.null in
     let report = Crashes.setup ~url:(Jv.to_string url) ~version:(Jv.to_string (Jv.call Jv.global "String" [| Config.get "VERSION" |]))
-        ~bundle:(fun () -> str (Jv.get (get "bundle") "name")) ~backend
-        ~enabled:(fun () -> Js.truthy (Jv.get (Lazy.force settings) "crashes")) in
+        ~bundle:(fun () -> str (Jv.get ((bundle ())) "name")) ~backend
+        ~enabled:(fun () -> Js.truthy (Jv.get (settings ()) "crashes")) in
     App.report_crash := report
   end
 
@@ -222,7 +162,7 @@ let start () : unit Fut.or_error =
      ignore (Jv.call session "removeItem" [| Jv.of_string "texpresso.notice" |]);
      if Js.truthy why then notify (Jv.to_jstr why)
    with Jv.Error _ -> ());
-  let bundle = get "bundle" in
+  let bundle = (bundle ()) in
   if not (Jv.strict_equal (Jv.get bundle "name") (Jv.of_jstr t.bundle)) then
     notify ~is_error:true (Jstr.concat [ v "This project used "; t.bundle;
                                          v ", which this version of the app does not have: it is compiled with ";
@@ -303,24 +243,3 @@ let links () : unit Fut.or_error =
       Jv.set App_compile.exports "needRestart" Jv.true';
       compile ());
   ok ()
-
-let promise ok f = Fut.to_promise ~ok (Sync.guard f)
-
-let exports =
-  let o = Jv.obj [|
-      "setStatus", Jv.callback ~arity:2 (fun state text -> set_status (Jv.to_string state) text; Jv.undefined);
-      "notify", Jv.callback ~arity:2 (fun text is_error -> notify ~is_error:(Js.truthy is_error) (str text); Jv.undefined);
-      "settings", Jv.callback ~arity:1 (fun _ ->
-          let s = Lazy.force settings in
-          El.set_class (v "swap") (Js.truthy (Jv.get s "swap")) (Document.body G.document);
-          s);
-      "saveSettings", Jv.callback ~arity:1 (fun _ -> save_settings (); Jv.undefined);
-      "systemDark", Jv.callback ~arity:1 (fun _ -> Lazy.force system_dark);
-      "isDark", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (is_dark ()));
-      "open", Jv.callback ~arity:1 (fun _ -> promise Fun.id open_project);
-      "start", Jv.callback ~arity:1 (fun _ -> promise (fun () -> Jv.undefined) start);
-      "links", Jv.callback ~arity:1 (fun _ -> promise (fun () -> Jv.undefined) links);
-    |] in
-  Js.property o "markState" ~get:(fun () -> Jv.of_string !mark_state) ~set:(fun _ -> Jv.undefined);
-  Js.property o "firstVisit" ~get:(fun () -> Jv.of_bool !first_visit) ~set:(fun _ -> Jv.undefined);
-  o

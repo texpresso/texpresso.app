@@ -26,8 +26,7 @@ let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let promise_resolve x = Jv.call (Jv.get Jv.global "Promise") "resolve" [| x |]
 let new_promise f = Jv.new' (Jv.get Jv.global "Promise") [| Jv.callback ~arity:2 (fun resolve reject -> f resolve reject; Jv.undefined) |]
 let then_ p f = Jv.call p "then" [| Jv.callback ~arity:1 f |]
-let set_status state text = ignore (call "setStatus" [| Jv.of_string state; Jv.of_jstr text |])
-let notify_error text = ignore (call "notify" [| Jv.of_jstr text; Jv.true' |])
+let notify_error text = notify ~is_error:true (text)
 
 (* The worker *)
 let worker = ref Jv.null
@@ -601,8 +600,8 @@ let start_worker () =
   ready := false;
   Option.iter (fun f -> f (Jv.obj [| "pdf", Jv.null; "log", Jv.of_string ""; "message", Jv.of_string "the engine was restarted" |])) !exported;
   let params = Jv.new' (Jv.get Jv.global "URLSearchParams") [| Jv.get (Jv.get Jv.global "location") "search" |] in
-  ignore (Jv.call params "set" [| Jv.of_string "bundle"; Jv.get (get "bundle") "name" |]);
-  let engine = get "engine" in
+  ignore (Jv.call params "set" [| Jv.of_string "bundle"; Jv.get ((bundle ())) "name" |]);
+  let engine = (Jv.of_jstr (engine ())) in
   if not (strict engine (Jv.of_string "xetex")) then ignore (Jv.call params "set" [| Jv.of_string "engine"; engine |]);
   worker := Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_jstr (Jstr.append (v "worker.js?") (str params));
                                                   Jv.obj [| "type", Jv.of_string "module"; "name", Jv.of_string "TeXworker" |] |];

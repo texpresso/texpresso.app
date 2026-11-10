@@ -256,7 +256,7 @@ let tools_app : Assist_tools.app = {
             message = p.message })
         !problems);
   log = (fun () -> decode (log_shown ()));
-  status = (fun () -> v (match Jv.to_string (get "markState") with
+  status = (fun () -> v (match Jv.to_string ((Jv.of_string !mark_state)) with
       | "busy" -> "compiling" | "ok" -> "compiled" | "error" -> "failed" | _ -> "undefined"));
   edit = ai_edit;
   create = ai_create;
@@ -325,7 +325,7 @@ let setup () =
   the_panel := Some panel;
   List.iter (fun b -> ignore (Jv.call (El.to_jv b) "addEventListener" [| Jv.of_string "animationend"; Jv.callback ~arity:1 (fun _ ->
       El.set_class (v "blink") false b; Jv.undefined) |])) blinking;
-  let bundle = get "bundle" in
+  let bundle = (bundle ()) in
   if Js.truthy (Config.get "FEEDBACK_URL") then begin
     Feedback.setup_feedback (panel_pane "feedback") ~url:(Jv.to_string (Config.get "FEEDBACK_URL"))
       ~version:(Jstr.to_string (str (Config.get "VERSION"))) ~bundle:(fun () -> str (Jv.get bundle "name"))
@@ -343,7 +343,7 @@ let setup () =
       ~where:(fun () -> Assist_tools.where_text (where_now ()))
       ~about:(fun () ->
           Jstr.concat [ v "The project \""; (project ()).name; v "\" is compiled with ";
-                        str (Jv.call (Config.get "ENGINES") "get" [| get "engine" |]); v " and "; str (Jv.get bundle "title"); v "." ])
+                        str (Jv.call (Config.get "ENGINES") "get" [| (Jv.of_jstr (engine ())) |]); v " and "; str (Jv.get bundle "title"); v "." ])
       ~settings:(fun () -> App_settings.show_settings (Jv.of_string "ai"))
       ~changed:panel.refresh
       ~review:r
@@ -360,4 +360,4 @@ let setup () =
      one) *)
   panel.restore (Js.truthy (Config.get "FEEDBACK_URL")
                  && Js.truthy (Jv.get (Jv.call Jv.global "matchMedia" [| Jv.of_string "(min-width: 600px)" |]) "matches")
-                 && not (Js.truthy (get "firstVisit")))
+                 && not (Js.truthy ((Jv.of_bool !first_visit))))

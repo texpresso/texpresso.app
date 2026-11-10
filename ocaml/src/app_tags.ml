@@ -230,7 +230,7 @@ let replace_selection text user_event =
   if editable () && not (Js.truthy (Jv.get state "readOnly")) then
     ignore (Jv.call ed "dispatch" [| Jv.call state "replaceSelection" [| Jv.of_jstr text |];
                                      Jv.obj [| "userEvent", Jv.of_string user_event; "scrollIntoView", Jv.true' |] |])
-let notify_error text = ignore (call "notify" [| Jv.of_string text; Jv.true' |])
+let notify_error text = notify ~is_error:true ((v text))
 let clipboard () = Jv.get (Jv.get Jv.global "navigator") "clipboard"
 let write_clipboard text : bool Fut.t =
   Fut.map (function
