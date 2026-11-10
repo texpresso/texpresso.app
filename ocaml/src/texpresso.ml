@@ -4,5 +4,5 @@
 let () =
   Jv.set Jv.global "texpresso_ocaml" (Jv.obj [|
       "diagnostics", Diagnostics.exports; "beamer", Beamer.exports; "outline", Outline.exports; "sha256", Sha256.exports; "zip", Zip.exports; "prefetch", Prefetch.exports; "tfm", Tfm.exports; "color", Color.exports; "type1", Type1.exports;
-      "testing", Jv.obj [| "pdfobj", Pdfobj.testing |]; "edits", Edits.exports; "tags", Tags.exports;
+      "testing", Jv.obj [| "pdfobj", Pdfobj.testing; "fonts", Fonts.testing |]; "edits", Edits.exports; "tags", Tags.exports;
     |])
