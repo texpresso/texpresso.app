@@ -53,3 +53,8 @@ let byte (a : Brr.Tarray.uint8) i : int = Jv.to_int (Jv.Jarray.get (Brr.Tarray.t
 (* [s.charAt(i)]: s[i], a UTF-16 unit as JavaScript indexes strings; ""
    out of it (Jstr.get_jstr is a code point, and fails out of it) *)
 let char_at (s : Jstr.t) i : Jstr.t = Jv.to_jstr (Jv.call (Jv.of_jstr s) "charAt" [| Jv.of_int i |])
+
+(* [import(path)], path relative to the root of the app: a promise of the
+   module *)
+external import' : Jv.t -> Jv.t = "texpresso_import"
+let import path : Jv.Promise.t = import' (Jv.of_string path)
