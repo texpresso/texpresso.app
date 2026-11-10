@@ -317,7 +317,7 @@ let tools app = [
         let main = app.main () in
         let lines = List.map (fun f ->
             cat [ f.path; v "\t"; int f.size; v "\t"; v (if f.text then "text" else "binary");
-                  (match main with Some m when Jstr.equal m f.path -> v "\tmain" | _ -> Jstr.empty) ])
+                  (match main with Some m when Js.Str.equal m f.path -> v "\tmain" | _ -> Jstr.empty) ])
             (app.files ()) in
         text (match lines with [] -> v "No files." | l -> Jstr.concat ~sep:(v "\n") l)) };
   { name = "read_file";

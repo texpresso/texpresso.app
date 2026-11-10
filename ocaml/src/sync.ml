@@ -71,11 +71,11 @@ let ignored path tex_stems =
   || (let ext = Project.extension name in
       List.mem (Jstr.to_string ext) outputs
       (* The PDF of a document, next to its source *)
-      || (Jstr.equal ext (v "pdf") && Js.Tbl.mem tex_stems (stem path)))
+      || (Js.Str.equal ext (v "pdf") && Js.Tbl.mem tex_stems (stem path)))
 
 let stems paths =
   let t = Js.Tbl.create 16 in
-  List.iter (fun p -> if Jstr.equal (Project.extension p) (v "tex") then Js.Tbl.replace t (stem p) ()) paths;
+  List.iter (fun p -> if Js.Str.equal (Project.extension p) (v "tex") then Js.Tbl.replace t (stem p) ()) paths;
   t
 
 (* The paths of a remote that are synced (for the first link) *)
@@ -265,7 +265,7 @@ and pass t : unit Fut.or_error =
             let* data = f.read () in
             let* hash = hash_of data in
             ok { data; hash; got_stamp = f.stamp } in
-          let same got = match app_hash with Some h -> Jstr.equal got.hash h | None -> false in
+          let same got = match app_hash with Some h -> Js.Str.equal got.hash h | None -> false in
           let keep got = set_entry base path got.hash got.got_stamp; changed := true in
           let* () =
             if not app_changed then begin

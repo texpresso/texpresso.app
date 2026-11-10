@@ -174,7 +174,7 @@ let size () = Project.size (project ())
 let link_to link name there : unit Fut.or_error =
   let* prefer =
     if there <> [] && size () > 0 then
-      let has_document = List.exists (fun p -> Jstr.equal (Project.extension p) (v "tex")) there in
+      let has_document = List.exists (fun p -> Js.Str.equal (Project.extension p) (v "tex")) there in
       Fut.map (fun p -> Ok p) (ask_folder name (List.length there) (size ()) has_document)
     else ok (Jv.of_string "folder") in
   if Jv.is_none prefer || not (Js.truthy prefer) then ok ()
@@ -216,7 +216,7 @@ let choose_dropbox_folder () : Jv.t Fut.or_error =
     El.set_children list [ li ~text:(v "Loading…") ];
     Fut.map (function
         | Ok folders ->
-          if Jstr.equal !path to_ then begin
+          if Js.Str.equal !path to_ then begin
             let folders = Jv.to_list Fun.id folders in
             El.set_children list (List.map (fun f ->
                 let l = Dom.el "li" in

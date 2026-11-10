@@ -154,7 +154,7 @@ let call ?arg ?body ?(json = true) host endpoint : Jv.t Fut.or_error =
     else begin
       let headers = Jv.obj [| "Authorization", Jv.of_jstr (Jstr.append (v "Bearer ") (text token)) |] in
       let payload =
-        if Jstr.equal host (content ()) then begin
+        if Js.Str.equal host (content ()) then begin
           Jv.set headers "Dropbox-API-Arg" (Jv.of_jstr (header_json (Option.value arg ~default:Jv.null)));
           match body with
           | Some b when Js.truthy b -> Jv.set headers "Content-Type" (Jv.of_string "application/octet-stream"); b
@@ -307,7 +307,7 @@ let apply s entries =
   let root_lower = Js.Str.lower s.root in
   List.iter (fun e ->
       let lower = Jv.to_jstr (Jv.get e "path_lower") in
-      if not (Jstr.equal lower root_lower) then begin
+      if not (Js.Str.equal lower root_lower) then begin
         let tag = Jv.get e ".tag" in
         if Jv.strict_equal tag (Jv.of_string "file") then
           set_file s lower { path = relative s e; rev = Jv.get e "rev"; size = Jv.to_float (Jv.get e "size") }

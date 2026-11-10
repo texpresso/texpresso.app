@@ -94,7 +94,7 @@ let suggest word =
   let i = ref 0 in
   while List.length !out < 8 && List.exists (fun l -> !i < Array.length l) lists do
     List.iter (fun l ->
-        if !i < Array.length l && not (Jstr.is_empty l.(!i)) && not (List.exists (Jstr.equal l.(!i)) !out) then
+        if !i < Array.length l && not (Jstr.is_empty l.(!i)) && not (List.exists (Js.Str.equal l.(!i)) !out) then
           out := !out @ [ l.(!i) ])
       lists;
     incr i

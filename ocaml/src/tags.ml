@@ -107,7 +107,8 @@ let byte_at data from column =
 let shift_in data b shift =
   if shift >= 0 then code_points data b (b + shift) else - code_points data (b + shift) b
 
-let is_blank c = Jstr.equal c Jstr.sp || Jstr.equal c (Jstr.v "\t")
+let tab = Jstr.v "\t"
+let is_blank c = Js.Str.equal c Jstr.sp || Js.Str.equal c tab
 
 (* chars.(i), or None out of the line (undefined) *)
 let char_at chars i = if i >= 0 && i < Array.length chars then Some chars.(i) else None
@@ -196,8 +197,6 @@ let entry_of t tag =
   done;
   !lo - 1
 
-let path f = Jstr.to_string f
-
 (* The offset of tag, in the entry i, in version target of its file (the
    last sent by default): -1 if an edit replaced it. A character of a line
    is at the offset of the line plus its column. *)
@@ -205,7 +204,7 @@ let offset_of ?(target = inf) t i tag =
   let e = t.log.(i) in
   let b = e.offset + (tag - e.clock) in
   match t.edits, file_of t e with
-  | Some edits, Some file -> Edits.forward ~target edits (path file) e.version b
+  | Some edits, Some file -> Edits.forward ~target edits file e.version b
   | _ -> b
 
 (* The offset in the text of the entry i of an offset of the text last
@@ -213,7 +212,7 @@ let offset_of ?(target = inf) t i tag =
 let offset_in t i offset =
   let e = t.log.(i) in
   match t.edits, file_of t e with
-  | Some edits, Some file -> Edits.backward edits (path file) e.version offset
+  | Some edits, Some file -> Edits.backward edits file e.version offset
   | _ -> offset
 
 (* The place of tag in a file of the project, or None *)
@@ -290,7 +289,7 @@ let stretches t file line0 column0 line1 column1 text_of =
     let out = ref [] in
     Array.iteri (fun i (e : entry) ->
         match file_of t e with
-        | Some f when Jstr.equal f file ->
+        | Some f when Js.Str.equal f file ->
           let end_ = entry_end t i in
           (* (in the text the entry was read in) *)
           let q0, q1 =
@@ -310,10 +309,16 @@ let stretches t file line0 column0 line1 column1 text_of =
     List.rev !out
 
 (* The tag standing for a glyph in the stretch [lo, hi): its own, or that
-   of the innermost macro call in it; None if none *)
+   of the innermost macro call in it; -1 if none *)
 let effective t (g : glyph) lo hi =
-  if g.tag >= lo && g.tag < hi then Some g.tag
-  else outward t g.context (fun call -> if call.tag >= lo && call.tag < hi then Some call.tag else None)
+  if g.tag >= lo && g.tag < hi then g.tag
+  else
+    let rec up c =
+      if c > 0 && c < Array.length t.calls then
+        let call = t.calls.(c) in
+        if call.tag >= lo && call.tag < hi then call.tag else up call.parent
+      else -1 in
+    up g.context
 
 let utf8_length chars from to_ =
   Brr.Tarray.length (Js.encode (Jstr.concat (Array.to_list (Array.sub chars from (to_ - from)))))
@@ -333,7 +338,7 @@ let call_caret t pages stretches data line column =
   | Some data ->
     let chars = line_chars data line in
     let c i = char_at chars i in
-    let is c' s = match c' with Some x -> Jstr.equal x (Jstr.v s) | None -> false in
+    let is c' s = match c' with Some x -> Js.Str.equal x (Jstr.v s) | None -> false in
     (* The control sequence around column, [from, to_) in columns: on its
        backslash, in its name, or just after it *)
     let from = ref column in
@@ -365,7 +370,7 @@ let call_caret t pages stretches data line column =
              let depth = ref 0 and j = ref !k and stop = ref false in
              while not !stop && !j < n do
                if is (c !j) "\\" then incr j
-               else if Jstr.equal chars.(!j) opening then incr depth
+               else if Js.Str.equal chars.(!j) opening then incr depth
                else if is (c !j) close then (decr depth; if !depth = 0 then stop := true);
                if not !stop then incr j
              done;
@@ -433,9 +438,8 @@ let caret_at ?hint ?(behind = false) t pages file line column text_of =
     List.iter (fun { lo; hi; from = target; _ } ->
         List.iter (fun { index; glyphs } ->
             Array.iter (fun g ->
-                match effective t g lo hi with
-                | None -> ()
-                | Some tg ->
+                let tg = effective t g lo hi in
+                if tg >= 0 then begin
                   (* a glyph after the target is worth less than the one
                      before it at the same distance: the caret follows text *)
                   let d = abs (tg - target) * 2 + (if tg > target then 1 else 0) in
@@ -445,7 +449,8 @@ let caret_at ?hint ?(behind = false) t pages file line column text_of =
                     match !best with
                     | Some (bd, baway, _, _, _, _) when not (d < bd || away < baway) -> ()
                     | _ -> best := Some (d, away, index, g, tg < target, tg - target)
-                  end)
+                  end
+                end)
               glyphs)
           pages)
       stretches;
@@ -464,30 +469,33 @@ let caret_at ?hint ?(behind = false) t pages file line column text_of =
       let exact = shift = 0 || shift = -1 || spaces_only data line column shift in
       Some { page; rects = [rect_at g x]; exact; g = Some g }
 
-(* The offset in file (the text last sent) of the character of tag, or None
+(* The offset in file (the text last sent) of the character of tag, or -1
    (another file, replaced by an edit) *)
 let offset_in_file t tag file =
   let i = entry_of t tag in
-  if i < 0 then None
-  else match file_of t t.log.(i) with
-    | Some f when Jstr.equal f file -> let b = offset_of t i tag in if b < 0 then None else Some b
-    | _ -> None
+  if i < 0 then -1
+  else
+    let e = t.log.(i) in
+    if e.file >= 0 && e.file < Array.length t.files && Js.Str.equal t.files.(e.file) file then offset_of t i tag
+    else -1
 
 (* The glyph of file nearest to offset there, on pages: before it rather
    than after at the same distance (the caret after it): page, glyph,
    after, distance *)
 let nearest_in_file t pages file offset =
-  let best = ref None in
+  let best = ref None and best_distance = ref max_int in
   List.iter (fun { index; glyphs } ->
-      Array.iter (fun (g : glyph) ->
-          match offset_in_file t g.tag file with
-          | None -> ()
-          | Some b ->
-            let distance = abs (b - offset) * 2 + (if b >= offset then 1 else 0) in
-            match !best with
-            | Some (d, _, _, _, _) when not (distance < d) -> ()
-            | _ -> best := Some (distance, index, g, b < offset, abs (b - offset)))
-        glyphs)
+      for k = 0 to Array.length glyphs - 1 do
+        let g = glyphs.(k) in
+        let b = offset_in_file t g.tag file in
+        if b >= 0 then begin
+          let distance = abs (b - offset) * 2 + (if b >= offset then 1 else 0) in
+          if distance < !best_distance then begin
+            best_distance := distance;
+            best := Some (distance, index, g, b < offset, abs (b - offset))
+          end
+        end
+      done)
     pages;
   !best
 
@@ -561,7 +569,7 @@ let caret ?hint t pages file line column text_of =
           let at = offset_in_file t fg.tag file in
           (match near with
            | Some (_, page, g, after, distance)
-             when (match at with None -> true | Some at -> distance < abs (at - offset)) ->
+             when at < 0 || distance < abs (at - offset) ->
              let x = if after then g.x1 else g.x0 in
              Some { page; rects = [rect_at g x]; exact = false; g = None }
            | _ -> found)

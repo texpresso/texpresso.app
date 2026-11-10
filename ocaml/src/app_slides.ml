@@ -29,7 +29,7 @@ let main_text () =
     (match file main with
      | None -> Jstr.empty
      | Some data ->
-       if (match open_path () with Some p -> Jstr.equal p main | None -> false) then doc_text ()
+       if (match open_path () with Some p -> Js.Str.equal p main | None -> false) then doc_text ()
        else Project.decode_text data)
   | _ -> Jstr.empty
 
@@ -97,7 +97,7 @@ let frame_list : Beamer.frame list ref = ref []
 let update_frames () =
   let select = el "frames" in
   let show = !slides && (match open_path () with
-      | Some p -> not (source_hidden ()) && Jstr.equal (Project.extension p) (v "tex") | None -> false) in
+      | Some p -> not (source_hidden ()) && Js.Str.equal (Project.extension p) (v "tex") | None -> false) in
   frame_list := (if show then Beamer.frames (doc_text ()) else []);
   Dom.set_prop select "hidden" (Jv.of_bool (not show || !frame_list = []));
   Dom.set_prop (el "new-frame") "hidden" (Jv.of_bool (not show));

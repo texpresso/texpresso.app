@@ -126,7 +126,7 @@ let rec panel t items level =
            listen Ev.click (fun _ -> open_ ~focus:true ()) b;
            listen Ev.pointerenter (fun _ -> open_ ()) b;
            listen Ev.keydown (fun e ->
-               if Jstr.equal (Ev.Keyboard.key (Ev.as_type e)) (Jstr.v "ArrowRight") then begin
+               if Js.Str.equal (Ev.Keyboard.key (Ev.as_type e)) (Jstr.v "ArrowRight") then begin
                  Ev.prevent_default e; Ev.stop_propagation e; open_ ~focus:true ()
                end) b
          | None ->
@@ -246,7 +246,7 @@ let create ?(compact = fun () -> false) ?(f10 = true) nav menus =
       then close t) doc);
   ignore (Ev.listen Ev.keydown (fun e ->
       let k = Ev.as_type e in
-      if f10 && Jstr.equal (Ev.Keyboard.key k) (Jstr.v "F10") && not (Ev.Keyboard.shift_key k)
+      if f10 && Js.Str.equal (Ev.Keyboard.key k) (Jstr.v "F10") && not (Ev.Keyboard.shift_key k)
          && not (Ev.Keyboard.ctrl_key k) && not (Ev.Keyboard.meta_key k) && not (Ev.Keyboard.alt_key k) then begin
         Ev.prevent_default e;
         if Array.length t.triggers > 0 then focus t.triggers.(0)

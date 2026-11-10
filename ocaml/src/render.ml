@@ -496,7 +496,7 @@ let layout v index =
 (* The page of a destination (hyperref), or -1 *)
 let dest_page v name =
   let rec find i = if i >= Array.length v.doc.pages then -1
-    else if List.exists (Jstr.equal name) v.doc.pages.(i).dests then i else find (i + 1) in
+    else if List.exists (Js.Str.equal name) v.doc.pages.(i).dests then i else find (i + 1) in
   find 0
 
 type zoom = Zoom of float | Fit of (float -> float)

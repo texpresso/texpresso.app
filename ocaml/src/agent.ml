@@ -317,7 +317,7 @@ let events body signal handle : unit Fut.or_error =
           if Jstr.starts_with ~prefix:(v "data:") l then
             Some (Jv.to_jstr (scall (Jstr.slice ~start:5 l) "trimStart" [||]))
           else None) lines) in
-      (if not (Jstr.is_empty data || Jstr.equal data (v "[DONE]")) then
+      (if not (Jstr.is_empty data || Js.Str.equal data (v "[DONE]")) then
          match parse data with
          | parsed -> handle parsed
          | exception Jv.Error _ -> ());
@@ -385,7 +385,7 @@ let message_of e =
 
 let run_tool t (c : call) : (Jstr.t * Assist_tools.image list, Jstr.t) result Fut.t =
   let run = guard (fun () ->
-      match List.find_opt (fun (tool : Assist_tools.tool) -> Jstr.equal (v tool.name) c.name) t.tools with
+      match List.find_opt (fun (tool : Assist_tools.tool) -> Js.Str.equal (v tool.name) c.name) t.tools with
       | None -> Fut.return (Error (error (Jstr.concat [ v "No tool "; c.name; v "." ])))
       | Some tool -> tool.run (c.input |? Jv.obj [||])) in
   Fut.map (function

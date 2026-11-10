@@ -122,7 +122,7 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
   and day_mark at =
     let d = day at in
     if Some d <> !last_day then
-      El.append_children log [ Dom.el ~cls:"day" ~text:(if Jstr.equal d (day (now ())) then v "Today" else d) "div" ];
+      El.append_children log [ Dom.el ~cls:"day" ~text:(if Js.Str.equal d (day (now ())) then v "Today" else d) "div" ];
     last_day := Some d
 
   and them text =
@@ -320,7 +320,7 @@ let setup_panel dialog ~closed =
     List.iter (fun (n, p) -> Dom.set_prop p "hidden" (Jv.of_bool (Some n <> name))) panes;
     (* (String(b.dataset.tab === name)) *)
     List.iter (fun b ->
-        let selected = match name, Dom.data b "tab" with Some n, Some t -> Jstr.equal t (v n) | _ -> false in
+        let selected = match name, Dom.data b "tab" with Some n, Some t -> Js.Str.equal t (v n) | _ -> false in
         El.set_at (v "aria-selected") (Some (v (string_of_bool selected))) b)
       (Dom.query_all nav "[data-tab]");
     Jv.set (Dom.get_prop dialog "dataset") "tab" (Jv.of_string (Option.value name ~default:""));

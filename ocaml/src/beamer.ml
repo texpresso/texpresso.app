@@ -16,7 +16,7 @@ let code line = Js.replace comment_re ~by:"$1" line
 
 (* text[i], "" out of it *)
 let ch = Js.char_at
-let is c s = Jstr.equal c (Jstr.v s)
+let is c s = Js.Str.equal c (Jstr.v s)
 
 (* The contents of the group starting at text[i] = open, and its end *)
 let group text i open_ close =

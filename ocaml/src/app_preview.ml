@@ -24,7 +24,7 @@ let project_file_nocase name =
   if has_file name then Some name
   else
     let lower = Js.Str.lower name in
-    List.find_opt (fun p -> Jstr.equal (Js.Str.lower p) lower)
+    List.find_opt (fun p -> Js.Str.equal (Js.Str.lower p) lower)
       (Project.keys (project ()))
 
 (* The list of the bundle (None: it could not be loaded, tried again at the
@@ -236,7 +236,7 @@ let follow_link (action : Xdv.action option) : unit Fut.or_error =
       Fut.map (fun r ->
           let y = match r with
             | Ok (page : Xdv.result) ->
-              (match List.find_opt (fun (name, _) -> Jstr.equal name dest) page.pdests with
+              (match List.find_opt (fun (name, _) -> Js.Str.equal name dest) page.pdests with
                (* hyperref puts destinations a little above their material *)
                | Some (_, (d : Xdv.dest)) -> Float.max 0. (d.dy -. 10.)
                | None -> 0.)

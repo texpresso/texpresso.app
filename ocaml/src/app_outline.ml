@@ -74,7 +74,7 @@ let mark () =
     let head = Jv.get (Jv.get (Jv.get state "selection") "main") "head" in
     let line = Jv.to_int (Jv.get (Jv.call (Jv.get state "doc") "lineAt" [| head |]) "number") in
     let current = ref (-1) in
-    List.iteri (fun i s -> if Jstr.equal s.entry.file path && s.entry.line <= line then current := i) !outline_shown;
+    List.iteri (fun i s -> if Js.Str.equal s.entry.file path && s.entry.line <= line then current := i) !outline_shown;
     List.iter (fun li ->
         let on = (match Dom.data li "i" with Some i -> Js.number i = float !current | None -> false) in
         if El.class' (v "current") li <> on then begin
@@ -143,11 +143,11 @@ let outline_edits : (Jstr.t * (Jv.t * Jv.t)) list ref = ref [] (* path → (chan
 let flush_edits () =
   List.iter (fun (path, (changes, before)) ->
       let after = match open_path () with
-        | Some p when Jstr.equal p path -> editor_doc ()
+        | Some p when Js.Str.equal p path -> editor_doc ()
         | _ -> let s = Jv.call states "get" [| Jv.of_jstr path |] in if Jv.is_none s then Jv.undefined else Jv.get s "doc" in
       if not (Jv.is_none after) then begin
         let move (e : Outline.entry) =
-          if not (Jstr.equal e.file path) || e.line > Jv.to_int (Jv.get before "lines") then e
+          if not (Js.Str.equal e.file path) || e.line > Jv.to_int (Jv.get before "lines") then e
           else
             let pos = Jv.call changes "mapPos" [| Jv.get (Jv.call before "line" [| Jv.of_int e.line |]) "from"; Jv.of_int 1 |] in
             { e with line = Jv.to_int (Jv.get (Jv.call after "lineAt" [| pos |]) "number") } in
@@ -182,7 +182,7 @@ let rec update ?(done_ = false) () =
             let rest = match List.rev fresh with
               | [] -> !outline_done
               | last :: _ ->
-                let same (e : Outline.entry) = Jstr.equal e.file last.file && e.kind = last.kind && Jstr.equal e.title last.title in
+                let same (e : Outline.entry) = Js.Str.equal e.file last.file && e.kind = last.kind && Js.Str.equal e.title last.title in
                 let rec last_index i k = function [] -> k | e :: r -> last_index (i + 1) (if same e then i else k) r in
                 let k = last_index 0 (-1) !outline_done in
                 if k < 0 then [] else List.filteri (fun i _ -> i > k) !outline_done in
@@ -204,7 +204,7 @@ let edited path changes before =
       | Some (pending, before) -> Jv.call pending "compose" [| changes |], before
       | None -> changes, before in
     if List.mem_assoc path !outline_edits then
-      outline_edits := List.map (fun (p, x) -> if Jstr.equal p path then p, entry else p, x) !outline_edits
+      outline_edits := List.map (fun (p, x) -> if Js.Str.equal p path then p, entry else p, x) !outline_edits
     else outline_edits := !outline_edits @ [ path, entry ];
     when_idle "outline" (fun () -> update ())
   end
@@ -212,9 +212,9 @@ let edited path changes before =
 let show_side side =
   List.iter (fun tab ->
       El.set_at (v "aria-selected")
-        (Some (v (if (match Dom.data tab "side" with Some s -> Jstr.equal s side | None -> false) then "true" else "false"))) tab)
+        (Some (v (if (match Dom.data tab "side" with Some s -> Js.Str.equal s side | None -> false) then "true" else "false"))) tab)
     (Dom.query_all (Document.body G.document) ".side-tab");
-  let is_outline = Jstr.equal side (v "outline") in
+  let is_outline = Js.Str.equal side (v "outline") in
   El.set_class (v "outline-mode") is_outline (el "sidebar");
   Dom.set_prop (el "outline") "hidden" (Jv.of_bool (not is_outline));
   Jv.set (App_layout.l ()) "side" (Jv.of_jstr side);

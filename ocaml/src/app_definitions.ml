@@ -120,7 +120,7 @@ let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_erro
           else
             let line = Jv.to_int (Jv.get (Jv.call (Jv.get state "doc") "lineAt" [| Jv.of_int from |]) "number") in
             Some { (Hints.defined_in (v "?")) with
-                   Hints.undefined = Jstr.equal reason (v "undefined");
+                   Hints.undefined = Js.Str.equal reason (v "undefined");
                    loaded = (fun name -> Fut.map Result.ok (package_loaded name line)) } in
       let name = match def with
         | Some { Complete.name; _ } -> name

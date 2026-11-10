@@ -153,7 +153,7 @@ let choose_repo () : Jv.t Fut.or_error =
   let branches () =
     let name = value "github-repo" in
     Dom.set_prop branch_in "placeholder"
-      (match List.find_opt (fun (n, _) -> Jstr.equal n name) !defaults with
+      (match List.find_opt (fun (n, _) -> Js.Str.equal n name) !defaults with
        | Some (_, b) -> b | None -> Jv.of_string "its default branch");
     if Js.index_of name (v "/") >= 0 then
       ignore (Fut.map (fun r ->
@@ -335,7 +335,7 @@ let link_clicked () : unit Fut.or_error =
                     | Ok there ->
                       let* go =
                         if there <> [] && size () > 0 then
-                          let has_document = List.exists (fun p -> Jstr.equal (Project.extension p) (v "tex")) there in
+                          let has_document = List.exists (fun p -> Js.Str.equal (Project.extension p) (v "tex")) there in
                           let name = Jstr.concat [ str (g "repo"); (if Js.truthy (g "dir") then Jstr.append (v "/") (str (g "dir")) else Jstr.empty);
                                                    v " ("; str (g "branch"); v ")" ] in
                           let* prefer = Fut.map (fun p -> Ok p) (App_folder.ask_folder ~kind:"github" name (List.length there) (size ()) has_document) in

@@ -42,18 +42,18 @@ type suggestion = { engine : Jstr.t; why : Jstr.t }
 
 let suggestion () =
   let engine = App.engine () in
-  let other = if Jstr.equal engine (v "xetex") then v "luatex" else v "xetex" in
-  if !fix_dismissed || not (List.exists (Jstr.equal other) (engines ())) then None
+  let other = if Js.Str.equal engine (v "xetex") then v "luatex" else v "xetex" in
+  if !fix_dismissed || not (List.exists (Js.Str.equal other) (engines ())) then None
   else begin
     let magic = match main () with
       | Some main when not (Jstr.is_empty main) ->
         Option.bind (file main) (fun data -> Option.map (fun e -> main, e) (magic_engine (decode (Tarray.to_jv data))))
       | _ -> None in
     match magic with
-    | Some (main, e) when Jstr.equal e other ->
+    | Some (main, e) when Js.Str.equal e other ->
       Some { engine = other; why = Jstr.append main (v " asks for it (% !TEX program)") }
     | _ ->
-      let re = Lazy.force (if Jstr.equal other (v "luatex") then needs_luatex else needs_xetex) in
+      let re = Lazy.force (if Js.Str.equal other (v "luatex") then needs_luatex else needs_xetex) in
       List.find_map (fun block ->
           let block = Option.get (Js.group block 0) in
           Option.map (fun m ->
@@ -92,9 +92,9 @@ let rec show_fix () =
 let items () =
   let engine = App.engine () and engines = engines () in
   List.map (fun name ->
-      Menubar.Item { label = engine_title name; action = Some (fun () -> if not (Jstr.equal name engine) then change_engine name);
-                     shortcut = None; checked = Some (Jstr.equal name engine);
-                     disabled = not (List.exists (Jstr.equal name) engines); hidden = false; submenu = None })
+      Menubar.Item { label = engine_title name; action = Some (fun () -> if not (Js.Str.equal name engine) then change_engine name);
+                     shortcut = None; checked = Some (Js.Str.equal name engine);
+                     disabled = not (List.exists (Js.Str.equal name) engines); hidden = false; submenu = None })
     (engine_names ())
 
 (* File names as TeX opened them: "chapter" for "chapter.tex" *)
@@ -132,7 +132,7 @@ let setup () =
       Dom.on' tab Ev.click (fun _ ->
           List.iter (fun t -> El.set_class (v "active") (t == tab) t) (Dom.query_all (Document.body G.document) "#bottom .tab");
           let shown = Dom.data tab "tab" in
-          let is s = match shown with Some t -> Jstr.equal t (v s) | None -> false in
+          let is s = match shown with Some t -> Js.Str.equal t (v s) | None -> false in
           Dom.set_prop (el "problems") "hidden" (Jv.of_bool (not (is "problems")));
           Dom.set_prop (el "stdout") "hidden" (Jv.of_bool (not (is "stdout")));
           El.set_class (v "collapsed") false (el "bottom");

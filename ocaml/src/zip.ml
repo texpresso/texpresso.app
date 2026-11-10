@@ -265,7 +265,7 @@ let read_tar bytes : (entries, Jv.Error.t) result =
       let type_ = let t = get bytes (at + 156) in Char.chr (if t = 0 then 0x30 else t) in
       let name = text bytes at 100 in
       let name =
-        if Jstr.equal (text bytes (at + 257) 5) (Jstr.v "ustar") then
+        if Js.Str.equal (text bytes (at + 257) 5) (Jstr.v "ustar") then
           let prefix = text bytes (at + 345) 155 in
           if Jstr.is_empty prefix then name else Jstr.concat ~sep:(Jstr.v "/") [prefix; name]
         else name in
@@ -325,7 +325,7 @@ let archive_kind name bytes =
   let base = last_segment name in
   let ext = match Js.exec (Js.re {|\.([^.]*)$|}) base with
     | Some m -> Jstr.lowercased (Option.get (Js.group m 1)) | None -> Jstr.empty in
-  let is s = Jstr.equal ext (Jstr.v s) in
+  let is s = Js.Str.equal ext (Jstr.v s) in
   let bare = Jstr.is_empty ext || Js.test (Js.re {|^\d+v?\d*$|}) ext in (* none (2401.12345v2: not an extension) *)
   if is "zip" then (if is_zip bytes then Some Zip else None)
   else if (bare || is "gz" || is "tgz") && is_gzip bytes then Some Gzip

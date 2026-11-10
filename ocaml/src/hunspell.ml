@@ -143,30 +143,30 @@ let parse_flags t (s : Jstr.t option) : Jstr.t list =
 let strip_ignored t s =
   match t.ignore with
   | None -> s
-  | Some ignore -> Jstr.concat (List.filter (fun c -> not (List.exists (Jstr.equal c) ignore)) (code_points s))
+  | Some ignore -> Jstr.concat (List.filter (fun c -> not (List.exists (Js.Str.equal c) ignore)) (code_points s))
 
 (* The condition of an affix rule ([abc], [^abc], ., letters) as a test of
    the root: at its start for a prefix, at its end for a suffix *)
 type part = Any of Jstr.t list | Not of Jstr.t list | Dot
 
 let condition cond prefix =
-  if Jstr.equal cond s_dot then fun _ -> true
+  if Js.Str.equal cond s_dot then fun _ -> true
   else begin
     let parts = Dynarray.create () in
     let n = len cond and i = ref 0 and stop = ref false in
     while not !stop && !i < n do
       let c = ch cond !i in
-      if Jstr.equal c s_open_ then begin
+      if Js.Str.equal c s_open_ then begin
         let j = index_of ~from:!i cond s_close in
         if j < 0 then stop := true
         else begin
           let body = slice ~start:(!i + 1) ~stop:j cond in
-          Dynarray.add_last parts (if Jstr.equal (ch body 0) s_caret then Not (code_points (slice ~start:1 body))
+          Dynarray.add_last parts (if Js.Str.equal (ch body 0) s_caret then Not (code_points (slice ~start:1 body))
                                    else Any (code_points body));
           i := j + 1
         end
       end else begin
-        Dynarray.add_last parts (if Jstr.equal c s_dot then Dot else Any [ c ]);
+        Dynarray.add_last parts (if Js.Str.equal c s_dot then Dot else Any [ c ]);
         incr i
       end
     done;
@@ -174,8 +174,8 @@ let condition cond prefix =
     let n = Array.length parts in
     let test p c = match p with
       | Dot -> true
-      | Any l -> List.exists (Jstr.equal c) l
-      | Not l -> not (List.exists (Jstr.equal c) l) in
+      | Any l -> List.exists (Js.Str.equal c) l
+      | Not l -> not (List.exists (Js.Str.equal c) l) in
     if prefix then fun root ->
       len root >= n && (let rec go k = k = n || (test parts.(k) (ch root k) && go (k + 1)) in go 0)
     else fun root ->
@@ -198,7 +198,7 @@ let parse_aff t text =
   let i = ref 0 in
   while !i < n_lines do
     let line = Js.replace bom_re ~by:"" lines.(!i) in
-    if not (Jstr.is_empty line) && not (Jstr.equal (ch line 0) s_hash) then begin
+    if not (Jstr.is_empty line) && not (Js.Str.equal (ch line 0) s_hash) then begin
       let f = fields line in
       let arg k = nth f k in
       match Jstr.to_string (List.hd f) with
@@ -222,19 +222,19 @@ let parse_aff t text =
         while not !stop && float !k < count && !i + 1 < n_lines do
           incr i;
           let g = fields lines.(!i) in
-          if not (Jstr.equal (List.hd g) (v cmd)) then (decr i; stop := true)
+          if not (Js.Str.equal (List.hd g) (v cmd)) then (decr i; stop := true)
           else begin
             let strip = Option.value (nth g 2) ~default:Jstr.empty in
-            let strip = if Jstr.equal strip s_zero then Jstr.empty else strip in
+            let strip = if Js.Str.equal strip s_zero then Jstr.empty else strip in
             let add = Option.value (nth g 3) ~default:Jstr.empty in
             let cond = Option.value (nth g 4) ~default:s_dot in
             let add, cont = match index_of add s_slash with
               | slash when slash >= 0 -> slice ~stop:slash add, parse_flags t (Some (slice ~start:(slash + 1) add))
               | _ -> add, [] in
-            let add = if Jstr.equal add s_zero then Jstr.empty else add in
+            let add = if Js.Str.equal add s_zero then Jstr.empty else add in
             let add = strip_ignored t add in
             let rule = { flag = (match name with Some n -> number t n | None -> undefined);
-                         cross = (match cross with Some c -> Jstr.equal c s_yes | None -> false);
+                         cross = (match cross with Some c -> Js.Str.equal c s_yes | None -> false);
                          strip; add; cont = set_of t cont; cond = condition cond prefix } in
             let table = if prefix then t.prefixes else t.suffixes in
             Tbl.replace table add ((match Tbl.find_opt table add with Some l -> l | None -> []) @ [ rule ]);
@@ -250,7 +250,7 @@ let parse_aff t text =
           while not !stop && float !k < n && !i + 1 < n_lines do
             incr i;
             let g = fields lines.(!i) in
-            if not (Jstr.equal (List.hd g) (v cmd)) then (decr i; stop := true)
+            if not (Js.Str.equal (List.hd g) (v cmd)) then (decr i; stop := true)
             else begin
               let under s = Js.replace underscores_re ~by:" " s in
               list := (under (Option.value (nth g 1) ~default:Jstr.empty),
@@ -295,7 +295,7 @@ let parse_dic t text =
   let sets = Tbl.create 1024 in
   for i = 1 to Array.length lines - 1 do
     let line = lines.(i) in
-    if not (Jstr.is_empty line) && not (Jstr.equal (ch line 0) s_tab) then begin
+    if not (Jstr.is_empty line) && not (Js.Str.equal (ch line 0) s_tab) then begin
       (* word/flags, then morphology after a space or a tab ('\/' is a slash
          in the word) *)
       let line = List.hd (Jstr.cuts ~sep:s_tab line) in
@@ -451,9 +451,9 @@ let rec compound_of t word index depth =
           else begin
             (* (the rest capitalized in the dictionary: German nouns) *)
             let cap = upper (ch rest 0) ^^ slice ~start:1 rest in
-            if last <> [] && not (Jstr.equal cap rest) && find t ~mode:last cap <> None then true
+            if last <> [] && not (Js.Str.equal cap rest) && find t ~mode:last cap <> None then true
             else if compound_of t rest (index + 1) (depth + 1) then true
-            else if not (Jstr.equal cap rest) && compound_of t cap (index + 1) (depth + 1) then true
+            else if not (Js.Str.equal cap rest) && compound_of t cap (index + 1) (depth + 1) then true
             else go (i + 1)
           end
         end
@@ -478,8 +478,8 @@ let check t word =
     let lw = lower word in
     let cap = upper (ch word 0) ^^ lower (slice ~start:1 word) in
     (* Capitalized (the start of a sentence), or in capitals *)
-    if Jstr.equal word cap && not (Jstr.equal lw word) then lookup ~recased:true t lw
-    else if Jstr.equal word (upper word) && not (Jstr.equal lw word) then
+    if Js.Str.equal word cap && not (Js.Str.equal lw word) then lookup ~recased:true t lw
+    else if Js.Str.equal word (upper word) && not (Js.Str.equal lw word) then
       lookup ~recased:true t lw || lookup ~recased:true t cap
     else false
   end
@@ -507,9 +507,9 @@ let suggest t word =
   let mem w = Tbl.mem seen w and see w = Tbl.replace seen w () in
   see word;
   let lw = lower word in
-  let capitalized = Jstr.equal (ch word 0) (upper_first word) && Jstr.equal (slice ~start:1 word) (lower (slice ~start:1 word))
-                    && not (Jstr.equal lw word) in
-  let all_caps = Jstr.equal word (upper word) && not (Jstr.equal lw word) in
+  let capitalized = Js.Str.equal (ch word 0) (upper_first word) && Js.Str.equal (slice ~start:1 word) (lower (slice ~start:1 word))
+                    && not (Js.Str.equal lw word) in
+  let all_caps = Js.Str.equal word (upper word) && not (Js.Str.equal lw word) in
   let recase w = if all_caps then upper w else if capitalized then upper_first w ^^ slice ~start:1 w else w in
   let add w =
     if Dynarray.length out >= max_suggestions * 3 || mem w then ()
@@ -561,9 +561,9 @@ let suggest t word =
   for i = 0 to n - 1 do add (recase (join (Array.append (sub chars 0 i) (sub chars (i + 1) n)))) done;
   let tries =
     let l = code_points (if Jstr.is_empty t.try_ then default_try else t.try_) in
-    List.rev (List.fold_left (fun acc c -> if List.exists (Jstr.equal c) acc then acc else c :: acc) [] l) in
+    List.rev (List.fold_left (fun acc c -> if List.exists (Js.Str.equal c) acc then acc else c :: acc) [] l) in
   for i = 0 to n do List.iter (fun c -> add (at i c)) (tries @ [ s_quote; s_dash ]) done;
-  for i = 0 to n - 1 do List.iter (fun c -> if not (Jstr.equal c chars.(i)) then add (replace i c)) tries done;
+  for i = 0 to n - 1 do List.iter (fun c -> if not (Js.Str.equal c chars.(i)) then add (replace i c)) tries done;
   (* Two words *)
   for i = 1 to n - 1 do
     let a = join (sub chars 0 i) and b = join (sub chars i n) in
@@ -574,14 +574,14 @@ let suggest t word =
   done;
   (* Closest first: same first letter, then the length *)
   let first_lower w = lower (ch w 0) in
-  let score w = (if Jstr.equal (first_lower w) (first_lower word) then 0. else 2.)
+  let score w = (if Js.Str.equal (first_lower w) (first_lower word) then 0. else 2.)
                 +. float (abs (len w - len word)) *. 0.5 +. (if index_of w s_space >= 0 then 1.5 else 0.) in
   (* (Trod with trod: the lowercase one) *)
   let lowers = Tbl.create 64 in
   Dynarray.iter (fun w -> Tbl.replace lowers w ()) out;
   let kept = List.filter (fun w ->
       not (Js.test dashes_re w)
-      && not (not (Jstr.equal w (lower w)) && Tbl.mem lowers (lower w) && not capitalized && not all_caps))
+      && not (not (Js.Str.equal w (lower w)) && Tbl.mem lowers (lower w) && not capitalized && not all_caps))
       (Dynarray.to_list out) in
   let scored = List.mapi (fun i w -> w, score w +. float i *. 0.001) kept in
   let sorted = List.stable_sort (fun (_, a) (_, b) -> compare a b) scored in

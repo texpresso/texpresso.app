@@ -17,10 +17,10 @@ let ok = Sync.ok
 let p () = project ()
 let meta () = (p ()).meta
 let paths () = Project.paths (p ())
-let is_main path = match main () with Some m -> Jstr.equal m path | None -> false
+let is_main path = match main () with Some m -> Js.Str.equal m path | None -> false
 let has path = has_file path
 let data_of path = match file path with Some d -> Tarray.to_jv d | None -> Jv.undefined
-let is_open path = match open_path () with Some o -> Jstr.equal o path | None -> false
+let is_open path = match open_path () with Some o -> Js.Str.equal o path | None -> false
 let folders () = Project.folders (p ())
 let set_folders l = Project.set_folders (p ()) l
 let open_ path = open_file path
@@ -40,7 +40,7 @@ let render_main_select () =
   let select = el "main" in
   let main = main () in
   ignore (Jv.call (El.to_jv select) "replaceChildren" (Array.of_list (List.map (fun path ->
-      let selected = match main with Some m -> Jstr.equal m path | None -> false in
+      let selected = match main with Some m -> Js.Str.equal m path | None -> false in
       Jv.new' (Jv.get Jv.global "Option") [| Jv.of_jstr path; Jv.of_jstr path; Jv.false'; Jv.of_bool selected |])
       (Project.tex_files (p ())))));
   if main = None then
@@ -108,7 +108,7 @@ let tex_ext = Js.re {|\.tex$|}
 let is_aux path =
   let parts = split path in
   let name = List.nth parts (List.length parts - 1) in
-  if List.exists (fun s -> Jstr.equal s (v "_minted")) parts || Js.test minted_name name then true
+  if List.exists (fun s -> Js.Str.equal s (v "_minted")) parts || Js.test minted_name name then true
   else
     let dot = Js.index_of name (v ".") in
     if dot <= 0 then false
@@ -118,7 +118,7 @@ let is_aux path =
                    || from (Js.index_of ~from:(i + 1) name (v "."))) in
       from dot
       (* the PDF of the main file *)
-      || (match main () with Some m -> Jstr.equal path (Jstr.append (Js.replace tex_ext ~by:"" m) (v ".pdf")) | None -> false)
+      || (match main () with Some m -> Js.Str.equal path (Jstr.append (Js.replace tex_ext ~by:"" m) (v ".pdf")) | None -> false)
 let hide_aux () = not (Jv.strict_equal (Jv.get (meta ()) "hideAux") Jv.false')
 let hidden_map () = let h = Jv.get (meta ()) "hidden" in if Jv.is_none h then Jv.obj [||] else h
 let is_hidden path =
@@ -170,7 +170,7 @@ let new_file () =
 let rename_file path =
   flush_edits ();
   match ask_path (Jstr.concat [ v "Rename "; path; v " to:" ]) path with
-  | Some to_ when not (Jstr.equal to_ path) ->
+  | Some to_ when not (Js.Str.equal to_ path) ->
     if not (has to_) || confirm (Jstr.append to_ (v " exists, replace it?")) then begin
       Project.rename (p ()) path to_;
       if not (is_open to_) then open_ to_
@@ -201,12 +201,12 @@ let new_folder_in dir =
 (* The folder of a file (or folder) moved or deleted stays, even emptied *)
 let keep_dir path =
   let dir = dir_of path in
-  if not (Jstr.is_empty dir) && not (List.exists (Jstr.equal dir) (folders ())) then set_folders (folders () @ [ dir ])
+  if not (Jstr.is_empty dir) && not (List.exists (Js.Str.equal dir) (folders ())) then set_folders (folders () @ [ dir ])
 
 (* Files and empty folders from one folder to another: false if
    cancelled *)
 let move_dir from to_ =
-  if Jstr.equal from to_ then true
+  if Js.Str.equal from to_ then true
   else if in_dir from to_ then (alert (Jstr.concat [ v "Cannot move "; from; v " into itself" ]); false)
   else begin
     flush_edits ();
@@ -217,7 +217,7 @@ let move_dir from to_ =
     if clashes <> [] && not (confirm (Jstr.append (Jstr.concat ~sep:(v ", ") (List.map snd clashes)) (v " exist(s), replace?"))) then false
     else begin
       keep_dir from;
-      set_folders (List.map (fun d -> if Jstr.equal d from || in_dir from d then moved d else d) (folders ()));
+      set_folders (List.map (fun d -> if Js.Str.equal d from || in_dir from d then moved d else d) (folders ()));
       let opened = List.find_opt (fun (p, _) -> is_open p) pairs in
       Project.rename_all (p ()) pairs;
       Option.iter (fun (_, o) -> open_ o) opened;
@@ -235,14 +235,14 @@ let delete_dir dir =
   let ps = List.filter (in_dir dir) (paths ()) in
   if ps = [] || confirm (Jstr.concat [ v "Delete "; dir; v (Printf.sprintf "/ and its %d file(s)?" (List.length ps)) ]) then begin
     keep_dir dir;
-    set_folders (List.filter (fun d -> not (Jstr.equal d dir) && not (in_dir dir d)) (folders ()));
+    set_folders (List.filter (fun d -> not (Js.Str.equal d dir) && not (in_dir dir d)) (folders ()));
     Project.remove_all (p ()) ps;
     render_files ()
   end
 
 let move_file path dir =
   let to_ = in_folder dir (base_name path) in
-  if not (Jstr.equal to_ path) then begin
+  if not (Js.Str.equal to_ path) then begin
     flush_edits ();
     if not (has to_) || confirm (Jstr.append to_ (v " exists, replace it?")) then begin
       let was_open = is_open path in
@@ -367,7 +367,7 @@ let place_zip files (choice, folder) =
   if not (Jv.strict_equal choice (Jv.of_string "folder")) then Some (project_root files)
   else
     let folder = Js.replace slashes ~by:"" (Jstr.trim (Jv.to_jstr folder)) in
-    if Jstr.is_empty folder || Jstr.equal folder (v ".") then Some files
+    if Jstr.is_empty folder || Js.Str.equal folder (v ".") then Some files
     else match Project.normalize_path folder with
       | None -> alert (Jstr.append (v "Invalid folder name: ") folder); None
       | Some dir ->
@@ -423,7 +423,7 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
                           else let t = App_engine.text_of_data d in
                             if Js.test documentclass t then App_engine.magic_engine t else None) files in
                       let usable = match asked with
-                        | Some e when Jstr.equal e (v "luatex") ->
+                        | Some e when Js.Str.equal e (v "luatex") ->
                           let b = Jv.call (Config.get "BUNDLES") "get" [| Config.get "DEFAULT_BUNDLE" |] in
                           not (Jv.is_none b) && Js.truthy (Jv.get b "luatexFormat")
                         | Some _ -> true | None -> false in
@@ -443,7 +443,7 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
          when untouched) *)
       let example = App_sharing.(!example) in
       let replacing = !replace_example && not (Jv.is_null example)
-                      && Jstr.equal (Jstr.concat ~sep:(v ",") (paths ())) (v "manual.tex")
+                      && Js.Str.equal (Jstr.concat ~sep:(v ",") (paths ())) (v "manual.tex")
                       && Jv.strict_equal (Jv.of_jstr (Project.decode_text (Tarray.of_jv (data_of (v "manual.tex"))))) example in
       replace_example := false;
       if replacing then Project.remove (p ()) (v "manual.tex");
@@ -499,7 +499,7 @@ let render_files_now () =
       let name = List.nth parts (List.length parts - 1) in
       let parts = take (List.length parts - 1) parts in
       (* Headers for the directories not shared with the previous file *)
-      let rec common i a b = match a, b with x :: a, y :: b when Jstr.equal x y -> common (i + 1) a b | _ -> i in
+      let rec common i a b = match a, b with x :: a, y :: b when Js.Str.equal x y -> common (i + 1) a b | _ -> i in
       let c = common 0 parts !dirs in
       List.iteri (fun d part ->
           if d >= c && not (hidden_at parts d) then begin
@@ -542,7 +542,7 @@ let render_files_now () =
         set_text (Option.get (Dom.query li ".kind")) (Jstr.slice ~stop:4 ext);
         let name_el = Option.get (Dom.query li ".name") in
         set_text name_el name;
-        let is_main = match main with Some m -> Jstr.equal m path | None -> false in
+        let is_main = match main with Some m -> Js.Str.equal m path | None -> false in
         if is_main then begin
           let star = Dom.el "span" in
           Dom.set_prop star "className" (Jv.of_string "main-mark");
@@ -569,7 +569,7 @@ let render_files_now () =
           ignore (Jv.call (El.to_jv b) "addEventListener" [| Jv.of_string "click"; Jv.callback ~arity:1 (fun e ->
               ignore (Jv.call e "stopPropagation" [||]); f (); Jv.undefined) |]);
           El.append_children actions [ b ] in
-        if Jstr.equal ext (v "tex") && not is_main then
+        if Js.Str.equal ext (v "tex") && not is_main then
           action "★" "Make it the main file" (fun () -> Project.set_main (p ()) (Some path));
         if archive_kind path (data_of path) then action "⇲" "Extract…" (fun () -> ignore (extract_zip path));
         action "✎" "Rename" (fun () -> rename_file path);
@@ -735,7 +735,7 @@ let setup () =
           | Some path, _ when not (Jstr.is_empty path) ->
             let dir = dir_of path in
             [ Some ("Open", fun () -> open_in_editor path) ]
-            @ (if Jstr.equal (Project.extension path) (v "tex") && not (is_main path)
+            @ (if Js.Str.equal (Project.extension path) (v "tex") && not (is_main path)
                then [ Some ("Make it the main file", fun () -> Project.set_main (p ()) (Some path)) ] else [])
             @ (if archive_kind path (data_of path) then [ Some ("Extract…", fun () -> ignore (extract_zip path)) ] else [])
             @ [ Some ("Rename…", fun () -> rename_file path);
@@ -788,7 +788,7 @@ let setup () =
         show_drop_target dir;
         (* Held over a closed folder: opened *)
         let over = let li = closest e "#files li.dir.closed" in if Jv.is_none li then None else dataset li "dir" in
-        if not (Option.equal Jstr.equal over !drag_over_dir) then begin
+        if not (Option.equal Js.Str.equal over !drag_over_dir) then begin
           ignore (Jv.call Jv.global "clearTimeout" [| !drag_over_timer |]);
           drag_over_dir := over;
           Option.iter (fun over ->
@@ -811,7 +811,7 @@ let setup () =
         (match d with
          | Path path -> move_file path dir
          | Dir from ->
-           if not (Jstr.equal (dir_of from) dir) && not (Jstr.equal dir from) && not (in_dir from dir) then
+           if not (Js.Str.equal (dir_of from) dir) && not (Js.Str.equal dir from) && not (in_dir from dir) then
              ignore (move_dir from (in_folder dir (base_name from))));
         dragged := None
       | _ -> ());

@@ -195,7 +195,7 @@ let skip_ranges text =
           let k = args_end text !j (if name = "mintinline" then 1 else 0) in
           let delim = Js.Str.char_at text k in
           let end_ =
-            if Jstr.equal delim (v "{") then group_end text k (c '{') (c '}')
+            if Js.Str.equal delim (v "{") then group_end text k (c '{') (c '}')
             else if not (Jstr.is_empty delim) then begin
               let e = index_of delim (k + 1) and nl = index_of (v "\n") (k + 1) in
               if e < 0 || (nl >= 0 && nl < e) then (if nl < 0 then n else nl) else e + 1
@@ -362,7 +362,7 @@ let request t (fields : (string * Jv.t) list) : Jv.t Fut.t =
 (* The dictionaries in use (file names in vendor/dictionaries): those that
    could not be loaded *)
 let use t files : Jstr.t list Fut.t =
-  if List.equal Jstr.equal files t.files then Fut.return []
+  if List.equal Js.Str.equal files t.files then Fut.return []
   else begin
     t.files <- files;
     t.generation <- t.generation + 1;
@@ -419,7 +419,7 @@ let words_of view kind =
         if not (b <= from || a >= to_) then begin
           let before = Js.Str.char_at text (index - 1) and after = Js.Str.char_at text (index + Js.Str.length w) in
           (* (not: one letter, capitals, a part of a name with digits or _) *)
-          if not (Js.Str.length w < 2 || Jstr.equal w (Js.Str.upper w) || Js.test digit_re (Jstr.append before after)) then
+          if not (Js.Str.length w < 2 || Js.Str.equal w (Js.Str.upper w) || Js.test digit_re (Jstr.append before after)) then
             words := { from = a; to_ = b; word = w } :: !words
         end)
       (Js.match_all word_re text) in

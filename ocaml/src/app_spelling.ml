@@ -49,14 +49,14 @@ let spell_files () : Jstr.t list Fut.t =
         let code d = Jv.to_jstr (Jv.get d "code") and file d = Jv.to_jstr (Jv.get d "file") in
         let lower s = Js.Str.lower s in
         let base c = lower (List.hd (Jstr.cuts ~sep:(v "-") c)) in
-        let pick c = match List.find_opt (fun d -> Jstr.equal (lower (code d)) (lower c)) dicts with
+        let pick c = match List.find_opt (fun d -> Js.Str.equal (lower (code d)) (lower c)) dicts with
           | Some d -> Some d
-          | None -> List.find_opt (fun d -> Jstr.equal (base (code d)) (base c)) dicts in
+          | None -> List.find_opt (fun d -> Js.Str.equal (base (code d)) (base c)) dicts in
         let s = settings () in
         let auto = let a = Jv.get s "spellAuto" in Jv.is_none a || Js.truthy a in
         let files = if auto then List.filter_map (fun l -> Option.map file (pick (v l))) (Spell.languages_of (main_source ())) else [] in
         let langs = let l = Jv.get s "spellLangs" in if Jv.is_none l then [] else Jv.to_list Jv.to_jstr l in
-        let files = files @ List.filter (fun f -> List.exists (fun d -> Jstr.equal (file d) f) dicts) langs in
+        let files = files @ List.filter (fun f -> List.exists (fun d -> Js.Str.equal (file d) f) dicts) langs in
         let files =
           if files <> [] then files
           else
@@ -64,7 +64,7 @@ let spell_files () : Jstr.t list Fut.t =
             match List.find_map pick (langs @ [ v "en-US" ]) with
             | Some d -> [ file d ]
             | None -> (match dicts with d :: _ -> [ file d ] | [] -> []) in
-        List.fold_left (fun acc f -> if List.exists (Jstr.equal f) acc then acc else acc @ [ f ]) [] files)
+        List.fold_left (fun acc f -> if List.exists (Js.Str.equal f) acc then acc else acc @ [ f ]) [] files)
     (Sync.await_js (dictionary_list ()))
 
 let no_dictionaries = ref false
@@ -111,7 +111,7 @@ let setup () =
           ignore (Fut.map (fun words ->
               let replace word () =
                 let state = Jv.get ed "state" in
-                if Jstr.equal (Jv.to_jstr (Jv.call state "sliceDoc" [| Jv.of_int hit.from; Jv.of_int hit.to_ |])) hit.word then
+                if Js.Str.equal (Jv.to_jstr (Jv.call state "sliceDoc" [| Jv.of_int hit.from; Jv.of_int hit.to_ |])) hit.word then
                   ignore (Jv.call ed "dispatch" [| Jv.obj [|
                       "changes", Jv.obj [| "from", Jv.of_int hit.from; "to", Jv.of_int hit.to_; "insert", Jv.of_jstr word |];
                       "userEvent", Jv.of_string "input.spell" |] |]) in

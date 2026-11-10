@@ -93,7 +93,7 @@ and render_list () : unit Fut.or_error =
 
 and rename p : unit Fut.or_error =
   match prompt "New name of the project:" (name_of p) with
-  | Some name when not (Jstr.is_empty name) && not (Jstr.equal name (name_of p)) ->
+  | Some name when not (Jstr.is_empty name) && not (Js.Str.equal name (name_of p)) ->
     let* () =
       if is_current p then begin
         let* () = Project.set_name (project ()) name in
