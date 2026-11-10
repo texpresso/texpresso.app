@@ -81,19 +81,15 @@ What changes:
 
 ## Building
 
-The retcon comes as two libraries made by commode's
-`tools/check-texpresso-retcon`, from a built TeXpresso (`TEXPRESSO`) and,
-for wasm, its objects built by `tools/wasm/build-texpresso` (`W`, after
-`tools/wasm/build-libs`):
-
-    # native: the format, the test driver
-    TRAIL=1 TAGS=1 LIB=$RETCON_native tools/check-texpresso-retcon $TEXPRESSO $WORK x
-    # wasm: the app
-    WASM=$W TRAIL=1 TAGS=1 LIB=$RETCON_wasm tools/check-texpresso-retcon $TEXPRESSO $WORK x
-
+The engines come as libraries made by the submodule `engines`
+(texpresso-engines) with an installed commode, `make lib` there:
+`build/lib/xetex-native` (the format, the tests) and `build/lib/xetex-wasm`
+(the app), from its `xetex/build-retcon` (`TRAIL=1 TAGS=1 LIB=DIR`, with
+`WASM=DIR` for wasm); the profile makes them when they are missing or
+changed (`RETCON_native=DIR`, `RETCON_wasm=DIR`: others, used as they are).
 Then, here:
 
-    make PROFILE=retcon RETCON_native=DIR RETCON_wasm=DIR
+    make PROFILE=retcon
     make format            # build/txetex.fmt, made by the native retcon engine
 
 The format is the retcon engine's own: the other profiles cannot read it, nor
@@ -112,11 +108,10 @@ It also saves the clock channels (`doc.tex.N.clock`, `.files`, `.calls`).
 
 ## The LuaTeX engine
 
-The same driver runs commode's LuaTeX (`-DRETCON_LUATEX`, the binaries
-`dluatex-bin.*`), from the library of `tools/luatex/build-retcon` with
-`TAGS=1 LIB=DIR` (`LUATEX_native=DIR`, `LUATEX_wasm=DIR`):
-
-    make PROFILE=retcon LUATEX_native=DIR
+The same driver runs the engines' LuaTeX (`-DRETCON_LUATEX`, the binaries
+`dluatex-bin.*`), from the libraries of their `luatex/build-retcon` with
+`TAGS=1 LIB=DIR` (`build/lib/luatex-native`, `build/lib/luatex-wasm`; or
+`LUATEX_native=DIR`, `LUATEX_wasm=DIR`).
 
 Where the XeTeX compartment calls the bridge, LuaTeX calls stdio and
 kpathsea, which stay outside the compartment:
