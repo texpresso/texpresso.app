@@ -42,3 +42,6 @@ function texpresso_str_lower(s) { return s.toLowerCase(); }
 function texpresso_str_upper(s) { return s.toUpperCase(); }
 //Provides: texpresso_str_append
 function texpresso_str_append(a, b) { return a + b; }
+
+//Provides: texpresso_int32
+function texpresso_int32(x) { return x | 0; }
