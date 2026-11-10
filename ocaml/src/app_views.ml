@@ -11,9 +11,11 @@
 open Brr
 open App
 
+(* The path of the file open, or null *)
+let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
+
 let scrolls = Jv.new' (Jv.get Jv.global "Map") [||] (* path → { effect, doc } *)
 let view_timer = ref Jv.null
-let open_path () = get "openPath"
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let meta () = (project ()).meta
@@ -23,7 +25,7 @@ let line_of doc n = Jv.call doc "line" [| Jv.of_int (max 1 (min n (Jv.to_int (Jv
 let save_view () =
   clear_timeout !view_timer;
   view_timer := Jv.null;
-  let ed = editor () and path = open_path () in
+  let ed = editor () and path = open_path_js () in
   if Js.truthy path && not (source_hidden ()) && Jv.to_int (Jv.get (Jv.get ed "scrollDOM") "clientHeight") <> 0 then begin
     let state = Jv.get ed "state" in
     let doc = Jv.get state "doc" in
@@ -90,7 +92,7 @@ let show_binary path data =
     | None ->
       if ext = "pdf" then
         ignore (Fut.map (function
-            | Some (drawable : Images.drawable) when Jv.strict_equal (open_path ()) path ->
+            | Some (drawable : Images.drawable) when Jv.strict_equal (open_path_js ()) path ->
               ignore (Jv.call (El.to_jv box) "append" [| drawable.source |])
             | _ -> ())
             (Images.get (viewer ()).images (Jv.to_string path) 1 1.5))
@@ -99,7 +101,7 @@ let show_binary path data =
             | Error err ->
               ignore (Jv.call (El.to_jv box) "append" [| Jv.of_jstr (Jstr.concat [ v " Cannot read the archive: "; str (Jv.get (Jv.repr err) "message"); v "." ]) |])
             | Ok files ->
-              if Jv.strict_equal (open_path ()) path then begin
+              if Jv.strict_equal (open_path_js ()) path then begin
                 let button = Dom.el "button" in
                 Dom.set_text button (v "Extract…");
                 Dom.on' button Ev.click (fun _ -> ignore (App_files.extract_zip p));
@@ -116,14 +118,14 @@ let show_binary path data =
 let open_file path line column =
   let has p = has_file (Jv.to_jstr p) in
   let path = if Js.truthy path && not (has path) then Jv.null else path in
-  let current = open_path () in
+  let current = open_path_js () in
   if Js.truthy path && not (Jv.strict_equal path current) then App_files.open_dirs_of (Jv.to_jstr path);
   let switched = not (Jv.strict_equal path current) in
   if Js.truthy current && switched then save_view ();
-  let ed = editor () and states = get "states" in
+  let ed = editor () and states = states in
   if Js.truthy current && Jv.to_bool (Jv.call states "has" [| current |]) then
     ignore (Jv.call states "set" [| current; Jv.get ed "state" |]);
-  Jv.set !js "openPath" path;
+  the_open_path := (let p = path in if Jv.is_none p then None else Some (Jv.to_jstr p));
   Project.set_meta (project ()) (Jv.obj [| "open", path |]);
   Dom.set_text (el "file-title") (if Jv.is_none path then v "No file" else str path);
   let data = if Js.truthy path then file (Jv.to_jstr path) else None in
@@ -132,11 +134,11 @@ let open_file path line column =
   Dom.set_prop (el "binary") "hidden" (Jv.of_bool text);
   if text then begin
     let fresh = not (Jv.to_bool (Jv.call states "has" [| path |])) in
-    ignore (Jv.call ed "setState" [| call "stateOf" [| path |] |]);
+    ignore (Jv.call ed "setState" [| state_of (Jv.to_jstr path) |]);
     ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", Jv.of_list Fun.id [
-        Jv.call (get "editorTheme") "reconfigure" [| if Js.truthy (call "isDark" [||]) then Cm.get "oneDark" else Jv.of_list Fun.id [] |];
-        Jv.call (get "editorKeys") "reconfigure" [| !App_settings.keys |];
-        Jv.call (get "editorSpell") "reconfigure" [| App_spelling.spell_for path |] ] |] |]);
+        Jv.call ((Lazy.force editor_theme)) "reconfigure" [| if Js.truthy (call "isDark" [||]) then Cm.get "oneDark" else Jv.of_list Fun.id [] |];
+        Jv.call ((Lazy.force editor_keys)) "reconfigure" [| !App_settings.keys |];
+        Jv.call ((Lazy.force editor_spell)) "reconfigure" [| App_spelling.spell_for path |] ] |] |]);
     if Js.truthy line then begin
       let doc = Jv.get (Jv.get ed "state") "doc" in
       let at = line_of doc (Jv.to_int line) in

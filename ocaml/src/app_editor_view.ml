@@ -10,19 +10,7 @@ open App
 let new_ name args = Jv.new' (Jv.get Jv.global name) args
 let cm = Cm.get
 
-let states = lazy (new_ "Map" [||]) (* path → EditorState *)
-let open_path = ref Jv.null
-(* The version of the texts sent to the worker (the output says which it
-   is made of) *)
-let text_version = ref 0
-let edited = lazy (new_ "Set" [||]) (* paths edited, not yet saved in the project *)
-
-let compartment () = Jv.new' (cm "Compartment") [||]
-let editor_theme = lazy (compartment ()) (* see setTheme *)
-let editor_keys = lazy (compartment ())  (* see setKeys *)
-let editor_spell = lazy (compartment ()) (* see spellFor *)
-
-let is_tex_open () = App_definitions.is_tex_file !open_path
+let is_tex_open () = App_definitions.is_tex_file (Js.nullable Jv.of_jstr (open_path ()))
 let tex_completion = lazy (Jv.of_list Fun.id [ Jv.obj [| "autocomplete", Jv.callback ~arity:1 (fun context ->
     if is_tex_open () then Jv.apply (Lazy.force App_definitions.tex_complete) [| context |] else Jv.null) |] ])
 
@@ -57,13 +45,12 @@ let common = lazy (
         let changes = Jv.get update "changes" in
         if Js.truthy (Jv.get update "docChanged") then begin
           let before = Jv.get (Jv.get update "startState") "doc" in
-          (match !the_overlay with
-           | Some o when Js.truthy !open_path ->
-             Overlay.edited o (Jv.to_jstr !open_path) changes before (Jv.get (Jv.get update "state") "doc")
+          (match !the_overlay, open_path () with
+           | Some o, Some path -> Overlay.edited o path changes before (Jv.get (Jv.get update "state") "doc")
            | _ -> ());
           App_editor.on_edit changes;
           (* (after on_edit: the outline waits from this edit) *)
-          if Js.truthy !open_path then App_outline.edited (Jv.to_jstr !open_path) changes before
+          Option.iter (fun path -> App_outline.edited path changes before) (open_path ())
         end
         else if Js.truthy (Jv.get update "selectionSet") then
           App_editor.on_cursor (List.exists (fun t -> Jv.to_bool (Jv.call t "isUserEvent" [| Jv.of_string "select.preview" |]))
@@ -72,19 +59,18 @@ let common = lazy (
 let extensions = lazy (Jv.of_list Fun.id (cm "basicSetup" :: Lazy.force common))
 let create_state doc extensions =
   Jv.call (cm "EditorState") "create" [| Jv.obj [| "doc", doc; "extensions", extensions |] |]
-let editor = lazy (Jv.new' (cm "EditorView")
-                     [| Jv.obj [| "parent", Brr.El.to_jv (el "source");
-                                  "state", Jv.call (cm "EditorState") "create" [| Jv.obj [| "extensions", Lazy.force extensions |] |] |] |])
+let make_editor () =
+  Jv.new' (cm "EditorView")
+    [| Jv.obj [| "parent", Brr.El.to_jv (el "source");
+                 "state", Jv.call (cm "EditorState") "create" [| Jv.obj [| "extensions", Lazy.force extensions |] |] |] |]
 
 (* The files of a shared project are edited in their Y.Text, with an
    undo history of the edits made here (collab.ml) *)
-let state_texts = lazy (new_ "Map" [||]) (* path → the Y.Text of its state *)
 let state_of path =
-  let states = Lazy.force states and state_texts = Lazy.force state_texts in
-  let state = Jv.call states "get" [| path |] in
+  let state = Jv.call states "get" [| Jv.of_jstr path |] in
   let shared = shared () in
-  let ytext = match shared with Some sh -> Collab.text sh (Jv.to_jstr path) | None -> Jv.null in
-  let known = Jv.call state_texts "get" [| path |] in
+  let ytext = match shared with Some sh -> Collab.text sh path | None -> Jv.null in
+  let known = Jv.call state_texts "get" [| Jv.of_jstr path |] in
   let known = if Jv.is_none known then Jv.null else known in
   let state = if Js.truthy state && not (Jv.strict_equal known ytext) then Jv.null else state in
   if Js.truthy state then state
@@ -95,44 +81,29 @@ let state_of path =
         create_state (Jv.call ytext "toString" [||]) (Jv.of_list Fun.id (
             cm "collabSetup"
             :: Jv.apply (cm "yCollab") [| ytext; sh.sawareness;
-                                         Jv.obj [| "undoManager", Collab.undo_manager sh (Jv.to_jstr path) |] |]
+                                         Jv.obj [| "undoManager", Collab.undo_manager sh path |] |]
             :: Authors.authorship ytext sh (fun () -> !App_sharing.show_authors)
             :: Lazy.force common))
       | _ ->
-        create_state (Jv.of_jstr (Project.decode_text (Option.get (file (Jv.to_jstr path)))))
+        create_state (Jv.of_jstr (Project.decode_text (Option.get (file path))))
           (Lazy.force extensions) in
-    ignore (Jv.call states "set" [| path; state |]);
-    ignore (Jv.call state_texts "set" [| path; ytext |]);
+    ignore (Jv.call states "set" [| Jv.of_jstr path; state |]);
+    ignore (Jv.call state_texts "set" [| Jv.of_jstr path; ytext |]);
     state
   end
 
-(* The text of an edited file that the worker has, so that changes can be
-   sent as patches: path → { doc, ascii, changes } (see app_editor.ml) *)
-let sent_texts = lazy (new_ "Map" [||])
-
-let editor_state path =
-  if Jv.strict_equal path !open_path then Jv.get (Lazy.force editor) "state"
-  else Jv.call (Lazy.force states) "get" [| path |]
-
-let doc () = Jv.get (Jv.get (Lazy.force editor) "state") "doc"
+let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
 let get_text () = Jv.call (doc ()) "toString" [||]
 let set_text text =
-  ignore (Jv.call (Lazy.force editor) "dispatch"
+  ignore (Jv.call (editor ()) "dispatch"
             [| Jv.obj [| "changes", Jv.obj [| "from", Jv.of_int 0; "to", Jv.get (doc ()) "length"; "insert", text |] |] |])
 
+let setup () =
+  the_editor := Some (make_editor ());
+  state_of_ref := state_of
+
 let exports =
-  let o = Jv.obj [|
-      "setup", Jv.callback ~arity:1 (fun _ ->
-          Jv.obj [| "states", Lazy.force states; "edited", Lazy.force edited;
-                    "editorTheme", Lazy.force editor_theme; "editorKeys", Lazy.force editor_keys;
-                    "editorSpell", Lazy.force editor_spell; "editor", Lazy.force editor;
-                    "stateTexts", Lazy.force state_texts; "sentTexts", Lazy.force sent_texts |]);
-      "stateOf", Jv.callback ~arity:1 state_of;
-      "editorState", Jv.callback ~arity:1 editor_state;
-      "getText", Jv.callback ~arity:1 (fun _ -> get_text ());
-      "setText", Jv.callback ~arity:1 (fun text -> set_text text; Jv.undefined);
-    |] in
-  Js.property o "openPath" ~get:(fun () -> !open_path) ~set:(fun x -> open_path := x; Jv.undefined);
-  Js.property o "textVersion" ~get:(fun () -> Jv.of_int !text_version)
-    ~set:(fun x -> text_version := Jv.to_int x; Jv.undefined);
-  o
+  Jv.obj [|
+    "getText", Jv.callback ~arity:1 (fun _ -> get_text ());
+    "setText", Jv.callback ~arity:1 (fun text -> set_text text; Jv.undefined);
+  |]

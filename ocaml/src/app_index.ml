@@ -13,7 +13,6 @@ let tags_version = ref Jstr.empty
 let strict = Jv.strict_equal
 let raf f = Jv.call Jv.global "requestAnimationFrame" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |]
 let caf id = ignore (Jv.call Jv.global "cancelAnimationFrame" [| id |])
-let open_path () = get "openPath"
 let num x = Jv.to_float x
 
 (* The index, or None without the clock *)
@@ -36,7 +35,7 @@ let text_of (path : Jstr.t) : Tarray.uint8 option =
   match file path with
   | None -> None
   | Some data ->
-    let sent = Jv.call (get "sentTexts") "get" [| key |] in
+    let sent = Jv.call (sent_texts) "get" [| key |] in
     let doc = if Jv.is_none sent then Jv.undefined else Jv.get sent "doc" in
     let source = if Jv.is_none doc then Tarray.to_jv data else doc in
     match Js.Tbl.find_opt sent_bytes path with

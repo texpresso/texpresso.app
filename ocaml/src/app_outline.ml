@@ -144,7 +144,7 @@ let flush_edits () =
   List.iter (fun (path, (changes, before)) ->
       let after = match open_path () with
         | Some p when Jstr.equal p path -> editor_doc ()
-        | _ -> let s = Jv.call (states ()) "get" [| Jv.of_jstr path |] in if Jv.is_none s then Jv.undefined else Jv.get s "doc" in
+        | _ -> let s = Jv.call states "get" [| Jv.of_jstr path |] in if Jv.is_none s then Jv.undefined else Jv.get s "doc" in
       if not (Jv.is_none after) then begin
         let move (e : Outline.entry) =
           if not (Jstr.equal e.file path) || e.line > Jv.to_int (Jv.get before "lines") then e
@@ -170,7 +170,7 @@ let rec update ?(done_ = false) () =
       let busy = busy () in
       if not busy then Jv.set !js "changesUntaken" Jv.false';
       let pending = Js.truthy (get "debounce") || Js.truthy (get "dirty")
-                    || Jv.to_int (Jv.get (get "edited") "size") > 0 || Js.truthy (get "changesUntaken") in
+                    || Jv.to_int (Jv.get (edited) "size") > 0 || Js.truthy (get "changesUntaken") in
       if not done_ && pending then render ()
       else begin
         let t = App_index.tag_index () in

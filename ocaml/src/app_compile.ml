@@ -196,7 +196,7 @@ let send_files () =
       (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| pending_put |]));
     let removed = Jv.call (Jv.get Jv.global "Array") "from" [| pending_remove |] in
     List.iter (fun path -> Images.forget images (Jv.to_string path)) (Jv.to_list Fun.id removed);
-    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "remove", removed; "version", get "textVersion" |]);
+    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "remove", removed; "version", (Jv.of_int !text_version) |]);
     ignore (Jv.call pending_put "clear" [||]);
     ignore (Jv.call pending_remove "clear" [||]);
     (* Pages may show a changed picture with the same XDV *)
@@ -622,21 +622,21 @@ let start_worker () =
   ignore (call "flushEdits" [||]);
   ignore (Jv.call (get "pendingPut") "clear" [||]);
   ignore (Jv.call (get "pendingRemove") "clear" [||]);
-  ignore (Jv.call (get "sentTexts") "clear" [||]);
-  let open_path = get "openPath" in
-  let open_state = if Js.truthy open_path then call "editorState" [| open_path |] else open_path in
+  ignore (Jv.call (sent_texts) "clear" [||]);
+  let open_path = (Js.nullable Jv.of_jstr (open_path ())) in
+  let open_state = if Js.truthy open_path then editor_state (Jv.to_jstr open_path) else open_path in
   let overlay = !the_overlay in
   if Js.truthy open_state && overlay <> None then begin
-    let version = Jv.to_int (get "textVersion") + 1 in
-    Jv.set !js "textVersion" (Jv.of_int version);
+    let version = Jv.to_int ((Jv.of_int !text_version)) + 1 in
+    text_version := version;
     Overlay.sent (Option.get overlay) (Jv.to_jstr open_path) (Jv.get open_state "doc") version
   end;
   let files = Project.entries (project ()) in
-  List.iter (fun (path, _) -> ignore (call "sentWhole" [| Jv.of_jstr path; get "textVersion" |])) files;
+  List.iter (fun (path, _) -> ignore (call "sentWhole" [| Jv.of_jstr path; (Jv.of_int !text_version) |])) files;
   if files <> [] then begin
     let put = Jv.obj [||] in
     List.iter (fun (path, data) -> Jv.set' put path (Tarray.to_jv data)) files;
-    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "version", get "textVersion" |])
+    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "version", (Jv.of_int !text_version) |])
   end
 
 (* The engine cannot be interrupted: terminate the worker, and start a new

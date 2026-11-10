@@ -54,7 +54,7 @@ let linked link =
 let apply entries =
   let rest = List.filter (fun (path, data) ->
       let text =
-        if Jv.strict_equal (Jv.of_jstr path) (get "openPath") && not (source_hidden ())
+        if Jv.strict_equal (Jv.of_jstr path) ((Js.nullable Jv.of_jstr (open_path ()))) && not (source_hidden ())
            && Project.is_text path (Some data)
         then Some (Project.decode_text data) else None in
       match text with

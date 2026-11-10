@@ -108,9 +108,9 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   let run f = ignore (Sync.guard f) in
   let sh = Collab.create project project.share
       ~is_open:(fun path ->
-          let texts = get "stateTexts" and path = Jv.of_jstr path in
+          let texts = state_texts and path = Jv.of_jstr path in
           let text = Jv.call texts "get" [| path |] in
-          Jv.strict_equal path (get "openPath") && Js.truthy text
+          Jv.strict_equal path ((Js.nullable Jv.of_jstr (open_path ()))) && Js.truthy text
           && (match shared () with Some sh -> Jv.strict_equal text (Collab.text sh (Jv.to_jstr path)) | None -> false))
       ~signaling:(Config.get "SIGNALING_URL") ~ice_servers:(Config.get "ICE_SERVERS")
       ~on_peers:(fun count -> offer_keep count; render_share ())
@@ -142,10 +142,10 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
 (* The editor states, made again (shared or not) *)
 let rebind_states () =
   ignore (call "flushEdits" [||]);
-  ignore (Jv.call (get "states") "clear" [||]);
-  ignore (Jv.call (get "stateTexts") "clear" [||]);
-  let path = get "openPath" in
-  Jv.set !js "openPath" Jv.null;
+  ignore (Jv.call (states) "clear" [||]);
+  ignore (Jv.call (state_texts) "clear" [||]);
+  let path = (Js.nullable Jv.of_jstr (open_path ())) in
+  the_open_path := None;
   ignore (call "openFile" [| path |])
 
 let start_sharing () : unit Fut.or_error =

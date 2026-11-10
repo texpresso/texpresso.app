@@ -20,7 +20,6 @@ let paths () = Project.paths (p ())
 let is_main path = match main () with Some m -> Jstr.equal m path | None -> false
 let has path = has_file path
 let data_of path = match file path with Some d -> Tarray.to_jv d | None -> Jv.undefined
-let open_path () = let o = get "openPath" in if Jv.is_none o then None else Some (Jv.to_jstr o)
 let is_open path = match open_path () with Some o -> Jstr.equal o path | None -> false
 let folders () = Project.folders (p ())
 let set_folders l = Project.set_folders (p ()) l
@@ -624,10 +623,10 @@ let rec read_entry ?(prefix = Jstr.empty) entry : (Jstr.t * Jv.t) list Fut.t =
 let project_zip () : Blob.t Fut.or_error =
   save_edits ();
   (* Edits not sent yet are taken from the editor *)
-  let edited = get "edited" in
+  let edited = edited in
   let text path =
     if Jv.to_bool (Jv.call edited "has" [| Jv.of_jstr path |]) then
-      let st = call "editorState" [| Jv.of_jstr path |] in
+      let st = editor_state path in
       if Jv.is_none st then None else Some (Jv.to_jstr (Jv.call (Jv.get st "doc") "toString" [||]))
     else None in
   Zip.make_zip (List.map (fun path ->

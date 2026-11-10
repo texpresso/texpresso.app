@@ -52,7 +52,7 @@ let go_to_source (index, x, y) =
           let path = project_file found.file in
           let line = found.line in
           open_file ~line path;
-          if strict (open_path ()) (Jv.of_jstr path) then begin
+          if is_open path then begin
             let pos = pos_of (editor_doc ()) line found.column in
             ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [|
                 "selection", Jv.obj [| "anchor", Jv.of_int pos |];
@@ -130,7 +130,7 @@ let range_of (place : Tags.place) unit =
 type drag = {
   id : Jv.t; x : float; y : float; point : int * float * float;
   mutable unit : int; mutable moved : bool; mutable extend : bool;
-  anchor_path : Jv.t; anchor_pos : int;
+  anchor_path : Jstr.t option; anchor_pos : int;
   mutable place : (Tags.place * Jstr.t) option; mutable seq : int; mutable frame : Jv.t;
   mutable pressed : bool; mutable cancelled : bool }
 let drag : drag option ref = ref None
@@ -139,17 +139,16 @@ let is_drag d = match !drag with Some x -> x == d | None -> false
 (* The selection of a drag, to the place head: from the range of its start
    (or the anchor of the editor, with Shift) to that of head *)
 let select_to d ((head, head_path) : Tags.place * Jstr.t) =
-  let head_path = Jv.of_jstr head_path in
-  let place_path () = match d.place with Some (_, p) -> Jv.of_jstr p | None -> Jv.undefined in
+  let is_place_path () = match d.place with Some (_, p) -> Jstr.equal p head_path | None -> false in
   let go =
-    if not (strict head_path (open_path ())) then begin
-      if d.extend || not (strict head_path (place_path ())) then false
+    if not (is_open head_path) then begin
+      if d.extend || not (is_place_path ()) then false
       else begin
-        ignore (call "openFile" [| head_path |]);
-        strict (open_path ()) head_path
+        open_file head_path;
+        is_open head_path
       end
     end else true in
-  if go && (if d.extend then strict d.anchor_path head_path else strict (place_path ()) head_path) then begin
+  if go && (if d.extend then Option.equal Jstr.equal d.anchor_path (Some head_path) else is_place_path ()) then begin
     let from = if d.extend then d.anchor_pos, d.anchor_pos else range_of (fst (Option.get d.place)) d.unit in
     let to_ = range_of head d.unit in
     let anchor, end_ = if fst to_ < fst from then snd from, fst to_ else fst from, snd to_ in
@@ -207,7 +206,7 @@ let pressed d =
 let platform =
   let p = Jv.to_jstr (Jv.get (Jv.get Jv.global "navigator") "platform") in
   if Js.test (Js.re "Mac|iPhone|iPad") p then "mac" else if Js.test (Js.re "Win") p then "win" else "linux"
-let editable () = Js.truthy (open_path ()) && not (Js.truthy (Dom.get_prop (el "source") "hidden"))
+let editable () = open_path () <> None && not (Js.truthy (Dom.get_prop (el "source") "hidden"))
 let run_key names =
   editable () &&
   let ed = editor () in
@@ -264,10 +263,10 @@ let mod_ = if platform = "mac" then "⌘" else "Ctrl+"
 let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 = r.y1 }
 
 let show_in_preview () =
-  let path = open_path () in
-  if not (Js.truthy path) || Js.truthy (Dom.get_prop (el "source") "hidden") then false
-  else begin
-    let path = Jv.to_jstr path in
+  match open_path () with
+  | None -> false
+  | Some _ when Js.truthy (Dom.get_prop (el "source") "hidden") -> false
+  | Some path -> begin
     reveal "pdf";
     let slide = if !App_slides.slides then App_slides.slide_of_cursor () else None in
     match slide with
@@ -308,7 +307,7 @@ let changes_untaken = ref false (* changes sent, the engine not rolled back for 
 (* The mark with the pages laid out, or the pages it needs *)
 let mark_tags_now scroll =
   if not (Js.truthy (get "busy")) then changes_untaken := false;
-  if Js.truthy (get "debounce") || Js.truthy (get "dirty") || Jv.to_int (Jv.get (get "edited") "size") > 0 || !changes_untaken then None
+  if Js.truthy (get "debounce") || Js.truthy (get "dirty") || Jv.to_int (Jv.get (edited) "size") > 0 || !changes_untaken then None
   else match !tags with
     | None -> None
     | Some tags ->
@@ -316,7 +315,7 @@ let mark_tags_now scroll =
     let state = Jv.get (editor ()) "state" in
     let doc = Jv.get state "doc" and main = Jv.get (Jv.get state "selection") "main" in
     let head = Jv.to_int (Jv.get main "head") and anchor = Jv.to_int (Jv.get main "anchor") in
-    let line, column = place_of doc head and path = Jv.to_jstr (open_path ()) in
+    let line, column = place_of doc head and path = Option.get (open_path ()) in
     let preview = preview () in
     let count = Preview.count preview in
     let near = match preview_at path line with Some p -> p | None -> preview.current in
@@ -381,7 +380,7 @@ let mark_cursor ?(scroll = false) () =
   incr mark_request;
   (* (the preview follows the cursor: no need to show its line) *)
   Dom.set_prop (el "to-preview") "hidden" (Jv.of_bool (show_cursor ()));
-  if not (show_cursor ()) || not (Js.truthy (open_path ())) || Js.truthy (Dom.get_prop (el "source") "hidden") then
+  if not (show_cursor ()) || open_path () = None || Js.truthy (Dom.get_prop (el "source") "hidden") then
     Preview.mark (preview ()) None []
   else
     (* the edits shown before the engine has them: the caret in them *)
@@ -411,7 +410,7 @@ let open_preview_menu e =
     ignore (Fut.map (fun place ->
         let ed = editor () in
         (match place with
-        | Some ((place : Tags.place), path) when strict (Jv.of_jstr path) (open_path ()) ->
+        | Some ((place : Tags.place), path) when is_open path ->
           let state = Jv.get ed "state" in
           let pos = pos_of (Jv.get state "doc") place.line place.column in
           if not (List.exists (fun r -> not (Js.truthy (Jv.get r "empty")) && Jv.to_int (Jv.get r "from") <= pos && pos <= Jv.to_int (Jv.get r "to"))

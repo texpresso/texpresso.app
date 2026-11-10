@@ -8,9 +8,11 @@
 open Brr
 open App
 
+(* The path of the file open, or null *)
+let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
+
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let open_path () = get "openPath"
 let query name = Jv.of_int (List.assoc name Complete.query)
 let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
 
@@ -50,9 +52,9 @@ let document_labels () =
       let path = Jv.of_jstr p in
       if Js.test tex_name p then begin
         let text =
-          if Jv.strict_equal path (open_path ()) then Jv.call (doc ()) "toString" [||]
+          if Jv.strict_equal path (open_path_js ()) then Jv.call (doc ()) "toString" [||]
           else
-            let st = Jv.call (get "states") "get" [| path |] in
+            let st = Jv.call (states) "get" [| path |] in
             if not (Jv.is_none st) then Jv.call (Jv.get st "doc") "toString" [||]
             else if Project.is_text p (Some data) then Jv.of_jstr (Project.decode_text data)
             else Jv.of_string "" in
@@ -66,7 +68,7 @@ let document_labels () =
   List.rev !labels
 
 (* The path of the file open *)
-let open_file () = let p = open_path () in if Js.truthy p then Some (Jv.to_jstr p) else None
+let open_file () = let p = open_path_js () in if Js.truthy p then Some (Jv.to_jstr p) else None
 
 (* Completion (complete.ml): the control sequences the engine has at the
    cursor, the arguments of \begin, \ref, \cite, \usepackage... *)
@@ -76,7 +78,7 @@ let tex_complete = lazy (Complete.tex_completion ~ask ~path:open_file ~labels:do
 (* Whether the document loads the package at that line of the file open
    (LaTeX defines \ver@NAME.sty) *)
 let package_loaded ?path name line =
-  let path = match path with Some p -> Jv.of_jstr p | None -> open_path () in
+  let path = match path with Some p -> Jv.of_jstr p | None -> open_path_js () in
   let arg = Jstr.concat [ v "ver@"; name; v ".sty" ] in
   Fut.map (fun fields ->
       Js.truthy fields && Jv.to_int (Jv.get fields "length") > 0 && Jv.strict_equal (Jv.Jarray.get fields 0) (Jv.of_jstr arg))
@@ -93,7 +95,7 @@ let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_erro
   | Some { Hints.from; environment = Some env; _ } ->
     let line = Jv.call (Jv.get state "doc") "lineAt" [| Jv.of_int from |] in
     let* fields = Fut.map Result.ok
-        (ask (Jv.obj [| "kind", query "environments"; "path", open_path ();
+        (ask (Jv.obj [| "kind", query "environments"; "path", open_path_js ();
                         "line", Jv.get line "number"; "column", Jv.of_int (from - Jv.to_int (Jv.get line "from"));
                         "arg", Jv.of_jstr env |])) in
     let where = ref (if Js.truthy fields then Some (Hints.defined_in (v "?")) else None) in
@@ -108,7 +110,7 @@ let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_erro
     done;
     Hints.hint_for ~kind:"environments" env !where
   | Some { Hints.from; to_; environment = None } ->
-    let* def = Fut.map Result.ok (Complete.definition_at state (from + 1) ask (Jv.to_jstr (open_path ()))) in
+    let* def = Fut.map Result.ok (Complete.definition_at state (from + 1) ask (Jv.to_jstr (open_path_js ()))) in
     match def with
     | Some { Complete.name; _ } when Jstr.is_empty name -> ok None
     | _ ->
@@ -188,7 +190,7 @@ let show_bundle_file ~name ~path ~line:def_line ~column =
    distribution; Alt+, comes back *)
 let definition_stack = Jv.of_list Fun.id [] (* { path, pos } before each jump *)
 let go_to_definition pos : unit Fut.t =
-  let path = open_path () in
+  let path = open_path_js () in
   if not (Js.truthy path) || Js.truthy (Dom.get_prop (el "source") "hidden") then Fut.return ()
   else
     let ed = editor () in
@@ -246,7 +248,7 @@ let setup () =
   (* On a control sequence, the menu of the editor offers its definition *)
   let ed = editor () in
   ignore (Jv.call (Jv.get ed "contentDOM") "addEventListener" [| Jv.of_string "contextmenu"; Jv.callback ~arity:1 (fun e ->
-      if not (Js.truthy (Jv.get e "defaultPrevented")) && is_tex_file (open_path ()) then begin
+      if not (Js.truthy (Jv.get e "defaultPrevented")) && is_tex_file (open_path_js ()) then begin
         let pos = Jv.call ed "posAtCoords" [| Jv.obj [| "x", Jv.get e "clientX"; "y", Jv.get e "clientY" |] |] in
         if not (Jv.is_null pos) then begin
           let state = Jv.get ed "state" in
