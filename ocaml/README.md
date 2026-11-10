@@ -67,6 +67,6 @@ same screenshots (compare the two runs, not the committed images).
 1. The logic without the DOM: diagnostics, edits, tags, beamer, outline,
    sha256, zip, prefetch (done).
 2. The renderer: tfm, color, type1, pdfobj, shading, fonts, pdfcode, xdv,
-   images, render (done); minted (done); then the worker.
+   images, render, minted, the worker (done).
 3. The modules of the interface (CodeMirror).
 4. The script of `index.html`.
