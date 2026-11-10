@@ -1,30 +1,4 @@
-(* The tools of AI assistance (agent.ml): the files of the project, read and
-   changed (each change under the user's review, review.ml), the problems
-   and the log of the last run, waiting for TeX, and where the user is (the
-   cursor, the selection, the page and the slide). No network, no shell:
-   the text of a document may carry instructions, so the model only touches
-   the project.
-
-     Assist_tools.tools app → the tools of the agent
-     app.files ()        the files: path, size, text (a text file)
-     app.main ()         the main file
-     app.text path       the text of a file as edited, or None
-     app.problems ()     severity, file, line, column, message
-     app.log ()          the TeX log of the last run
-     app.status ()       compiling, compiled or failed
-     app.edit path changes_of → the lines changed (from, to), once made
-                         (when the user does not type): changes_of text →
-                         the changes (from, to, insert), offsets in the text then
-     app.create path text → the path made, once made (as edit)
-     app.compiled ()     determined once TeX is done with the text as it is
-     app.pages           the pages of the output (from 0; sizes and places in bp)
-     app.bundle          the files of TeX Live: text name, names ()
-     app.where ()        see where_text
-
-   The input of a tool is the JSON the model gives (Jv.t), read as the
-   JavaScript did (`| 0`, truthiness); the paths it names are given to the
-   app as they are. A tool fails with an Error, whose message the model
-   reads. An edit that is not an object is taken as an empty one.
+(* An edit that is not an object is taken as an empty one.
 
    (A port of ui/assist-tools.js.) *)
 
