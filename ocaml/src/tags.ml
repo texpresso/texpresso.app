@@ -193,7 +193,7 @@ let entry_of t tag =
   let lo = ref 0 and hi = ref (Array.length t.log) in
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
-    if t.log.(mid).clock <= tag then lo := mid + 1 else hi := mid
+    if (Array.unsafe_get t.log mid).clock <= tag then lo := mid + 1 else hi := mid
   done;
   !lo - 1
 
@@ -201,7 +201,7 @@ let entry_of t tag =
    last sent by default): -1 if an edit replaced it. A character of a line
    is at the offset of the line plus its column. *)
 let offset_of ?(target = inf) t i tag =
-  let e = t.log.(i) in
+  let e = Array.unsafe_get t.log i in (* (i: from entry_of) *)
   let b = e.offset + (tag - e.clock) in
   match t.edits, file_of t e with
   | Some edits, Some file -> Edits.forward ~target edits file e.version b
@@ -285,26 +285,25 @@ let stretches t file line0 column0 line1 column1 text_of =
   | Some data ->
     let p0 = byte_at data (line_start data line0) column0
     and p1 = byte_at data (line_start data line1) column1 in
-    let within = Hashtbl.create 8 in (* version → p0, p1 in the text of that version *)
+    let within = Fonts.Ints.create 8 in (* version → p0, p1 in the text of that version *)
     let out = ref [] in
     Array.iteri (fun i (e : entry) ->
-        match file_of t e with
-        | Some f when Js.Str.equal f file ->
+        if e.file >= 0 && e.file < Array.length t.files && Js.Str.equal (Array.unsafe_get t.files e.file) file then begin
           let end_ = entry_end t i in
           (* (in the text the entry was read in) *)
           let q0, q1 =
-            match Hashtbl.find_opt within e.version with
+            match Fonts.Ints.find_opt within e.version with
             | Some q -> q
             | None ->
               let q = (offset_in t i p0, offset_in t i p1) in
-              Hashtbl.replace within e.version q;
+              Fonts.Ints.replace within e.version q;
               q
           in
           let at q = if q = inf then inf else e.clock + (q - e.offset) in
           let from = max e.clock (at q0) and to_ = min end_ (at q1) in
           if from < to_ || (from = to_ && from >= e.clock && from < end_) then
             out := { lo = e.clock; hi = end_; from; to_ } :: !out
-        | _ -> ())
+        end)
       t.log;
     List.rev !out
 
@@ -471,23 +470,36 @@ let caret_at ?hint ?(behind = false) t pages file line column text_of =
 
 (* The offset in file (the text last sent) of the character of tag, or -1
    (another file, replaced by an edit) *)
-let offset_in_file t tag file =
-  let i = entry_of t tag in
+(* The offset in file of tag in the entry i *)
+let offset_in_entry t i tag file =
   if i < 0 then -1
   else
-    let e = t.log.(i) in
-    if e.file >= 0 && e.file < Array.length t.files && Js.Str.equal t.files.(e.file) file then offset_of t i tag
+    let e = Array.unsafe_get t.log i in
+    if e.file >= 0 && e.file < Array.length t.files && Js.Str.equal (Array.unsafe_get t.files e.file) file then begin
+      let b = e.offset + (tag - e.clock) in
+      match t.edits with Some edits -> Edits.forward ~target:inf edits file e.version b | None -> b
+    end
     else -1
+
+let offset_in_file t tag file = offset_in_entry t (entry_of t tag) tag file
+
+(* entry_of, trying the entry hint first (that of a glyph before) *)
+let entry_near t tag hint =
+  let log = t.log in
+  if hint >= 0 && (Array.unsafe_get log hint).clock <= tag
+     && (hint + 1 = Array.length log || (Array.unsafe_get log (hint + 1)).clock > tag) then hint
+  else entry_of t tag
 
 (* The glyph of file nearest to offset there, on pages: before it rather
    than after at the same distance (the caret after it): page, glyph,
    after, distance *)
 let nearest_in_file t pages file offset =
-  let best = ref None and best_distance = ref max_int in
+  let best = ref None and best_distance = ref max_int and entry = ref (-1) in
   List.iter (fun { index; glyphs } ->
       for k = 0 to Array.length glyphs - 1 do
-        let g = glyphs.(k) in
-        let b = offset_in_file t g.tag file in
+        let g = Array.unsafe_get glyphs k in
+        entry := entry_near t g.tag !entry;
+        let b = offset_in_entry t !entry g.tag file in
         if b >= 0 then begin
           let distance = abs (b - offset) * 2 + (if b >= offset then 1 else 0) in
           if distance < !best_distance then begin

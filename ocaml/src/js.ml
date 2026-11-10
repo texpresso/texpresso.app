@@ -168,12 +168,42 @@ module Str = struct
   external append : Jstr.t -> Jstr.t -> Jstr.t = "texpresso_str_append"
 end
 
-(* Hash tables of strings of JavaScript *)
-module Tbl = Hashtbl.Make (struct
-    type t = Jstr.t
-    let equal = Str.equal
-    let hash = Str.hash
-  end)
+(* Tables keyed by strings of JavaScript: JavaScript Maps (whose strings
+   keep their hash, and which iterate in the order of insertion), with
+   the functions of Hashtbl the app uses *)
+module Tbl : sig
+  type 'a t
+  val create : int -> 'a t
+  val find_opt : 'a t -> Jstr.t -> 'a option
+  val find : 'a t -> Jstr.t -> 'a
+  val mem : 'a t -> Jstr.t -> bool
+  val replace : 'a t -> Jstr.t -> 'a -> unit
+  val remove : 'a t -> Jstr.t -> unit
+  val length : 'a t -> int
+  val reset : 'a t -> unit
+  val iter : (Jstr.t -> 'a -> unit) -> 'a t -> unit
+  val fold : (Jstr.t -> 'a -> 'b -> 'b) -> 'a t -> 'b -> 'b
+end = struct
+  type 'a t = Jv.t
+  external create : unit -> 'a t = "texpresso_map_create"
+  external get : 'a t -> Jstr.t -> Jv.t = "texpresso_map_get"
+  external mem : 'a t -> Jstr.t -> bool = "texpresso_map_has"
+  external replace : 'a t -> Jstr.t -> 'a -> unit = "texpresso_map_set"
+  external remove : 'a t -> Jstr.t -> unit = "texpresso_map_delete"
+  external length : 'a t -> int = "texpresso_map_size"
+  external reset : 'a t -> unit = "texpresso_map_clear"
+  let create _ = create ()
+  (* (no OCaml value is undefined) *)
+  let find_opt t k = let v = get t k in if Jv.is_undefined v then None else Some (Obj.magic v)
+  let find t k = let v = get t k in if Jv.is_undefined v then raise Not_found else Obj.magic v
+  let iter f t =
+    Array.iter (fun e -> f (Jv.to_jstr (Jv.Jarray.get e 0)) (Obj.magic (Jv.Jarray.get e 1)))
+      (Jv.to_array Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| t |]))
+  let fold f t init =
+    let acc = ref init in
+    iter (fun k v -> acc := f k v !acc) t;
+    !acc
+end
 
 (* [x | 0] of a value of JavaScript (ToInt32) *)
 external to_int32 : Jv.t -> int = "texpresso_int32"
