@@ -3,10 +3,11 @@
 
 BUNDLE ?= tt2026
 
-.PHONY: help engine format serve bundle prefetch test-packages deploy check-deploy
+.PHONY: help ocaml engine format serve bundle prefetch test-packages deploy check-deploy
 
 help:
-	@echo "make engine                  the engine (the profile make -C engine remembers)"
+	@echo "make ocaml                   the modules of the app written in OCaml, app/ocaml.js (ocaml/)"
+	@echo "make engine                  the engines (engine/)"
 	@echo "make format                  the format of the local app, build/txetex.fmt"
 	@echo "make serve                   the app on http://localhost:8000/beta/"
 	@echo "make bundle [BUNDLE=tt2026]  the bundle, its format and prefetch lists (bundles/build.py)"
@@ -15,13 +16,16 @@ help:
 	@echo "make deploy CONF=my.conf     deploy everything, checked first (deploy/deploy.sh release)"
 	@echo "make check-deploy CONF=...   check a deployment"
 
+ocaml:
+	$(MAKE) -C ocaml
+
 engine:
 	$(MAKE) -C engine
 
 format:
 	$(MAKE) -C engine format
 
-serve:
+serve: ocaml
 	$(MAKE) -C app
 
 bundle:

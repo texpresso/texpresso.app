@@ -1,0 +1,10 @@
+; The modules of the app ported to OCaml, in one script made by js_of_ocaml
+; (texpresso.bc.js, copied to app/ocaml.js by the Makefile): it sets
+; globalThis.texpresso_ocaml, whose fields are the exports of each module,
+; which the JavaScript modules of the same names re-export (app/ui/X.js).
+(executable
+ (name texpresso)
+ (modes js)
+ (libraries brr)
+ (js_of_ocaml
+  (flags (:standard --target-env=browser))))
