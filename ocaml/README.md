@@ -18,7 +18,10 @@ Each JavaScript module `app/X.js` becomes `ocaml/src/x.ml`:
   so that the two can be compared line by line; idioms come later.
 - **Brr, or small helpers of `js.ml`, for the builtins** (regular
   expressions, TextDecoder, Infinity...), with the behaviour of JavaScript
-  where it differs from Brr's (a non-fatal decoder, truthiness).
+  where it differs from Brr's (a non-fatal decoder, truthiness, `s[i]`).
+  What OCaml cannot express (syntax: `import()`) is in `runtime.js`.
+- **Asynchronous functions** return futures of results (`Fut.or_error`);
+  their bridges give promises, rejected with the error of JavaScript.
 - **A temporary bridge**: `exports`, at the end of the module, gives the
   JavaScript API of the original module, converting values both ways.
   `texpresso.ml` registers it in `globalThis.texpresso_ocaml`, and `app/X.js`
@@ -45,8 +48,8 @@ browser tests run (`tests/cursor/run.sh`...).
 
 ## Order
 
-1. The logic without the DOM: diagnostics, edits, tags (done), beamer,
-   outline, sha256, zip, prefetch.
+1. The logic without the DOM: diagnostics, edits, tags, beamer, outline,
+   sha256, zip (done), prefetch.
 2. The renderer (pdfobj, color, xdv..., minted) and the worker.
 3. The modules of the interface (CodeMirror).
 4. The script of `index.html`.
