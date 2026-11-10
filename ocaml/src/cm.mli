@@ -52,7 +52,7 @@ module Changes : sig
   (** [map_pos c pos assoc]: [c.mapPos(pos, assoc)] (assoc -1 or 1: the
       side a position at an insertion sticks to). *)
 
-  val iter_changed_ranges : t -> (int -> int -> int -> int -> 'a) -> unit
+  val iter_changed_ranges : t -> (int -> int -> int -> int -> unit) -> unit
   (** [f from_a to_a from_b to_b] for each range changed (a: before, b:
       after). *)
 end
@@ -110,5 +110,5 @@ module View_plugin : sig
       each update, [decorations] it shows now. *)
 end
 
-val queue_microtask : (unit -> 'a) -> unit
+val queue_microtask : (unit -> unit) -> unit
 (** [queueMicrotask(f)] *)
