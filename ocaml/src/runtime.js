@@ -90,3 +90,9 @@ function texpresso_dv_u32f(v, i) { return v.getUint32(i); }
 function texpresso_dv_s32(v, i) { return v.getInt32(i); }
 //Provides: texpresso_u8_get
 function texpresso_u8_get(a, i) { return a[i]; }
+//Provides: texpresso_re_exec
+function texpresso_re_exec(re, s) { return re.exec(s); }
+//Provides: texpresso_re_test
+function texpresso_re_test(re, s) { return re.test(s) ? 1 : 0; }
+//Provides: texpresso_str_replace_re
+function texpresso_str_replace_re(s, re, by) { return s.replace(re, by); }
