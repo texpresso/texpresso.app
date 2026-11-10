@@ -32,9 +32,7 @@
      update t                             (* after an edit, or a page drawn *)
      move_caret t                         (* the caret, if the overlay is shown *)
 
-   The preview, the viewer (its documents, fonts, layouts), the tags, the
-   texts and changes of CodeMirror and the overrides given to the preview
-   are values of JavaScript, used as ui/overlay.js does.
+   The texts and changes are CodeMirror's (values of JavaScript).
 
    (A port of ui/overlay.js.) *)
 
@@ -71,9 +69,8 @@ type font = {
 (* A glyph of a page drawn, with its place in the text of the file (off: a
    byte offset, or -1), the character of its code (ch) and its rank (n) *)
 type glyph = {
-  g : Jv.t; (* as drawn (tagged of the layout) *)
-  dvi : Jv.t;
-  dfont : Jv.t;
+  dvi : Xdv.dvi_ref;
+  dfont : Fonts.def option;
   pos : int;
   dend : int;
   x0 : float; x1 : float; y0 : float; y1 : float; baseline : float;
@@ -82,7 +79,7 @@ type glyph = {
   ch : int;
 }
 
-type record = { bytes : Brr.Tarray.uint8; rdoc : Jv.t; glyphs : glyph array; rpath : Jstr.t; version : Jv.t }
+type record = { bytes : Brr.Tarray.uint8; rdoc : Xdv.doc; glyphs : glyph array; rpath : Jstr.t; version : int }
 
 (* A text (CodeMirror's Text) as a string and its UTF-8 bytes *)
 type text = { string : Jstr.t; tbytes : Brr.Tarray.uint8; ascii : bool }
@@ -90,32 +87,34 @@ type text = { string : Jstr.t; tbytes : Brr.Tarray.uint8; ascii : bool }
 (* A file: the versions sent, and the edits since the text first (each one
    changes the text before it into its doc) *)
 type file = {
-  mutable versions : (Jv.t * Jv.t) list; (* (version, doc), the oldest first *)
+  mutable versions : (int * Jv.t) list; (* (version, doc), the oldest first *)
   mutable first : Jv.t;
   mutable log : (Jv.t * Jv.t) list; (* (changes, doc) *)
 }
 
-type shown = { override : Jv.t; mutable layout : Jv.t option }
+(* The override shown, the layout drawn of it, and the caret placed in a
+   layout of it *)
+type shown = { override : Preview.override; mutable layout : Xdv.result option; place_caret : Xdv.result -> unit }
 
 type t = {
-  preview : Jv.t;
-  viewer : Jv.t;
-  tags : unit -> Jv.t; (* the tags (tags.ml), or null *)
-  path : unit -> Jv.t; (* the file in the editor *)
+  preview : Preview.t;
+  viewer : Render.viewer;
+  tags : unit -> Tags.t option;
+  path : unit -> Jstr.t option; (* the file in the editor *)
   doc : unit -> Jv.t; (* its text (a CodeMirror Text), or null *)
   head : unit -> int; (* the place of the caret *)
-  version_of : Jv.t -> Jv.t; (* the version of the texts of an output, or undefined *)
+  version_of : Brr.Tarray.uint8 -> int option; (* the version of the texts of an output *)
   enabled : unit -> bool; (* whether to show the edits (the settings) *)
   files : file Js.Tbl.t;
   records : (int, record) Hashtbl.t; (* page index → *)
   texts : Jv.t; (* WeakMap: Text → text *)
-  fonts : Jv.t; (* Map: font definition → font *)
+  fonts : (Fonts.def, font option) Hashtbl.t;
   mutable shown : shown option; (* the override shown, as drawn *)
 }
 
 let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled =
   { preview; viewer; tags; path; doc; head; version_of; enabled; files = Js.Tbl.create 16; records = Hashtbl.create 16;
-    texts = Jv.new' (Jv.get Jv.global "WeakMap") [||]; fonts = Jv.new' (Jv.get Jv.global "Map") [||]; shown = None }
+    texts = Jv.new' (Jv.get Jv.global "WeakMap") [||]; fonts = Hashtbl.create 16; shown = None }
 
 let file t path doc =
   match Js.Tbl.find_opt t.files path with
@@ -147,7 +146,7 @@ let doc_at t path version =
   match Js.Tbl.find_opt t.files path with
   | None -> Jv.null
   | Some f ->
-    match List.find_opt (fun (ver, _) -> num ver <= num version) (List.rev f.versions) with
+    match List.find_opt (fun (ver, _) -> ver <= version) (List.rev f.versions) with
     | Some (_, d) when not (Jv.is_none d) -> d
     | _ -> Jv.null
 
@@ -168,43 +167,37 @@ let changes_since t path doc =
 
 (* What the overlay needs of a font: None if not known (a native font not
    loaded yet) *)
-let font t def : font option =
-  if not (Js.truthy def) then None
-  else begin
-    let cached = Jv.call t.fonts "get" [| def |] in
-    if not (Jv.is_undefined cached) then Some (Obj.magic cached : font)
-    else begin
-      let fonts = Jv.get t.viewer "fonts" in
-      let info =
-        if Jv.strict_equal (Jv.get def "kind") (Jv.of_string "tfm") && not (Js.truthy (Jv.get def "opentype")) then begin
-          let m = Jv.call fonts "metrics" [| def |] in
-          if not (Js.truthy m) then None
-          else begin
-            let scale = Jv.get def "scale" in
-            let width ch = if ch < 256 then num (Jv.call m "width" [| Jv.of_int ch; scale |]) else 0. in
-            let space =
-              let s = if Jv.is_none (Jv.get m "space") then Jv.undefined else Jv.call m "space" [| scale |] in
-              if Js.truthy s then num s else 0.3 *. num scale in
-            Some { code = (fun ch -> if ch >= 32 && ch < 127 && width ch > 0. then ch else 0); char = Fun.id;
-                   advance = width; space }
-          end
-        end else begin
-          let cmap = Jv.call fonts "cmap" [| Jv.get def "name" |] in
-          if not (Js.truthy cmap) then None
-          else begin
-            let units = num (Jv.get cmap "unitsPerEm") in
-            let extend = let e = Jv.get def "extend" in if Jv.is_none e then 65536. else num e in
-            let size = num (Jv.get def (if Js.truthy (Jv.get def "opentype") then "scale" else "size")) *. extend /. 65536. /. units in
-            let glyph ch = int (Jv.call cmap "glyph" [| Jv.of_int ch |]) in
-            let advance id = num (Jv.call cmap "advance" [| Jv.of_int id |]) *. size in
-            let space = let s = advance (glyph 32) in if s <> 0. && not (Float.is_nan s) then s else 0.25 *. size *. units in
-            Some { code = glyph; char = (fun ch -> int (Jv.call cmap "char" [| Jv.of_int ch |])); advance; space }
-          end
-        end in
-      Option.iter (fun info -> ignore (Jv.call t.fonts "set" [| def; Jv.repr info |])) info;
+let font t (def : Fonts.def option) : font option =
+  match def with
+  | None -> None
+  | Some def ->
+    match Hashtbl.find_opt t.fonts def with
+    | Some (Some f) -> Some f
+    | _ ->
+      let fonts = t.viewer.fonts in
+      let info = match def with
+        | Tfm d when not d.opentype ->
+          (match Fonts.metrics fonts def with
+           | None -> None
+           | Some m ->
+             let scale = float d.scale in
+             let width ch = if ch < 256 then m.width ch scale else 0. in
+             Some { code = (fun ch -> if ch >= 32 && ch < 127 && width ch > 0. then ch else 0); char = Fun.id;
+                    advance = width; space = 0.3 *. scale })
+        | _ ->
+          match Fonts.cmap fonts (Fonts.def_name def) with
+          | None -> None
+          | Some cmap ->
+            let units = cmap.cmap_units_per_em in
+            let extend, size = match def with
+              | Tfm d -> 65536., float d.scale
+              | Native n -> float n.extend, float n.size in
+            let size = size *. extend /. 65536. /. units in
+            let advance id = cmap.advance id *. size in
+            let space = let s = advance (cmap.glyph 32) in if s <> 0. && not (Float.is_nan s) then s else 0.25 *. size *. units in
+            Some { code = cmap.glyph; char = cmap.char; advance; space } in
+      if info <> None then Hashtbl.replace t.fonts def info;
       info
-    end
-  end
 
 let text t doc : text =
   let cached = Jv.call t.texts "get" [| doc |] in
@@ -221,42 +214,31 @@ let byte_offset x index = if x.ascii then index else Brr.Tarray.length (Js.encod
 
 (* The page index of the output drawn: its glyphs, with their places in the
    file of the editor (byte offsets in the text of its version) *)
-let drawn ?source t index page =
+let drawn ?source t index (page : Xdv.result) =
   let source_bytes, source_doc = match source with
-    | Some s -> Jv.get s "bytes", Jv.get s "doc"
-    | None -> Jv.get t.viewer "bytes", Jv.get t.viewer "doc" in
-  let tags = t.tags () and path = t.path () in
-  let version = t.version_of source_bytes in
-  if not (Js.truthy tags) || Js.truthy (Jv.get tags "empty") || not (Js.truthy path) || Jv.is_undefined version then
-    Hashtbl.remove t.records index
-  else begin
-    let path = Jv.to_jstr path in
-    let tagged = let x = opt page "tagged" in if Jv.is_none x then [] else Jv.to_list Fun.id x in
+    | Some s -> s
+    | None -> t.viewer.bytes, t.viewer.doc in
+  match t.tags (), t.path (), t.version_of source_bytes with
+  | Some tags, Some path, Some version when not (Tags.empty tags) ->
     let glyphs = ref [] and n = ref 0 in
-    List.iter (fun g ->
-        let dvi = Jv.get g "dvi" in
-        if Js.truthy dvi then begin
-          let tag = Jv.get g "tag" in
-          let i = int (Jv.call tags "entryOf" [| tag |]) in
-          let e = if i >= 0 then Jv.Jarray.get (Jv.get tags "log") i else Jv.null in
-          let off =
-            if Js.truthy e
-               && Jv.strict_equal (Jv.Jarray.get (Jv.get tags "files") (int (Jv.get e "file"))) (Jv.of_jstr path)
-               && num tag < num (Jv.call tags "entryEnd" [| Jv.of_int i |])
-            then int (Jv.call tags "offsetOf" [| Jv.of_int i; tag; version |])
-            else -1 in
-          let dfont = Jv.get dvi "font" in
-          let ch = match font t dfont with Some f -> f.char (int (Jv.get dvi "code")) | None -> -1 in
-          let f k = num (Jv.get g k) in
-          glyphs := { g; dvi; dfont; pos = int (Jv.get dvi "pos"); dend = int (Jv.get dvi "end");
-                      x0 = f "x0"; x1 = f "x1"; y0 = f "y0"; y1 = f "y1"; baseline = f "baseline";
-                      n = !n; off; ch } :: !glyphs;
-          incr n
-        end)
-      tagged;
+    Array.iter (fun (g : Xdv.tagged) ->
+        let tag = g.tag in
+        let i = Tags.entry_of tags tag in
+        let off =
+          if i >= 0 && (let e = tags.log.(i) in e.file >= 0 && e.file < Array.length tags.files && Jstr.equal tags.files.(e.file) path)
+             && tag < Tags.entry_end tags i
+          then Tags.offset_of ~target:version tags i tag
+          else -1 in
+        let dfont = g.dvi.dfont in
+        let ch = match font t dfont with Some f -> f.char g.dvi.code | None -> -1 in
+        glyphs := { dvi = g.dvi; dfont; pos = g.dvi.pos; dend = g.dvi.dend;
+                    x0 = g.tx0; x1 = g.tx1; y0 = g.ty0; y1 = g.ty1; baseline = g.baseline;
+                    n = !n; off; ch } :: !glyphs;
+        incr n)
+      page.ptagged;
     Hashtbl.replace t.records index
-      { bytes = Brr.Tarray.of_jv source_bytes; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
-  end
+      { bytes = source_bytes; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
+  | _ -> Hashtbl.remove t.records index
 
 (* How much the glyphs of a page are the characters of the text at their
    places (letters and digits): the fraction of them. Not all are (in math,
@@ -320,7 +302,7 @@ let round = Js.round
 let literal_spaces record base g0 at =
   let lines = Hashtbl.create 16 and keys = ref [] in
   Array.iter (fun g ->
-      if g.off >= 0 && Jv.strict_equal g.dfont g0.dfont then begin
+      if g.off >= 0 && g.dfont = g0.dfont then begin
         let key = round (g.baseline *. 2.) in
         if not (Hashtbl.mem lines key) then begin Hashtbl.replace lines key []; keys := key :: !keys end;
         Hashtbl.replace lines key (Hashtbl.find lines key @ [ g ])
@@ -370,26 +352,24 @@ type place = {
   mutable glyph : int array; (* (word) the glyph of each character, or -1 *)
 }
 
-type edit = Not_here | Cannot | Override of Jv.t
+type edit = Not_here | Cannot | Override of shown
 
 exception Cannot_edit
 
-let rec make ?only t : Jv.t =
-  let path = t.path () and now = t.doc () in
-  if not (Js.truthy path) || not (Js.truthy now) || not (t.enabled ()) then Jv.null
-  else begin
-    let path = Jv.to_jstr path in
-    let mark = let m = Jv.get t.preview "markIndex" in if Jv.is_none m then Jv.get t.preview "current" else m in
-    let mark = int mark in
+let rec make ?only t : shown option =
+  let now = t.doc () in
+  match t.path () with
+  | Some path when Js.truthy now && t.enabled () ->
+    let mark = match t.preview.mark_index with Some m -> m | None -> t.preview.current in
     let pages = match only with Some i -> [ i ] | None -> [ mark; mark - 1; mark + 1 ] in
     let rec go = function
-      | [] -> Jv.null
+      | [] -> None
       | index :: rest ->
         match Hashtbl.find_opt t.records index with
         | Some r when Jstr.equal r.rpath path ->
           let base = doc_at t path r.version in
           if not (Js.truthy base) then go rest
-          else if Jv.strict_equal base now then Jv.null
+          else if Jv.strict_equal base now then None
           else begin
             match changes_since t path base with
             | Some changes when int (Jv.get changes "length") = int (Jv.get base "length")
@@ -397,13 +377,13 @@ let rec make ?only t : Jv.t =
                                 && agreement r.glyphs (text t base).tbytes >= min_agreement ->
               (match edit t index r base changes now with
                | Not_here -> go rest
-               | Cannot -> Jv.null
-               | Override o -> o)
+               | Cannot -> None
+               | Override o -> Some o)
             | _ -> go rest
           end
         | _ -> go rest in
     go pages
-  end
+  | _ -> None
 
 (* The page rec (of the text base) with changes (to the text now): the
    override, Cannot if it cannot be shown, Not_here if they are not on it *)
@@ -433,7 +413,7 @@ and edit t index record base_doc changes now =
         | _ -> places := { a = !a; b = !b; na = 0; nb = 0; glyphs = [||]; chars = [||]; word = false;
                            starts = [||]; nops = 0; glyph = [||] } :: !places);
     let places = List.rev !places in
-    let s = num (Jv.call (Jv.get (Jv.get Jv.global "texpresso_ocaml") "xdv") "unitInBp" [| record.rdoc |]) in
+    let s = Xdv.unit_in_bp record.rdoc in
     let cuts = ref [] and edited = ref [] in
     let all = record.glyphs in
     List.iter (fun p ->
@@ -463,9 +443,9 @@ and edit t index record base_doc changes now =
           if g0.off <> ba && not (ligature (Some g0)) then raise Cannot_edit;
           if Array.exists (fun x -> (not (in_place x) && not (ligature (Some x))) || Float.abs (x.baseline -. g0.baseline) > 0.5) g then
             raise Cannot_edit;
-          let word = Js.truthy (Jv.get g0.dvi "word") in
+          let word = g0.dvi.word in
           let font = match font t g0.dfont with Some f -> f | None -> raise Cannot_edit in
-          if Array.exists (fun x -> not (Jv.strict_equal x.dfont g0.dfont) || Js.truthy (Jv.get x.dvi "word") <> word) g then
+          if Array.exists (fun x -> x.dfont <> g0.dfont || x.dvi.word <> word) g then
             raise Cannot_edit;
           (* the characters: their codes and advances, spaces as advances *)
           let chars = Array.of_list (List.map (fun c ->
@@ -503,7 +483,7 @@ and edit t index record base_doc changes now =
           (* the moves between the glyphs replaced (glue, kerns): undone *)
           let extent = (g.(Array.length g - 1).x1 -. g0.x0) /. s in
           if not word then begin
-            let widths = Array.fold_left (fun w x -> w +. num (Jv.get x.dvi "width")) 0. g in
+            let widths = Array.fold_left (fun w x -> w +. Option.value x.dvi.dwidth ~default:Float.nan) 0. g in
             let rest = round (extent -. widths) in
             let ops = ref [] and count = ref 0 in
             p.starts <- Array.map (fun ch ->
@@ -548,10 +528,10 @@ and edit t index record base_doc changes now =
     if edited = [] then Not_here
     else begin
       (* The page edited *)
-      let pages = Jv.get record.rdoc "pages" in
-      let page = Jv.Jarray.get pages index in
-      if not (Js.truthy page) then raise Cannot_edit;
-      let start = int (Jv.get page "start") and end_ = int (Jv.get page "end") in
+      let pages = record.rdoc.pages in
+      if index >= Array.length pages then raise Cannot_edit;
+      let page = pages.(index) in
+      let start = page.start and end_ = page.end_ in
       (* (in the order applied; the cuts as JavaScript keeps them: in place) *)
       let cuts = sort_cuts (List.rev !cuts) in
       let out = ref (Array.init (end_ - start) (fun i -> Js.byte record.bytes (start + i))) in
@@ -565,9 +545,8 @@ and edit t index record base_doc changes now =
       let bytes = Brr.Tarray.create Brr.Tarray.Uint8 (start + Array.length !out) in
       Brr.Tarray.set_tarray bytes ~dst:0 (Brr.Tarray.sub ~stop:start record.bytes);
       Brr.Tarray.set_tarray bytes ~dst:start page_bytes;
-      let doc = Js.merge record.rdoc (Jv.obj [| "pages", Jv.call pages "slice" [| Jv.of_int 0; Jv.of_int (index + 1) |] |]) in
-      Jv.Jarray.set (Jv.get doc "pages") index
-        (Js.merge page (Jv.obj [| "end", Jv.of_int (start + Array.length !out) |]));
+      let doc = { record.rdoc with pages = Array.init (index + 1) (fun i ->
+          if i = index then { page with end_ = start + Array.length !out } else pages.(i)) } in
       (* The caret at head (in the text now): (pos, index, after), a glyph
          of the page edited and the side of it, or None *)
       let inverse = Jv.call changes "invert" [| base_doc |] in
@@ -599,75 +578,42 @@ and edit t index record base_doc changes now =
           let h = byte_offset base (Cm.Changes.map_pos inverse head 1) in
           let at off = Array.find_opt (fun g -> g.off = off && not (removed g)) record.glyphs in
           List.find_map (fun (g, after) ->
-              Option.map (fun g ->
-                  let i = Jv.get g.dvi "index" in
-                  (moved cuts g.pos, (if Jv.is_none i then 0 else int i), after)) g)
+              Option.map (fun g -> (moved cuts g.pos, Option.value g.dvi.index ~default:0, after)) g)
             [ at h, false; at (h - 1), true; at (h + 1), false ] in
-      let override = Jv.obj [|
-          "index", Jv.of_int index; "bytes", Brr.Tarray.to_jv bytes; "doc", doc; "pageBytes", Brr.Tarray.to_jv page_bytes;
-          "base", Brr.Tarray.to_jv (Brr.Tarray.sub ~start ~stop:end_ record.bytes) |] in
-      let place_caret layout =
+      let override = { Preview.index; obytes = bytes; odoc = doc; page_bytes;
+                       base = Some (Brr.Tarray.sub ~start ~stop:end_ record.bytes); on_drawn = None; rebase = None } in
+      let place_caret (layout : Xdv.result) =
         match caret_of (t.head ()) with
         | None -> ()
         | Some (pos, index_, after) ->
-          let tagged = opt layout "tagged" in
-          let found = if Jv.is_none tagged then None else List.find_opt (fun x ->
-              let dvi = Jv.get x "dvi" in
-              not (Jv.is_none dvi) && Jv.strict_equal (Jv.get dvi "pos") (Jv.of_int pos)
-              && (let i = Jv.get dvi "index" in (if Jv.is_none i then 0 else int i) = index_))
-              (Jv.to_list Fun.id tagged) in
-          Option.iter (fun g ->
-              let x = Jv.get g (if after then "x1" else "x0") in
-              ignore (Jv.call t.preview "mark" [| Jv.of_int index;
-                                                  Jv.of_list Fun.id [ Jv.obj [| "x0", x; "x1", x; "y0", Jv.get g "y0"; "y1", Jv.get g "y1" |] ];
-                                                  Jv.obj [| "kind", Jv.of_string "caret" |] |]))
+          let found = Array.find_opt (fun (x : Xdv.tagged) ->
+              x.dvi.pos = pos && Option.value x.dvi.index ~default:0 = index_) layout.ptagged in
+          Option.iter (fun (g : Xdv.tagged) ->
+              let x = if after then g.tx1 else g.tx0 in
+              Preview.mark ~kind:"caret" t.preview (Some index) [ { Xdv.x0 = x; x1 = x; y0 = g.ty0; y1 = g.ty1 } ])
             found in
-      Jv.set override "placeCaret" (Jv.callback ~arity:1 (fun layout -> place_caret layout; Jv.undefined));
-      Jv.set override "onDrawn" (Jv.callback ~arity:1 (fun layout ->
-          (match t.shown with Some s when Jv.strict_equal s.override override -> s.layout <- Some layout | _ -> ());
-          place_caret layout;
-          Jv.undefined));
-      Jv.set override "rebase" (Jv.callback ~arity:3 (fun i layout source ->
-          let i = int i in
+      let shown = { override; layout = None; place_caret } in
+      override.on_drawn <- Some (fun layout ->
+          (match t.shown with Some s when s.override == override -> s.layout <- Some layout | _ -> ());
+          place_caret layout);
+      override.rebase <- Some (fun i layout source ->
           drawn ~source t i layout;
           let next = make ~only:i t in
-          t.shown <- (if Js.truthy next then Some { override = next; layout = None } else None);
-          next));
-      Override override
+          t.shown <- next;
+          Option.map (fun (s : shown) -> s.override) next);
+      Override shown
     end
   with Cannot_edit -> Cannot
 
 let update t =
-  let override = make t in
-  t.shown <- (if Js.truthy override then Some { override; layout = None } else None);
-  ignore (Jv.call t.preview "setOverride" [| override |])
+  let shown = make t in
+  t.shown <- shown;
+  ignore (Preview.set_override t.preview (Option.map (fun s -> s.override) shown))
 
 (* The caret placed in the overlay shown (true), or none is shown *)
 let move_caret t =
-  match t.shown with
-  | Some shown when Jv.strict_equal (Jv.get t.preview "override") shown.override ->
-    Option.iter (fun layout -> ignore (Jv.call shown.override "placeCaret" [| layout |])) shown.layout;
+  match t.shown, t.preview.override with
+  | Some shown, Some o when o == shown.override ->
+    Option.iter shown.place_caret shown.layout;
     true
   | _ -> false
-
-let exports =
-  Jv.obj [|
-    "Overlay", Jv.callback ~arity:3 (fun preview viewer o ->
-        let f k = Jv.get o k in
-        let enabled = f "enabled" in
-        let t = create preview viewer
-            ~tags:(fun () -> Jv.apply (f "tags") [||]) ~path:(fun () -> Jv.apply (f "path") [||])
-            ~doc:(fun () -> Jv.apply (f "doc") [||]) ~head:(fun () -> int (Jv.apply (f "head") [||]))
-            ~version_of:(fun bytes -> Jv.apply (f "versionOf") [| bytes |])
-            ~enabled:(fun () -> if Jv.is_undefined enabled then true else Js.truthy (Jv.apply enabled [||])) in
-        Jv.obj [|
-          "_ml", Jv.repr t;
-          "edited", Jv.callback ~arity:4 (fun path changes before after ->
-              edited t (Jv.to_jstr path) changes before after; Jv.undefined);
-          "sent", Jv.callback ~arity:3 (fun path doc version -> sent t (Jv.to_jstr path) doc version; Jv.undefined);
-          "drawn", Jv.callback ~arity:3 (fun index page source ->
-              (if Jv.is_undefined source then drawn t (int index) page else drawn ~source t (int index) page); Jv.undefined);
-          "update", Jv.callback ~arity:1 (fun _ -> update t; Jv.undefined);
-          "moveCaret", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (move_caret t));
-        |]);
-  |]

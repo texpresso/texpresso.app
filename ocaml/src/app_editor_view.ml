@@ -12,10 +12,8 @@ let cm = Cm.get
 
 let states = lazy (new_ "Map" [||]) (* path → EditorState *)
 let open_path = ref Jv.null
-(* The edits shown before the engine has them (overlay.ml), and the
-   version of the texts sent to the worker (the output says which it is
-   made of) *)
-let overlay = ref Jv.null
+(* The version of the texts sent to the worker (the output says which it
+   is made of) *)
 let text_version = ref 0
 (* The edits sent, by version: the places of the clock read before them
    move with them (edits.ml, tags.ml) *)
@@ -61,8 +59,10 @@ let common = lazy (
         let changes = Jv.get update "changes" in
         if Js.truthy (Jv.get update "docChanged") then begin
           let before = Jv.get (Jv.get update "startState") "doc" in
-          if Js.truthy !open_path && not (Jv.is_none !overlay) then
-            ignore (Jv.call !overlay "edited" [| !open_path; changes; before; Jv.get (Jv.get update "state") "doc" |]);
+          (match !the_overlay with
+           | Some o when Js.truthy !open_path ->
+             Overlay.edited o (Jv.to_jstr !open_path) changes before (Jv.get (Jv.get update "state") "doc")
+           | _ -> ());
           App_editor.on_edit changes;
           (* (after on_edit: the outline waits from this edit) *)
           if Js.truthy !open_path then App_outline.edited (Jv.to_jstr !open_path) changes before
@@ -136,7 +136,6 @@ let exports =
       "setText", Jv.callback ~arity:1 (fun text -> set_text text; Jv.undefined);
     |] in
   Js.property o "openPath" ~get:(fun () -> !open_path) ~set:(fun x -> open_path := x; Jv.undefined);
-  Js.property o "overlay" ~get:(fun () -> !overlay) ~set:(fun x -> overlay := x; Jv.undefined);
   Js.property o "textVersion" ~get:(fun () -> Jv.of_int !text_version)
     ~set:(fun x -> text_version := Jv.to_int x; Jv.undefined);
   o

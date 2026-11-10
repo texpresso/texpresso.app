@@ -17,9 +17,9 @@ let doc_text () = Jv.to_jstr (Jv.call (Jv.get (state ()) "doc") "toString" [||])
 let cursor_line () =
   let s = state () in
   Jv.to_int (Jv.get (Jv.call (Jv.get s "doc") "lineAt" [| Jv.get (Jv.get (Jv.get s "selection") "main") "head" |]) "number")
-let current () = Jv.to_int (Jv.get (preview ()) "current")
-let count () = Jv.to_int (Jv.get (preview ()) "count")
-let goto page = ignore (Jv.call (preview ()) "goto" [| Jv.of_int page |])
+let current () = (preview ()).current
+let count () = Preview.count (preview ())
+let goto page = Preview.goto (preview ()) page
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 let meta () = Jv.get (project ()) "meta"
 
@@ -37,6 +37,7 @@ let slide_of_cursor () =
   let list = Beamer.frames (doc_text ()) in
   let frame = List.find_opt (fun (f : Beamer.frame) -> line >= f.from && line <= f.to_) list in
   let path = open_path () in
+  let pages_showing path l0 l1 = match path with Some p -> App_index.pages_showing p l0 l1 | None -> [] in
   let pages_of (f : Beamer.frame) = pages_showing path f.from f.to_ in
   let last l = match List.rev l with x :: _ -> Some x | [] -> None in
   let current = current () in
@@ -49,7 +50,7 @@ let slide_of_cursor () =
          stays, rather than go back to the first one meanwhile *)
       else if (match last pages with
           | Some l -> current > l
-                      && l = Jv.to_int (Jv.get (Jv.get (Jv.get (viewer ()) "doc") "pages") "length") - 1
+                      && l = Array.length (viewer ()).doc.pages - 1
                       && not (Js.truthy (call "outputComplete" [||]))
           | None -> false) then `None
       else (match pages with p :: _ -> `Page p | [] -> `Next)
@@ -73,8 +74,7 @@ let slide_of_cursor () =
   | `Next ->
     if frame <> None then None
     else
-      let p = call "previewAt" [| Js.nullable Jv.of_jstr path; Jv.of_int line |] in
-      if Jv.is_none p then None else Some (Jv.to_int p)
+      Option.bind path (fun p -> App_index.preview_at p line)
 
 (* Show the slide of the cursor, once it is in the preview *)
 let follow () =
@@ -128,9 +128,9 @@ let update_slides () =
     Dom.set_prop (el "slide-window") "hidden"
       (Jv.of_bool (not on && not (Js.truthy (Jv.get (get "slideWindow") "open"))));
     let preview = preview () in
-    ignore (Jv.call preview "setSingle" [| Jv.of_bool on |]);
+    Preview.set_single preview on;
     let zoom = Jv.get (meta ()) "zoom" in
-    ignore (Jv.call preview "setZoom" [| if on then Jv.of_string "fit-page" else if Jv.is_none zoom then Jv.of_string "fit-width" else zoom |]);
+    Preview.set_zoom preview (if on then Fit_page else if Jv.is_none zoom then Fit_width else Preview.mode_of zoom);
     update_frames ();
     if on then follow ()
   end

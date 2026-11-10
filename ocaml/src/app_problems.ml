@@ -153,7 +153,7 @@ let command_name_re = lazy (Js.re ~flags:"g" {|\\([A-Za-z@]+)|})
 let suggest_packages li (p : Diagnostics.problem) =
   match p.file, p.line with
   | Some file, Some line when Js.test (Lazy.force undefined_re) p.message && not (Jstr.is_empty file) && line <> 0 ->
-    let bytes = text_of file in
+    let bytes = Js.nullable Tarray.to_jv (App_index.text_of file) in
     let text =
       if Js.truthy bytes then
         let lines = Jv.call (Jv.of_jstr (decode bytes)) "split" [| Jv.of_string "\n" |] in

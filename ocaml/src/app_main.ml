@@ -33,9 +33,7 @@ let functions = [
   "askEngine", App_definitions.exports; "showBundleFile", App_definitions.exports;
   "packageLoaded", App_definitions.exports; "isTexFile", App_definitions.exports;
   "goToDefinition", App_definitions.exports; "goBack", App_definitions.exports;
-  "textOf", App_tags.exports; "tagIndex", App_tags.exports; "showInPreview", App_tags.exports;
-  "pagesShowing", App_tags.exports; "previewAt", App_tags.exports; "drawnGlyphs", App_tags.exports;
-  "showCursor", App_tags.exports; "markCursor", App_tags.exports; "editable", App_tags.exports;
+  "showInPreview", App_tags.exports; "showCursor", App_tags.exports; "markCursor", App_tags.exports; "editable", App_tags.exports;
   "selectedText", App_tags.exports; "runKey", App_tags.exports;
   "saveEdits", App_editor.exports; "flushEdits", App_editor.exports; "sendCursor", App_editor.exports;
   "sentWhole", App_editor.exports; "sendPatches", App_editor.exports;
@@ -53,7 +51,7 @@ let variables = [
   "fatalMessage", App_compile.exports; "needRestart", App_compile.exports; "lastEdit", App_compile.exports;
   "busy", App_compile.exports; "debounce", App_compile.exports; "dirty", App_compile.exports;
   "worker", App_compile.exports; "waitingDraw", App_compile.exports;
-  "openPath", App_editor_view.exports; "overlay", App_editor_view.exports; "textVersion", App_editor_view.exports;
+  "openPath", App_editor_view.exports; "textVersion", App_editor_view.exports;
   "markState", App_start.exports; "firstVisit", App_start.exports;
   "changesUntaken", App_tags.exports;
 ]
@@ -64,6 +62,31 @@ let variables = [
 let chan_dvi = 0 and chan_log = 1 and chan_out = 3 and chan_diag = 4
 let chan_clock = 5 and chan_files = 6 and chan_calls = 7
 let newline = 10 and record_end = 0 (* records of the diagnostics, see diagnostics.ml *)
+
+(* The preview for the tests (window.texpresso.preview) *)
+let preview_js () =
+  let o = Jv.obj [|
+      "goto", Jv.callback ~arity:1 (fun i -> Preview.goto (App.preview ()) (Jv.to_int i); Jv.undefined);
+      "pointAt", Jv.callback ~arity:2 (fun x y ->
+          match Preview.point_at (App.preview ()) (Jv.to_float x) (Jv.to_float y) with
+          | Some (index, x, y) -> Jv.obj [| "index", Jv.of_int index; "x", Jv.of_float x; "y", Jv.of_float y |]
+          | None -> Jv.null);
+      "linkAt", Jv.callback ~arity:2 (fun x y ->
+          match Preview.link_at (App.preview ()) (Jv.to_float x) (Jv.to_float y) with
+          | Some { action; _ } ->
+            Jv.obj [| "action", (match action with
+                | Some (Uri u) -> Jv.obj [| "uri", Jv.of_jstr u |]
+                | Some (Dest d) -> Jv.obj [| "dest", Jv.of_jstr d |]
+                | None -> Jv.null) |]
+          | None -> Jv.null);
+    |] in
+  Js.getter o "count" (fun () -> Jv.of_int (Preview.count (App.preview ())));
+  Js.getter o "current" (fun () -> Jv.of_int (App.preview ()).current);
+  Js.getter o "last" (fun () -> Jv.of_float (App.preview ()).last);
+  Js.property o "mode" ~get:(fun () -> Preview.mode_js (App.preview ()).mode)
+    ~set:(fun m -> (App.preview ()).mode <- Preview.mode_of m; Jv.undefined);
+  Js.getter o "scale" (fun () -> Jv.of_float (App.preview ()).scale);
+  o
 
 (* loaders: { loadDropbox, loadGitHub }, the code of Dropbox and GitHub
    loaded on demand (import() of index.html) *)
@@ -140,10 +163,9 @@ let main loaders : unit Fut.or_error =
   setup App_engine.exports;
   set "layout" (Jv.call App_layout.exports "setup" [||]);
   let preview = Jv.call App_preview.exports "setup" [||] in
-  List.iter (fun k -> set k (Jv.get preview k)) [ "viewer"; "preview"; "slideWindow"; "bundleFiles"; "downloads" ];
+  List.iter (fun k -> set k (Jv.get preview k)) [ "slideWindow"; "bundleFiles"; "downloads" ];
   setup App_slides.exports;
   setup App_tags.exports;
-  ignore (Jv.call App_tags.exports "tags" [||]);
   List.iter (fun k -> set k (Jv.get App_tags.exports k)) [ "platform"; "mod"; "editing" ];
   set "textVersionOf" (Jv.get App_compile.exports "textVersionOf");
   (* (the side shown last: the outline needs the state above) *)
@@ -157,7 +179,7 @@ let main loaders : unit Fut.or_error =
   Jv.set Jv.global "texpresso" (Jv.obj [|
       "project", project; "openFile", get "openFile"; "compile", get "compile";
       "idle", fn App_compile.exports "idle"; "getText", fn App_editor_view.exports "getText";
-      "setText", fn App_editor_view.exports "setText"; "editor", get "editor"; "preview", get "preview";
+      "setText", fn App_editor_view.exports "setText"; "editor", get "editor"; "preview", preview_js ();
       "renderPages", fn App_compile.exports "renderPages"; "run", fn App_compile.exports "run";
       "setFile", Jv.callback ~arity:2 (fun path contents -> Jv.call project "put" [| path; contents |]);
       "removeFile", Jv.callback ~arity:1 (fun path -> Jv.call project "remove" [| path |]);
@@ -176,12 +198,16 @@ let main loaders : unit Fut.or_error =
           if Js.truthy share then Jv.call Collab.exports "shareLink" [| share |] else share);
       "dvi", thunk (fun () -> Jv.get dvi "data");
       "outputs", thunk (fun () -> Jv.obj [| "log", log; "terminal", terminal; "diag", diag |]);
-      "previewAt", get "previewAt"; "pagesShowing", get "pagesShowing"; "showInPreview", get "showInPreview";
+      "previewAt", Jv.callback ~arity:2 (fun path line ->
+          Js.nullable Jv.of_int (if Js.truthy path then App_index.preview_at (Jv.to_jstr path) (Jv.to_int line) else None));
+      "pagesShowing", Jv.callback ~arity:3 (fun path l0 l1 ->
+          Jv.of_list Jv.of_int (if Js.truthy path then App_index.pages_showing (Jv.to_jstr path) (Jv.to_int l0) (Jv.to_int l1) else []));
+      "showInPreview", get "showInPreview";
       "askEngine", get "askEngine"; "goToDefinition", get "goToDefinition"; "goBack", get "goBack";
-      "tags", thunk (fun () -> Jv.call App_tags.exports "tagIndex" [||]); "textOf", get "textOf";
       "outline", thunk (fun () -> Jv.call App_outline.exports "shown" [||]);
-      "pageGlyphs", fn App_tags.exports "pageGlyphs"; "goToSource", fn App_tags.exports "goToSource";
-      "overlay", thunk (fun () -> get "overlay");
+      "goToSource", Jv.callback ~arity:1 (fun p ->
+          App_tags.go_to_source (Jv.to_int (Jv.get p "index"), Jv.to_float (Jv.get p "x"), Jv.to_float (Jv.get p "y"));
+          Jv.undefined);
       "problems", thunk (fun () -> Jv.call App_problems.exports "list" [||]);
       "worker", thunk (fun () -> get "worker");
       "folderSync", thunk (fun () -> get "folderSync");

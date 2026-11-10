@@ -4,9 +4,8 @@
    yet (overlay.ml), the downloads shown next to the status mark, the links
    of the document, and the slide window.
 
-   The viewer, the preview, the overlay and the prefetcher are their
-   objects of JavaScript (made by their constructors), for the rest of the
-   script.
+   The viewer, the preview and the overlay are those of App (the_viewer,
+   the_preview, the_overlay).
 
    (A port of a section of the script of index.html.) *)
 
@@ -88,11 +87,10 @@ let load_file name =
   | Some path -> Jv.call (Jv.get Jv.global "Promise") "resolve" [| file path |]
   | None -> Jv.call (Lazy.force bundle_files) "get" [| Jv.of_jstr name |]
 
-let viewer = lazy (Jv.new' (cons Render.exports "XdvViewer") [| Jv.callback ~arity:1 (fun n -> load_file (Jv.to_jstr n)) |])
+let load name =
+  Fut.map (function Ok b when Js.truthy b -> Some (Tarray.of_jv b) | _ -> None) (Js.await_js (load_file (Jstr.v name)))
 
-let preview_js : Jv.t option ref = ref None
-let preview () = Option.get !preview_js
-let current () = Jv.to_int (Jv.get (preview ()) "current")
+let current () = (preview ()).current
 let project_name () = (project_ml ()).name
 
 (* The slide window: the page shown in the preview, drawn to fit a window of
@@ -120,32 +118,32 @@ module Slide_window = struct
       let rec loop () : unit Fut.or_error =
         t.again <- false;
         let win = t.win and index = current () in
-        let page = Jv.Jarray.get (Jv.get (Jv.get (Lazy.force viewer) "doc") "pages") index in
+        let pages = (viewer ()).doc.pages in
         (* (not output yet, as TeX runs again: the preview shows the page of
            the last run) *)
-        t.waiting <- not (Js.truthy page);
-        if not (Js.truthy page) then ok ()
+        t.waiting <- not (index >= 0 && index < Array.length pages);
+        if t.waiting then ok ()
         else if not (Js.truthy (Jv.get win "innerWidth")) || not (Js.truthy (Jv.get win "innerHeight")) then begin
           (* (a window just opened may have no size yet) *)
           ignore (G.set_timeout ~ms:100 (fun () -> ignore (draw ())));
           ok ()
         end else begin
-          let size = Jv.get page "size" in
-          let width = Jv.to_float (Jv.get size "width") and height = Jv.to_float (Jv.get size "height") in
+          let { Xdv.width; height } = pages.(index).size in
           let f k = Jv.to_float (Jv.get win k) in
           let scale = Float.min (f "innerWidth" /. width) (f "innerHeight" /. height) in
           let dpr = let d = Jv.get win "devicePixelRatio" in if Jv.is_none d then 1. else Jv.to_float d in
           let round x = Jv.to_float (Jv.call (Jv.get Jv.global "Math") "round" [| Jv.of_float x |]) in
           let cw = Float.floor (width *. scale) and ch = Float.floor (height *. scale) in
-          let pixels = Jv.obj [| "width", Jv.of_float (round (cw *. dpr)); "height", Jv.of_float (round (ch *. dpr)) |] in
-          let* _ = Sync.await_js (Jv.call (Lazy.force viewer) "renderPage" [| Jv.of_int index; t.canvas; Jv.of_int 1; pixels |]) in
+          let pixels = round (cw *. dpr), round (ch *. dpr) in
+          let* _ = Fut.map (function Ok r -> Ok r | Error e -> Error (Jv.Error.v (Jstr.v (Printexc.to_string e))))
+              (Render.render_page ~pixels (viewer ()) index t.canvas) in
           let style = Jv.get t.canvas "style" in
           Jv.set style "width" (Jv.of_string (Dom.px cw));
           Jv.set style "height" (Jv.of_string (Dom.px ch));
           t.index <- index;
           Jv.set (Jv.get win "document") "title"
             (Jv.of_jstr (Jstr.concat [ project_name (); v (Printf.sprintf ": slide %d / %d" (index + 1)
-                                                               (Jv.to_int (Jv.get (preview ()) "count"))) ]));
+                                                               (Preview.count (preview ()))) ]));
           if t.again && is_open () then loop () else ok ()
         end in
       Fut.map (fun r ->
@@ -225,34 +223,38 @@ end
 (* Links of the document (hyperref): web addresses open in a new tab, others
    go to their destination *)
 let web_re = lazy (Js.re ~flags:"i" "^(https?|mailto|ftp):")
-let follow_link action : unit Fut.or_error =
-  let uri = Jv.get action "uri" in
-  if Js.truthy uri then begin
-    if Js.test (Lazy.force web_re) (str uri) then
-      ignore (Jv.call Jv.global "open" [| uri; Jv.of_string "_blank"; Jv.of_string "noopener" |])
-    else notify (Jstr.append (v "Link to ") (str uri));
+let follow_link (action : Xdv.action option) : unit Fut.or_error =
+  match action with
+  | None -> ok ()
+  | Some (Uri uri) ->
+    if Js.test (Lazy.force web_re) uri then
+      ignore (Jv.call Jv.global "open" [| Jv.of_jstr uri; Jv.of_string "_blank"; Jv.of_string "noopener" |])
+    else notify (Jstr.append (v "Link to ") uri);
     ok ()
-  end else begin
-    let dest = Jv.get action "dest" in
-    let viewer = Lazy.force viewer in
-    let index = Jv.to_int (Jv.call viewer "destPage" [| dest |]) in
-    if index < 0 then begin notify (Jstr.append (v "Destination not found: ") (str dest)); ok () end
+  | Some (Dest dest) ->
+    let viewer = viewer () in
+    let index = Render.dest_page viewer dest in
+    if index < 0 then begin notify (Jstr.append (v "Destination not found: ") dest); ok () end
     else
-      let* page = Sync.await_js (Jv.call viewer "layout" [| Jv.of_int index |]) in
-      let d = Jv.call (Jv.get page "dests") "get" [| dest |] in
-      (* hyperref puts destinations a little above their material *)
-      ignore (Jv.call (preview ()) "gotoPoint"
-                [| Jv.of_int index; Jv.of_float (if Js.truthy d then Float.max 0. (Jv.to_float (Jv.get d "y") -. 10.) else 0.) |]);
-      ok ()
-  end
+      Fut.map (fun r ->
+          let y = match r with
+            | Ok (page : Xdv.result) ->
+              (match List.find_opt (fun (name, _) -> Jstr.equal name dest) page.pdests with
+               (* hyperref puts destinations a little above their material *)
+               | Some (_, (d : Xdv.dest)) -> Float.max 0. (d.dy -. 10.)
+               | None -> 0.)
+            | Error _ -> 0. in
+          Preview.goto_point (preview ()) index y;
+          Ok ())
+        (Render.layout viewer index)
 
 (* (the theme's colors, as rgb(): those of the body) *)
 let page_colors () =
   let body = Jv.call Jv.global "getComputedStyle" [| El.to_jv (Document.body G.document) |] in
   let dark = Js.truthy (call "isDark" [||]) && Js.truthy (Jv.get (settings ()) "darkPages") in
-  ignore (Jv.call (preview ()) "setColors"
-            [| if dark then Jv.apply (cons Color.exports "darkPalette") [| Jv.get body "backgroundColor"; Jv.get body "color" |]
-               else Jv.null |])
+  ignore (Preview.set_colors (preview ())
+            (if dark then Color.dark_palette (Jv.to_jstr (Jv.get body "backgroundColor")) (Jv.to_jstr (Jv.get body "color"))
+             else None))
 
 let setup () =
   let page_report = ref None in
@@ -261,64 +263,63 @@ let setup () =
       if !page_report = None then
         page_report := Some (G.request_animation_frame (fun _ -> page_report := None; show_downloads ()));
       Jv.undefined));
-  let viewer = Lazy.force viewer in
+  let viewer = Render.create load in
+  the_viewer := Some viewer;
   Dom.on' (el "slide-window") Ev.click (fun _ -> Slide_window.toggle ());
   ignore (Ev.listen (Ev.Type.void (v "pagehide"))
             (fun _ -> if Slide_window.is_open () then ignore (Jv.call Slide_window.t.win "close" [||]))
             (Window.as_target G.window));
   let zoom_select = el "zoom" and page_input = el "page-input" in
   Jv.set !js "pageColors" (Jv.callback ~arity:1 (fun _ -> page_colors (); Jv.undefined));
-  let overlay () = get "overlay" in
-  let preview = Jv.new' (cons Preview.exports "Preview") [| El.to_jv (el "pages"); viewer; Jv.obj [|
-      "onPage", Jv.callback ~arity:2 (fun current count ->
+  let overlay () = Option.get !the_overlay in
+  let preview = Preview.create (el "pages") viewer
+      ~on_page:(fun current count ->
           if not (Jv.strict_equal (Jv.get (Jv.get Jv.global "document") "activeElement") (El.to_jv page_input)) then
-            Dom.set_prop page_input "value" (Jv.of_int (Jv.to_int current + 1));
-          Dom.set_prop (el "page-count") "textContent" count;
+            Dom.set_prop page_input "value" (Jv.of_int (current + 1));
+          Dom.set_prop (el "page-count") "textContent" (Jv.of_int count);
           ignore (call "sendView" [||]);
-          Slide_window.show ();
-          Jv.undefined);
-      "onDraw", Jv.callback ~arity:2 (fun index page ->
-          if Jv.strict_equal index (get "waitingDraw") then ignore (call "drawnPage" [||]);
-          if Js.truthy page then Slide_window.drawn (Jv.to_int index);
+          Slide_window.show ())
+      ~on_draw:(fun index page ->
+          if Jv.strict_equal (Jv.of_int index) (get "waitingDraw") then ignore (call "drawnPage" [||]);
           (* The caret moves with the page drawn *)
-          if Js.truthy page then begin
-            ignore (call "drawnGlyphs" [| index; page |]);
-            if Js.truthy (call "showCursor" [||]) && Js.truthy (tag_index ()) then ignore (call "markCursor" [||]);
-            ignore (Jv.call (overlay ()) "drawn" [| index; page |]);
-            ignore (Jv.call (overlay ()) "update" [||])
-          end;
-          Jv.undefined);
-      "onZoom", Jv.callback ~arity:2 (fun mode scale ->
+          Option.iter (fun page ->
+              Slide_window.drawn index;
+              App_index.drawn_glyphs index page;
+              if App_tags.show_cursor () && App_index.tag_index () <> None then App_tags.mark_cursor ();
+              Overlay.drawn (overlay ()) index page;
+              Overlay.update (overlay ()))
+            page)
+      ~on_zoom:(fun mode scale ->
+          let mode = Preview.mode_js mode in
           let custom = Option.get (Dom.query zoom_select "option[value=custom]") in
           let options = Jv.to_list El.of_jv (Jv.call (Jv.get Jv.global "Array") "from" [| Dom.get_prop zoom_select "options" |]) in
           let known = List.find_opt (fun o -> o != custom && Jv.strict_equal (Dom.get_prop o "value") (Jv.of_jstr (str mode))) options in
           Dom.set_prop custom "hidden" (Jv.of_bool (known <> None));
-          Dom.set_text custom (Jstr.append (str (Jv.call (Jv.get Jv.global "Math") "round" [| Jv.of_float (Jv.to_float scale *. 100.) |])) (v "%"));
+          Dom.set_text custom (Jstr.append (str (Jv.call (Jv.get Jv.global "Math") "round" [| Jv.of_float (scale *. 100.) |])) (v "%"));
           Dom.set_prop zoom_select "value" (match known with Some o -> Dom.get_prop o "value" | None -> Jv.of_string "custom");
           if not !App_slides.slides && not (Jv.strict_equal (Jv.get (Jv.get (project ()) "meta") "zoom") mode) then
-            ignore (Jv.call (project ()) "setMeta" [| Jv.obj [| "zoom", mode |] |]);
-          Jv.undefined);
-      "onLink", Jv.callback ~arity:1 (fun a -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard (fun () -> follow_link a)));
-    |] |] in
-  preview_js := Some preview;
+            ignore (Jv.call (project ()) "setMeta" [| Jv.obj [| "zoom", mode |] |]))
+      ~on_link:(fun a -> ignore (Sync.guard (fun () -> follow_link a))) in
+  the_preview := Some preview;
   page_colors ();
   let editor_state () = Jv.get (editor ()) "state" in
-  let overlay = Jv.new' (cons Overlay.exports "Overlay") [| preview; viewer; Jv.obj [|
-      "tags", Jv.callback ~arity:1 (fun _ -> if Js.truthy (call "showCursor" [||]) then tag_index () else Jv.null);
-      "path", Jv.callback ~arity:1 (fun _ -> get "openPath");
-      "doc", Jv.callback ~arity:1 (fun _ ->
+  let overlay = Overlay.create preview viewer
+      ~tags:(fun () -> if App_tags.show_cursor () then App_index.tag_index () else None)
+      ~path:(fun () -> let p = get "openPath" in if Js.truthy p then Some (Jv.to_jstr p) else None)
+      ~doc:(fun () ->
           let p = get "openPath" in
           if not (Js.truthy p) then p
           else if Js.truthy (Dom.get_prop (el "source") "hidden") then Jv.null
-          else Jv.get (editor_state ()) "doc");
-      "head", Jv.callback ~arity:1 (fun _ -> Jv.get (Jv.get (Jv.get (editor_state ()) "selection") "main") "head");
-      "versionOf", Jv.callback ~arity:1 (fun bytes -> Jv.call (get "textVersionOf") "get" [| bytes |]);
-      "enabled", Jv.callback ~arity:1 (fun _ -> let p = Jv.get (settings ()) "predict" in if Jv.is_none p then Jv.true' else p);
-    |] |] in
-  Jv.set !js "overlay" overlay;
+          else Jv.get (editor_state ()) "doc")
+      ~head:(fun () -> Jv.to_int (Jv.get (Jv.get (Jv.get (editor_state ()) "selection") "main") "head"))
+      ~version_of:(fun bytes ->
+          let v = Jv.call (get "textVersionOf") "get" [| Tarray.to_jv bytes |] in
+          if Jv.is_none v then None else Some (Jv.to_int v))
+      ~enabled:(fun () -> let p = Jv.get (settings ()) "predict" in Jv.is_none p || Js.truthy p) in
+  the_overlay := Some overlay;
   let zoom = Jv.get (Jv.get (project ()) "meta") "zoom" in
-  if Js.truthy zoom then Jv.set preview "mode" zoom;
-  Jv.obj [| "viewer", viewer; "preview", preview; "slideWindow", Slide_window.to_js ();
+  if Js.truthy zoom then preview.mode <- Preview.mode_of zoom;
+  Jv.obj [| "slideWindow", Slide_window.to_js ();
             "bundleFiles", Lazy.force bundle_files; "downloads", Lazy.force downloads |]
 
 let exports =
