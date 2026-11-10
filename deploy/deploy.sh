@@ -678,6 +678,9 @@ site() {
 
 app() {
   build_engine
+  # The code of the app written in OCaml, app/ocaml.js (not in git)
+  say "building app/ocaml.js"
+  make -C "$REPO/ocaml"
   say "building $OUT/app${SPLIT:+ and $SITE_OUT}${NO_SITE:+ (no site)}"
   # The site, and the app in its folder (or on its own host)
   site=$SITE_OUT/assets
@@ -690,7 +693,7 @@ app() {
     echo "warning: no dictionaries for the spell checker: run app/vendor/dictionaries/build.sh" >&2
   rsync -a --exclude '*.map' --exclude build.sh --exclude .gitignore \
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
-    "$APP/minted.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
+    "$APP/ocaml.js" "$APP/minted.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
     "$APP/renderer" "$APP/ui" "$APP/vendor" "$dir/"
   for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
@@ -1142,7 +1145,7 @@ release() {
   ENGINE_BUILD    $ENGINE_BUILD
   OUT             $OUT
   WRANGLER        $WRANGLER
-  build           make -C engine profile-retcon NO_NATIVE= NO_WASM=
+  build           make -C engine profile-retcon NO_NATIVE= NO_WASM=; make -C ocaml
 EOF
 
   say "source"
@@ -1165,7 +1168,7 @@ EOF
   done
 
   say "tools and logins"
-  for t in make emcc pkg-config rclone brotli curl rsync sha256sum awk python3 node tar; do
+  for t in make dune emcc pkg-config rclone brotli curl rsync sha256sum awk python3 node tar; do
     command -v "$t" > /dev/null 2>&1 || bad "$t not found"
   done
   set -- $WRANGLER

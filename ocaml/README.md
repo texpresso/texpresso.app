@@ -100,6 +100,6 @@ same screenshots (compare the two runs, not the committed images).
    worker (app_compile), the edits sent as patches (app_editor), the panel
    of feedback and AI assistance (app_assistance), the start and the end
    of the script (app_start), the editor's view and states
-   (app_editor_view) (done); left: the glue (the getters of ml.init, the
-   wrappers, the outputs of the runs, window.texpresso), to fold into one
-   main in OCaml.
+   (app_editor_view), and the main that sets them up in order and holds
+   the state they share (app_main): the script of index.html only imports
+   the libraries and calls it (done).
