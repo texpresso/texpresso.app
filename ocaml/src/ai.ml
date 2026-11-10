@@ -1,23 +1,4 @@
-(* The provider of AI assistance (Settings, AI assistance): where requests
-   go, in which format, with which model and key, all chosen by the user.
-   The presets only fill the endpoint and the format: any endpoint speaking
-   one of the formats works (Custom). Requests go from this browser to the
-   endpoint, never through TeXpresso's servers.
-
-     providers, formats            the presets and the formats
-     provider_config ?provider ?url ?format ()
-                                   { url; format; needs_key; preset } of the
-                                   settings (settings_config: their JSON)
-     list_models config key        → the model ids of the endpoint, or the
-                                   message of what failed
-     load_key provider, key_remembered provider, save_key provider key ~remember
-                                   the key of a provider (custom for the
-                                   custom endpoint): in localStorage if
-                                   remembered on this device, else for this
-                                   tab only (sessionStorage); never in the
-                                   settings
-
-   (A port of ui/ai.js.) *)
+(* (A port of ui/ai.js.) *)
 
 type format = { id : string; name : string }
 
