@@ -96,6 +96,6 @@ same screenshots (compare the two runs, not the committed images).
    slides, the preview, the menus, the folder sync, GitHub, the settings,
    sharing, the files pane, the tags (the selection from the preview, the
    place of the cursor), spelling, the questions to the engine (completion,
-   hints, definitions), the views of files (done); the rest, from the
-   sections the others use least to the core (the editor, the compilation
-   loop, the messages of the worker).
+   hints, definitions), the views of files, the compilation loop and the
+   worker (app_compile), the edits sent as patches (app_editor) (done);
+   left: AI assistance, the start, and the editor's view and states.

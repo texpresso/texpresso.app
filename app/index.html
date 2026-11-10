@@ -1088,7 +1088,6 @@
     import { XdvViewer } from './renderer/render.js';
     import { darkPalette } from './renderer/color.js';
     import { hoverHints, providersOf } from './ui/hints.js';
-    import { stripTags } from './renderer/xdv.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { folderSupported } from './ui/folder.js';
     // Dropbox: only with an app key in config.js (read as a namespace: a
@@ -1134,7 +1133,7 @@
         get engines() { return engines; },
         get log() { return log; },
         get changeEngine() { return changeEngine; },
-        get fatalMessage() { return fatalMessage; },
+        get fatalMessage() { return ml.compile.fatalMessage; },
         get diag() { return diag; },
         get editor() { return editor; },
         get notify() { return notify; },
@@ -1151,19 +1150,19 @@
         get folderSync() { return folderSync; }, set folderSync(v) { folderSync = v; }, get loadDropbox() { return loadDropbox; }, get loadGitHub() { return loadGitHub; },
         get outputs() { return outputs; },
         get kept() { return kept; },
-        set needRestart(value) { needRestart = value; },
+        set needRestart(value) { ml.compile.needRestart = value; },
         get compile() { return compile; },
         get renderFiles() { return renderFiles; },
         get terminal() { return terminal; },
         get updateOutline() { return updateOutline; },
-        get lastEdit() { return lastEdit; },
-        get busy() { return busy; },
+        get lastEdit() { return ml.compile.lastEdit; },
+        get busy() { return ml.compile.busy; },
         get openPath() { return openPath; }, set openPath(v) { openPath = v; }, get flushEdits() { return flushEdits; },
         get states() { return states; },
         get tagIndex() { return tagIndex; },
-        get debounce() { return debounce; },
-        get dirty() { return dirty; },
-        get edited() { return edited; }, get stateOf() { return stateOf; }, get bundleFiles() { return bundleFiles; }, get worker() { return worker; }, get editorState() { return editorState; },
+        get debounce() { return ml.compile.debounce; },
+        get dirty() { return ml.compile.dirty; },
+        get edited() { return edited; }, get stateOf() { return stateOf; }, get bundleFiles() { return bundleFiles; }, get worker() { return ml.compile.worker; }, get editorState() { return editorState; },
         get changesUntaken() { return ml.tags.changesUntaken; },
         set changesUntaken(value) { ml.tags.changesUntaken = value; },
         get clockOut() { return clockOut; }, get filesOut() { return filesOut; }, get callsOut() { return callsOut; },
@@ -1187,14 +1186,18 @@
         get dictionaryList() { return dictionaryList; }, get assist() { return assist; }, get enableAi() { return enableAi; },
         get setSpell() { return setSpell; }, get editorSpell() { return editorSpell; }, get sendPower() { return sendPower; },
         get sendView() { return sendView; },
-        get waitingDraw() { return waitingDraw; },
+        get waitingDraw() { return ml.compile.waitingDraw; },
         get drawnPage() { return drawnPage; },
         get drawnGlyphs() { return drawnGlyphs; },
         get showCursor() { return showCursor; },
         get markCursor() { return markCursor; },
         get overlay() { return overlay; },
         set overlay(o) { overlay = o; },
-        get textVersionOf() { return textVersionOf; },
+        get textVersionOf() { return ml.compile.textVersionOf; },
+        get dvi() { return dvi; }, get channels() { return channels; }, get pendingPut() { return pendingPut; }, get pendingRemove() { return pendingRemove; },
+        get textVersion() { return textVersion; }, set textVersion(v) { textVersion = v; }, get setStatus() { return setStatus; },
+        get reportCrash() { return reportCrash; }, get sentWhole() { return sentWhole; }, get downloads() { return downloads; },
+        get sendPatches() { return sendPatches; },
         get platform() { return platform; },
         get mod() { return mod; },
         get editable() { return editable; },
@@ -1225,7 +1228,6 @@
     // plus one pending with the latest files).
     // -----------------------------------------------------------
 
-    let worker = null, ready = false; // see startWorker
     const $ = id => document.getElementById(id);
     const runBtn = $('run'), mainSelect = $('main'), statusEl = $('status'), noticeEl = $('notice');
     const stdout = $('stdout'), problemsEl = $('problems');
@@ -1370,7 +1372,7 @@
         if (!made) throw new Error(`${path}: not a path in the project (relative, without ..).`);
         if (project.files.has(made)) throw new Error(`${made} exists: change it with edit_file.`);
         if (!isText(made, '')) throw new Error(`${made}: not the name of a text file.`);
-        for (let left; (left = lastEdit + AI_EDIT_IDLE_MS - performance.now()) > 0;)
+        for (let left; (left = ml.compile.lastEdit + AI_EDIT_IDLE_MS - performance.now()) > 0;)
             await new Promise(resolve => setTimeout(resolve, left));
         await new Promise(resolve => whenIdle(`ai-edit ${++aiEdits}`, resolve));
         if (project.files.has(made)) throw new Error(`${made} exists: change it with edit_file.`);
@@ -1386,7 +1388,7 @@
     let aiEdits = 0;
     const AI_EDIT_IDLE_MS = 1500;
     async function aiEdit(path, changesOf) {
-        for (let left; (left = lastEdit + AI_EDIT_IDLE_MS - performance.now()) > 0;)
+        for (let left; (left = ml.compile.lastEdit + AI_EDIT_IDLE_MS - performance.now()) > 0;)
             await new Promise(resolve => setTimeout(resolve, left));
         await new Promise(resolve => whenIdle(`ai-edit ${++aiEdits}`, resolve));
         if (!project.files.has(path)) throw new Error(`${path} is no longer in the project.`);
@@ -1589,7 +1591,7 @@
     // Crash reports (see ui/crashes.js), unless turned off in the settings
     const crashes = CRASH_URL && setupCrashes({
         url: CRASH_URL, version: VERSION, bundle: () => bundle.name,
-        backend: () => ready ? (incremental ? 'jspi' : 'sync') : null, enabled: () => settings.crashes,
+        backend: () => ml.compile.ready ? (ml.compile.incremental ? 'jspi' : 'sync') : null, enabled: () => settings.crashes,
     });
     const reportCrash = (kind, message, stack) => crashes?.report(kind, message, stack);
 
@@ -1606,10 +1608,7 @@
     // move with them (ui/edits.js, ui/tags.js)
     const sentEdits = new Edits();
     // A text sent whole (after it is the text last sent: textOf)
-    function sentWhole(path, version) {
-        const data = project.files.get(path);
-        if (data !== undefined && isText(path, data)) sentEdits.whole(path, version, textOf(path));
-    }
+    function sentWhole(path, version) { ml.editor.sentWhole(path, version); }
     const edited = new Set(); // paths edited, not yet saved in the project
 
     const editorTheme = new Compartment(); // see setTheme
@@ -1673,114 +1672,17 @@
     // from doc to the text of the editor (null if none), and ascii tells
     // that both are ASCII (byte offsets are character offsets).
     const sentTexts = new Map();
-    const unsaved = new Set(); // paths sent as patches, not yet in the project
-    let saveTimer = null;
-
-    const isAscii = bytes => {
-        for (let i = 0; i < bytes.length; i++) if (bytes[i] >= 0x80) return false;
-        return true;
-    };
-
-    // UTF-8 length of the first n UTF-16 units of s
-    function utf8Length(s, n) {
-        let bytes = n;
-        for (let k = 0; k < n; k++) {
-            const c = s.charCodeAt(k);
-            if (c < 0x80) continue;
-            if (c < 0x800) bytes += 1;
-            else if (c >= 0xd800 && c < 0xdc00) bytes += 2; // surrogate pair: 4 bytes
-            else if (c < 0xdc00 || c >= 0xe000) bytes += 2;
-        }
-        return bytes;
-    }
-
-    // UTF-8 offsets of ascending positions of a text
-    function byteOffsets(doc, positions, ascii) {
-        if (ascii) return positions;
-        const result = [];
-        let chars = 0, bytes = 0, i = 0;
-        for (const iter = doc.iter(); i < positions.length && !iter.next().done;) {
-            const str = iter.value;
-            for (; i < positions.length && positions[i] <= chars + str.length; i++)
-                result.push(bytes + utf8Length(str, positions[i] - chars));
-            bytes += utf8Length(str, str.length);
-            chars += str.length;
-        }
-        for (; i < positions.length; i++) result.push(bytes);
-        return result;
-    }
+    function byteOffsets(doc, positions, ascii) { return ml.editor.byteOffsets(doc, positions, ascii); }
 
     const editorState = path => path === openPath ? editor.state : states.get(path);
 
-    // Save the texts sent as patches in the project, and those not sent yet
-    // (they stay to be sent: edited is kept), as the page leaves
-    function saveEdits() {
-        clearTimeout(saveTimer);
-        saveTimer = null;
-        for (const path of new Set([...unsaved, ...edited])) {
-            const state = editorState(path);
-            if (state && project.files.has(path)) project.put(path, state.doc.toString(), { silent: true });
-        }
-        unsaved.clear();
-    }
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden' && !ml.leaving) { saveEdits(); project.flush(); }
-    });
-
-    // Save the edited texts in the project; the engine gets them with the
-    // next sendFiles.
-    function flushEdits() {
-        saveEdits();
-        if (openPath && states.has(openPath)) states.set(openPath, editor.state);
-        for (const path of edited) {
-            const state = states.get(path);
-            if (!state || !project.files.has(path)) continue;
-            project.put(path, state.doc.toString(), { silent: true });
-            pendingPut.add(path);
-            sentTexts.set(path, { doc: state.doc, ascii: isAscii(project.files.get(path)), changes: null });
-            overlay?.sent(path, state.doc, ++textVersion);
-            sentWhole(path, textVersion);
-        }
-        edited.clear();
-    }
-
-    // Send the edits of files the worker has as patches, the others in
-    // full (with the next sendFiles). Returns true if a patch was sent.
-    function sendPatches() {
-        let sent = false;
-        for (const path of edited) {
-            const state = editorState(path), sentText = sentTexts.get(path);
-            if (!state || !project.files.has(path)) continue;
-            if (!sentText) {
-                project.put(path, state.doc.toString(), { silent: true });
-                pendingPut.add(path);
-                sentTexts.set(path, { doc: state.doc, ascii: isAscii(project.files.get(path)), changes: null });
-                overlay?.sent(path, state.doc, ++textVersion);
-                sentWhole(path, textVersion);
-                continue;
-            }
-            if (!sentText.changes) continue;
-            const ranges = [];
-            sentText.changes.iterChanges((fromA, toA, fromB, toB, inserted) =>
-                ranges.push([fromA, toA, encoder.encode(inserted.toString())]));
-            const offsets = byteOffsets(sentText.doc, ranges.flatMap(([from, to]) => [from, to]), sentText.ascii);
-            const edits = ranges.map(([, , text], i) => [offsets[2 * i], offsets[2 * i + 1], text]);
-            const version = ++textVersion;
-            sentEdits.patch(path, version, edits);
-            worker.postMessage({ cmd: 'patch', path, edits, version }, edits.map(([, , text]) => text.buffer));
-            sentText.doc = state.doc;
-            sentText.changes = null;
-            overlay?.sent(path, state.doc, version);
-            unsaved.add(path);
-            sent = true;
-        }
-        edited.clear();
-        if (sent) {
-            clearTimeout(saveTimer);
-            saveTimer = setTimeout(saveEdits, 1000);
-        }
-        return sent;
-    }
+    // Save the texts sent as patches in the project, and those not sent
+    // yet; save the edited texts in the project; send the edits of files the
+    // worker has as patches: ocaml/src/app_editor.ml
+    function saveEdits() { ml.editor.saveEdits(); }
+    function flushEdits() { ml.editor.flushEdits(); }
+    function sendPatches() { return ml.editor.sendPatches(); }
+    ml.editor.setup();
 
     // Spell checking (ui/spell.js): off, by the browser, or by TeXpresso
     // with the dictionaries of vendor/dictionaries (in the languages of the
@@ -1822,37 +1724,10 @@
     // Files
     // -----------------------------------------------------------
     const pendingPut = new Set(), pendingRemove = new Set();
-    let needRestart = false; // the run must start again (main file changed...)
 
-    // Changes made outside of the editor (uploads, renames...)
-    project.onChange(({ put = [], remove = [], main }) => {
-        for (const path of put) {
-            pendingPut.add(path);
-            pendingRemove.delete(path);
-            edited.delete(path);
-            sentTexts.delete(path);
-            unsaved.delete(path);
-            sentWhole(path, ++textVersion);
-            if (path === openPath) saveView();
-            if (states.delete(path) && path === openPath) openFile(path);
-        }
-        for (const path of remove) {
-            pendingRemove.add(path);
-            pendingPut.delete(path);
-            states.delete(path);
-            edited.delete(path);
-            sentTexts.delete(path);
-            unsaved.delete(path);
-        }
-        // The engine cannot forget a file: start again
-        if (remove.length || main !== undefined) needRestart = true;
-        if (remove.includes(openPath) || (!openPath && put.length))
-            openFile(project.main ?? project.paths()[0] ?? null);
-        renderFiles();
-        renderMainSelect();
-        updateSlides();
-        requestCompile();
-    });
+    // Changes made outside of the editor (uploads, renames...):
+    // ocaml/src/app_editor.ml
+    ml.editor.watchProject();
 
     // The files pane: the files and folders, the hidden ones, the menu of a
     // right-click, drag and drop, uploads and archives, the project as a
@@ -1938,18 +1813,8 @@
     // -----------------------------------------------------------
     // Engine runs
     // -----------------------------------------------------------
-    let nextId = 1;
-    const pending = new Map(); // id → {resolve,reject}
-
-    function run(name) {
-        const id = nextId++;
-        setEngineHeld(false);
-        for (const output of Object.values(channels)) output.truncate(0);
-        return new Promise((resolve, reject) => {
-            pending.set(id, { resolve, reject });
-            worker.postMessage({ cmd: 'start', id, name, seeds: outputSeeds() });
-        });
-    }
+    // The runs of the engine: ocaml/src/app_compile.ml
+    function run(name) { return ml.compile.run(name); }
 
     // Outputs of the current run, assembled from offset-tagged chunks:
     // ocaml/src/app_runs.ml
@@ -1990,7 +1855,6 @@
     // -----------------------------------------------------------
     // Problems: ocaml/src/app_problems.ml
     // -----------------------------------------------------------
-    let fatalMessage = null; // the message of a run that failed (see updateProblems)
     function updateProblems() { ml.problems.updateProblems(); }
     function addPackage(name) { ml.problems.addPackage(name); }
 
@@ -2068,433 +1932,33 @@
     function runKey(...names) { return ml.tags.runKey(names); }
     function selectedText() { return ml.tags.selectedText(); }
 
-    // The engine computes the page shown first, and waits for it to be drawn
-    // before going on (see POLL_PAGE in engine/src/rmain.c); while the user types, it
-    // stops after the last page in the viewport (see TYPING_IDLE_MS in
-    // worker.js)
-    let viewSent = -1, lastSent = -1, waitingDraw = -1;
-    function sendView() {
-        if (!worker || (preview.current === viewSent && preview.last === lastSent)) return;
-        viewSent = preview.current;
-        lastSent = preview.last;
-        worker.postMessage({ cmd: 'view', page: viewSent, last: lastSent });
-        if (shownAt >= 0 && lastSent > shownAt) goingOn();
-    }
-
-    // Low power mode: the engine stops after the pages in the viewport
-    // ('shown', at shownAt), and goes on when a later one is shown, or the
-    // mode is left, or the whole document is wanted (the PDF)
-    let shownAt = -1;
-    function sendPower() {
-        worker?.postMessage({ cmd: 'power', low: settings.lowPower });
-        if (!settings.lowPower && shownAt >= 0) goingOn();
-    }
-    function wantWhole() {
-        worker?.postMessage({ cmd: 'whole' });
-        if (shownAt >= 0) goingOn();
-    }
-    function goingOn() {
-        shownAt = -1;
-        busy = true;
-        changeStart = performance.now();
-        idleMs = 0;
-        setStatus('busy', 'Compiling…');
-    }
-    function drawnPage() {
-        waitingDraw = -1;
-        worker?.postMessage({ cmd: 'drawn' });
-    }
-
-    // Output arrives in many small chunks: render at most once per frame
-    // (now when the engine waits for the page).
-    // Pages past the end of the output are removed only when the output is
-    // that of a run that finished without errors: finished is the version of
-    // the DVI when the run ended. Once a newer change rolls back, the output is truncated
-    // until the engine reaches the end again. And only once the edits pause
-    // (TRIM_QUIET ms), the engine idle: while typing, the page count and the
-    // scroll do not move, even if a run ends short of the pages shown.
-    let renderRequest = null, finished = -1, drawnVersion = -1;  // the version drawn
-    // The version of the texts the output is made of (see textVersion), and
-    // of the bytes drawn
-    let dviVersion = 0;
-    const textVersionOf = new WeakMap();
-    function scheduleRender(delay = 16) {
-        renderRequest ??= new Promise(resolve => setTimeout(() => {
-            renderRequest = null;
-            const version = dvi.version, bytes = dvi.data.slice();
-            textVersionOf.set(bytes, dviVersion);
-            resolve(preview.update(bytes, dvi.takeChanged()).then(() => {
-                // ... and not when a later update overtook this one
-                if (preview.bytes === bytes) drawnVersion = version;
-                if (version === finished) trimWhenQuiet();
-                if (ml.slides.followPending) follow();
-                if (showCursor()) markCursor();
-                slideWindow.updated();
-                return preview.count;
-            }));
-        }, delay));
-        return renderRequest;
-    }
-    const rendered = () => Promise.resolve(renderRequest).then(() => preview.rendering);
-
-    // The output drawn is that of a finished run (the pages after the
-    // last one are not those of a run going on)
-    function outputComplete() {
-        return !busy && !dirty && !debounce && !stopping && dvi.version === finished && drawnVersion === finished;
-    }
-    const TRIM_QUIET = 1000;
-    let lastEdit = -Infinity, trimTimer = null;
-    function trimWhenQuiet() {
-        clearTimeout(trimTimer);
-        const wait = lastEdit + TRIM_QUIET - performance.now();
-        if (wait > 0) {
-            trimTimer = setTimeout(trimWhenQuiet, wait);
-            return;
-        }
-        // A newer run trims when it finishes
-        if (busy || dirty || debounce || stopping || dvi.version !== finished || drawnVersion !== finished) return;
-        preview.trim();
-    }
-
-    async function renderPages() {
-        await scheduleRender();
-        await preview.invalidate();
-        return preview.count;
-    }
+    // The view and the power sent to the engine, the rendering of the
+    // output: ocaml/src/app_compile.ml
+    function sendView() { ml.compile.sendView(); }
+    function sendPower() { ml.compile.sendPower(); }
+    function drawnPage() { ml.compile.drawnPage(); }
+    function scheduleRender(delay) { return ml.compile.scheduleRender(delay); }
+    const rendered = () => ml.compile.rendered();
+    function outputComplete() { return ml.compile.outputComplete(); }
+    function renderPages() { return ml.compile.renderPages(); }
 
     // -----------------------------------------------------------
     // Compilation loop
     // -----------------------------------------------------------
-    let incremental = false; // the worker keeps runs alive (JSPI backend)
-    let live = false;        // a run is in progress, possibly waiting for changes
-    let busy = false;        // the engine is working on the latest change
-    let stopping = false;    // the run was asked to stop, to start again
-    let dirty = false, debounce = null;
-    // The times reported are from the change, without the waits of the
-    // engine for the typing to pause (idleMs, see TYPING_IDLE_MS in worker.js)
-    let changeStart = 0, idleMs = 0, lastDuration = 0, lastStatus = ['ok', 'Ready'];
     // (the side shown last: the outline needs the state above)
     if (layout.side === 'outline') showSide('outline');
-    const elapsed = () => Math.round(performance.now() - changeStart - idleMs);
-    let idleWaiters = [];
+    // The compilation loop, the export of the PDF: ocaml/src/app_compile.ml
+    function compile() { return ml.compile.compile(); }
+    function requestCompile() { ml.compile.requestCompile(); }
+    function idle() { return ml.compile.idle(); }
+    function exportPdf(options) { return ml.compile.exportPdf(options); }
+    ml.compile.setup();
 
-    function report(text, isError = false) {
-        lastStatus = [isError ? 'error' : 'ok', text];
-        setStatus(...lastStatus);
-    }
-
-    function notifyIdle() {
-        if (busy || dirty || debounce || stopping) return;
-        rendered().then(() => {
-            if (ml.slides.followPending) follow();
-            idleWaiters.forEach(resolve => resolve());
-            idleWaiters = [];
-        });
-    }
-
-    // Send the files changed since the last call; returns true if any
-    function sendFiles() {
-        if (!pendingPut.size && !pendingRemove.size) return false;
-        const put = {};
-        let pictures = false;
-        for (const path of pendingPut) {
-            if (!project.files.has(path)) continue;
-            put[path] = project.files.get(path);
-            viewer.images.forget(path);
-            if (!isText(path, put[path])) pictures = true;
-        }
-        for (const path of pendingRemove) viewer.images.forget(path);
-        worker.postMessage({ cmd: 'files', put, remove: [...pendingRemove], version: textVersion });
-        pendingPut.clear();
-        pendingRemove.clear();
-        // Pages may show a changed picture with the same XDV
-        if (pictures) preview.invalidate();
-        return true;
-    }
-
-    // Send the latest files; start a run if there is none.
-    async function compile() {
-        clearTimeout(debounce);
-        debounce = null;
-        // A running incremental engine takes patches
-        const patching = ready && live && incremental && !needRestart;
-        if (!patching) flushEdits();
-        if (!ready) return; // compiles when ready
-        const name = project.main;
-        if (live && (!incremental || needRestart)) {
-            dirty = true;
-            if (incremental && !stopping) {
-                // The main file changed or a file was removed: start again
-                stopping = true;
-                worker.postMessage({ cmd: 'stop' });
-            } else if (!incremental && performance.now() - changeStart > Math.max(1000, 2 * lastDuration)) {
-                // A run taking much longer than usual is probably stuck (TeX
-                // loops forever on \def\x{\x}\x): replace the worker.
-                restartWorker('cancelled');
-            }
-            return;
-        }
-        // The cursor first: the engine takes a snapshot before the cursor line
-        // when it gets there again, after rolling back for the change
-        sendCursor();
-        const patched = patching && sendPatches();
-        const sent = sendFiles() || patched;
-        if (sent) ml.tags.changesUntaken = true;
-        if (!name) {
-            report('No main file: create or upload a .tex file', true);
-            notifyIdle();
-            return;
-        }
-        if (live) {
-            // The running engine picks up the change
-            if (sent) {
-                busy = true;
-                changeStart = performance.now();
-                idleMs = 0;
-                setStatus('busy', 'Compiling…');
-            } else
-                notifyIdle();
-            return;
-        }
-
-        dirty = needRestart = false;
-        busy = live = true;
-        fatalMessage = null;
-        changeStart = performance.now();
-        idleMs = 0;
-        setStatus('busy', 'Compiling…');
-        let result = null, failure = null;
-        try {
-            result = await run(name);
-        } catch (err) {
-            failure = err.message;
-            // The engine failed (not stopped by the app)
-            if (err.fromWorker) reportCrash('engine', err.message, err.workerStack);
-        }
-        live = busy = false;
-        if (stopping) {
-            stopping = false;
-        } else if (failure || result?.fatal) {
-            // A failed run keeps the pages it did not reach.
-            fatalMessage = failure ?? result.fatal;
-            renderOutputs();
-            await scheduleRender();
-            const ms = elapsed();
-            const texError = firstError();
-            if (failure)
-                report(`Failed after ${ms} ms: ${failure}${texError && texError !== failure ? ' — ' + texError : ''}`, true);
-            else
-                report(`Stopped after ${ms} ms: ${texError ?? result.fatal}`, true);
-        }
-        if (dirty) compile();
-        else notifyIdle();
-    }
-
-    // The incremental engine takes changes as they come: an edit is sent
-    // at once, unless one was sent less than SEND_INTERVAL ms ago (each send
-    // copies the edited files). Otherwise a change restarts the run: edits
-    // are debounced.
-    const SEND_INTERVAL = 50;
-    let lastSend = -Infinity;
-    function requestCompile() {
-        if (incremental) {
-            if (debounce) return;
-            const delay = Math.max(0, lastSend + SEND_INTERVAL - performance.now());
-            debounce = setTimeout(() => {
-                lastSend = performance.now();
-                compile();
-            }, delay);
-            return;
-        }
-        clearTimeout(debounce);
-        debounce = setTimeout(compile, 150);
-    }
-
-    // The document is finished (again).
-    async function onDone() {
-        shownAt = -1;
-        busy = false;
-        fatalMessage = null;
-        finishOutputs();
-        setEngineHeld(false);
-        updateOutline(true);
-        // A document with errors may have lost pages by mistake: keep them
-        finished = firstError() ? -1 : dvi.version;
-        await scheduleRender();
-        const count = viewer.doc.pages.length; // not the pages kept
-        const ms = elapsed();
-        const texError = firstError();
-        if (texError) report(`${count} page(s) in ${ms} ms, with errors: ${texError}`, true);
-        else report(`${count} page(s) in ${ms} ms`);
-        lastDuration = ms;
-        notifyIdle();
-    }
-
-    // Low power mode: the pages up to page done, the engine waits for a later
-    // one to be shown
-    async function onShown(page) {
-        busy = false;
-        shownAt = page;
-        renderOutputs();
-        await scheduleRender();
-        const ms = elapsed();
-        const texError = firstError();
-        report(`${page + 1} page(s) in ${ms} ms; low power: the next ones as you scroll${texError ? ', with errors: ' + texError : ''}`,
-            !!texError);
-        notifyIdle();
-    }
-
-    // The engine seems to loop, it waits for a change.
-    async function onPaused() {
-        busy = false;
-        renderOutputs();
-        await scheduleRender();
-        const texError = firstError();
-        report(`Paused: TeX seems to loop${texError ? ' (' + texError + ')' : ''}; waiting for an edit`, true);
-        notifyIdle();
-    }
-
-    // Fatal error: the engine waits for a change, then rolls back.
-    async function onFailed(message) {
-        busy = false;
-        setEngineHeld(false);
-        fatalMessage = message;
-        renderOutputs();
-        await scheduleRender();
-        const ms = elapsed();
-        report(`Stopped after ${ms} ms: ${firstError() ?? message}; waiting for an edit`, true);
-        notifyIdle();
-    }
-
-    // The PDF of the document, made by xdvipdfmx in the worker from the XDV
-    // the preview shows, once compiled. Images it cannot include (PostScript)
-    // are left out, and said.
-    let exported = null; // resolves the export in progress
-    async function exportPdf({ download = true } = {}) {
-        if (exported) return null;
-        const button = $('export-pdf');
-        button.disabled = true;
-        let result;
-        try {
-            if (busy || dirty || debounce || settings.lowPower) notify('The PDF, once compiled…');
-            // In low power mode, the whole document (a stop at the pages shown
-            // may have been said before the worker heard it: asked again)
-            if (settings.lowPower) wantWhole();
-            await idle();
-            while (shownAt >= 0) {
-                wantWhole();
-                await idle();
-            }
-            if (!dvi.length || !worker) {
-                notify('Nothing to download yet: no page', true);
-                return null;
-            }
-            notify('Making the PDF…');
-            // (without the tags of the retcon engine, the one with a clock:
-            // 250 is another operation for xdvipdfmx, BEGIN_REFLECT, which
-            // the XDV of the other engines can have)
-            const xdv = (clockOut.length ? stripTags(dvi.data) : dvi.data).slice();
-            result = await new Promise(resolve => {
-                exported = resolve;
-                worker.postMessage({ cmd: 'export', id: nextId, xdv }, [xdv.buffer]);
-            });
-        } finally {
-            exported = null;
-            button.disabled = false;
-        }
-        const { pdf, log = '', message } = result;
-        if (log) console.log('xdvipdfmx:\n' + log);
-        const left = [...new Set([...log.matchAll(/(?:Failed to read image file: |inclusion failed for ")([^"\n]+)/g)]
-            .map(m => m[1]))];
-        if (!pdf) {
-            const error = message ?? log.match(/^error: (.*)$/m)?.[1] ?? 'unknown error';
-            notify(`No PDF: ${error}`, true);
-            return { pdf, log, left };
-        }
-        if (download) {
-            const stem = (project.main ?? 'document').split('/').pop().replace(/\.tex$/, '');
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
-            a.download = `${stem}.pdf`;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-        }
-        if (left.length)
-            notify(`PDF without ${left.join(', ')}: ${left.some(f => /\.e?ps$/i.test(f))
-                ? 'PostScript images are not supported, convert them to PDF' : 'not found'}`, true);
-        else if (firstError())
-            notify('PDF downloaded, as the preview shows it: the document has errors', true);
-        else
-            notify('PDF downloaded');
-        return { pdf, log, left };
-    }
-    $('export-pdf').addEventListener('click', () => exportPdf());
-
-    // Resolves once all changes have been compiled and rendered.
-    function idle() {
-        if (!busy && !dirty && !debounce && !stopping) return rendered().then(() => {});
-        return new Promise(resolve => idleWaiters.push(resolve));
-    }
-
-    function onEdit(changes) {
-        lastEdit = performance.now();
-        ml.slides.paged = false;
-        ml.slides.followPending = true;
-        onSlidesEdit();
-        if (openPath) {
-            edited.add(openPath);
-            const sentText = sentTexts.get(openPath);
-            if (sentText) {
-                sentText.changes = sentText.changes ? sentText.changes.compose(changes) : changes;
-                if (sentText.ascii)
-                    changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
-                        if (/[^\x00-\x7f]/.test(inserted.toString())) sentText.ascii = false;
-                    });
-            }
-        }
-        requestCompile();
-        overlay?.update();
-    }
-
-    // The engine takes a snapshot just before the cursor line.
-    let cursorTimer = null;
-    function sendCursor() {
-        clearTimeout(cursorTimer);
-        if (!worker || !openPath || $('source').hidden) return;
-        const head = editor.state.selection.main.head;
-        // The sent text is ASCII if the current one is: patches are sent
-        // just after
-        const sentText = sentTexts.get(openPath);
-        const ascii = !!sentText?.ascii;
-        const [offset] = byteOffsets(editor.state.doc, [head], ascii);
-        worker.postMessage({ cmd: 'cursor', path: openPath, offset });
-    }
-    // fromPreview: placed by a click or a drag on the preview, which shows
-    // it already (the preview does not scroll under the pointer)
-    function onCursor(fromPreview = false) {
-        ml.slides.paged = false;
-        whenIdle('outline-mark', markOutline);
-        // The caret follows at once, kept on screen
-        if (!fromPreview) ml.tags.cursorMoved = true;
-        if (showCursor() && tagIndex()) markCursor();
-        clearTimeout(cursorTimer);
-        cursorTimer = setTimeout(() => {
-            sendCursor();
-            onSlidesEdit(fromPreview);
-        }, 300);
-    }
-    // The frames and the slide shown follow the cursor and the edits
-    let slidesTimer = null;
-    function onSlidesEdit(fromPreview = false) {
-        clearTimeout(slidesTimer);
-        if (!fromPreview) ml.tags.cursorMoved = true;
-        slidesTimer = setTimeout(() => {
-            if (openPath === project.main) updateSlides();
-            updateFrames();
-            follow();
-            markCursor();
-        }, 300);
-    }
+    // What an edit or a move of the cursor starts, the cursor sent to the
+    // engine: ocaml/src/app_editor.ml
+    function onEdit(changes) { ml.editor.onEdit(changes); }
+    function sendCursor() { ml.editor.sendCursor(); }
+    function onCursor(fromPreview = false) { ml.editor.onCursor(fromPreview); }
 
     // Exposed for testing from the console.
     window.texpresso = {
@@ -2508,7 +1972,7 @@
         previewAt, pagesShowing, showInPreview, askEngine, goToDefinition, goBack,
         tags: () => tagIndex(), textOf, outline: () => ml.outline.shown(), pageGlyphs, goToSource, overlay: () => overlay,
         problems: () => ml.problems.list(),
-        worker: () => worker,
+        worker: () => ml.compile.worker,
         folderSync: () => folderSync,
         github: () => ml.github.repo(),
         written: () => outputs, kept: () => kept, seeds: () => outputSeeds(),
@@ -2516,208 +1980,9 @@
     };
 
     // -----------------------------------------------------------
-    // Incoming messages from the worker
-    // -----------------------------------------------------------
-    function onWorkerMessage(e) {
-        const data = e.data;
-        if (!data) return;
-        if (data.cmd === 'answer') return answered(data);
-
-        if (data.command === 'output') {
-            const output = channels[data.channel];
-            if (!output) return;
-            const chunk = new Uint8Array(data.data);
-            output.write(data.offset, chunk);
-            // The engine rolled back: it has the changes
-            if (output === clockOut && !chunk.byteLength) ml.tags.changesUntaken = false;
-            if (output === dvi && data.version !== undefined) dviVersion = data.version;
-            if (output === dvi && busy) scheduleRender();
-            if (output === log || output === diag || output === terminal || output === callsOut) scheduleOutputs();
-            return;
-        }
-
-        if (data.cmd === 'page') {
-            // The page shown is complete: draw it now. If it did not change,
-            // nothing is drawn: answer once drawing is over.
-            waitingDraw = data.page;
-            scheduleRender(0);
-            rendered().then(() => { if (waitingDraw === data.page) drawnPage(); });
-            return;
-        }
-
-        if (!['prefetch', 'file', 'downloads'].includes(data.cmd)) console.log('message', data);
-        switch (data.cmd) {
-            case 'ready':
-                console.log(`🟢 Main: worker ready (${data.backend} backend)`);
-                incremental = data.backend === 'jspi';
-                if (!incremental && typeof WebAssembly.Suspending !== 'function') noJspi();
-                ready = true;
-                runBtn.disabled = false;
-                setStatus('ok', 'Ready');
-                if (!live) compile();
-                break;
-
-            case 'done':
-                onDone();
-                break;
-
-            case 'outputs':
-                if (data.id === nextId - 1) gotOutputs(data);
-                break;
-
-            case 'exported':
-                exported?.(data);
-                break;
-
-            case 'paused':
-                onPaused();
-                break;
-
-            case 'shown':
-                onShown(data.page);
-                break;
-
-            // While typing, the engine waits after the pages in the viewport
-            case 'typing':
-                if (data.id === nextId - 1 && busy)
-                    setStatus('busy', `Page ${data.page + 1} in ${elapsed()} ms`);
-                if (data.id === nextId - 1) setEngineHeld(true);
-                break;
-
-            case 'idled':
-                // (a wait ended as an edit came: not before the change)
-                if (data.id === nextId - 1) idleMs += Math.min(data.ms, performance.now() - changeStart - idleMs);
-                setEngineHeld(false);
-                break;
-
-            case 'failed':
-                onFailed(data.message);
-                break;
-
-            case 'prefetch':
-                bundleFiles.want(data.names);
-                break;
-
-            case 'downloads':
-                downloads.worker = { name: data.name, count: data.count };
-                showDownloads();
-                break;
-
-            case 'file': // a font the worker downloaded
-                bundleFiles.put(data.name, data.data);
-                break;
-
-            case 'network':
-                // A bundle file could not be downloaded, even after a few
-                // attempts: TeX went on as if it did not exist
-                notify(`Could not download ${data.name} (${data.detail}): errors may follow. Run again to retry.`, true);
-                break;
-
-            case 'unchanged':
-                busy = false;
-                setStatus(...lastStatus);
-                notifyIdle();
-                break;
-
-            case 'result': {
-                const entry = pending.get(data.id);
-                if (entry) {
-                    entry.resolve(data.fatal ? { fatal: data.fatal } : data.success);
-                    pending.delete(data.id);
-                }
-                break;
-            }
-
-            case 'error':
-                console.error('🚨 Worker reported error:', data.message);
-                if (data.id === undefined) {
-                    setStatus('error', `${data.message}. Trying again…`);
-                    // With what may explain a failure to download: the service
-                    // worker, the network as the browser sees it
-                    reportCrash('load', data.message, `${data.stack ?? ''}\nservice worker: `
-                        + `${navigator.serviceWorker?.controller ? 'yes' : 'no'}, online: ${navigator.onLine}`);
-                    retryLoad();
-                }
-                for (const [id, p] of pending) {
-                    if (data.id !== undefined && data.id !== id) continue;
-                    p.reject(Object.assign(new Error(data.message), { fromWorker: true, workerStack: data.stack }));
-                    pending.delete(id);
-                }
-                break;
-
-            default:
-                console.warn('Main: unknown command', data);
-        }
-    }
-
-    // Without JSPI, compiling starts again from the start at each change:
-    // said once in this browser, then by a discreet link in the header
-    const JSPI_WARNED = 'texpresso.jspi-warned';
-    function noJspi() {
-        if (!$('no-jspi').hidden) return;
-        $('no-jspi').hidden = false;
-        let warned = false;
-        try { warned = !!localStorage.getItem(JSPI_WARNED); } catch {}
-        if (!warned) $('jspi-warning').hidden = false;
-    }
-    $('jspi-ok').addEventListener('click', () => {
-        $('jspi-warning').hidden = true;
-        try { localStorage.setItem(JSPI_WARNED, '1'); } catch {}
-    });
-
-    // Forward ?backend=jspi|sync to the worker, with the bundle and the engine
-    function startWorker() {
-        ready = false;
-        exported?.({ pdf: null, log: '', message: 'the engine was restarted' });
-        const params = new URLSearchParams(location.search);
-        params.set('bundle', bundle.name);
-        if (engine !== 'xetex') params.set('engine', engine);
-        worker = new Worker('worker.js?' + params, { type: 'module', name: 'TeXworker' });
-        worker.onmessage = onWorkerMessage;
-        viewSent = lastSent = shownAt = -1;
-        sendView();
-        sendPower();
-        worker.onerror = ev => {
-            // This catches errors that bypass the worker’s own handler
-            console.error('🛑 Uncaught worker error:', ev.message, ev);
-            reportCrash('worker', ev.message, ev.error?.stack ?? `${ev.filename}:${ev.lineno}:${ev.colno}`);
-        };
-        flushEdits();
-        pendingPut.clear();
-        pendingRemove.clear();
-        sentTexts.clear();
-        const openState = openPath && editorState(openPath);
-        if (openState) overlay?.sent(openPath, openState.doc, ++textVersion);
-        for (const path of project.files.keys()) sentWhole(path, textVersion);
-        if (project.files.size)
-            worker.postMessage({ cmd: 'files', put: Object.fromEntries(project.files), version: textVersion });
-    }
-
-    // The engine could not load (over an unstable connection, after its own
-    // attempts): a new worker in a while, or as soon as the browser is
-    // online again. What arrived is in the service worker's cache.
-    const LOAD_RETRY = 15000;
-    let loadRetry = null;
-    function retryLoad() {
-        const again = () => {
-            clearTimeout(loadRetry);
-            removeEventListener('online', again);
-            if (!ready) restartWorker('loading failed');
-        };
-        clearTimeout(loadRetry);
-        loadRetry = setTimeout(again, LOAD_RETRY);
-        addEventListener('online', again, { once: true });
-    }
-
-    // The engine cannot be interrupted: terminate the worker, and start a
-    // new one with the same files.
-    function restartWorker(reason) {
-        console.warn(`Main: restarting worker (${reason})`);
-        worker.terminate();
-        for (const p of pending.values()) p.reject(new Error(reason));
-        pending.clear();
-        startWorker();
-    }
+    // Incoming messages from the worker, its start and restart:
+    // ocaml/src/app_compile.ml
+    function startWorker() { ml.compile.startWorker(); }
 
     // -----------------------------------------------------------
     // The welcome of a first visit: what TeXpresso is, and how to start: the
@@ -2852,7 +2117,7 @@
     mainSelect.addEventListener('change', () => project.setMain(mainSelect.value || null));
     // Start again: the auxiliary files of the run are forgotten
     runBtn.addEventListener('click', () => {
-        needRestart = true;
+        ml.compile.needRestart = true;
         compile();
     });
 </script>
