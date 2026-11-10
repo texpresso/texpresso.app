@@ -124,3 +124,7 @@ let uint8_of_bytes (s : string) =
   let a = Brr.Tarray.create Brr.Tarray.Uint8 (String.length s) in
   String.iteri (fun i c -> Jv.Jarray.set (Brr.Tarray.to_jv a) i (Jv.of_int (Char.code c))) s;
   a
+
+(* The address of path, relative to the root of the app *)
+external url' : Jv.t -> Jv.t = "texpresso_url"
+let url path = Jv.to_string (url' (Jv.of_string path))

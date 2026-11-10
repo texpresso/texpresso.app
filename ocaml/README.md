@@ -34,7 +34,13 @@ Each JavaScript module `app/X.js` becomes `ocaml/src/x.ml`:
   OCaml value is in the `_ml` field, for the other OCaml modules given the
   JavaScript object (`Edits.of_js`).
 - **When the callers of a module are OCaml, its bridge goes**, and so does
-  its shim.
+  its shim. Modules sharing values that JavaScript identifies or mutates
+  (the renderer's PDF objects) are ported together and switched at their
+  outer interface (render.ml's XdvViewer), without intermediate bridges.
+- **Malformed input.** A port gives the same results on well-formed input;
+  where JavaScript would carry a value of the wrong type along (a PDF name
+  where a number is expected), the port takes NaN or the default, and says
+  so in a comment.
 
 Integers are 32 bits: Infinity of JavaScript is `max_int` (`Edits.inf`),
 converted by the bridges (`Js.of_int_inf`, `Js.to_int_inf`).
@@ -44,12 +50,17 @@ converted by the bridges (`Js.of_int_inf`, `Js.to_int_inf`).
 Each port is compared with the original JavaScript (`git show
 main:app/X.js`): in node, on recorded or random inputs, and in the app,
 with a temporary shim calling both and reporting any difference, while the
-browser tests run (`tests/cursor/run.sh`...).
+browser tests run (`tests/cursor/run.sh`...). Modules not visible to
+JavaScript have a `testing` export (globalThis.texpresso_ocaml.testing)
+that dumps their results as plain values, for these comparisons.
+`tests/manual/shots.sh` run with the JavaScript and with the port gives the
+same screenshots (compare the two runs, not the committed images).
 
 ## Order
 
 1. The logic without the DOM: diagnostics, edits, tags, beamer, outline,
    sha256, zip, prefetch (done).
-2. The renderer (pdfobj, color, xdv..., minted) and the worker.
+2. The renderer: tfm, color, type1, pdfobj, shading, fonts, pdfcode, xdv,
+   images, render (done); then minted and the worker.
 3. The modules of the interface (CodeMirror).
 4. The script of `index.html`.
