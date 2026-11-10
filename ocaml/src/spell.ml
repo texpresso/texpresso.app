@@ -1,28 +1,4 @@
-(* Spell checking in the editor, by the browser's spell checker: the text
-   of the editor is checked (spellcheck="true"), except what is not prose
-   in a LaTeX source (spellcheck="false" on it): commands, math, comments,
-   labels, references, citations, file and package names, lengths, colors,
-   verbatim... The languages are those of the browser; the one of the
-   document (babel, polyglossia) is given as the lang of the text, which
-   some browsers follow.
-
-     spell_checking kind lang   (* an editor extension: kind 'latex' or 'prose' *)
-     skip_ranges text           (* (from, to) not to check in a LaTeX source *)
-     languages_of text          (* ['fr', 'en'...] from babel or polyglossia, the main one first *)
-     language_of text           (* the main one, or None *)
-
-   Or by TeXpresso's own (hunspell.ml, in a worker: spell_worker.ml), with the
-   dictionaries of vendor/dictionaries: misspelled words are underlined,
-   in one language or several.
-
-     let speller = Spell.speller on_change   (* on_change (): the words to check again *)
-     use speller files                       (* the dictionaries ('en_US'...): those missing *)
-     custom_spelling speller kind            (* an editor extension *)
-     misspelled_at view pos                  (* { from, to, word } or None *)
-     suggest speller word, add_word speller word
-
-   Views, states and extensions are those of CodeMirror (Cm.get).
-   Difference: the names of the properties of Object.prototype (an option
+(* Difference: the names of the properties of Object.prototype (an option
    constructor of babel) are no language, where JavaScript looks them up.
 
    (A port of ui/spell.js.) *)
