@@ -1,22 +1,4 @@
-(* Completion and definitions from the engine, as TeXpresso's editor modes
-   (emacs/texpresso.el): the engine knows the control sequences defined at
-   each place of the document, with the catcodes there, and where each was
-   defined (tex_query in engine/src/rmain.c, through worker.ml).
-
-     let source = tex_completion ~ask ~path ~labels ~files
-       (a completion source of CodeMirror)
-       ask question: the fields of the engine's answer (null: no engine),
-         question { kind, path, line, column, arg, flag }
-       path (): the path of the file edited
-       labels (): the \label{NAME} of the sources
-       files (): the names of the files of the bundle
-   Their options show the hint of the command or package (hints.ml).
-     definition_at state pos ask path: the definition of the control
-       sequence at pos (None: no engine)
-
-   The context and the result of a completion are those of CodeMirror, the
-   questions and answers of the engine (messages to its worker) and the
-   usage table (JSON) values of JavaScript.
+(* The usage table (JSON) stays a value of JavaScript.
 
    (A port of ui/complete.js.) *)
 

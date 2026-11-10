@@ -1,23 +1,4 @@
-(* AI assistance: the AI tab of the panel (feedback.ml, setup_panel), a
-   conversation with the model of the user's provider (Settings, ai.ml),
-   which reads the project with the tools of assist_tools.ml. Each message
-   of the user goes with where the user is (where_text), so that "this",
-   "here" and "this slide" are understood.
-
-     let assist = Assist.setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~store
-       provider () → Ready { config; key; model } or Missing why
-       tools: Assist_tools.tools app; where () → Assist_tools.where_text ...;
-       about () → a line on the project for the system prompt; settings ()
-       opens the settings at AI assistance; changed () when the subtitle
-       (pane.dataset) changed; review: the changes made (review.ml), show
-       (path, id, from) one; store: load () → data or null, save data or
-       null, the conversation of the project kept in this browser (without
-       its images; its oldest turns left out past max_stored characters)
-     → configured (), reviewed (), ask text: the settings changed, the
-       changes under review changed; a question asked (a quick action: in
-       the message field while the model answers)
-
-   The data kept ({ history, used }) stays JSON (Jv). The tokens used
+(* The data kept ({ history, used }) stays JSON (Jv). The tokens used
    taken from it are its numbers only, input and output. A tool named as a
    property of Object.prototype (toString...) shows its name, where the
    JavaScript called that function.
