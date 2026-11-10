@@ -114,7 +114,6 @@ let main loaders : unit Fut.or_error =
   (* Files written by TeX: those of the current run (path → contents) *)
   set "outputs" (Jv.new' (Jv.get Jv.global "Map") [||]);
   (* the Shared of the project while it is shared and this tab edits it *)
-  set "shared" Jv.null;
   (* The panel in a corner: feedback, AI assistance: app_assistance.ml *)
   setup App_assistance.exports;
   ignore (Jv.call App_assistance.exports "review" [||]);
@@ -177,11 +176,14 @@ let main loaders : unit Fut.or_error =
                                           "view", Jv.call App_layout.exports "view" [||] |]);
       "setView", fn App_layout.exports "setView"; "setKeyboard", fn App_layout.exports "setKeyboard";
       "settings", get "settings";
-      "shared", thunk (fun () -> get "shared");
+      "shared", thunk (fun () -> match App.shared () with
+        | Some sh -> Jv.obj [| "peers", Jv.of_int (Collab.peers sh); "users", Jv.of_list Fun.id (Collab.users sh);
+                               "kept", Collab.kept sh |]
+        | None -> Jv.null);
       "startSharing", fn App_sharing.exports "startSharing"; "stopSharing", fn App_sharing.exports "stopSharing";
       "shareLink", thunk (fun () ->
           let share = Jv.get project "share" in
-          if Js.truthy share then Jv.call Collab.exports "shareLink" [| share |] else share);
+          if Js.truthy share then Jv.of_jstr (Collab.share_link share) else share);
       "dvi", thunk (fun () -> Brr.Tarray.to_jv (Output.data App.dvi));
       "outputs", thunk (fun () -> Jv.obj [| "log", output_js App.log; "terminal", output_js App.terminal;
                                           "diag", output_js App.diag |]);

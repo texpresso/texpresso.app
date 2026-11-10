@@ -5,7 +5,7 @@
 
      let share = new_share ()                   { room, key }
      share_link share                           the address that joins it
-     let shared = Shared.create project share ~is_open ...
+     let shared = create project share ~is_open ...
      start shared ~seed                         seed: put the project's files in
      text shared path                           Y.Text of a text file, or null
      connect shared / destroy shared
@@ -820,64 +820,3 @@ let create project share ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on
       others_kept := kept;
       Jv.undefined) |]);
   t
-
-let exports =
-  let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) (guard f) in
-  let unit f = Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) in
-  Jv.obj [|
-    "newShare", Jv.callback ~arity:1 (fun _ -> new_share ());
-    "shareLink", Jv.callback ~arity:1 (fun s -> Jv.of_jstr (share_link s));
-    "forgetShare", Jv.callback ~arity:1 (fun s -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Fut.map (fun () -> Ok ()) (forget_share s)));
-    "parseJoin", Jv.callback ~arity:1 parse_join;
-    "getUser", Jv.callback ~arity:1 (fun _ -> get_user ());
-    "setUser", Jv.callback ~arity:1 (fun u -> set_user u; Jv.undefined);
-    "Provider", Jv.callback ~arity:3 (fun doc awareness o ->
-        let f k = Jv.get o k in
-        let on_peers = f "onPeers" in
-        let t = create_provider doc awareness ~room:(f "room") ~key:(f "key") ~signaling:(f "signaling")
-            ~ice_servers:(f "iceServers")
-            ~on_peers:(fun n -> if not (Jv.is_undefined on_peers) then ignore (Jv.apply on_peers [| Jv.of_int n |])) in
-        let o = Jv.obj [| "_ml", Jv.repr t; "id", t.pid; "destroy", Jv.callback ~arity:1 (fun _ -> promise (fun () -> destroy_provider t)) |] in
-        Js.getter o "count" (fun () -> Jv.of_int (count t));
-        o);
-    "Shared", Jv.callback ~arity:3 (fun project share o ->
-        let f k = Jv.get o k in
-        let cb k = let g = f k in fun args -> if Jv.is_undefined g then () else ignore (Jv.apply g args) in
-        let mailbox = f "mailbox" in
-        let t = create project share
-            ~is_open:(fun path -> Js.truthy (Jv.apply (f "isOpen") [| Jv.of_jstr path |]))
-            ~signaling:(f "signaling") ~ice_servers:(f "iceServers")
-            ~on_peers:(fun n -> cb "onPeers" [| Jv.of_int n |])
-            ~on_name:(fun n -> cb "onName" [| n |])
-            ~on_bundle:(fun b -> cb "onBundle" [| Jv.of_jstr b |])
-            ~on_engine:(fun e -> cb "onEngine" [| e |])
-            ~mailbox:(if Jv.is_undefined mailbox then [] else List.map str (entries mailbox))
-            ~on_kept:(fun s -> cb "onKept" [| s |])
-            ~on_away:(fun users -> cb "onAway" [| Jv.of_list Fun.id users |]) in
-        let o = Jv.obj [|
-            "_ml", Jv.repr t;
-            "project", project; "share", share; "doc", t.sdoc; "files", t.files; "meta", t.meta;
-            "awareness", t.sawareness; "authors", t.authors;
-            "keep", Jv.callback ~arity:1 (fun _ -> Fut.to_promise ~ok:Fun.id (keep t)); (* (throws without a mailbox) *)
-            "stopKeeping", Jv.callback ~arity:1 (fun _ -> Fut.to_promise ~ok:Fun.id (stop_keeping t));
-            "start", Jv.callback ~arity:1 (fun seed -> promise (fun () -> start t ~seed:(Js.truthy seed)));
-            "connect", unit (fun () -> connect t);
-            "users", Jv.callback ~arity:1 (fun _ -> Jv.of_list Fun.id (users t));
-            "setUserName", Jv.callback ~arity:1 (fun n -> set_user_name t n; Jv.undefined);
-            "text", Jv.callback ~arity:1 (fun p -> text t (str p));
-            "undoManager", Jv.callback ~arity:1 (fun p -> undo_manager t (str p));
-            "putFile", Jv.callback ~arity:1 (fun p -> put_file t (str p); Jv.undefined);
-            "onLocal", Jv.callback ~arity:1 (fun c -> on_local t c; Jv.undefined);
-            "setName", Jv.callback ~arity:1 (fun n -> set_name t n; Jv.undefined);
-            "setBundle", Jv.callback ~arity:1 (fun b -> set_bundle t b; Jv.undefined);
-            "setEngine", Jv.callback ~arity:1 (fun e -> set_engine t e; Jv.undefined);
-            "pull", unit (fun () -> pull t);
-            "onRemoteMeta", unit (fun () -> on_remote_meta t);
-            "destroy", Jv.callback ~arity:1 (fun _ -> promise (fun () -> destroy t));
-            "clear", Jv.callback ~arity:1 (fun _ -> promise (fun () -> clear t));
-          |] in
-        Js.getter o "canKeep" (fun () -> Jv.of_bool (can_keep t));
-        Js.getter o "kept" (fun () -> kept t);
-        Js.getter o "peers" (fun () -> Jv.of_int (peers t));
-        o);
-  |]

@@ -1088,14 +1088,17 @@
     // The app: ocaml/src/app_main.ml, and the sections it sets up
     // (ocaml/src/app_*.ml). These modules give the OCaml code the libraries
     // of JavaScript it uses (CodeMirror, Yjs...) and config.js.
+    import * as cm from './vendor/codemirror/codemirror.js';
+    import * as config from './config.js';
     import './renderer/color.js';
     import './ui/hints.js';
     import './ui/project.js';
     import './ui/diagnostics.js';
     import './ui/beamer.js';
-    import './ui/collab.js';
     import './ui/menubar.js';
     import './ocaml.js';
+    globalThis.texpresso_ocaml.codemirror(cm);
+    globalThis.texpresso_ocaml.config(config);
     // The code of Dropbox (only with an app key in config.js) and of GitHub,
     // loaded on demand: a failure there leaves the rest of the app as it is
     let dropboxLoading = null, githubLoading = null;

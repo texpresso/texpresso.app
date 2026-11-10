@@ -87,9 +87,10 @@ let change_engine name = ignore (call "changeEngine" [| Jv.of_jstr name |])
 let project_ml () = Project.of_js (project ())
 
 (* The Shared of the project while it is shared and this tab edits it
-   (collab.ml), or null *)
-let shared () = get "shared"
-let set_shared x = Jv.set !js "shared" x
+   (collab.ml) *)
+let the_shared : Collab.shared option ref = ref None
+let shared () = !the_shared
+let set_shared x = the_shared := x
 
 (* The page opens again (another project, bundle or engine): nothing more
    is saved from it *)

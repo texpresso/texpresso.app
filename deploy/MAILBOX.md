@@ -1,6 +1,6 @@
 # The mailbox: changes kept for those who come back
 
-A shared project (app/ui/collab.js) goes from browser to browser while
+A shared project (ocaml/src/collab.ml) goes from browser to browser while
 they are online together. When the others have left, someone can ask to
 **keep the changes**: every browser of the project then also stores its
 changes in a *mailbox*, encrypted, and those who come back read them

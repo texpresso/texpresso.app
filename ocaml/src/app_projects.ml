@@ -97,8 +97,7 @@ and rename p : unit Fut.or_error =
     let* () =
       if is_current p then begin
         let* () = Project.set_name (project_ml ()) name in
-        let shared = shared () in
-        if not (Jv.is_none shared) then ignore (Jv.call shared "setName" [| Jv.of_jstr name |]);
+        Option.iter (fun sh -> Collab.set_name sh (Jv.of_jstr name)) (shared ());
         ok ()
       end else Project.set_name_of (id_of p) (Jv.of_jstr name) in
     render_projects ();
@@ -128,9 +127,8 @@ and delete p : unit Fut.or_error =
     end else begin
       let t = project_ml () in
       Project.discard t;
-      let shared = shared () in
-      let* _ = if Jv.is_none shared then ok Jv.undefined else Sync.await_js (Jv.call shared "clear" [||]) in
-      set_shared Jv.null;
+      let* () = match shared () with Some sh -> Sync.guard (fun () -> Collab.clear sh) | None -> ok () in
+      set_shared None;
       let* () = forget t.share in
       let* () = Project.delete_project t.id in
       let* others = Project.list () in
