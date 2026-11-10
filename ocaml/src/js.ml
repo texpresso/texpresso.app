@@ -106,3 +106,8 @@ let to_integer f = if Float.is_nan f then 0. else Float.trunc f
 let char_code (s : Jstr.t) i =
   let c = Jv.to_float (Jv.call (Jv.of_jstr s) "charCodeAt" [| Jv.of_int i |]) in
   if Float.is_nan c then -1 else int_of_float c
+
+(* Byte strings (latin-1: specials, PDF code) as strings of JavaScript, one
+   UTF-16 unit per byte, and back: the same strings in js_of_ocaml *)
+external of_bytes : string -> Jstr.t = "caml_jsbytes_of_string"
+external to_bytes : Jstr.t -> string = "caml_string_of_jsbytes"
