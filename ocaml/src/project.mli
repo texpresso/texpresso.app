@@ -1,0 +1,235 @@
+(** The projects, kept in IndexedDB so that they survive reloads: their
+    records, files and meta, and the state store (the current project, the
+    accounts, the syncs and outputs of the projects). The page has one open
+    (App.the_project); its sections change its files through here and
+    listen to the changes ({!on_change}).
+
+    Stores: projects (id → [{ id, name, created, modified, share, bundle,
+    engine }]), files ([[id, path]] → bytes), meta (id → [{ main, open, ...
+    }]), state (key → value: "current" → id...). What IndexedDB keeps is
+    JavaScript: the records, the meta of a project (its fields are those of
+    the page), the values of the state store.
+
+    The database is that of the newest version of the app open: when a tab
+    of a newer version opens it, this one is replaced ({!on_replaced}). *)
+
+(** {1 Files} *)
+
+val extension : Jstr.t -> Jstr.t
+(** The extension of a path, in lower case ("" if none). *)
+
+val is_text : Jstr.t -> Brr.Tarray.uint8 option -> bool
+(** Whether a file is text (edited; others are only previewed): by its
+    extension, else its contents (UTF-8, no NUL, 1 MB at most; empty data
+    counts as text, None not). *)
+
+val decode_text : Brr.Tarray.uint8 -> Jstr.t
+(** The text of a file: UTF-8, else latin-1. *)
+
+val normalize_path : Jstr.t -> Jstr.t option
+(** A relative path without "." or ".." components ("\\" as "/"), or None
+    (".." components, nothing left). *)
+
+(** {1 Projects} *)
+
+(** What changed in a project: the paths put (new or changed), those
+    removed, whether the main file changed. *)
+type change = { put : Jstr.t list; remove : Jstr.t list; main_changed : bool }
+
+val change : ?put:Jstr.t list -> ?remove:Jstr.t list -> ?main_changed:bool -> unit -> change
+
+(** An open project (read only outside: changed through the functions
+    below). *)
+type t = private {
+  mutable db : Jv.t;                 (** null: nothing is saved *)
+  id : Jstr.t;
+  mutable name : Jstr.t;
+  mutable share : Jv.t;              (** [{ room, key }] if shared (see collab.ml), else null *)
+  mutable bundle : Jstr.t;           (** the name of its bundle (BUNDLES of config.js) *)
+  mutable engine : Jstr.t;           (** its engine (ENGINES of config.js) *)
+  mutable record : Jv.t;
+  files : Jv.t;                      (** Map: path → Uint8Array, in the order they came *)
+  mutable meta : Jv.t;               (** [{ main, open, folders, zoom... }] *)
+  listeners : (change -> unit) Dynarray.t;
+  unsaved : Brr.Tarray.uint8 option Js.Tbl.t;
+  mutable meta_unsaved : bool;
+  mutable save_timer : int;
+  mutable js : Jv.t;
+}
+
+val open_ : Jv.t -> t Fut.or_error
+(** The project with this id (a string), else the one used last, else a new
+    one: it becomes the current one. Without IndexedDB, a project that is
+    not saved. *)
+
+val file : t -> Jstr.t -> Brr.Tarray.uint8 option
+val has : t -> Jstr.t -> bool
+
+val size : t -> int
+(** The number of files. *)
+
+val keys : t -> Jstr.t list
+(** The paths, in the order they came. *)
+
+val entries : t -> (Jstr.t * Brr.Tarray.uint8) list
+(** The files, in the order they came. *)
+
+val paths : t -> Jstr.t list
+(** The paths, sorted (localeCompare). *)
+
+val tex_files : t -> Jstr.t list
+(** The .tex files, sorted. *)
+
+val main : t -> Jstr.t option
+(** The file to compile. *)
+
+val meta_path : t -> Jv.prop -> Jstr.t option
+(** A field of the meta naming a file (main, open). *)
+
+val guess_main : t -> Jstr.t option
+(** The .tex file with \documentclass, preferring main.tex; else the first
+    .tex file. *)
+
+val folders : t -> Jstr.t list
+(** The empty folders made in the files pane: kept until a file goes in
+    (the files alone say which folders exist). *)
+
+(** {1 Changes}
+
+    Each notifies the listeners, unless [silent], and is saved soon (in
+    batches). *)
+
+val on_change : t -> (change -> unit) -> unit
+(** Call [f] with each change. *)
+
+val notify : t -> change -> unit
+(** Call the listeners (those added meanwhile too). *)
+
+val put_file : ?silent:bool -> t -> Jstr.t -> Brr.Tarray.uint8 -> unit
+(** A new or changed file (the first .tex file becomes the main one). *)
+
+val put_text : ?silent:bool -> t -> Jstr.t -> Jstr.t -> unit
+(** {!put_file} of a text, in UTF-8. *)
+
+val put_all : t -> (Jstr.t * Brr.Tarray.uint8) list -> unit
+(** Several files at once (uploads): one change. *)
+
+val remove : t -> Jstr.t -> unit
+(** (another main file guessed if it was the main one) *)
+
+val remove_all : t -> Jstr.t list -> unit
+(** Several files at once (a folder): one change. *)
+
+val rename : t -> Jstr.t -> Jstr.t -> unit
+(** [rename t from to_] (the main and open files follow). *)
+
+val rename_all : t -> (Jstr.t * Jstr.t) list -> unit
+(** Several renames at once (a folder moved), as (from, to): one change. *)
+
+val set_main : ?silent:bool -> t -> Jstr.t option -> unit
+
+val set_meta : t -> Jv.t -> unit
+(** Fields of the meta, set ([Object.assign]). *)
+
+val set_folders : t -> Jstr.t list -> unit
+(** The empty folders (see {!folders}). *)
+
+val clear : t -> unit Fut.or_error
+(** Remove all the files, and the meta. *)
+
+val flush : ?retry:bool -> t -> unit Fut.or_error
+(** Write the pending changes: determined once written. The transaction
+    starts at once when it can (flush runs as the page is hidden, maybe
+    closed); [retry] (default): on a new connection, if the browser closed
+    it. *)
+
+val discard : t -> unit
+(** Forget the pending changes and save nothing more (the project is
+    deleted). *)
+
+val set_name : t -> Jstr.t -> unit Fut.or_error
+
+val set_share : t -> Jv.t -> unit Fut.or_error
+(** Shared as [{ room, key }], or no more (null). *)
+
+val set_bundle : t -> Jstr.t -> unit Fut.or_error
+val set_engine : t -> Jstr.t -> unit Fut.or_error
+
+(** {1 All the projects} *)
+
+val list : unit -> Jv.t Fut.or_error
+(** The records of the projects (an array). *)
+
+val create : ?share:Jv.t -> ?bundle:Jv.t -> ?engine:Jv.t -> Jv.t -> (Jstr.t * Jv.t) list -> Jstr.t Fut.or_error
+(** [create name entries]: a new project, with files given as (path,
+    bytes): its id. The bundle and engine of config.js by default. *)
+
+val copy : Jstr.t -> Jv.t -> Jv.t Fut.or_error
+(** [copy id name]: a copy of the project (its files and settings, not its
+    sharing nor its syncs): the id of the copy, or null. *)
+
+val set_name_of : Jstr.t -> Jv.t -> unit Fut.or_error
+(** [set_name_of id name], of a project not open. *)
+
+val delete_project : Jstr.t -> unit Fut.or_error
+(** The project of this id, with its entries of the state store. *)
+
+val bundle_name : Jv.t -> Jstr.t
+(** The bundle of a record: recorded under a former name, or none (the
+    projects made before bundles had names). *)
+
+val engine_name : Jv.t -> Jstr.t
+(** The engine of a record: XeLaTeX (DEFAULT_ENGINE) for those made before
+    there was a choice, and for an engine this version does not know. *)
+
+(** {1 The state store} *)
+
+val state : string -> Jv.t Fut.or_error
+(** The value of a key, or null. *)
+
+val set_state : string -> Jv.t -> unit Fut.or_error
+(** A falsy value deletes the key. *)
+
+val folder : Jstr.t -> Jv.t Fut.or_error
+(** What the project of this id is synced with (sync.ml): a folder on disk
+    [{ handle, base, prefer }] (folder.ml), or a folder of Dropbox
+    [{ kind: 'dropbox', path, base, prefer }] (dropbox.ml); or null. *)
+
+val set_folder : Jstr.t -> Jv.t -> unit Fut.or_error
+
+val outputs : Jstr.t -> Jv.t Fut.or_error
+(** Files written by TeX kept across sessions (the outputs pane):
+    [{ keep: { path: bool }, files: { path: bytes } }], or null. *)
+
+val set_outputs : Jstr.t -> Jv.t -> unit Fut.or_error
+
+(** {1 Other versions of the app} *)
+
+val on_replaced : (unit -> unit) -> unit
+(** [f ()] once a tab of a newer version opened the database: this tab may
+    save its edits (a transaction started at once still completes), then
+    nothing is opened again (it could recreate a deleted database). *)
+
+val on_blocked : (unit -> unit) -> unit
+(** [f ()] when opening waits for the tabs of a former version, that do not
+    close. *)
+
+(** {1 For JavaScript} *)
+
+val bytes_of : Jv.t -> Brr.Tarray.uint8
+(** The bytes of a value given as data: a string (UTF-8) or bytes. *)
+
+val to_js : t -> Jv.t
+(** The project as an object of JavaScript, for the tests and the console
+    (window.texpresso.project): put, putAll, remove, paths, folders,
+    setMain, setEngine, flush, and the getters id, name, share, bundle,
+    engine, files, meta, main. *)
+
+val class_js : Jv.t
+(** The functions on all projects the tests use: list, create, update. *)
+
+val exports : Jv.t
+(** The functions of the import page (import.html): bring (a project
+    brought from the app at its former address: false when a project of
+    its id is here already), bringState (entries of the state store not
+    set here). *)
