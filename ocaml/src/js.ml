@@ -67,3 +67,22 @@ let property o name ~get ~set =
 
 (* A future of a promise of JavaScript: its value, or its rejection *)
 let await_js p : Jv.t Fut.or_error = Fut.of_promise ~ok:Fun.id p
+
+(* [Number(s)]: NaN when not a number, 0 for blanks *)
+let number (s : Jstr.t) = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| Jv.of_jstr s |])
+
+(* [String(x)] of a number, as templates print it *)
+let num_str (x : float) : string = Jv.to_string (Jv.call (Jv.of_float x) "toString" [||])
+
+(* [Math.round(x)]: halves up *)
+let round x = let f = Float.floor x in if x -. f >= 0.5 then f +. 1. else f
+
+(* [a.slice(start, stop)] of an array: negative indices from the end *)
+let slice ?start ?stop a =
+  let n = Array.length a in
+  let index d = function None -> d | Some i -> if i < 0 then max 0 (n + i) else min n i in
+  let start = index 0 start and stop = index n stop in
+  if stop <= start then [||] else Array.sub a start (stop - start)
+
+(* [s.split(re)] *)
+let split re s = Brr.Regexp.split re s
