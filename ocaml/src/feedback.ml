@@ -1,5 +1,5 @@
 (* The panel in a corner (index.html, #feedback-dialog), its tabs the
-   feedback chat and AI assistance (assist.js), each a .pane[data-tab]:
+   feedback chat and AI assistance (assist.ml), each a .pane[data-tab]:
 
      setup_panel dialog ~closed → panel
        closed () when people close the panel
@@ -72,7 +72,6 @@ let day at = Jv.to_jstr (Jv.call (date at) "toLocaleDateString"
                                                              "month", Jv.of_string "short" |] |])
 let now () = Jv.to_float (Jv.call (Jv.get Jv.global "Date") "now" [||])
 let str x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
-let some x = if Jv.is_none x then None else Some x
 
 let prevent e = Ev.prevent_default e
 let key e = Jstr.to_string (Ev.Keyboard.key (Ev.as_type e))
@@ -472,24 +471,3 @@ let setup_panel dialog ~closed =
       Option.iter (fun f -> if not (Jv.is_none (Jv.get (El.to_jv f) "focus")) then El.set_has_focus true f) focused
     end in
   { enable; open_; restore; refresh }
-
-(* The functions of feedback.js *)
-let exports =
-  let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k in
-  Jv.obj [|
-    "browserUid", Jv.callback ~arity:1 (fun _ -> Jv.of_jstr (browser_uid ()));
-    "setupFeedback", Jv.callback ~arity:2 (fun pane o ->
-        let settings = let s = opt o "settings" in if Js.truthy s then Some (fun () -> ignore (Jv.apply s [||])) else None in
-        setup_feedback (El.of_jv pane) ~url:(Jv.to_string (opt o "url")) ~version:(Jv.to_string (Jv.call Jv.global "String" [| opt o "version" |]))
-          ~bundle:(fun () -> str (Jv.apply (opt o "bundle") [||])) ~crashes:(Js.truthy (opt o "crashes")) ~settings;
-        Jv.undefined);
-    "setupPanel", Jv.callback ~arity:2 (fun dialog o ->
-        let closed = let c = opt o "closed" in if Js.truthy c then Some (fun () -> ignore (Jv.apply c [||])) else None in
-        let p = setup_panel (El.of_jv dialog) ~closed in
-        Jv.obj [|
-          "enable", Jv.callback ~arity:2 (fun t on -> p.enable (Jv.to_string t) (Js.truthy on); Jv.undefined);
-          "open", Jv.callback ~arity:1 (fun t -> p.open_ (if Jv.is_undefined t then None else Some (Jv.to_string t)); Jv.undefined);
-          "restore", Jv.callback ~arity:1 (fun o -> let x = opt o "open" in p.restore (Jv.is_undefined x || Js.truthy x); Jv.undefined);
-          "refresh", Jv.callback ~arity:1 (fun _ -> p.refresh (); Jv.undefined);
-        |]);
-  |]

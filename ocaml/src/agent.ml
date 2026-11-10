@@ -5,7 +5,7 @@
 
      let agent = Agent.create ~system ~tools
      send agent content ~config ~key ~model ?signal on
-       content: [{ type: 'text', text }] (Jv); config: Ai.config
+       content: [{ type: 'text', text }] (Jv); config: Ai.config; model: its id
        on.text delta           the answer, as it comes
        on.tool name input      a tool called → done result error, once run
        on.usage { input; output; cached }  the tokens of a request
@@ -23,8 +23,7 @@
    Malformed answers of an endpoint are read as the JavaScript did, but for
    a few: a block index that is not an integer, a delta of a block not
    started (a TypeError then, its message the browser's), and token counts
-   that are not numbers. A tool of JavaScript answering other than a string
-   or { text, images } has its text taken as String(text).
+   that are not numbers.
 
    (A port of ui/agent.js.) *)
 
@@ -166,7 +165,7 @@ let request t (config : Ai.config) model no_tools =
               if j < k - 1 then b else assign [ b; Jv.obj [| "cache_control", ephemeral () |] ]) content) |] ])
         (list history)) in
     let o = Jv.obj [|
-        "model", model; "max_tokens", Jv.of_int max_tokens; "stream", Jv.true'; "messages", messages;
+        "model", Jv.of_string model; "max_tokens", Jv.of_int max_tokens; "stream", Jv.true'; "messages", messages;
         "system", Jv.of_list Fun.id [ Jv.obj [| "type", Jv.of_string "text"; "text", Jv.of_jstr t.system;
                                                  "cache_control", ephemeral () |] ] |] in
     if tools <> [] then begin
@@ -178,7 +177,7 @@ let request t (config : Ai.config) model no_tools =
     o
   end else begin
     let o = Jv.obj [|
-        "model", model; "stream", Jv.true';
+        "model", Jv.of_string model; "stream", Jv.true';
         "messages", Jv.of_list Fun.id
           (Jv.obj [| "role", Jv.of_string "system"; "content", Jv.of_jstr t.system |] :: to_openai history) |] in
     if tools <> [] then begin
@@ -457,57 +456,3 @@ let send t content ~(config : Ai.config) ~key ~model ?signal on : unit Fut.or_er
               step (n + 1)
             end)) in
   step 0
-
-(* A tool of JavaScript: { name, description, input_schema, run(input) →
-   text or { text, images } }, or one of assist_tools.ml *)
-let tool_of_js tool : Assist_tools.tool =
-  let ml = Jv.get tool "_ml" in
-  if not (Jv.is_undefined ml) then Obj.magic ml
-  else
-    { name = Jv.to_string (Jv.get tool "name"); description = Jv.to_string (Jv.get tool "description");
-      input_schema = Jstr.to_string (stringify (Jv.get tool "input_schema"));
-      run = (fun input ->
-          let* out = await_js (Jv.call tool "run" [| input |]) in
-          if Jv.typeof out = v "object" then
-            let text = Jv.get out "text" in
-            let text = if str_is text then Jv.to_jstr text else Jv.to_jstr (Jv.call Jv.global "String" [| text |]) in
-            let images = Jv.get out "images" |? Jv.Jarray.create 0 in
-            ok (if Jv.Jarray.length images = 0 then Assist_tools.Text text
-                else Text_images (text, List.map (fun i ->
-                    { Assist_tools.media_type = Jv.to_jstr (Jv.get i "media_type"); data = Jv.to_jstr (Jv.get i "data") })
-                    (list images)))
-          else ok (Assist_tools.Text (Jv.to_jstr (Jv.call Jv.global "String" [| out |])))) }
-
-let exports =
-  Jv.obj [|
-    "Agent", Jv.callback ~arity:1 (fun o ->
-        let t = create ~system:(Jv.to_jstr (Jv.get o "system")) ~tools:(List.map tool_of_js (list (Jv.get o "tools"))) in
-        let o = Jv.obj [|
-            "_ml", Jv.repr t;
-            "reset", Jv.callback ~arity:1 (fun _ -> reset t; Jv.undefined);
-            "addUser", Jv.callback ~arity:1 (fun content -> add_user t content; Jv.undefined);
-            "send", Jv.callback ~arity:2 (fun content o ->
-                Fut.to_promise ~ok:(fun () -> Jv.undefined) (guard (fun () ->
-                    let on = Jv.get o "on" |? Jv.obj [||] in
-                    let call k args = let f = Jv.get on k in if Jv.is_none f then Jv.undefined else Jv.call on k args in
-                    let signal = Jv.get o "signal" in
-                    send t content ~config:(Ai.config_of_js (Jv.get o "config")) ~key:(Ai.key_of (Jv.get o "key"))
-                      ~model:(Jv.get o "model") ?signal:(if Jv.is_none signal then None else Some signal)
-                      { text = (fun s -> ignore (call "text" [| Jv.of_jstr s |]));
-                        tool = (fun ~name ~input ->
-                            let shown = call "tool" [| Jv.obj [| "name", Jv.of_jstr name; "input", input |] |] in
-                            fun result error ->
-                              if not (Jv.is_none shown) && not (Jv.is_none (Jv.get shown "done")) then
-                                ignore (Jv.call shown "done" [| Jv.of_jstr result; Jv.of_bool error |]));
-                        usage = (fun u -> ignore (call "usage" [| Jv.obj [| "input", Jv.of_float u.input;
-                                                                            "output", Jv.of_float u.output;
-                                                                            "cached", Jv.of_float u.cached |] |])) })));
-            "request", Jv.callback ~arity:3 (fun config model no_tools ->
-                request t (Ai.config_of_js config) model (Js.truthy no_tools));
-          |] in
-        Js.property o "system" ~get:(fun () -> Jv.of_jstr t.system) ~set:(fun s -> t.system <- Jv.to_jstr s; Jv.undefined);
-        Js.property o "history" ~get:(fun () -> t.history) ~set:(fun h -> t.history <- h; Jv.undefined);
-        Js.property o "noImages" ~get:(fun () -> Jv.of_bool t.no_images)
-          ~set:(fun b -> t.no_images <- Js.truthy b; Jv.undefined);
-        o);
-  |]

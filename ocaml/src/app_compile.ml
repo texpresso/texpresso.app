@@ -204,7 +204,9 @@ let send_files () =
     true
   end
 
-let report_crash kind message stack = ignore (call "reportCrash" [| Jv.of_string kind; message; stack |])
+let report_crash kind message stack =
+  let text x = if Jv.is_none x then Jstr.empty else str x in
+  !App.report_crash kind (text message) (text stack)
 
 (* (restart_worker, below) *)
 let restart_worker_ref = ref (fun (_ : string) -> ())

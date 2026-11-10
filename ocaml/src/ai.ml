@@ -5,8 +5,9 @@
    endpoint, never through TeXpresso's servers.
 
      providers, formats            the presets and the formats
-     provider_config ai            { url; format; needs_key; preset } of the
-                                   settings (provider, url, format)
+     provider_config ?provider ?url ?format ()
+                                   { url; format; needs_key; preset } of the
+                                   settings (settings_config: their JSON)
      list_models config key        → the model ids of the endpoint, or the
                                    message of what failed
      load_key provider, key_remembered provider, save_key provider key ~remember
@@ -159,46 +160,9 @@ let save_key provider k ~remember =
                 [| Jv.of_string (key provider); Jv.of_string k |])
   with Jv.Error _ -> ()
 
-(* The presets as objects, given once (the settings find them in
-   PROVIDERS), and the configs of JavaScript (agent.ml takes them too) *)
-let provider_js (p : provider) =
-  let o = Jv.obj [| "id", Jv.of_string p.id; "name", Jv.of_string p.name; "format", Jv.of_string p.format;
-                    "url", Jv.of_string p.url |] in
-  Option.iter (fun k -> Jv.set o "keyUrl" (Jv.of_string k)) p.key_url;
-  if p.local then Jv.set o "local" Jv.true';
-  Option.iter (fun n -> Jv.set o "note" (Jv.of_string n)) p.note;
-  o
-let providers_js = List.map (fun p -> p, provider_js p) providers
-let config_js c =
-  Jv.obj [| "url", Jv.of_string c.url; "format", Jv.of_string c.format; "needsKey", Jv.of_bool c.needs_key;
-            "preset", (match c.preset with Some p -> List.assq p providers_js | None -> Jv.null) |]
-let config_of_js v =
-  let preset = Jv.get v "preset" in
-  { url = Jv.to_string (Jv.get v "url"); format = Jv.to_string (Jv.get v "format");
-    needs_key = Js.truthy (Jv.get v "needsKey");
-    preset = (if Jv.is_none preset then None
-              else List.find_map (fun (p, js) -> if Jv.strict_equal js preset then Some p else None) providers_js) }
-let key_of v = if Js.truthy v then Jv.to_string v else ""
-
-(* The functions of ai.js *)
-let exports =
-  let str v = if Jv.is_none v then None else Some (Jv.to_string v) in
-  Jv.obj [|
-    "FORMATS", Jv.of_list (fun (f : format) -> Jv.obj [| "id", Jv.of_string f.id; "name", Jv.of_string f.name |]) formats;
-    "PROVIDERS", Jv.of_list snd providers_js;
-    "CUSTOM", Jv.of_string custom;
-    "noAnswer", Jv.callback ~arity:1 (fun url -> Jv.of_string (no_answer (Jv.to_string url)));
-    "providerConfig", Jv.callback ~arity:1 (fun ai ->
-        let ai = if Jv.is_undefined ai then Jv.obj [||] else ai in
-        config_js (provider_config ?provider:(str (Jv.get ai "provider")) ?url:(str (Jv.get ai "url"))
-                     ?format:(str (Jv.get ai "format")) ()));
-    "authHeaders", Jv.callback ~arity:2 (fun c k ->
-        Jv.obj (Array.of_list (List.map (fun (k, v) -> k, Jv.of_string v) (auth_headers (config_of_js c) (key_of k)))));
-    "listModels", Jv.callback ~arity:2 (fun c k ->
-        Fut.to_promise' ~ok:(Jv.of_list Jv.of_string) ~error:(fun m -> Jv.repr (Jv.Error.v (Jstr.v m)))
-          (list_models (config_of_js c) (key_of k)));
-    "loadKey", Jv.callback ~arity:1 (fun p -> Jv.of_string (load_key (Jv.to_string p)));
-    "keyRemembered", Jv.callback ~arity:1 (fun p -> Jv.of_bool (key_remembered (Jv.to_string p)));
-    "saveKey", Jv.callback ~arity:3 (fun p k remember ->
-        save_key (Jv.to_string p) (key_of k) ~remember:(Js.truthy remember); Jv.undefined);
-  |]
+(* The config of the settings of AI assistance (JSON: provider, url,
+   format) *)
+let settings_config ai =
+  let field k = if Jv.is_none ai then None else
+      let x = Jv.get ai k in if Jv.is_none x then None else Some (Jv.to_string x) in
+  provider_config ?provider:(field "provider") ?url:(field "url") ?format:(field "format") ()

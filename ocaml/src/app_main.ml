@@ -26,10 +26,9 @@ let await_js p = Sync.await_js p
    index.html: name, section *)
 let functions = [
   "changeEngine", App_settings.exports; "changeSetting", App_settings.exports; "changeBundle", App_settings.exports;
-  "notify", App_start.exports; "setStatus", App_start.exports; "reportCrash", App_start.exports;
+  "notify", App_start.exports; "setStatus", App_start.exports;
   "isDark", App_start.exports; "saveSettings", App_start.exports;
   "reveal", App_layout.exports; "saveLayout", App_layout.exports;
-  "askAi", App_assistance.exports; "enableAi", App_assistance.exports;
   "askEngine", App_definitions.exports; "showBundleFile", App_definitions.exports;
   "packageLoaded", App_definitions.exports; "isTexFile", App_definitions.exports;
   "goToDefinition", App_definitions.exports; "goBack", App_definitions.exports;
@@ -116,12 +115,9 @@ let main loaders : unit Fut.or_error =
   (* the Shared of the project while it is shared and this tab edits it *)
   set "shared" Jv.null;
   (* The panel in a corner: feedback, AI assistance: app_assistance.ml *)
-  setup App_assistance.exports;
-  ignore (Jv.call App_assistance.exports "review" [||]);
-  set "panel" (Jv.call App_assistance.exports "panel" [||]);
-  set "assist" (Jv.call App_assistance.exports "assist" [||]);
+  App_assistance.setup ();
   (* Crash reports, unless turned off in the settings *)
-  ignore (Jv.call App_start.exports "setupCrashes" [||]);
+  App_start.setup_crashes ();
   (* Editor: one state per text file, the view: app_editor_view.ml *)
   let view = Jv.call App_editor_view.exports "setup" [||] in
   List.iter (fun k -> set k (Jv.get view k))
