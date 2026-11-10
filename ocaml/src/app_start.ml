@@ -262,7 +262,7 @@ let links () : unit Fut.or_error =
         (Sync.guard (fun () ->
              let* link = Project.state ("github:" ^ Jstr.to_string id) in
              if Js.truthy link then begin
-               let* () = App_github.start link in
+               App_github.start link;
                ignore (App_github.refresh ~remote:true ());
                ok ()
              end

@@ -3,7 +3,7 @@
    the GitHub account of this browser.
 
      connect token                     (* a personal access token *)
-     let repo = Github.repo project link hooks
+     let repo = Github.make project link hooks
      changes repo                      (* [{ path, kind: 'added' | 'modified' | 'deleted' }] *)
      behind repo                       (* the branch moved since the last pull or commit *)
      pull repo                         (* { applied, removed, conflicts } *)
@@ -399,8 +399,6 @@ let pull t : pulled Fut.or_error =
     ok { applied = List.length entries; removed = List.length removed; conflicts = !conflicts }
   end
 
-let pulled_js p = Jv.obj [| "applied", Jv.of_int p.applied; "removed", Jv.of_int p.removed; "conflicts", Jv.of_int p.conflicts |]
-
 (* The project's changes as one commit on the branch (pulled first if it
    moved; a conflict then: no commit): sha (or null), files, pulled *)
 let commit t message : (Jv.t * int * pulled option) Fut.or_error =
@@ -485,60 +483,3 @@ let commit t message : (Jv.t * int * pulled option) Fut.or_error =
         end
     end in
   attempt 0 None
-
-let exports =
-  let promise ok f = Fut.to_promise ~ok (guard f) in
-  let id x = x and undefined () = Jv.undefined in
-  Jv.obj [|
-    "githubAvailable", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (available ()));
-    "GitHubError", Jv.callback ~arity:2 error;
-    "blobSha", Jv.callback ~arity:1 (fun bytes -> promise Jv.of_jstr (fun () -> blob_sha (Tarray.of_jv bytes)));
-    "GitHub", Jv.obj [|
-      "connected", Jv.callback ~arity:1 (fun _ -> promise Jv.of_bool connected);
-      "login", Jv.callback ~arity:1 (fun _ -> promise id login);
-      "connect", Jv.callback ~arity:1 (fun token -> promise id (fun () -> connect token));
-      "disconnect", Jv.callback ~arity:1 (fun _ -> promise undefined disconnect);
-      "repos", Jv.callback ~arity:1 (fun _ -> promise id repos);
-      "repo", Jv.callback ~arity:1 (fun name -> promise id (fun () -> repo_info (text name)));
-      "branches", Jv.callback ~arity:1 (fun name -> promise id (fun () -> branches (text name)));
-      "createBranch", Jv.callback ~arity:3 (fun name branch sha ->
-          promise undefined (fun () -> create_branch (text name) (text branch) sha));
-      "head", Jv.callback ~arity:2 (fun name branch -> promise id (fun () -> head (text name) (text branch)));
-    |];
-    "GitHubRepo", Jv.callback ~arity:3 (fun project link hooks ->
-        let t = make (Project.of_js project) link (Sync.hooks_of_js hooks) in
-        let o = Jv.obj [|
-            "_ml", Jv.repr t; "project", project; "link", link; "hooks", hooks;
-            "save", Jv.callback ~arity:1 (fun _ -> promise undefined (fun () -> save t));
-            "toRepo", Jv.callback ~arity:1 (fun path -> Jv.of_jstr (to_repo t (text path)));
-            "list", Jv.callback ~arity:1 (fun commit ->
-                promise (fun (tree, files) ->
-                    let map = Jv.new' (Jv.get Jv.global "Map") [||] in
-                    List.iter (fun (p, e) ->
-                        ignore (Jv.call map "set" [| Jv.of_jstr p; Jv.obj [| "sha", e.sha; "mode", e.mode |] |])) files;
-                    Jv.obj [| "tree", tree; "files", map |])
-                  (fun () -> list t commit));
-            "blob", Jv.callback ~arity:1 (fun sha -> promise Tarray.to_jv (fun () -> blob t sha));
-            "head", Jv.callback ~arity:1 (fun _ -> promise id (fun () -> repo_head t));
-            "behind", Jv.callback ~arity:1 (fun _ -> promise Jv.of_bool (fun () -> behind t));
-            "local", Jv.callback ~arity:1 (fun _ ->
-                let map = Jv.new' (Jv.get Jv.global "Map") [||] in
-                List.iter (fun (p, d) -> ignore (Jv.call map "set" [| Jv.of_jstr p; Tarray.to_jv d |])) (local t);
-                map);
-            "changes", Jv.callback ~arity:1 (fun _ ->
-                promise (Jv.of_list (fun c ->
-                    Jv.obj (Array.append [| "path", Jv.of_jstr c.path; "kind", Jv.of_string c.kind |]
-                              (match c.data with Some d -> [| "data", Tarray.to_jv d |] | None -> [||]))))
-                  (fun () -> changes t));
-            "pull", Jv.callback ~arity:1 (fun _ -> promise pulled_js (fun () -> pull t));
-            "commit", Jv.callback ~arity:1 (fun message ->
-                promise (fun (sha, files, pulled) ->
-                    Jv.obj [| "sha", sha; "files", Jv.of_int files;
-                              "pulled", (match pulled with Some p -> pulled_js p | None -> Jv.null) |])
-                  (fun () -> commit t message));
-          |] in
-        Js.getter o "name" (fun () -> Jv.of_jstr (name t));
-        Js.getter o "where" (fun () -> Jv.of_jstr (where t));
-        Js.getter o "r" (fun () -> Jv.of_jstr t.r);
-        o);
-  |]

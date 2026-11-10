@@ -59,7 +59,7 @@ const config = {
     // api, content, notify, authorize)
     dropbox: null,
     // Committing projects to GitHub and pulling them from it (a personal
-    // access token of the user, kept in the browser: see ui/github.js): the
+    // access token of the user, kept in the browser: see ocaml/src/github.ml): the
     // address of its API; null for none
     github: 'https://api.github.com',
     // The origin of the app's former address, after a move to this one: the

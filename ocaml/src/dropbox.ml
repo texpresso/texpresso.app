@@ -446,8 +446,7 @@ let remote_of s : Sync.remote =
             end
           end in
         loop ());
-    unwatch = Some (fun () -> s.watching <- None);
-    js = Jv.undefined }
+    unwatch = Some (fun () -> s.watching <- None) }
 
 let remote link = remote_of (remote_state link)
 
@@ -456,55 +455,3 @@ let dropbox_paths path =
   let r = remote (Jv.obj [| "path", path |]) in
   let* files = r.list () in
   ok (Sync.synced_paths (List.map fst files))
-
-(* The remote as the class DropboxRemote of dropbox.js *)
-let remote_js link =
-  let s = remote_state link in
-  let r = remote_of s in
-  let promise ok f = Fut.to_promise ~ok (guard f) in
-  let o = Jv.obj [|
-      "pollMs", Jv.of_float poll_ms;
-      "permitted", Jv.callback ~arity:1 (fun prompt -> promise Jv.of_bool (fun () -> r.permitted (Js.truthy prompt)));
-      "list", Jv.callback ~arity:1 (fun _ ->
-          promise (fun files ->
-              let map = Jv.new' (Jv.get Jv.global "Map") [||] in
-              List.iter (fun (path, (f : Sync.file)) ->
-                  ignore (Jv.call map "set" [| Jv.of_jstr path; Jv.obj [|
-                      "stamp", f.stamp; "size", Jv.of_float f.size;
-                      "read", Jv.callback ~arity:1 (fun _ -> promise Tarray.to_jv f.read) |] |]))
-                files;
-              map)
-            r.list);
-      "write", Jv.callback ~arity:3 (fun path data listed ->
-          promise (fun s -> Option.value s ~default:Jv.null)
-            (fun () -> r.write (Jv.to_jstr path) (Tarray.of_jv data) (if Jv.is_none listed then None else Some listed)));
-      "remove", Jv.callback ~arity:2 (fun path known -> promise (fun () -> Jv.undefined) (fun () -> r.remove (Jv.to_jstr path) known));
-      "failure", Jv.callback ~arity:1 (fun err -> match r.failure err with Some f -> Jv.of_string f | None -> Jv.null);
-      "watch", Jv.callback ~arity:1 (fun f -> Option.iter (fun w -> w (fun () -> ignore (Jv.apply f [||]))) r.watch; Jv.undefined);
-      "unwatch", Jv.callback ~arity:1 (fun _ -> Option.iter (fun u -> u ()) r.unwatch; Jv.undefined);
-    |] in
-  let r = { r with js = o } in
-  Jv.set o "_ml" (Jv.repr r);
-  Js.getter o "root" (fun () -> Jv.of_jstr s.root);
-  Js.getter o "cursor" (fun () -> s.cursor);
-  Js.getter o "name" (fun () -> Jv.of_jstr (r.name ()));
-  Js.getter o "where" (fun () -> Jv.of_jstr (r.where ()));
-  o
-
-let exports =
-  let promise ok f = Fut.to_promise ~ok (guard f) in
-  let id x = x in
-  Jv.obj [|
-    "dropboxAvailable", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (available ()));
-    "DropboxError", Jv.callback ~arity:3 (fun status summary retry -> error ~retry status summary);
-    "Dropbox", Jv.obj [|
-      "connected", Jv.callback ~arity:1 (fun _ -> promise Jv.of_bool connected);
-      "accountName", Jv.callback ~arity:1 (fun _ -> promise id account_name);
-      "connect", Jv.callback ~arity:1 (fun _ -> promise id connect);
-      "disconnect", Jv.callback ~arity:1 (fun _ -> promise (fun () -> Jv.undefined) disconnect);
-      "folders", Jv.callback ~arity:1 (fun path -> promise id (fun () -> folders path));
-      "createFolder", Jv.callback ~arity:1 (fun path -> promise id (fun () -> create_folder path));
-    |];
-    "dropboxPaths", Jv.callback ~arity:1 (fun path -> promise (Jv.of_list Jv.of_jstr) (fun () -> dropbox_paths path));
-    "DropboxRemote", Jv.callback ~arity:1 remote_js;
-  |]
