@@ -20,6 +20,8 @@ let exports =
       "settings", App_settings.exports;
       "sharing", App_sharing.exports;
       "files", App_files.exports;
+      "tags", App_tags.exports;
+      "spelling", App_spelling.exports;
     |] in
   Js.property o "leaving" ~get:(fun () -> Jv.of_bool !App.leaving)
     ~set:(fun x -> App.leaving := Js.truthy x; Jv.undefined);

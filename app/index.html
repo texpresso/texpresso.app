@@ -1107,13 +1107,11 @@
         .catch(err => { githubLoading = null; throw err; });
     import { Preview } from './ui/preview.js';
     import { collectProblems } from './ui/diagnostics.js';
-    import { Tags } from './ui/tags.js';
     import { Edits } from './ui/edits.js';
     import { Outline } from './ui/outline.js';
     import { Overlay } from './ui/overlay.js';
     import { archiveKind, readArchive } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
-    import { spellChecking, languageOf, languagesOf, Speller, customSpelling, misspelledAt, recheck } from './ui/spell.js';
     import { shareLink, parseJoin, forgetShare } from './ui/collab.js';
     import { BUNDLES, DEFAULT_BUNDLE, ENGINES, FEEDBACK_URL, CRASH_URL, VERSION }
         from './config.js';
@@ -1168,8 +1166,10 @@
         get debounce() { return debounce; },
         get dirty() { return dirty; },
         get edited() { return edited; }, get editorState() { return editorState; },
-        get changesUntaken() { return changesUntaken; },
-        set changesUntaken(value) { changesUntaken = value; },
+        get changesUntaken() { return ml.tags.changesUntaken; },
+        set changesUntaken(value) { ml.tags.changesUntaken = value; },
+        get clockOut() { return clockOut; }, get filesOut() { return filesOut; }, get callsOut() { return callsOut; },
+        get sentTexts() { return sentTexts; }, get sentEdits() { return sentEdits; },
         get layout() { return layout; },
         get saveLayout() { return saveLayout; },
         get settings() { return settings; },
@@ -1187,7 +1187,7 @@
         get saveSettings() { return saveSettings; }, get systemDark() { return systemDark; }, get editorTheme() { return editorTheme; },
         get editorKeys() { return editorKeys; }, get stateTexts() { return stateTexts; }, get spellMode() { return spellMode; },
         get dictionaryList() { return dictionaryList; }, get assist() { return assist; }, get enableAi() { return enableAi; },
-        get setSpell() { return setSpell; }, get sendPower() { return sendPower; },
+        get setSpell() { return setSpell; }, get editorSpell() { return editorSpell; }, get sendPower() { return sendPower; },
         get sendView() { return sendView; },
         get waitingDraw() { return waitingDraw; },
         get drawnPage() { return drawnPage; },
@@ -1788,73 +1788,12 @@
     // with the dictionaries of vendor/dictionaries (in the languages of the
     // document, and those chosen). The prose of LaTeX sources, plain text
     // files.
-    const SPELL_KINDS = { tex: 'latex', ltx: 'latex', txt: 'prose', md: 'prose', markdown: 'prose' };
-    // (a boolean before: the browser's, or none)
-    const spellMode = () => settings.spell === false ? 'off'
-        : ['off', 'browser', 'custom'].includes(settings.spell) ? settings.spell : 'browser';
-    const speller = new Speller(() => editor.dispatch({ effects: recheck.of(null) }));
-    let dictionaries = null; // a promise of [{ file, code, name }]
-    const dictionaryList = () => dictionaries ??= fetch('vendor/dictionaries/index.json')
-        .then(r => r.ok ? r.json() : []).catch(() => []);
-    const mainSource = () => !project.main || !project.files.has(project.main) ? ''
-        : project.main === openPath ? editor.state.doc.toString() : decodeText(project.files.get(project.main));
-
-    function spellFor(path) {
-        const kind = path ? SPELL_KINDS[extension(path)] : null, mode = spellMode();
-        if (!kind || mode === 'off') return [];
-        if (mode === 'browser') return spellChecking(kind, languageOf(mainSource()));
-        useSpellLanguages();
-        return customSpelling(speller, kind);
-    }
-    const setSpell = () => editor.dispatch({ effects: editorSpell.reconfigure(spellFor(openPath)) });
-
-    // The dictionaries to use: those of the languages of the document, and
-    // those chosen; else the browser's language
-    async function spellFiles() {
-        const dicts = await dictionaryList();
-        const base = code => code.split('-')[0].toLowerCase();
-        const pick = code => dicts.find(d => d.code.toLowerCase() === code.toLowerCase())
-            ?? dicts.find(d => base(d.code) === base(code));
-        const files = [];
-        if (settings.spellAuto ?? true) files.push(...languagesOf(mainSource()).map(pick).filter(Boolean).map(d => d.file));
-        for (const file of settings.spellLangs ?? []) if (dicts.some(d => d.file === file)) files.push(file);
-        if (!files.length) {
-            const d = [...navigator.languages ?? [], 'en-US'].map(pick).find(Boolean) ?? dicts[0];
-            if (d) files.push(d.file);
-        }
-        return [...new Set(files)];
-    }
-    let noDictionaries = false;
-    async function useSpellLanguages() {
-        const files = await spellFiles();
-        if (!files.length) {
-            if (!noDictionaries) notify('Spelling: this version has no dictionaries.', true);
-            noDictionaries = true;
-            return;
-        }
-        const missing = await speller.use(files);
-        if (missing.length) notify(`Spelling: could not load ${missing.join(', ')}.`, true);
-    }
-
-    // Suggestions for the word under the pointer
-    editor.contentDOM.addEventListener('contextmenu', async e => {
-        if (spellMode() !== 'custom') return;
-        const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
-        const hit = pos === null ? null : misspelledAt(editor, pos);
-        if (!hit) return;
-        e.preventDefault();
-        const words = await speller.suggest(hit.word);
-        const replace = word => {
-            if (editor.state.sliceDoc(hit.from, hit.to) !== hit.word) return;
-            editor.dispatch({ changes: { from: hit.from, to: hit.to, insert: word }, userEvent: 'input.spell' });
-        };
-        openFileMenu([
-            ...words.length ? words.map(w => [w, () => replace(w)]) : [['(no suggestions)', () => {}]],
-            null,
-            [`Add “${hit.word}” to the dictionary`, () => speller.addWord(hit.word)],
-            ['Spelling settings…', () => showSettings('spelling')],
-        ], e.clientX, e.clientY);
-    });
+    // ocaml/src/app_spelling.ml
+    const spellMode = () => ml.spelling.spellMode();
+    const dictionaryList = () => ml.spelling.dictionaryList();
+    function spellFor(path) { return ml.spelling.spellFor(path); }
+    const setSpell = () => ml.spelling.setSpell();
+    ml.spelling.setup();
 
     // Questions to the engine (tex_query, see worker.js): a promise of the
     // fields of its answer, null without an engine
@@ -2092,7 +2031,7 @@
         renderFiles();
         updateFrames();
         follow();
-        cursorMoved = true;
+        ml.tags.cursorMoved = true;
         markCursor();
     }
 
@@ -2223,80 +2162,10 @@
     ml.settings.setup();
 
     // The place of the cursor in the preview, kept on screen when the
-    // cursor moves or the text changes (not when the preview scrolls)
-    let cursorMoved = false; // since the preview last scrolled to the mark
-    let markRequest = 0;
-    // Shown unless turned off, with the tags (the engines without them have
-    // no place of the cursor)
-    function showCursor() {
-        return (settings.cursor ?? true) && !!tagIndex();
-    }
-    function markCursor({ scroll = false } = {}) {
-        markRequest++;
-        // (the preview follows the cursor: no need to show its line)
-        $('to-preview').hidden = showCursor();
-        if (!showCursor() || !openPath || $('source').hidden) return preview.mark(null);
-        // the edits shown before the engine has them: the caret in them
-        if (overlay?.moveCaret()) return;
-        return markTags(scroll, markRequest);
-    }
-
-    // The mark with the tags: the caret, or the selection on the page of
-    // its head. The pages showing its line are searched first.
-    // It is placed at once when these pages are laid out (glyphsNow), in
-    // particular from onDraw: with the page drawn, on the same frame.
-    // Until the engine has the changes of the text (rolled back for them),
-    // the tags are those of the text before: the mark stays.
-    let changesUntaken = false; // changes sent, the engine not rolled back for them
-    // Where the caret was drawn, or where the preview was clicked last: of
-    // the places of a text written several times, the caret takes the one
-    // nearest it ({ page, x, y } in bp)
-    let caretHint = null;
-    async function markTags(scroll, request) {
-        // pages laid out each time: a bound in case the output changes
-        for (let tries = 0; tries < 4; tries++) {
-            const missing = markTagsNow(scroll);
-            if (!missing) return;
-            await Promise.all(missing.map(pageGlyphs));
-            if (request !== markRequest) return;
-        }
-    }
-    // The mark with the pages laid out, or the pages it needs
-    function markTagsNow(scroll) {
-        if (!busy) changesUntaken = false;
-        if (debounce || dirty || edited.size || changesUntaken) return null;
-        currentGlyphs();
-        const doc = editor.state.doc, { head, anchor } = editor.state.selection.main;
-        const at = placeOf(doc, head), path = openPath;
-        const near = previewAt(path, at.line) ?? preview.current;
-        // (the page of the hint first: the text may be there too)
-        const order = [...new Set([caretHint?.page, near, near - 1, near + 1])]
-            .filter(i => i !== undefined && i >= 0 && i < preview.count);
-        const missing = list => list.filter(i => !glyphsNow.has(i));
-        const pagesOf = list => list.map(index => ({ index, glyphs: glyphsNow.get(index) }));
-        if (missing(order).length) return missing(order);
-        let caret = tags.caret(pagesOf(order), path, at.line, at.column, textOf, caretHint);
-        if (!caret?.exact) {
-            const rest = [...Array(preview.count).keys()].filter(i => !order.includes(i));
-            if (missing(rest).length) return missing(rest);
-            const all = tags.caret(pagesOf([...order, ...rest]), path, at.line, at.column, textOf, caretHint);
-            if (all && (!caret || all.exact)) caret = all;
-        }
-        // While the engine works, the place may not be in the pages yet
-        if ((busy || dirty || debounce) && !caret?.exact) return null;
-        if (!caret) { preview.mark(null); return null; }
-        let rects = caret.rects, kind = 'caret';
-        if (anchor !== head) {
-            const a = placeOf(doc, Math.min(anchor, head)), b = placeOf(doc, Math.max(anchor, head));
-            const selected = tags.rangeRects(glyphsNow.get(caret.page), path, a.line, a.column, b.line, b.column, textOf);
-            if (selected.length) rects = selected, kind = 'selection';
-        }
-        preview.mark(caret.page, rects, { scroll: scroll || cursorMoved, kind, focus: caret.rects });
-        const c = caret.rects[0];
-        caretHint = { page: caret.page, x: c.x0, y: (c.y0 + c.y1) / 2 };
-        cursorMoved = false;
-        return null;
-    }
+    // cursor moves or the text changes: ocaml/src/app_tags.ml
+    // (ml.tags.cursorMoved, ml.tags.changesUntaken)
+    function showCursor() { return ml.tags.showCursor(); }
+    function markCursor(options) { return ml.tags.markCursor(options); }
 
     // -----------------------------------------------------------
     // Sharing (see ui/collab.js): while this tab edits a shared project, it
@@ -2417,7 +2286,6 @@
     // overlay, the links, the slide window: ocaml/src/app_preview.ml
     const listOfBundle = () => ml.preview.listOfBundle();
     function showDownloads() { ml.preview.showDownloads(); }
-    const zoomSelect = $('zoom'), pageInput = $('page-input');
     const { viewer, preview, slideWindow, bundleFiles, downloads } = ml.preview.setup();
 
     // -----------------------------------------------------------
@@ -2439,481 +2307,23 @@
     // character under a click, the pages of a line. The engines without
     // them have none of this.
     // -----------------------------------------------------------
-    const tags = new Tags(name => projectFile(name.replace(/^(?:\.\/+)+/, '')), sentEdits);
-    let tagsVersion = null;
-    // The index, or null without the clock
-    function tagIndex() {
-        const version = `${clockOut.version} ${filesOut.version} ${callsOut.version}`;
-        if (version !== tagsVersion) {
-            tagsVersion = version;
-            tags.update(clockOut.data, filesOut.data, callsOut.data);
-        }
-        return tags.empty ? null : tags;
-    }
-    // The bytes of a file of the project as the engine read them (the text
-    // last sent)
-    const sentBytes = new Map(); // path → { source, bytes }
-    function textOf(path) {
-        if (!project.files.has(path)) return null;
-        const source = sentTexts.get(path)?.doc ?? project.files.get(path);
-        const cached = sentBytes.get(path);
-        if (cached?.source === source) return cached.bytes;
-        const bytes = source instanceof Uint8Array ? source
-            : encoder.encode(typeof source === 'string' ? source : source.toString());
-        sentBytes.set(path, { source, bytes });
-        return bytes;
-    }
-    // The tagged glyphs of a page (renderer/xdv.js), for the pages drawn:
-    // pageGlyphs lays the page out, glyphsNow has the pages laid out (or
-    // drawn, drawnGlyphs) for the output shown
-    let glyphBytes = null;
-    const glyphCache = new Map(), glyphsNow = new Map();
-    function currentGlyphs() {
-        if (viewer.bytes !== glyphBytes) {
-            glyphBytes = viewer.bytes;
-            glyphCache.clear();
-            glyphsNow.clear();
-        }
-    }
-    function pageGlyphs(index) {
-        currentGlyphs();
-        if (!glyphCache.has(index)) {
-            const bytes = glyphBytes;
-            glyphCache.set(index, viewer.layout(index).then(page => page.tagged ?? [], () => []).then(glyphs => {
-                if (glyphBytes === bytes) glyphsNow.set(index, glyphs);
-                return glyphs;
-            }));
-        }
-        return glyphCache.get(index);
-    }
-    function drawnGlyphs(index, page) {
-        currentGlyphs();
-        const glyphs = page.tagged ?? [];
-        glyphsNow.set(index, glyphs);
-        glyphCache.set(index, Promise.resolve(glyphs));
-    }
-    // Lines from 1, columns in code points
-    function placeOf(doc, pos) {
-        const line = doc.lineAt(pos);
-        return { line: line.number, column: [...line.text.slice(0, pos - line.from)].length };
-    }
-    function posOf(doc, line, column) {
-        const l = doc.line(Math.max(1, Math.min(line, doc.lines)));
-        let i = 0;
-        for (const ch of l.text) {
-            if (column-- <= 0) break;
-            i += ch.length;
-        }
-        return l.from + i;
-    }
-
-    async function goToSource(point) {
-        const index = tagIndex();
-        const found = index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf);
-        if (found) {
-            const path = projectFile(found.file);
-            openFile(path, found.line);
-            if (openPath === path) {
-                const pos = posOf(editor.state.doc, found.line, found.column);
-                editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
-            }
-            reveal('edit');
-        }
-    }
-
-    function toSource(clientX, clientY) {
-        const point = preview.pointAt(clientX, clientY);
-        if (!point) return false;
-        goToSource(point);
-        return true;
-    }
-    // With the tags, the editor's selection is made from the preview, as
-    // in the editor: a click puts the caret at the character clicked, a
-    // double-click selects the word, a triple-click the line, and a drag
-    // from there extends the selection by characters, words or lines; Shift
-    // extends the selection of the editor. With a mouse or a pen: on touch
-    // screens, the preview scrolls, and a long press goes to the source.
-    // Links: a click puts the caret too, a double-click follows them (see
-    // ui/preview.js). Without the tags, a double-click goes to the source.
-    $('pages').addEventListener('dblclick', e => {
-        if (preview.linkAt(e.clientX, e.clientY)) return;
-        if (drag || tagIndex()) e.preventDefault();
-        else if (toSource(e.clientX, e.clientY)) e.preventDefault();
-    });
-    // The place at a point of the preview: { file, line, column, path }.
-    // With caret, between two characters (as a click places the caret),
-    // otherwise of the character there
-    async function caretAt(point, caret = true) {
-        const index = tagIndex();
-        const found = point && index && index.sourceAt(await pageGlyphs(point.index), point.x, point.y, textOf, { caret });
-        if (found) caretHint = { page: point.index, x: point.x, y: point.y };
-        return found && { ...found, path: projectFile(found.file) };
-    }
-    // The characters of a kind (word, space, other) around the one at pos,
-    // which the editor's double-click selects
-    function groupAt(state, pos) {
-        const line = state.doc.lineAt(pos), text = line.text, kind = state.charCategorizer(pos);
-        if (!text) return { from: pos, to: pos };
-        const charAt = i => String.fromCodePoint(text.codePointAt(i));
-        let i = Math.min(pos - line.from, text.length - 1);
-        if (i > 0 && /[\uDC00-\uDFFF]/.test(text[i])) i--;
-        const k = kind(charAt(i));
-        let from = i, to = i + charAt(i).length;
-        while (from > 0) {
-            let j = from - 1;
-            if (j > 0 && /[\uDC00-\uDFFF]/.test(text[j])) j--;
-            if (kind(charAt(j)) !== k) break;
-            from = j;
-        }
-        while (to < text.length && kind(charAt(to)) === k) to += charAt(to).length;
-        return { from: line.from + from, to: line.from + to };
-    }
-    // The range of a place in the editor, by unit (1 character, 2 word, 3
-    // line, with its end)
-    function rangeOf(place, unit) {
-        const state = editor.state, pos = posOf(state.doc, place.line, place.column);
-        if (unit === 2) return groupAt(state, pos);
-        if (unit === 3) {
-            const line = state.doc.lineAt(pos);
-            return { from: line.from, to: Math.min(line.to + 1, state.doc.length) };
-        }
-        return { from: pos, to: pos };
-    }
-    // The selection of a drag, to the place head: from the range of its
-    // start (or the anchor of the editor, with Shift) to that of head
-    function selectTo(d, head) {
-        if (head.path !== openPath) {
-            if (d.extend || head.path !== d.place?.path) return;
-            openFile(head.path);
-            if (openPath !== head.path) return;
-        }
-        if (d.extend ? d.anchor.path !== head.path : d.place.path !== head.path) return;
-        const from = d.extend ? { from: d.anchor.pos, to: d.anchor.pos } : rangeOf(d.place, d.unit);
-        const to = rangeOf(head, d.unit);
-        const [anchor, end] = to.from < from.from ? [from.to, to.from] : [from.from, to.to];
-        editor.dispatch({ selection: { anchor, head: end }, scrollIntoView: true, userEvent: 'select.preview' });
-    }
-    // The text cursor over the text that clicks place the caret in: a glyph
-    // with a place in the project, the pointer level with it and less than
-    // a space away (words of a line make one area). Links keep the hand
-    // (an inline style of the preview), the rest the arrow
-    const hover = { x: 0, y: 0, frame: 0 };
-    function overText(clientX, clientY) {
-        const index = tagIndex(), point = index && preview.pointAt(clientX, clientY);
-        if (!point) return false;
-        currentGlyphs();
-        const glyphs = glyphsNow.get(point.index);
-        if (!glyphs) { pageGlyphs(point.index).then(() => hoverAt(hover.x, hover.y)); return false; }
-        const { x, y } = point, SPACE = 4, PAD = 1; // bp
-        return glyphs.some(g => y >= g.y0 - PAD && y <= g.y1 + PAD && x >= g.x0 - SPACE && x <= g.x1 + SPACE &&
-            index.placeOfGlyph(g, textOf));
-    }
-    function hoverAt(clientX, clientY) {
-        hover.x = clientX, hover.y = clientY;
-        cancelAnimationFrame(hover.frame);
-        hover.frame = requestAnimationFrame(() =>
-            $('pages').classList.toggle('over-text', !!drag || overText(clientX, clientY)));
-    }
-    $('pages').addEventListener('pointermove', e => { if (e.pointerType !== 'touch') hoverAt(e.clientX, e.clientY); }, { passive: true });
-    $('pages').addEventListener('pointerleave', () => {
-        cancelAnimationFrame(hover.frame);
-        $('pages').classList.remove('over-text');
-    });
-
-    let drag = null;
-    $('pages').addEventListener('pointerdown', e => {
-        drag = null;
-        if (e.button !== 0 || e.pointerType === 'touch' || e.ctrlKey || e.metaKey || e.altKey) return;
-        if (!tagIndex()) return;
-        const point = preview.pointAt(e.clientX, e.clientY);
-        if (!point) return;
-        const d = drag = { id: e.pointerId, x: e.clientX, y: e.clientY, point, unit: 1, moved: false,
-                 extend: e.shiftKey, anchor: { path: openPath, pos: editor.state.selection.main.anchor },
-                 place: null, seq: 0, frame: 0 };
-        $('pages').setPointerCapture(e.pointerId);
-        // the mouse event that follows has the number of clicks
-        setTimeout(() => pressed(d));
-    });
-    $('pages').addEventListener('mousedown', e => {
-        if (!drag || drag.unit !== 1 || e.button !== 0) return;
-        drag.unit = (e.detail - 1) % 3 + 1;
-        // (the double-click of a link follows it, without selecting)
-        if (drag.unit > 1 && preview.linkAt(e.clientX, e.clientY)) {
-            drag.cancelled = true;
-            drag = null;
-            e.preventDefault();
-            return;
-        }
-        if (drag.unit > 1) {
-            drag.extend = false;
-            e.preventDefault();
-        }
-    });
-    // The selection at the press: where it was, by the unit
-    async function pressed(d) {
-        if (d.pressed || d.cancelled) return;
-        d.pressed = true;
-        const place = await caretAt(d.point, d.unit === 1);
-        // (a quick click may be over: drag null)
-        if (drag !== d && drag !== null || !place) return;
-        d.place = place;
-        if (!d.moved) selectTo(d, place);
-    }
-    $('pages').addEventListener('pointermove', e => {
-        const d = drag;
-        if (!d || e.pointerId !== d.id) return;
-        if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
-        d.moved = true;
-        const { clientX, clientY } = e;
-        cancelAnimationFrame(d.frame);
-        d.frame = requestAnimationFrame(async () => {
-            const seq = ++d.seq;
-            const head = await caretAt(preview.pointAt(clientX, clientY), d.unit === 1);
-            if (drag !== d || seq !== d.seq || !head || !d.place && !d.extend) return;
-            selectTo(d, head);
-        });
-    });
-    const endDrag = e => {
-        const d = drag;
-        if (!d || e.pointerId !== d.id) return;
-        drag = null;
-        cancelAnimationFrame(d.frame);
-        if ($('source').hidden) return;
-        editor.focus();
-    };
-    $('pages').addEventListener('pointerup', endDrag);
-    $('pages').addEventListener('pointercancel', endDrag);
-    // On touch screens, a long press
-    let press = null;
-    const endPress = () => {
-        clearTimeout(press?.timer);
-        press = null;
-    };
-    $('pages').addEventListener('touchstart', e => {
-        endPress();
-        if (e.touches.length !== 1) return;
-        const { clientX, clientY } = e.touches[0];
-        press = { x: clientX, y: clientY, timer: setTimeout(() => {
-            press = null;
-            if (toSource(clientX, clientY)) navigator.vibrate?.(10);
-        }, 500) };
-    }, { passive: true });
-    $('pages').addEventListener('touchmove', e => {
-        const t = e.touches[0];
-        if (press && (e.touches.length !== 1 || Math.hypot(t.clientX - press.x, t.clientY - press.y) > 10)) endPress();
-    }, { passive: true });
-    $('pages').addEventListener('touchend', endPress);
-    $('pages').addEventListener('touchcancel', endPress);
-    $('pages').addEventListener('contextmenu', e => {
-        if (matchMedia('(pointer: coarse)').matches) e.preventDefault();
-        else openPreviewMenu(e);
-    });
-
-    // Editing from the preview, forwarded to the editor: the keys of copy,
-    // cut, paste, undo, redo and select all when the preview has the focus,
-    // and a menu on a right click. Undo, redo and select all run what the
-    // editor binds to their keys: its history, or that of Yjs for a shared
-    // file (which undoes only the local changes).
-    const platform = /Mac|iPhone|iPad/.test(navigator.platform) ? 'mac' : /Win/.test(navigator.platform) ? 'win' : 'linux';
-    const editable = () => !!openPath && !$('source').hidden;
-    function runKey(...names) {
-        if (!editable()) return false;
-        for (const bindings of editor.state.facet(keymap))
-            for (const b of bindings)
-                if (names.includes(b[platform] || b.key) && b.run?.(editor)) return true;
-        return false;
-    }
-    function selectedText() {
-        const state = editor.state;
-        return state.selection.ranges.filter(r => !r.empty).map(r => state.sliceDoc(r.from, r.to)).join(state.lineBreak);
-    }
-    function replaceSelection(text, userEvent) {
-        if (!editable() || editor.state.readOnly) return;
-        editor.dispatch(editor.state.replaceSelection(text), { userEvent, scrollIntoView: true });
-    }
-    async function writeClipboard(text) {
-        try {
-            await navigator.clipboard.writeText(text);
-            return true;
-        } catch {
-            notify('The browser refused to copy: use the keyboard (Ctrl+C) instead', true);
-            return false;
-        }
-    }
-    const editing = {
-        cut: async () => { const t = selectedText(); if (t && await writeClipboard(t)) replaceSelection('', 'delete.cut'); },
-        copy: async () => { const t = selectedText(); if (t) await writeClipboard(t); },
-        paste: async () => {
-            let text;
-            try { text = await navigator.clipboard.readText(); } catch {
-                notify('The browser refused to paste: use the keyboard (Ctrl+V) instead', true);
-                return;
-            }
-            replaceSelection(text, 'input.paste');
-        },
-        undo: () => runKey('Mod-z'),
-        redo: () => runKey('Mod-y', 'Mod-Shift-z', 'Ctrl-Shift-z'),
-        selectAll: () => runKey('Mod-a'),
-    };
-    // The keys, when the preview has the focus
-    for (const type of ['copy', 'cut'])
-        $('pages').addEventListener(type, e => {
-            const text = editable() && selectedText();
-            if (!text) return;
-            e.preventDefault();
-            e.clipboardData.setData('text/plain', text);
-            if (type === 'cut') replaceSelection('', 'delete.cut');
-        });
-    $('pages').addEventListener('paste', e => {
-        if (!editable()) return;
-        e.preventDefault();
-        replaceSelection(e.clipboardData.getData('text/plain'), 'input.paste');
-    });
-    $('pages').addEventListener('keydown', e => {
-        if (!(platform === 'mac' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey) return;
-        const key = e.key.toLowerCase();
-        const action = key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' && !e.shiftKey ? 'redo'
-            : key === 'a' && !e.shiftKey ? 'selectAll' : null;
-        if (action && editable()) {
-            e.preventDefault();
-            editing[action]();
-        }
-    });
-    // The menu
-    const mod = platform === 'mac' ? '⌘' : 'Ctrl+';
-    const previewMenu = document.createElement('div');
-    previewMenu.id = 'preview-menu';
-    previewMenu.setAttribute('role', 'menu');
-    previewMenu.hidden = true;
-    for (const item of [['cut', 'Cut', 'X'], ['copy', 'Copy', 'C'], ['paste', 'Paste', 'V'], null,
-                        ['undo', 'Undo', 'Z'], ['redo', 'Redo', platform === 'mac' ? '⇧Z' : 'Y'], null,
-                        ['selectAll', 'Select all', 'A']]) {
-        if (!item) { previewMenu.append(document.createElement('hr')); continue; }
-        const [action, label, key] = item, b = document.createElement('button');
-        b.setAttribute('role', 'menuitem');
-        b.dataset.action = action;
-        b.append(label);
-        b.append(Object.assign(document.createElement('kbd'), { textContent: mod + key }));
-        b.addEventListener('click', () => {
-            closePreviewMenu();
-            editor.focus();
-            editing[action]();
-        });
-        previewMenu.append(b);
-    }
-    // (AI assistance, when on: the page under the pointer, the selection)
-    let menuPage = 0;
-    previewMenu.append(Object.assign(document.createElement('hr'), { className: 'ai-only' }));
-    for (const [label, question] of [['Check the layout of this page with AI', () => `Check the layout of page ${menuPage + 1}: is anything wrong (overfull lines, overflowing content, bad breaks, misplaced figures)? Say what, and how to fix it.`],
-                                     ['Explain the selection with AI', () => 'Explain the selected text.']]) {
-        const b = document.createElement('button');
-        b.setAttribute('role', 'menuitem');
-        b.className = 'ai-only';
-        b.dataset.ai = label.startsWith('Explain') ? 'selection' : 'page';
-        b.append(label);
-        b.addEventListener('click', () => {
-            closePreviewMenu();
-            askAi(question());
-        });
-        previewMenu.append(b);
-    }
-    document.body.append(previewMenu);
-    function closePreviewMenu() { previewMenu.hidden = true; }
-    // A right click outside the selection first puts the caret there, as in
-    // the editor. Over a link, or without a text file, the browser's menu.
-    async function openPreviewMenu(e) {
-        if (!editable() || preview.linkAt(e.clientX, e.clientY)) return;
-        e.preventDefault();
-        const { clientX, clientY } = e;
-        const place = await caretAt(preview.pointAt(clientX, clientY));
-        if (place && place.path === openPath) {
-            const pos = posOf(editor.state.doc, place.line, place.column);
-            if (!editor.state.selection.ranges.some(r => !r.empty && r.from <= pos && pos <= r.to))
-                editor.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select.preview' });
-        }
-        const text = !!selectedText(), readOnly = editor.state.readOnly;
-        menuPage = preview.pointAt(clientX, clientY)?.index ?? preview.current;
-        for (const b of previewMenu.querySelectorAll('button'))
-            b.disabled = { cut: !text || readOnly, copy: !text, paste: readOnly }[b.dataset.action]
-                ?? (b.dataset.ai === 'selection' ? !text : false);
-        previewMenu.hidden = false;
-        const { offsetWidth: w, offsetHeight: h } = previewMenu;
-        previewMenu.style.left = `${Math.max(4, Math.min(clientX, innerWidth - w - 4))}px`;
-        previewMenu.style.top = `${Math.max(4, clientY + h + 4 > innerHeight ? clientY - h : clientY)}px`;
-        previewMenu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
-    }
-    document.addEventListener('pointerdown', e => {
-        if (!previewMenu.hidden && !previewMenu.contains(e.target)) closePreviewMenu();
-    }, true);
-    previewMenu.addEventListener('keydown', e => {
-        const items = [...previewMenu.querySelectorAll('button:not(:disabled)')];
-        const i = items.indexOf(document.activeElement);
-        if (e.key === 'Escape' || e.key === 'Tab') {
-            e.preventDefault();
-            closePreviewMenu();
-            editor.focus();
-        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            const down = e.key === 'ArrowDown';
-            items[i < 0 ? (down ? 0 : items.length - 1) : (i + (down ? 1 : items.length - 1)) % items.length]?.focus();
-        }
-    });
-    for (const [target, type] of [[window, 'blur'], [window, 'resize'], [$('pages'), 'scroll']])
-        target.addEventListener(type, closePreviewMenu, { passive: true });
-
-    // The pages showing lines line0 to line1 of a file (by the tags)
-    function pagesShowing(path, line0, line1) {
-        const index = tagIndex();
-        return index ? index.pagesOf(viewer.doc.pages, path, line0, line1, textOf) : [];
-    }
-    // The page of a line of a file nearest to the page shown, or null
-    function previewAt(path, line) {
-        const pages = pagesShowing(path, line, line);
-        if (!pages.length) return null;
-        const current = Math.max(0, preview.current);
-        return pages.reduce((a, b) => Math.abs(b - current) < Math.abs(a - current) ? b : a);
-    }
-
-    function showInPreview() {
-        if (!openPath || $('source').hidden) return false;
-        reveal('pdf');
-        if (ml.slides.on) {
-            const page = slideOfCursor();
-            if (page !== null) {
-                preview.goto(page);
-                return true;
-            }
-        }
-        const path = openPath, line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
-        const page = previewAt(path, line);
-        if (page === null) {
-            notify(`${path}:${line} is not in the preview`);
-            return false;
-        }
-        // the glyphs of the line, or the page
-        pageGlyphs(page).then(glyphs => {
-            const rects = tags.rangeRects(glyphs, path, line, 0, line + 1, 0, textOf);
-            const { width, height } = viewer.doc.pages[page]?.size ?? { width: 0, height: 0 };
-            preview.highlight(page, rects.length ? rects : [{ x0: 0, y0: 0, x1: width, y1: height }]);
-        });
-        return true;
-    }
-    $('to-preview').addEventListener('click', () => { showInPreview(); editor.focus(); });
-
-    zoomSelect.addEventListener('change', () => {
-        const v = zoomSelect.value;
-        if (v !== 'custom') preview.setZoom(v.startsWith('fit') ? v : +v);
-    });
-    $('zoom-in').addEventListener('click', () => preview.zoomStep(1));
-    $('zoom-out').addEventListener('click', () => preview.zoomStep(-1));
-    $('prev-page').addEventListener('click', () => preview.goto(preview.current - 1));
-    $('next-page').addEventListener('click', () => preview.goto(preview.current + 1));
-    pageInput.addEventListener('keydown', e => {
-        if (e.key !== 'Enter') return;
-        preview.goto(+pageInput.value - 1);
-        pageInput.blur();
-    });
-    pageInput.addEventListener('focus', () => pageInput.select());
+    // The index, the bytes of the files as the engine read them, the glyphs
+    // of the pages, the selection made from the preview, editing from the
+    // preview (keys and menu), the pages of a line: ocaml/src/app_tags.ml
+    ml.tags.setup();
+    const tags = ml.tags.tags();
+    function tagIndex() { return ml.tags.tagIndex(); }
+    function textOf(path) { return ml.tags.textOf(path); }
+    function pageGlyphs(index) { return ml.tags.pageGlyphs(index); }
+    function drawnGlyphs(index, page) { ml.tags.drawnGlyphs(index, page); }
+    function goToSource(point) { ml.tags.goToSource(point); }
+    function pagesShowing(path, line0, line1) { return ml.tags.pagesShowing(path, line0, line1); }
+    function previewAt(path, line) { return ml.tags.previewAt(path, line); }
+    function showInPreview() { return ml.tags.showInPreview(); }
+    const platform = ml.tags.platform, mod = ml.tags.mod, editing = ml.tags.editing;
+    function editable() { return ml.tags.editable(); }
+    function runKey(...names) { return ml.tags.runKey(names); }
+    function selectedText() { return ml.tags.selectedText(); }
 
     // The engine computes the page shown first, and waits for it to be drawn
     // before going on (see POLL_PAGE in engine/src/rmain.c); while the user types, it
@@ -3086,7 +2496,7 @@
         sendCursor();
         const patched = patching && sendPatches();
         const sent = sendFiles() || patched;
-        if (sent) changesUntaken = true;
+        if (sent) ml.tags.changesUntaken = true;
         if (!name) {
             report('No main file: create or upload a .tex file', true);
             notifyIdle();
@@ -3322,7 +2732,7 @@
         ml.slides.paged = false;
         whenIdle('outline-mark', markOutline);
         // The caret follows at once, kept on screen
-        if (!fromPreview) cursorMoved = true;
+        if (!fromPreview) ml.tags.cursorMoved = true;
         if (showCursor() && tagIndex()) markCursor();
         clearTimeout(cursorTimer);
         cursorTimer = setTimeout(() => {
@@ -3334,7 +2744,7 @@
     let slidesTimer = null;
     function onSlidesEdit(fromPreview = false) {
         clearTimeout(slidesTimer);
-        if (!fromPreview) cursorMoved = true;
+        if (!fromPreview) ml.tags.cursorMoved = true;
         slidesTimer = setTimeout(() => {
             if (openPath === project.main) updateSlides();
             updateFrames();
@@ -3376,7 +2786,7 @@
             const chunk = new Uint8Array(data.data);
             output.write(data.offset, chunk);
             // The engine rolled back: it has the changes
-            if (output === clockOut && !chunk.byteLength) changesUntaken = false;
+            if (output === clockOut && !chunk.byteLength) ml.tags.changesUntaken = false;
             if (output === dvi && data.version !== undefined) dviVersion = data.version;
             if (output === dvi && busy) scheduleRender();
             if (output === log || output === diag || output === terminal || output === callsOut) scheduleOutputs();
