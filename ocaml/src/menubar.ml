@@ -1,17 +1,4 @@
-(* The main menu: a bar of menus (Project, Edit, View...), as in desktop
-   apps, so that the actions can be read rather than guessed from icons.
-
-     let bar = Menubar.create nav menus ~compact ~f10
-     menus: { label; title; items : unit -> item list }
-     Menubar.render bar   (* after compact () changed (one ☰ menu of all the menus) *)
-     (f10: false, a menu that is not the main one)
-
-   The items are made when a menu opens (their state is that of the moment).
-   A menu opens on a click, then the others on hover; the arrow keys move in
-   and between the menus, Enter runs an item, Esc closes. F10 goes to the
-   bar.
-
-   (A port of ui/menubar.js.) *)
+(* (A port of ui/menubar.js.) *)
 
 open Brr
 

@@ -1,24 +1,4 @@
-(* The changes of AI assistance under review in the editor. A change is
-   made at once (the document compiles with it), and stays marked until the
-   user accepts it (✓: the marks go) or rejects it (✕: the text before it
-   comes back): the text inserted is green, the text removed shown struck
-   out where it was.
-
-     let review = Review.create ~decoration ~view_plugin ~path ~restore ~remove ~changed
-       path () → the path of the file in the editor
-       restore path from to text: put text back in place of from–to; → the line
-         of from and the text that was there
-       remove path: delete a file created (its change undone)
-       changed (): the changes under review changed (to show their count)
-     review.extension                  for the editor's states
-     Review.add review path hunks      in the text now (created: the file, all of it)
-     Review.accept review path id, Review.reject review path id, accept_all, reject_all
-     Review.pending review             (path, id, from) in the order of the files
-     Review.take_rejected review       rejected since last asked, for the model
-
-   A change undone in the editor (undo) leaves the review.
-
-   (A port of ui/review.js.) *)
+(* (A port of ui/review.js.) *)
 
 type hunk = {
   id : int;
