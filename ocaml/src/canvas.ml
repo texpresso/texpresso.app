@@ -1,6 +1,3 @@
-(* The 2D context of canvases and Path2D, as the renderer uses them: the
-   methods of JavaScript one to one (Brr's C2d has no current path) *)
-
 type ctx = Jv.t
 type path = Jv.t
 type gradient = Jv.t

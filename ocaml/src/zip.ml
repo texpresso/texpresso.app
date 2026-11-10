@@ -1,18 +1,4 @@
-(* Archives: zip (made and read, compressed with the browser's deflate), and
-   read only: tar, gzipped or not, and a single gzipped file (arXiv's
-   sources: a .tar.gz, or a .gz of the one .tex file, saved with these
-   names or none).
-
-     Zip.make_zip [path, bytes; ...] ~date   (* → a Blob *)
-     Zip.read_zip bytes                      (* → [path, bytes; ...] of the files *)
-     Zip.archive_kind name bytes             (* `Zip, `Tar, `Gzip or None *)
-     Zip.read_archive name bytes             (* → [path, bytes; ...] *)
-     Zip.archive_base name                   (* "paper" for paper.tar.gz *)
-
-   The asynchronous ones are futures of results, the error that of
-   JavaScript (Jv.Error.t).
-
-   (A port of ui/zip.js.) *)
+(* (A port of ui/zip.js.) *)
 
 open Brr
 

@@ -1,9 +1,4 @@
-(* Beamer documents: the frames of a source, for the outline of the editor.
-
-     Beamer.is_beamer text   (* the text loads the beamer class *)
-     Beamer.frames text      (* [{ from; to_; title }]: lines of \begin{frame} and \end{frame} *)
-
-   (A port of ui/beamer.js.) *)
+(* (A port of ui/beamer.js.) *)
 
 type frame = { from : int; mutable to_ : int; mutable title : Jstr.t option }
 

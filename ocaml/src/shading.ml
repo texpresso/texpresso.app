@@ -1,12 +1,4 @@
-(* Color spaces, functions and shadings of PDF code (sh operator and shading
-   patterns), drawn with canvas gradients (see dvi_paint.c in texpresso,
-   which delegates them to MuPDF).
-
-   Supported: axial (type 2) and radial (type 3) shadings, with sampled
-   (type 0, uncompressed), exponential (type 2) and stitching (type 3)
-   functions.
-
-   (A port of renderer/shading.js.) *)
+(* (A port of renderer/shading.js.) *)
 
 open Pdfobj
 

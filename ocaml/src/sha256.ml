@@ -1,9 +1,4 @@
-(* SHA-256, synchronous: for the sync backend of the worker, which cannot
-   wait for crypto.subtle while TeX runs. Elsewhere crypto.subtle is faster.
-
-     Sha256.sha256 bytes → hex string
-
-   (A port of ui/sha256.js.) *)
+(* (A port of ui/sha256.js.) *)
 
 (* The words of 32 bits are ints: those of js_of_ocaml are 32 bits, and
    wrap (the tables are read unchecked: their indices are fixed) *)

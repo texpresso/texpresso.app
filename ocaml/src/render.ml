@@ -1,14 +1,4 @@
-(* Rendering XDV pages on a canvas.
-
-     let viewer = Render.create load_file in
-     Render.update viewer bytes                    (* possibly incomplete XDV *)
-     Render.render_page viewer 0 canvas ~zoom:(Zoom 1.)   (* zoom 1 = 96 dpi *)
-
-   zoom can also be a function of the page width (in bp), e.g. to fit a
-   width. The canvas has devicePixelRatio pixels per CSS pixel, or the given
-   size in pixels: the size it is displayed at, so that it is not resampled.
-
-   (A port of renderer/render.js.) *)
+(* (A port of renderer/render.js.) *)
 
 open Pdfcode
 

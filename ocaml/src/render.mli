@@ -1,0 +1,58 @@
+(** Rendering XDV pages on a canvas: the viewer of the output of the
+    engine, for the preview (preview.ml) and the overlay of the edits.
+
+    The canvas has devicePixelRatio pixels per CSS pixel, or the given size
+    in pixels: the size it is displayed at, so that it is not resampled. A
+    page drawn again on the same canvas paints only what changed. *)
+
+(** The fonts, pictures and pages of a document (read only outside). *)
+type viewer = private {
+  fonts : Fonts.t;
+  images : Images.t;
+  scanner : Xdv.scanner;
+  mutable bytes : Brr.Tarray.uint8;  (** the XDV, possibly incomplete *)
+  mutable doc : Xdv.doc;
+  mutable partial_redraw : bool;  (** paint only what changed (true) *)
+  drawn : Jv.t;  (** WeakMap: canvas → what it was drawn with *)
+  mutable patch : Jv.t option;  (** the canvas of the partial redraws *)
+}
+
+(** [create load_file]: load_file name, a future of the bytes of a file
+    (fonts, pictures) or None. *)
+val create : (string -> Brr.Tarray.uint8 option Fut.t) -> viewer
+
+(** [update ?changed_from viewer bytes]: the XDV now (possibly
+    incomplete). changed_from: the offset of the first byte that may
+    differ from the previous update (by default, found by comparing
+    them). *)
+val update : ?changed_from:int -> viewer -> Brr.Tarray.uint8 -> unit
+
+(** The pages complete. *)
+val page_count : viewer -> int
+
+(** The page (from 0) interpreted, without drawing. *)
+val layout : viewer -> int -> (Xdv.result, exn) result Fut.t
+
+(** The page of a destination (hyperref), or -1. *)
+val dest_page : viewer -> Jstr.t -> int
+
+(** Zoom 1 = 96 dpi; Fit f: the zoom f width, of the page width (in bp),
+    e.g. to fit a width. *)
+type zoom = Zoom of float | Fit of (float -> float)
+
+(** A page drawn: the page interpreted, damage (the region painted again,
+    [x0, y0, x1, y1] in pixels, or None when all was), the objects missing
+    when it was drawn. *)
+type rendered = { page : Xdv.result; damage : float array option; missing : Pdfobj.ref_key list }
+
+(** [render_page ?zoom ?pixels ?source ?recolor viewer index canvas]: draw
+    a page on a canvas, of the given size in pixels (width, height) or at
+    zoom. source: (bytes, doc) to draw in place of the output (overlay.ml).
+    recolor: the colors of dark pages (Color.dark_palette) with its key,
+    None for those of the document. *)
+val render_page :
+  ?zoom:zoom -> ?pixels:float * float -> ?source:Brr.Tarray.uint8 * Xdv.doc ->
+  ?recolor:(Jstr.t -> Jstr.t) * string -> viewer -> int -> Jv.t -> (rendered, exn) result Fut.t
+
+(** An error of the renderer, for the console. *)
+val error_value : exn -> Jv.t

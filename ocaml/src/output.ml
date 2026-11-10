@@ -1,10 +1,3 @@
-(* An output of the engine (the DVI, the log, the terminal, the
-   diagnostics, the channels of the clock), assembled from offset-tagged
-   chunks: an empty chunk truncates (the engine rolled back to that
-   position). The outputs shown as text keep what they showed after the
-   place the engine rolled back to, from the next line (separator), until
-   it reaches the end (finish). *)
-
 open Brr
 
 type t = {
