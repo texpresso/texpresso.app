@@ -1154,6 +1154,25 @@
         set shared(value) { shared = value; },
         get saveEdits() { return saveEdits; },
         get folderSync() { return folderSync; },
+        get outputs() { return outputs; },
+        get kept() { return kept; },
+        set needRestart(value) { needRestart = value; },
+        get compile() { return compile; },
+        get renderFiles() { return renderFiles; },
+        get terminal() { return terminal; },
+        get updateOutline() { return updateOutline; },
+        get lastEdit() { return lastEdit; },
+        get busy() { return busy; },
+        get openPath() { return openPath; },
+        get states() { return states; },
+        get tagIndex() { return tagIndex; },
+        get debounce() { return debounce; },
+        get dirty() { return dirty; },
+        get edited() { return edited; },
+        get changesUntaken() { return changesUntaken; },
+        set changesUntaken(value) { changesUntaken = value; },
+        get layout() { return layout; },
+        get saveLayout() { return saveLayout; },
     });
 
     // -----------------------------------------------------------
@@ -3379,220 +3398,15 @@
     }
 
     // -----------------------------------------------------------
-    // Files written by TeX (.aux, .toc, .out...), listed under the files.
-    // As on disk, what TeX writes replaces the file, a file of the project
-    // too: TeX reads its version from then on, until the project's is
-    // edited. A file of the project TeX rewrote is marked in the files, with
-    // a button to take TeX's version.
-    //
-    // Kept files are saved with the project and given to the next session
-    // as if written by a previous pass: references and contents are right
-    // from the first pass. By default, those LaTeX reads back, and those of
-    // the project TeX rewrote (unless the project's was edited since: kept.over
-    // has the version TeX's replaced). Cleaning one runs again without it.
+    // Files written by TeX (.aux, .toc, .out...), listed under the files,
+    // and those kept for the next visit: ocaml/src/app_outputs.ml
     // -----------------------------------------------------------
-    const KEPT_BY_DEFAULT = new Set(['aux', 'toc', 'lof', 'lot', 'out', 'nav', 'snm', 'bbl']);
-    const keeps = path => project.files.has(path) || (kept.keep[path] ?? KEPT_BY_DEFAULT.has(extension(path)));
-    let keptTimer = null;
-    const saveKept = () => {
-        clearTimeout(keptTimer);
-        keptTimer = setTimeout(() => Project.setOutputs(project.id, kept), 500);
-    };
-    function sameBytes(a, b) {
-        return !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
-    }
-    // TeX's version of a file of the project differs from it (the file list
-    // asks, from the start)
-    function rewritten(path) {
-        return project.files.has(path) && outputs.has(path) && !sameBytes(outputs.get(path), project.files.get(path));
-    }
-
-    // For the next run
-    const outputSeeds = () => Object.fromEntries(Object.entries(kept.files).filter(([path]) =>
-        keeps(path) && (!project.files.has(path) || sameBytes(project.files.get(path), kept.over[path]))));
-
-    function gotOutputs({ put, remove, all }) {
-        if (all) outputs.clear();
-        for (const path of remove) outputs.delete(path);
-        for (const [path, data] of Object.entries(put)) {
-            outputs.set(path, data);
-            if (keeps(path)) kept.files[path] = data;
-        }
-        // TeX's versions are newer than the project's files as they are
-        saveEdits();
-        for (const path of Object.keys(kept.files)) {
-            const data = project.files.get(path);
-            if (outputs.has(path) && data) kept.over[path] = data;
-            else delete kept.over[path];
-        }
-        saveKept();
-        renderWritten();
-        renderFiles();
-    }
-
-    // Takes TeX's version of a file of the project
-    function updateFromTex(path) {
-        const data = outputs.get(path);
-        if (!data) return;
-        project.put(path, data);
-        notify(`${path}: the project has TeX's version now.`);
-    }
-
-    function renderWritten() {
-        // (a file of the project with the same contents: nothing to show)
-        const paths = [...outputs.keys()].filter(path => !project.files.has(path) || rewritten(path)).sort();
-        $('outputs-box').hidden = !paths.length;
-        $('outputs').replaceChildren(...paths.map(path => {
-            const li = document.createElement('li');
-            li.dataset.path = path;
-            li.title = `${path}: click to show, right-click for more, drag onto the files to add it`;
-            li.draggable = true;
-            li.innerHTML = '<span class="name"></span><span class="size"></span><button class="icon keep">⚑</button>';
-            li.querySelector('.name').textContent = path;
-            if (project.files.has(path)) {
-                li.classList.add('rewritten');
-                li.title = `${path}: TeX wrote a version that differs from the project's (it reads its own). `
-                    + 'Click to show it, right-click to update the project\'s file.';
-            }
-            const size = outputs.get(path).length;
-            li.querySelector('.size').textContent = size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KiB`;
-            const keep = li.querySelector('.keep');
-            keep.setAttribute('aria-pressed', String(keeps(path)));
-            keep.title = keeps(path) ? 'Kept for the next visit: click to stop keeping it' : 'Keep it for the next visit';
-            if (project.files.has(path)) {
-                keep.disabled = true;
-                keep.title = 'Kept for the next visit, until the project\'s file is edited';
-            }
-            return li;
-        }));
-    }
-    project.onChange(renderWritten);
-
-    function keepOutput(path, keep) {
-        kept.keep[path] = keep;
-        if (keep && outputs.has(path)) kept.files[path] = outputs.get(path);
-        else delete kept.files[path];
-        saveKept();
-        renderWritten();
-    }
-
-    function addOutput(path) {
-        if (project.files.has(path)) return updateFromTex(path);
-        const data = outputs.get(path);
-        if (!data) return;
-        project.put(path, data);
-        notify(`${path} is now a file of the project too.`);
-    }
-
-    // The run starts again without them
-    function cleanOutputs(paths) {
-        for (const path of paths) {
-            outputs.delete(path);
-            delete kept.files[path];
-        }
-        saveKept();
-        renderWritten();
-        needRestart = true;
-        compile();
-    }
-
-    function downloadOutput(path) {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([outputs.get(path)]));
-        a.download = path.split('/').pop();
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    }
-
-    function showOutput(path) {
-        const data = outputs.get(path);
-        if (!data) return;
-        const dialog = $('output-dialog');
-        dialog.querySelector('.dlg-title').textContent = path;
-        dialog.querySelector('button[value=add]').textContent =
-            project.files.has(path) ? 'Update the project\'s file' : 'Add to the project';
-        $('output-text').textContent = isText(path, data) ? decodeText(data)
-            : `${(data.length / 1024).toFixed(1)} KiB, not text.`;
-        dialog.returnValue = '';
-        dialog.showModal();
-        dialog.addEventListener('close', () => {
-            if (dialog.returnValue === 'add') addOutput(path);
-        }, { once: true });
-    }
-
-    const menu = $('output-menu');
-    let menuPath = null;
-    function openOutputMenu(path, x, y) {
-        menuPath = path;
-        const keep = menu.querySelector('[data-act=keep]');
-        keep.setAttribute('role', 'menuitemcheckbox');
-        keep.setAttribute('aria-checked', String(keeps(path)));
-        keep.disabled = project.files.has(path);
-        menu.querySelector('[data-act=add]').textContent =
-            project.files.has(path) ? 'Update the project\'s file' : 'Add to the project';
-        menu.hidden = false;
-        const r = menu.getBoundingClientRect();
-        menu.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width))}px`;
-        menu.style.top = `${Math.max(0, Math.min(y, innerHeight - r.height))}px`;
-        menu.querySelector('button').focus();
-    }
-    const closeOutputMenu = () => { menu.hidden = true; menuPath = null; };
-    menu.addEventListener('click', e => {
-        const act = e.target.closest('button')?.dataset.act, path = menuPath;
-        closeOutputMenu();
-        if (act === 'show') showOutput(path);
-        else if (act === 'add') addOutput(path);
-        else if (act === 'keep') keepOutput(path, !keeps(path));
-        else if (act === 'download') downloadOutput(path);
-        else if (act === 'clean') cleanOutputs([path]);
-        else if (act === 'clean-all') cleanOutputs([...outputs.keys()]);
-    });
-    menu.addEventListener('keydown', e => {
-        const items = [...menu.querySelectorAll('button')], i = items.indexOf(document.activeElement);
-        if (e.key === 'Escape') closeOutputMenu();
-        else if (e.key === 'ArrowDown') items[(i + 1) % items.length].focus();
-        else if (e.key === 'ArrowUp') items[(i - 1 + items.length) % items.length].focus();
-        else return;
-        e.preventDefault();
-    });
-    document.addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target)) closeOutputMenu(); });
-    window.addEventListener('blur', closeOutputMenu);
-
-    const outputRow = e => e.target.closest('#outputs li');
-    $('outputs').addEventListener('click', e => {
-        const li = outputRow(e);
-        if (!li) return;
-        if (e.target.closest('.keep')) !e.target.closest('.keep').disabled && keepOutput(li.dataset.path, !keeps(li.dataset.path));
-        else showOutput(li.dataset.path);
-    });
-    $('outputs').addEventListener('contextmenu', e => {
-        const li = outputRow(e);
-        if (!li) return;
-        e.preventDefault();
-        openOutputMenu(li.dataset.path, e.clientX, e.clientY);
-    });
-    // Dragged onto the files: added to the project
-    const OUTPUT_TYPE = 'application/x-texpresso-output';
-    $('outputs').addEventListener('dragstart', e => {
-        const li = outputRow(e);
-        if (!li) return;
-        e.dataTransfer.setData(OUTPUT_TYPE, li.dataset.path);
-        e.dataTransfer.effectAllowed = 'copy';
-    });
-    const dragsOutput = e => e.dataTransfer?.types.includes(OUTPUT_TYPE);
-    $('files').addEventListener('dragover', e => {
-        if (!dragsOutput(e)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'copy';
-        $('files').classList.add('drop-output');
-    });
-    $('files').addEventListener('dragleave', () => $('files').classList.remove('drop-output'));
-    $('files').addEventListener('drop', e => {
-        $('files').classList.remove('drop-output');
-        if (!dragsOutput(e)) return;
-        e.preventDefault();
-        addOutput(e.dataTransfer.getData(OUTPUT_TYPE));
-    });
+    const keeps = path => ml.outputs.keeps(path);
+    function rewritten(path) { return ml.outputs.rewritten(path); }
+    const outputSeeds = () => ml.outputs.outputSeeds();
+    function gotOutputs(change) { ml.outputs.gotOutputs(change); }
+    function updateFromTex(path) { ml.outputs.updateFromTex(path); }
+    ml.outputs.setup();
 
     // -----------------------------------------------------------
     // Engine runs
@@ -3610,100 +3424,19 @@
         });
     }
 
-    // Outputs of the current run, assembled from offset-tagged chunks. An
-    // empty chunk truncates: the engine rolled back to that position.
-    //
-    // Like the pages, the text outputs (problems, terminal) show what the
-    // engine wrote up to where it is, then the rest of what they showed
-    // before it rolled back, from the next line (separator), until the
-    // engine reaches the end (finish).
-    class Output {
-        constructor(separator = null) {
-            this.bytes = new Uint8Array(0);
-            this.length = 0;
-            this.changed = 0; // first offset changed since takeChanged()
-            this.version = 0; // incremented by every change
-            this.separator = separator; // of lines, for outputs that keep what they showed
-            this.kept = new Uint8Array(0);
-        }
-        truncate(offset) {
-            if (this.separator !== null && offset < this.length) this.kept = this.shown().slice();
-            this.version++;
-            this.length = Math.min(this.length, offset);
-            this.changed = Math.min(this.changed, offset);
-        }
-        write(offset, chunk) {
-            if (!chunk.byteLength) return this.truncate(offset);
-            this.version++;
-            this.changed = Math.min(this.changed, offset);
-            const end = offset + chunk.byteLength;
-            if (end > this.bytes.byteLength) {
-                const grown = new Uint8Array(Math.max(end, this.bytes.byteLength * 2));
-                grown.set(this.bytes.subarray(0, this.length));
-                this.bytes = grown;
-            }
-            this.bytes.set(chunk, offset);
-            this.length = Math.max(this.length, end);
-        }
-        get data() { return this.bytes.subarray(0, this.length); }
-        // The output, then the lines kept after it
-        shown() {
-            const live = this.data, sep = this.separator;
-            if (this.kept.length <= live.length) return live;
-            const end = this.kept.indexOf(sep, Math.max(0, live.length - 1));
-            if (end < 0 || end + 1 === this.kept.length) return live;
-            const tail = this.kept.subarray(end + 1);
-            const glue = live.length && live[live.length - 1] !== sep ? 1 : 0;
-            const shown = new Uint8Array(live.length + glue + tail.length);
-            shown.set(live);
-            if (glue) shown[live.length] = sep;
-            shown.set(tail, live.length + glue);
-            return shown;
-        }
-        finish() {
-            this.kept = new Uint8Array(0);
-            this.version++;
-        }
-        takeChanged() {
-            const changed = this.changed;
-            this.changed = Infinity;
-            return changed;
-        }
-    }
+    // Outputs of the current run, assembled from offset-tagged chunks:
+    // ocaml/src/app_runs.ml
+    const Output = ml.runs.Output;
     // enum output_channel in engine/src/rmain.c (2, SyncTeX in the former
     // driver, is not read: the tags replace it)
     const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_OUT = 3, CHAN_DIAG = 4;
     const NEWLINE = 10, RECORD_END = 0; // records of the diagnostics, see ui/diagnostics.js
     const dvi = new Output(), log = new Output(NEWLINE), terminal = new Output(NEWLINE), diag = new Output(RECORD_END);
 
-    // The problems and the terminal follow the outputs, at most every
-    // OUTPUT_DELAY ms during a run
-    const OUTPUT_DELAY = 250;
-    let outputTimer = null, shownVersions = '';
-    function scheduleOutputs() {
-        outputTimer ??= setTimeout(renderOutputs, OUTPUT_DELAY);
-    }
-    function renderOutputs() {
-        clearTimeout(outputTimer);
-        outputTimer = null;
-        const versions = `${log.version} ${diag.version} ${fatalMessage}`;
-        if (versions !== shownVersions) {
-            shownVersions = versions;
-            updateProblems();
-        }
-        updateOutline();
-        const text = decoder.decode(terminal.shown());
-        if (stdout.textContent !== text) {
-            const atEnd = stdout.scrollTop + stdout.clientHeight >= stdout.scrollHeight - 4;
-            stdout.textContent = text;
-            if (atEnd) stdout.scrollTop = stdout.scrollHeight;
-        }
-    }
-    // The engine reached the end: forget what it did not write again
-    function finishOutputs() {
-        for (const output of [log, terminal, diag]) output.finish();
-        renderOutputs();
-    }
+    // The problems and the terminal follow the outputs (app_runs.ml)
+    function scheduleOutputs() { ml.runs.scheduleOutputs(); }
+    function renderOutputs() { ml.runs.renderOutputs(); }
+    function finishOutputs() { ml.runs.finishOutputs(); }
     // The input clock of the retcon engine (enum output_channel in
     // engine/src/rmain.c), for the tags (ui/tags.js)
     const CHAN_CLOCK = 5, CHAN_FILES = 6, CHAN_CALLS = 7;
@@ -3717,156 +3450,15 @@
     // after an edit, the entries it has not reached yet stay, from its last
     // run (moved by the edits), dimmed.
     // -----------------------------------------------------------
-    // Background analyses wait for the typing to pause, as the engine
-    // does before going on past the pages in the viewport: whenIdle(key,
-    // fn) runs fn once the edits have stopped for TYPING_IDLE_MS and the
-    // engine is not held by them (from its message 'typing' to 'idled'),
-    // at once if so; once for the tasks of a key asked meanwhile
-    const TYPING_IDLE_MS = 300; // as in worker.js
-    let engineHeld = false;
-    const idleTasks = new Map(); // key → { timer, wait }
-    function whenIdle(key, fn) {
-        if (idleTasks.has(key)) return;
-        const task = { timer: null };
-        task.wait = () => {
-            clearTimeout(task.timer);
-            const left = engineHeld ? Infinity : lastEdit + TYPING_IDLE_MS - performance.now();
-            idleTasks.set(key, task);
-            if (left > 0) {
-                if (left < Infinity) task.timer = setTimeout(task.wait, left);
-                return;
-            }
-            idleTasks.delete(key);
-            fn();
-        };
-        task.wait();
-    }
-    // The engine held by the typing, or not (any more)
-    function setEngineHeld(held) {
-        engineHeld = held;
-        if (!held) for (const task of [...idleTasks.values()]) task.wait();
-    }
-
-    const outline = new Outline();
-    let outlineShown = [], outlineDone = []; // the entries shown; those of the last whole run
-    let outlineKey = '';
-    const outlineVisible = () => !$('outline').hidden;
-    let outlineDonePending = false;
-    function updateOutline(done = false) {
-        if (!outlineVisible()) return;
-        outlineDonePending ||= done;
-        if (engineHeld || performance.now() - lastEdit < TYPING_IDLE_MS || idleTasks.has('outline'))
-            return whenIdle('outline', () => updateOutline());
-        done = outlineDonePending;
-        outlineDonePending = false;
-        flushOutlineEdits();
-        // (the tags of the text before the changes the engine has not
-        // taken yet: the entries stay, moved by the edits)
-        if (!busy) changesUntaken = false;
-        if (!done && (debounce || dirty || edited.size || changesUntaken)) return renderOutline();
-        const t = tagIndex();
-        const fresh = t ? outline.entries(t, textOf) : [];
-        if (done) outlineDone = fresh;
-        let entries = fresh;
-        if (!done && busy) {
-            // (the entries of the last run after the last one found again)
-            const last = fresh.at(-1);
-            const same = e => e.file === last.file && e.kind === last.kind && e.title === last.title;
-            const k = last ? outlineDone.findLastIndex(same) : -1;
-            const rest = last && k < 0 ? [] : outlineDone.slice(k + 1);
-            entries = [...fresh, ...rest.map(e => ({ ...e, stale: true }))];
-        }
-        outlineShown = entries;
-        renderOutline(t);
-    }
-    function renderOutline(t = tagIndex()) {
-        const entries = outlineShown;
-        const key = JSON.stringify(entries) + !!t;
-        if (key === outlineKey) return markOutline();
-        outlineKey = key;
-        const el = $('outline');
-        if (!entries.length) {
-            el.innerHTML = '<li class="empty"></li>';
-            el.firstChild.textContent = !t ? 'The outline comes from the engine, once it has run.'
-                : 'No \\part, \\chapter, \\section… or frame in the document yet.';
-            return;
-        }
-        const top = Math.min(...entries.map(e => e.level));
-        el.replaceChildren(...entries.map((e, i) => {
-            const li = document.createElement('li');
-            li.className = `l${e.level}${e.kind === 'frame' ? ' frame' : ''}${e.stale ? ' stale' : ''}`;
-            li.style.paddingLeft = `${0.4 + 0.9 * Math.min(e.level - top, 5)}rem`;
-            li.dataset.i = i;
-            if (e.title) li.textContent = e.title;
-            else li.appendChild(Object.assign(document.createElement('span'), { className: 'untitled', textContent: e.kind === 'frame' ? 'frame' : e.kind }));
-            li.title = `${e.file}:${e.line}`;
-            li.addEventListener('click', () => {
-                openFile(e.file, e.line, null);
-                const line = editor.state.doc.line(Math.max(1, Math.min(e.line, editor.state.doc.lines)));
-                const at = line.from + Math.min([...line.text].slice(0, e.column).join('').length, line.length);
-                editor.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: 40 }) });
-                reveal('edit');
-                editor.focus();
-            });
-            return li;
-        }));
-        markOutline();
-    }
-    // The entry the cursor is in (the last one before it in its file)
-    function markOutline() {
-        if (!outlineVisible() || !openPath) return;
-        const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
-        let current = -1;
-        outlineShown.forEach((e, i) => { if (e.file === openPath && e.line <= line) current = i; });
-        for (const li of $('outline').children) {
-            const on = +li.dataset.i === current;
-            if (li.classList.contains('current') !== on) {
-                li.classList.toggle('current', on);
-                if (on) li.scrollIntoView({ block: 'nearest' });
-            }
-        }
-    }
-    // The entries in a file edited: moved with its text, once the typing
-    // pauses (the changes are kept until then)
-    const outlineEdits = new Map(); // path → { changes, before }
-    function outlineEdited(path, changes, before) {
-        // (hidden: computed again when shown)
-        if (!outlineVisible()) {
-            outlineEdits.clear();
-            outlineDone = [];
-            return;
-        }
-        const pending = outlineEdits.get(path);
-        outlineEdits.set(path, pending ? { changes: pending.changes.compose(changes), before: pending.before }
-                                       : { changes, before });
-        whenIdle('outline', () => updateOutline());
-    }
-    function flushOutlineEdits() {
-        for (const [path, { changes, before }] of outlineEdits) {
-            const after = path === openPath ? editor.state.doc : states.get(path)?.doc;
-            if (!after) continue;
-            const move = e => {
-                if (e.file !== path || e.line > before.lines) return e;
-                const pos = changes.mapPos(before.line(e.line).from, 1);
-                return { ...e, line: after.lineAt(pos).number };
-            };
-            outlineDone = outlineDone.map(move);
-            outlineShown = outlineShown.map(move);
-        }
-        outlineEdits.clear();
-    }
-    function showSide(side) {
-        for (const tab of document.querySelectorAll('.side-tab')) tab.setAttribute('aria-selected', String(tab.dataset.side === side));
-        $('sidebar').classList.toggle('outline-mode', side === 'outline');
-        $('outline').hidden = side !== 'outline';
-        layout.side = side;
-        saveLayout();
-        if (side === 'outline') {
-            outlineKey = '';
-            updateOutline(!busy);
-        }
-    }
-    for (const tab of document.querySelectorAll('.side-tab')) tab.addEventListener('click', () => showSide(tab.dataset.side));
+    // Background analyses wait for the typing to pause (whenIdle), and the
+    // outline: ocaml/src/app_outline.ml
+    function whenIdle(key, fn) { ml.outline.whenIdle(key, fn); }
+    function setEngineHeld(held) { ml.outline.setEngineHeld(held); }
+    function updateOutline(done = false) { ml.outline.updateOutline(done); }
+    function markOutline() { ml.outline.markOutline(); }
+    function outlineEdited(path, changes, before) { ml.outline.outlineEdited(path, changes, before); }
+    function showSide(side) { ml.outline.showSide(side); }
+    ml.outline.setup();
 
     // -----------------------------------------------------------
     // Problems: ocaml/src/app_problems.ml
@@ -5407,7 +4999,7 @@
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         previewAt, pagesShowing, showInPreview, askEngine, goToDefinition, goBack,
-        tags: () => tagIndex(), textOf, outline: () => outlineShown, pageGlyphs, goToSource, overlay: () => overlay,
+        tags: () => tagIndex(), textOf, outline: () => ml.outline.shown(), pageGlyphs, goToSource, overlay: () => overlay,
         problems: () => ml.problems.list(),
         worker: () => worker,
         folderSync: () => folderSync,
