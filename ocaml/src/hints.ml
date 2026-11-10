@@ -1,32 +1,4 @@
-(* Hints on the commands, environments and packages: what they do, and the
-   documentation of the package defining them (vendor/hints/, see its
-   build.sh). The description of \frac and of align, defined in
-   amsmath.sty, is in amsmath.sty.json ({ commands, environments }); those
-   of LaTeX are in latex.ltx.json, the primitives of the engines in
-   primitives.json; the packages and classes are described in
-   packages.desc.json. The package of a file is its folder in TeX Live
-   (packages.json), its documentation on texdoc.org and CTAN.
-
-     hint_for ~kind name where: the hint of the control sequence name
-       (\frac), or of the environment name (kind "environments"), where it
-       is defined, as the engine says (see where), or None where it is not
-       known. A command undefined where it is (path "?", undefined, with
-       loaded) gets the packages defining it (providers.json, the most used
-       first) that the document does not load: suggest.
-       The hint of a math symbol has its character (symbols.json): symbol.
-     providers_of name: the packages defining the command
-     symbols (): the characters of the math symbols, by name
-     package_hint name kind: the hint of the package (or class) name
-     hint_element hint: the hint shown, an element
-     hover_hints hint_at delay: the hint of the control sequence or
-       environment the mouse stays on (hint_at view target: its hint, see
-       hint_target_at)
-
-   The tables (JSON) are values of JavaScript. The names of the properties
-   of Object.prototype (\constructor) are looked up in the tables as
-   JavaScript does, and fail for an undefined command, with another error.
-
-   (A port of ui/hints.js.) *)
+(* (A port of ui/hints.js.) *)
 
 open Brr
 
