@@ -149,7 +149,7 @@ let main loaders : unit Fut.or_error =
   setup App_engine.exports;
   set "layout" (Jv.call App_layout.exports "setup" [||]);
   let preview = Jv.call App_preview.exports "setup" [||] in
-  List.iter (fun k -> set k (Jv.get preview k)) [ "slideWindow"; "bundleFiles"; "downloads" ];
+  List.iter (fun k -> set k (Jv.get preview k)) [ "slideWindow" ];
   setup App_slides.exports;
   setup App_tags.exports;
   List.iter (fun k -> set k (Jv.get App_tags.exports k)) [ "platform"; "mod"; "editing" ];

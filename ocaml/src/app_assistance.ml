@@ -283,11 +283,10 @@ let tools () =
             if Js.test bundle_binary (str name) then
               Jv.call (Jv.get Jv.global "Promise") "reject" [| Jv.new' (Jv.get Jv.global "Error") [| Jv.of_jstr (Jstr.append (str name) (v " is not a text file.")) |] |]
             else
-              then_ (Jv.call (Jv.call (get "bundleFiles") "get" [| name |]) "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.null) |])
-                (fun data -> if Js.truthy data then decode data else Jv.null));
+              Fut.to_promise ~ok:(function Some data -> decode (Tarray.to_jv data) | None -> Jv.null)
+                (Fut.map Result.ok (Prefetch.get App_preview.bundle_files (Jv.to_string name))));
         "names", Jv.callback ~arity:1 (fun _ ->
-            then_ (Jv.call App_preview.exports "listOfBundle" [||]) (fun list ->
-                if Jv.is_none list then Jv.of_list Fun.id [] else Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call list "keys" [||] |]));
+            Fut.to_promise ~ok:(Jv.of_array Jv.of_string) (Fut.map Result.ok (App_preview.bundle_names ())));
       |];
     |] |]
 

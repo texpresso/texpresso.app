@@ -75,8 +75,7 @@ let tex_complete = lazy (Jv.apply (complete "texCompletion") [| Jv.obj [|
     "path", Jv.callback ~arity:1 (fun _ -> open_path ());
     "labels", Jv.callback ~arity:1 (fun _ -> document_labels ());
     "files", Jv.callback ~arity:1 (fun _ ->
-        Jv.call (Jv.call App_preview.exports "listOfBundle" [||]) "then" [| Jv.callback ~arity:1 (fun list ->
-            if Jv.is_none list then Jv.of_list Fun.id [] else Jv.call list "keys" [||]) |]) |] |])
+        Fut.to_promise ~ok:(Jv.of_array Jv.of_string) (Fut.map Result.ok (App_preview.bundle_names ()))) |] |])
 
 let then_ p f = Jv.call p "then" [| Jv.callback ~arity:1 f |]
 
@@ -144,10 +143,10 @@ let show_bundle_file def =
   let def_line = Jv.to_int (Jv.get def "line") in
   let defined_in () = notify (Jstr.concat [ str (Jv.get def "name"); v ": defined in "; name; v (Printf.sprintf ", line %d." def_line) ]) in
   Fut.map (fun data ->
-      let data = match data with Ok d -> d | Error _ -> Jv.null in
-      if not (Js.truthy data) then defined_in ()
-      else begin
-        let doc = Project.decode_text (Tarray.of_jv data) in
+      match data with
+      | None -> defined_in ()
+      | Some data ->
+        let doc = Project.decode_text data in
         if not (Jv.is_null !definition_view) then ignore (Jv.call !definition_view "destroy" [||]);
         let dialog = el "definition-dialog" in
         let close_keys = Jv.of_list (fun key -> Jv.obj [| "key", Jv.of_string key; "run", Jv.callback ~arity:1 (fun _ ->
@@ -184,9 +183,8 @@ let show_bundle_file def =
         ignore (Jv.call !definition_view "dispatch" [| Jv.obj [|
             "selection", Jv.obj [| "anchor", Jv.of_int at; "head", Jv.of_int end_ |];
             "effects", Jv.call view_ "scrollIntoView" [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "center" |] |] |] |]);
-        ignore (Jv.call !definition_view "focus" [||])
-      end)
-    (Sync.guard (fun () -> Sync.await_js (Jv.call (get "bundleFiles") "get" [| Jv.of_jstr name |])))
+        ignore (Jv.call !definition_view "focus" [||]))
+    (Prefetch.get App_preview.bundle_files (Jstr.to_string name))
 
 (* Go to the definition of the control sequence at the cursor (F12, Alt+.),
    as the engine knows it: in a file of the project, or shown from the
