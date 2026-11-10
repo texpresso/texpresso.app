@@ -23,22 +23,23 @@ let get = Js.byte
 let length = Tarray.length
 let fail msg = Error (Jv.Error.v (Jstr.v msg))
 
-let crc_table = lazy (Array.init 256 (fun n ->
-    let c = ref (Int32.of_int n) in
+(* CRC-32 on ints (32 bits in js_of_ocaml), its table in an Int32Array
+   (words over 2^30 in arrays are boxed numbers in V8) *)
+let crc_polynomial = Int32.to_int 0xedb88320l
+let crc_table = lazy (Tarray.to_jv (Tarray.of_int_array Tarray.Int32 (Array.init 256 (fun n ->
+    let c = ref n in
     for _ = 0 to 7 do
-      c := if Int32.logand !c 1l <> 0l then Int32.logxor 0xedb88320l (Int32.shift_right_logical !c 1)
-        else Int32.shift_right_logical !c 1
+      c := if !c land 1 <> 0 then crc_polynomial lxor (!c lsr 1) else !c lsr 1
     done;
-    !c))
+    !c))))
 
 let crc32 bytes =
   let table = Lazy.force crc_table in
-  let c = ref 0xffffffffl in
+  let c = ref (-1) in
   for i = 0 to length bytes - 1 do
-    c := Int32.logxor table.(Int32.to_int (Int32.logand (Int32.logxor !c (Int32.of_int (get bytes i))) 0xffl))
-        (Int32.shift_right_logical !c 8)
+    c := Jv.to_int (Jv.Jarray.get table ((!c lxor get bytes i) land 0xff)) lxor (!c lsr 8)
   done;
-  Int32.logxor !c 0xffffffffl
+  Int32.of_int (!c lxor -1)
 
 (* new Uint8Array(await new Response(stream).arrayBuffer()) *)
 let read_stream stream : bytes Fut.or_error =

@@ -42,7 +42,7 @@ let () =
           let pages = Array.to_list (if Js.truthy n then Array.sub pages 0 (min (Jv.to_int n) (Array.length pages)) else pages) in
           ignore (Tags.caret t pages (str file) (Jv.to_int line) (Jv.to_int column) App_index.text_of); Jv.undefined);
       "parseLog", Jv.callback ~arity:1 (fun log -> ignore (Diagnostics.parse_log (str log)); Jv.undefined);
-      "sha256", Jv.callback ~arity:1 (fun b -> ignore (Sha256.sha256 (bytes b)); Jv.undefined);
+      "sha256", Jv.callback ~arity:1 (fun b -> Jv.of_string (Sha256.sha256 (bytes b)));
       "makeZip", Jv.callback ~arity:1 (fun entries ->
           promise (Fut.map (function Ok blob -> Brr.Blob.to_jv blob | Error e -> Jv.throw ~name:(Jstr.v "Error") (Jv.Error.message e))
                      (Zip.make_zip (Jv.to_list (fun e -> str (Jv.Jarray.get e 0), bytes (Jv.Jarray.get e 1)) entries))));
