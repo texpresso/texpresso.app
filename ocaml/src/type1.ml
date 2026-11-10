@@ -6,7 +6,9 @@
    (A port of renderer/type1.js.) *)
 
 type command = M of float * float | L of float * float
-             | C of float * float * float * float * float * float | Z
+             | C of float * float * float * float * float * float
+             | Q of float * float * float * float  (* (of OpenType outlines, fonts.ml) *)
+             | Z
 
 type t = {
   encoding : string array;
@@ -216,7 +218,7 @@ let outline char_strings subrs name =
                        | L (x, y) -> L (x +. accent_dx, y +. ady)
                        | C (x1, y1, x2, y2, x, y) ->
                          C (x1 +. accent_dx, y1 +. ady, x2 +. accent_dx, y2 +. ady, x +. accent_dx, y +. ady)
-                       | Z -> Z)
+                       | Q _ | Z as c -> c)
                  done
                | None -> ());
               done_ := true;
@@ -323,6 +325,7 @@ let command_js = function
   | M (x, y) -> Jv.of_array Fun.id [| Jv.of_string "M"; Jv.of_float x; Jv.of_float y |]
   | L (x, y) -> Jv.of_array Fun.id [| Jv.of_string "L"; Jv.of_float x; Jv.of_float y |]
   | C (a, b, c, d, e, f) -> Jv.of_array Fun.id (Array.append [| Jv.of_string "C" |] (Array.map Jv.of_float [| a; b; c; d; e; f |]))
+  | Q (a, b, c, d) -> Jv.of_array Fun.id (Array.append [| Jv.of_string "Q" |] (Array.map Jv.of_float [| a; b; c; d |]))
   | Z -> Jv.of_array Fun.id [| Jv.of_string "Z" |]
 
 let exports =
