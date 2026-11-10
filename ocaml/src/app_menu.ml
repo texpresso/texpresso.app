@@ -1,7 +1,4 @@
-(* The main menu (menubar.ml): the actions of the app, readable, with their
-   keys. Its items run the buttons' actions.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

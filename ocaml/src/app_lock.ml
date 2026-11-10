@@ -1,7 +1,4 @@
-(* One tab at a time edits a project: the others show an overlay, with a
-   button to take over. The tab that gives way saves its edits first.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

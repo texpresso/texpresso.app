@@ -1,12 +1,4 @@
-(* The files pane: the files and folders of the project (folders closed per
-   project, in this browser), the hidden ones, the menu of a right-click,
-   drag and drop, uploads (archives: where their files go), the project as
-   a zip.
-
-   The changes of the project made outside of the editor (project.onChange)
-   stay in the script, with the state of the runs they change.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App
@@ -24,7 +16,6 @@ let is_open path = match open_path () with Some o -> Js.Str.equal o path | None 
 let folders () = Project.folders (p ())
 let set_folders l = Project.set_folders (p ()) l
 let open_ path = open_file path
-let open_nullable path = hooks.open_file path None None
 let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr text |])
 let alert text = ignore (Jv.call Jv.global "alert" [| Jv.of_jstr text |])
 let notify_error text = notify ~is_error:true text
@@ -297,11 +288,6 @@ let open_file_menu (items : (string * (unit -> unit)) option list) x y =
   Jv.set style "left" (px (Float.max 0. (Float.min x (win "innerWidth" -. size "width"))));
   Jv.set style "top" (px (Float.max 0. (Float.min y (win "innerHeight" -. size "height"))));
   ignore (Jv.call (El.to_jv (Option.get (Dom.query menu "button"))) "focus" [||])
-(* (the menus of other places too: see the script) *)
-let open_file_menu_js items x y =
-  open_file_menu (Jv.to_list (fun i -> if Jv.is_none i then None
-                               else Some (Jv.to_string (Jv.Jarray.get i 0), let f = Jv.Jarray.get i 1 in fun () -> ignore (Jv.apply f [||])))
-                    items) (Jv.to_float x) (Jv.to_float y)
 let close_file_menu () = Dom.set_prop (file_menu ()) "hidden" Jv.true'
 
 let open_in_editor path = open_ path; App_layout.reveal "edit"

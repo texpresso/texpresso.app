@@ -1,9 +1,4 @@
-(* A GitHub repository the project is committed to and pulled from, on
-   demand (github.ml); independent of the sync of app_folder.
-
-   The repository is a Github.t, its link JSON (stored by Project).
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

@@ -1,13 +1,4 @@
-(* Engine runs: the outputs of the current run, assembled from
-   offset-tagged chunks (an empty chunk truncates: the engine rolled back
-   to that position), and the problems and the terminal following them.
-
-   Like the pages, the text outputs (problems, terminal) show what the
-   engine wrote up to where it is, then the rest of what they showed
-   before it rolled back, from the next line (separator), until the
-   engine reaches the end (finish).
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

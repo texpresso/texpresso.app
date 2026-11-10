@@ -1,9 +1,4 @@
-(* The tags of the output (tags.ml) and what they read: the texts as the
-   engine read them, the tagged glyphs of the pages; the pages that show
-   lines of a file. Shared by the sections of the preview, the outline,
-   the slides, the problems.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

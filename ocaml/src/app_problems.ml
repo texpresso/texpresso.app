@@ -1,9 +1,4 @@
-(* Problems: the errors and warnings of the run shown (diagnostics.ml), in
-   the bottom pane, each opening its place; with the package that defines
-   an undefined command (hints.ml), the trace of an error (asked of the
-   engine), and a fix asked of AI assistance.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App
@@ -25,7 +20,6 @@ let button ~cls ~text ~title =
 let msg li = Option.get (Dom.query li ".msg")
 let stop e = Ev.stop_propagation e
 let num x = string_of_int x
-let opt_num = function Some x -> num x | None -> ""
 
 (* The JavaScript object of a problem, as collectProblems made them *)
 let problem_js (i, p) = Diagnostics.to_js ~i p

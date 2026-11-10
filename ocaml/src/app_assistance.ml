@@ -1,10 +1,4 @@
-(* The panel in a corner (feedback.ml), its tabs: feedback, while in beta,
-   in the sidebar and in the header where the sidebar is hidden; AI
-   assistance once enabled in the settings (assist.ml), in the sidebar and
-   the View menu: its tools (assist_tools.ml), the changes it makes, under
-   review in the editor (review.ml), where the user is.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App
@@ -122,7 +116,7 @@ let where_now () : Assist_tools.where =
   let count = Preview.count preview in
   let on_screen = List.sort Int.compare (List.filter (fun i -> i < count) preview.visible) in
   let slide_window =
-    let index = App_preview.Slide_window.t.index in
+    let index = App_preview.Slide_window.index () in
     if App_preview.Slide_window.is_open () && index >= 0 then Some (index + 1) else None in
   let slides frame slide = if !App_slides.slides then Some { Assist_tools.frame; slide; slide_window } else None in
   let w : Assist_tools.where = {

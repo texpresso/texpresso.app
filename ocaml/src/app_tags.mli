@@ -1,0 +1,47 @@
+(** Tags (tags.ml): with the retcon engine, the exact places of the glyphs,
+    for the caret and the selection in the preview, and the character under
+    a click, the pages of a line. The engines without them have none of
+    this. Here too: the selection made from the preview, editing from the
+    preview (its keys and menu), the place of the cursor in the preview.
+    Sets the hook show_in_preview of App. *)
+
+val go_to_source : int * float * float -> unit
+(** The source of a point of the preview (page, x, y in bp), opened *)
+
+val platform : string
+(** "mac", "win" or "linux" *)
+
+val mod_ : string
+(** The modifier key shown in menus: "⌘" or "Ctrl+" *)
+
+val editable : unit -> bool
+(** Whether a file is open in the editor, shown *)
+
+val run_key : string list -> bool
+(** The commands the editor binds to these keys run, as if typed (whether
+    one ran) *)
+
+val selected_text : unit -> Jstr.t
+(** The text selected in the editor *)
+
+val editing : (string * (unit -> unit)) list
+(** Editing from the preview, forwarded to the editor: cut, copy, paste,
+    undo, redo, selectAll. Undo, redo and select all run what the editor
+    binds to their keys: its history, or that of Yjs for a shared file
+    (which undoes only the local changes). *)
+
+val show_in_preview : unit -> bool
+(** The line of the cursor shown in the preview (whether it could be) *)
+
+val cursor_moved : bool ref
+(** The cursor moved or the text changed since the preview last scrolled to
+    the place of the cursor (which it keeps on screen then) *)
+
+val show_cursor : unit -> bool
+(** Whether the place of the cursor is shown in the preview: unless turned
+    off, with the tags *)
+
+val mark_cursor : ?scroll:bool -> unit -> unit
+(** The place of the cursor in the preview, scrolled to if asked *)
+
+val setup : unit -> unit

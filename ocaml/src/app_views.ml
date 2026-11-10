@@ -1,12 +1,4 @@
-(* The view of each text file, so that it opens where it was left: in this
-   tab, the exact scroll position (while the text is the same); in the
-   project (meta.views, kept across reloads), its first line on screen and
-   its cursor. Opening a file, and the preview of files that are not text.
-
-   The editor's states and the path open stay the script's (states,
-   openPath).
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App
