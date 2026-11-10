@@ -141,7 +141,7 @@ let open_file path line column =
       let doc = Jv.get (Jv.get ed "state") "doc" in
       let at = line_of doc (Jv.to_int line) in
       let pos = Jv.to_int (Jv.get at "from")
-                + (if Js.truthy column then min (App_definitions.from_bytes (Jv.get at "text") (Jv.of_int (Jv.to_int column - 1))) (Jv.to_int (Jv.get at "length")) else 0) in
+                + (if Js.truthy column then min (Complete.from_bytes (Jv.to_jstr (Jv.get at "text")) (Jv.to_int column - 1)) (Jv.to_int (Jv.get at "length")) else 0) in
       ignore (Jv.call ed "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int pos |];
                                                  "effects", scroll_into_view pos [| "y", Jv.of_string "center" |] |] |])
     end else if switched || fresh then restore_view path fresh;

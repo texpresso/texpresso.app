@@ -65,6 +65,3 @@ let sha256 (bytes : Brr.Tarray.uint8) =
     off := !off + 64
   done;
   String.concat "" (Array.to_list (Array.map (Printf.sprintf "%08lx") h))
-
-let exports =
-  Jv.obj [| "sha256", Jv.callback ~arity:1 (fun bytes -> Jv.of_string (sha256 (Brr.Tarray.of_jv bytes))) |]

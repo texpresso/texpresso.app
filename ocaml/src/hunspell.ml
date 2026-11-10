@@ -588,14 +588,3 @@ let suggest t word =
   List.filteri (fun i _ -> i < max_suggestions) (List.map fst sorted)
 
 (* The class of hunspell.js: new Hunspell(aff, dic), check, suggest *)
-let exports =
-  let constructor = Jv.callback ~arity:2 (fun aff dic ->
-      let t = create (Jv.to_jstr aff) (Jv.to_jstr dic) in
-      Jv.obj [|
-        "_ml", Jv.repr t;
-        "check", Jv.callback ~arity:1 (fun w -> Jv.of_bool (check t (Jv.to_jstr w)));
-        "suggest", Jv.callback ~arity:1 (fun w ->
-            try Jv.of_list Jv.of_jstr (suggest t (Jv.to_jstr w))
-            with Type_error m -> Jv.throw ~name:(Jstr.v "TypeError") (Jstr.v m));
-      |]) in
-  Jv.obj [| "Hunspell", constructor |]

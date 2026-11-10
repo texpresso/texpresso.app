@@ -11,7 +11,7 @@
      languages_of text          (* ['fr', 'en'...] from babel or polyglossia, the main one first *)
      language_of text           (* the main one, or None *)
 
-   Or by TeXpresso's own (hunspell.ml, in spell-worker.js), with the
+   Or by TeXpresso's own (hunspell.ml, in a worker: spell_worker.ml), with the
    dictionaries of vendor/dictionaries: misspelled words are underlined,
    in one language or several.
 
@@ -324,14 +324,15 @@ type speller = {
   results : bool Js.Tbl.t; (* word → right *)
   pending : (int, Jv.t -> unit) Hashtbl.t; (* id → resolve *)
   mutable id : int;
-  mutable files : Jv.t; (* an array of names *)
+  mutable files : Jstr.t list; (* the dictionaries in use *)
+  mutable generation : int;    (* (changed with files) *)
   added : (Jstr.t, unit) Hashtbl.t;
   mutable added_order : Jstr.t list; (* the last first *)
 }
 
 let speller on_change =
   let t = { worker = Jv.null; on_change; results = Js.Tbl.create 1024; pending = Hashtbl.create 16; id = 0;
-            files = Jv.Jarray.create 0; added = Hashtbl.create 64; added_order = [] } in
+            files = []; generation = 0; added = Hashtbl.create 64; added_order = [] } in
   (try
      let saved = Option.value (Dom.get_item words_key) ~default:(v "[]") in
      let words = Jv.call (Jv.get Jv.global "Array") "from" [| Jv.new' (Jv.get Jv.global "Set") [| Jv.call Dom.json "parse" [| Jv.of_jstr saved |] |] |] in
@@ -358,28 +359,28 @@ let request t (fields : (string * Jv.t) list) : Jv.t Fut.t =
   ignore (Jv.call t.worker "postMessage" [| Jv.obj (Array.of_list (fields @ [ "id", Jv.of_int id ])) |]);
   fut
 
-let join files = Jv.to_jstr (Jv.call files "join" [||])
-
 (* The dictionaries in use (file names in vendor/dictionaries): those that
    could not be loaded *)
-let use t files : Jv.t Fut.t =
-  if Jstr.equal (join files) (join t.files) then Fut.return (Jv.Jarray.create 0)
+let use t files : Jstr.t list Fut.t =
+  if List.equal Jstr.equal files t.files then Fut.return []
   else begin
     t.files <- files;
+    t.generation <- t.generation + 1;
+    let generation = t.generation in
     Fut.map (fun answer ->
-        if not (Jv.strict_equal files t.files) then Jv.Jarray.create 0
+        if generation <> t.generation then []
         else begin
           Js.Tbl.reset t.results;
           t.on_change ();
-          Jv.get answer "missing"
+          Jv.to_list Jv.to_jstr (Jv.get answer "missing")
         end)
-      (request t [ "type", Jv.of_string "use"; "files", files ])
+      (request t [ "type", Jv.of_string "use"; "files", Jv.of_list Jv.of_jstr files ])
   end
 
 let check t words : unit Fut.t =
-  let files = t.files in
+  let generation = t.generation in
   Fut.map (fun answer ->
-      if Jv.strict_equal files t.files then begin
+      if generation = t.generation then begin
         let wrong = Js.Tbl.create 64 in
         List.iter (fun w -> Js.Tbl.replace wrong (Jv.to_jstr w) ()) (Jv.to_list Fun.id (Jv.get answer "bad"));
         List.iter (fun w -> Js.Tbl.replace t.results w (not (Js.Tbl.mem wrong w))) words
@@ -388,7 +389,7 @@ let check t words : unit Fut.t =
 
 let known t word = Js.Tbl.mem t.results word
 let wrong t word = Js.Tbl.find_opt t.results word = Some false && not (Hashtbl.mem t.added word)
-let suggest t word = Fut.map (fun answer -> Jv.get answer "words") (request t [ "type", Jv.of_string "suggest"; "word", Jv.of_jstr word ])
+let suggest t word = Fut.map (fun answer -> Jv.to_list Jv.to_jstr (Jv.get answer "words")) (request t [ "type", Jv.of_string "suggest"; "word", Jv.of_jstr word ])
 
 let add_word t word =
   if not (Hashtbl.mem t.added word) then begin
@@ -510,31 +511,3 @@ let misspelled_at view pos =
         Jv.undefined) |]);
     !found
   end
-
-let exports =
-  let promise f = Fut.to_promise ~ok:Fun.id (Fut.map (fun x -> Ok x) f) in
-  let o = Jv.obj [|
-      "spellChecking", Jv.callback ~arity:2 (fun kind lang -> spell_checking (Jv.to_string kind) lang);
-      "skipRanges", Jv.callback ~arity:1 (fun text ->
-          Jv.of_list (fun (a, b) -> Jv.of_list Jv.of_int [ a; b ]) (skip_ranges (Jv.to_jstr text)));
-      "languagesOf", Jv.callback ~arity:1 (fun text -> Jv.of_list Jv.of_string (languages_of (Jv.to_jstr text)));
-      "languageOf", Jv.callback ~arity:1 (fun text -> Js.nullable Jv.of_string (language_of (Jv.to_jstr text)));
-      "Speller", Jv.callback ~arity:1 (fun on_change ->
-          let t = speller (fun () -> ignore (Jv.apply on_change [||])) in
-          Jv.obj [| "_ml", Jv.repr t;
-                    "use", Jv.callback ~arity:1 (fun files -> promise (use t files));
-                    "check", Jv.callback ~arity:1 (fun words -> promise (Fut.map (fun () -> Jv.undefined) (check t (Jv.to_list Jv.to_jstr words))));
-                    "known", Jv.callback ~arity:1 (fun w -> Jv.of_bool (known t (Jv.to_jstr w)));
-                    "wrong", Jv.callback ~arity:1 (fun w -> Jv.of_bool (wrong t (Jv.to_jstr w)));
-                    "suggest", Jv.callback ~arity:1 (fun w -> promise (suggest t (Jv.to_jstr w)));
-                    "addWord", Jv.callback ~arity:1 (fun w -> add_word t (Jv.to_jstr w); Jv.undefined) |]);
-      "customSpelling", Jv.callback ~arity:2 (fun s kind ->
-          custom_spelling (Obj.magic (Jv.get s "_ml") : speller) (Jv.to_string kind));
-      "misspelledAt", Jv.callback ~arity:2 (fun view pos ->
-          match misspelled_at view (Jv.to_int pos) with
-          | Some w -> Jv.obj [| "from", Jv.of_int w.from; "to", Jv.of_int w.to_; "word", Jv.of_jstr w.word |]
-          | None -> Jv.null);
-    |] in
-  (* (a StateEffect of the bundle, which the shim gives first) *)
-  Js.getter o "recheck" (fun () -> Lazy.force recheck);
-  o

@@ -4,20 +4,19 @@
    defined (tex_query in engine/src/rmain.c, through worker.ml).
 
      let source = tex_completion ~ask ~path ~labels ~files
-       ask question: a promise of the fields of the engine's answer (null:
-         no engine), question { kind, path, line, column, arg, flag }
+       (a completion source of CodeMirror)
+       ask question: the fields of the engine's answer (null: no engine),
+         question { kind, path, line, column, arg, flag }
        path (): the path of the file edited
-       labels (): the \label{NAME} of the sources, [{ name, path, line }]
-       files (): a promise of the names of the files of the bundle
+       labels (): the \label{NAME} of the sources
+       files (): the names of the files of the bundle
    Their options show the hint of the command or package (hints.ml).
-     definition_at state pos ask path: a promise of the definition of the
-       control sequence at pos: { name, path, line, column } (column in
-       bytes, see from_bytes; path bundle://NAME for a file of the bundle),
-       or { name, reason }
+     definition_at state pos ask path: the definition of the control
+       sequence at pos (None: no engine)
 
    The context and the result of a completion are those of CodeMirror, the
-   questions and answers of the engine and the usage table (JSON) values of
-   JavaScript.
+   questions and answers of the engine (messages to its worker) and the
+   usage table (JSON) values of JavaScript.
 
    (A port of ui/complete.js.) *)
 
@@ -126,7 +125,10 @@ let items ?(from = 0) fields =
                     line = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| f 3 |]); itext = f 4 } :: acc) in
   go from []
 
-let item_js it = Jv.obj [| "name", it.name; "kind", it.ikind; "path", it.path; "line", Jv.of_float it.line; "text", it.itext |]
+(* Where an item is defined, for its hint *)
+let where_of it =
+  Some { (Hints.defined_in (if Jv.is_none it.path then Jstr.empty else text it.path))
+         with primitive = Jv.strict_equal it.ikind (Jv.of_string "primitive") }
 
 let bundle_re = Js.re {|^bundle:\/\/|}
 
@@ -349,19 +351,23 @@ let hint_info f = Jv.callback ~arity:1 (fun _ ->
         let* h = f () in
         ok (match h with Some h -> Brr.El.to_jv (Hints.hint_element h) | None -> Jv.null)))
 
+(* A \label{NAME} of a source *)
+type label = { label : Jstr.t; file : Jstr.t; line : int }
+
 let tex_completion ~ask ~path ~labels ~files =
-  fun context : Jv.t Fut.or_error ->
+  let source context : Jv.t Fut.or_error =
     let state = Jv.get context "state" and pos = Jv.to_int (Jv.get context "pos") in
     let line = Jv.call (Jv.get state "doc") "lineAt" [| Jv.of_int pos |] in
     let line_from = Jv.to_int (Jv.get line "from") and line_text = Jv.to_jstr (Jv.get line "text") in
     let col = pos - line_from in
     let before = Js.Str.slice line_text 0 col in
-    let where_path = path () in
-    let where = [ "path", where_path; "line", Jv.get line "number"; "column", Jv.of_int col ] in
-    let question extra = Jv.obj (Array.of_list (where @ extra)) in
-    if not (Js.truthy where_path) then ok Jv.null
-    else begin
-      let path_text = text where_path in
+    match path () with
+    | None -> ok Jv.null
+    | Some path_text ->
+      let where = [ "path", Jv.of_jstr path_text; "line", Jv.get line "number"; "column", Jv.of_int col ] in
+      let question extra = Jv.obj (Array.of_list (where @ extra)) in
+      let ask question = Fut.map Result.ok (ask question) in
+      begin
       let arg = argument_context line_text col in
       let* table = Fut.map (fun x -> Ok x) (usage ()) in
       let uses = uses_of (Jv.get state "doc") in
@@ -376,7 +382,7 @@ let tex_completion ~ask ~path ~labels ~files =
                          "options", Jv.of_list Fun.id options; "validFor", Brr.Regexp.to_jv valid_argument_re |] in
         begin match arg.kind with
           | "environment" ->
-            let* fields = Sync.await_js (ask (question [ "kind", Jv.of_int (q "environments"); "arg", Jv.of_jstr prefix ])) in
+            let* fields = ask (question [ "kind", Jv.of_int (q "environments"); "arg", Jv.of_jstr prefix ]) in
             if not (Js.truthy fields) then ok Jv.null
             else begin
               let open_ =
@@ -389,14 +395,14 @@ let tex_completion ~ask ~path ~labels ~files =
                   Jv.obj [| "label", it.name; "type", Jv.of_string "class";
                             "detail", Jv.of_jstr (if is_open then v "open environment" else Jstr.append (v "environment, ") (place it));
                             "boost", Jv.of_float (if is_open then 99. else rank table ctx uses "environments" (text it.name));
-                            "info", hint_info (fun () -> Hints.hint_for ~kind:"environments" (text it.name) (item_js it)) |])
+                            "info", hint_info (fun () -> Hints.hint_for ~kind:"environments" (text it.name) (where_of it)) |])
                   (items fields)))
             end
           | "label" | "citation" ->
             let label = arg.kind = "label" in
             let pre = if label then "r@" else "b@" in
-            let* fields = Sync.await_js (ask (question [ "kind", Jv.of_int (q "prefix"); "arg", Jv.of_jstr (Jstr.append (v pre) prefix);
-                                                         "flag", Jv.of_int 1 ])) in
+            let* fields = ask (question [ "kind", Jv.of_int (q "prefix"); "arg", Jv.of_jstr (Jstr.append (v pre) prefix);
+                                            "flag", Jv.of_int 1 ]) in
             let seen = Js.Tbl.create 64 and options = ref [] in
             List.iter (fun it ->
                 let name = Jstr.slice ~start:2 (text it.name) in
@@ -411,29 +417,27 @@ let tex_completion ~ask ~path ~labels ~files =
               (items (if Jv.is_none fields then Jv.Jarray.create 0 else fields));
             (* the labels of the sources, not in the .aux read yet *)
             if label then
-              List.iter (fun l ->
-                  let name = text (Jv.get l "name") in
+              List.iter (fun { label = name; file; line } ->
                   if not (Js.Tbl.mem seen name) && Jstr.starts_with ~prefix name then begin
                     Js.Tbl.replace seen name ();
                     options := Jv.obj [| "label", Jv.of_jstr name; "type", Jv.of_string "variable";
-                                         "detail", Jv.of_jstr (Jstr.concat [ v "label, "; base (text (Jv.get l "path")); v ":";
-                                                                             text (Jv.get l "line") ]) |] :: !options
+                                         "detail", Jv.of_jstr (Jstr.concat [ v "label, "; base file; v ":";
+                                                                             v (string_of_int line) ]) |] :: !options
                   end)
-                (Jv.to_list Fun.id (labels ()));
+                (labels ());
             ok (result (List.rev !options))
           | "package" | "class" ->
             let package = arg.kind = "package" in
             let suffix = v (if package then ".sty" else ".cls") in
-            let* all = Fut.map (function Ok x -> Ok x | Error _ -> Ok (Jv.Jarray.create 0))
-                (guard (fun () -> Sync.await_js (files ()))) in
+            let* all = Fut.map Result.ok (files ()) in
             let names = Js.Tbl.create 64 and order = ref [] in
-            List.iter (fun name ->
-                let name = text name in
+            Array.iter (fun name ->
+                let name = Jstr.v name in
                 if Jstr.ends_with ~suffix name && Jstr.starts_with ~prefix name then begin
                   let n = Jstr.slice ~stop:(Js.Str.length name - Js.Str.length suffix) name in
                   if not (Js.Tbl.mem names n) then begin Js.Tbl.replace names n (); order := n :: !order end
                 end)
-              (Jv.to_list Fun.id all);
+              all;
             let kind = if package then "packages" else "classes" in
             let ranked = List.stable_sort (fun a b ->
                 let d = share table kind b -. share table kind a in
@@ -451,7 +455,7 @@ let tex_completion ~ask ~path ~labels ~files =
            catcodes there) *)
         if not (Js.test control_before_re before) && not (Js.truthy (Jv.get context "explicit")) then ok Jv.null
         else begin
-          let* fields = Sync.await_js (ask (question [ "kind", Jv.of_int (q "complete"); "arg", Jv.of_jstr before ])) in
+          let* fields = ask (question [ "kind", Jv.of_int (q "complete"); "arg", Jv.of_jstr before ]) in
           if not (Js.truthy fields) || Jv.Jarray.length fields = 0 || Js.truthy (Jv.get context "aborted") then ok Jv.null
           else begin
             let prefix = Jv.Jarray.get fields 0 and found = items ~from:1 fields in
@@ -475,54 +479,39 @@ let tex_completion ~ask ~path ~labels ~files =
                       Jv.obj [| "label", it.name; "type", Jv.of_string (types it.ikind);
                                 "detail", Jv.of_jstr (detail it);
                                 "boost", Jv.of_float (rank table ctx uses "commands" (text it.name));
-                                "info", hint_info (fun () -> Hints.hint_for (text it.name) (item_js it)) |]) found;
+                                "info", hint_info (fun () -> Hints.hint_for (text it.name) (where_of it)) |]) found;
                   (* (the whole list: filtered as the name is typed; more, asked again) *)
                   "validFor", (if List.length found < max_options then Brr.Regexp.to_jv valid_command_re else Jv.undefined) |])
             end
           end
         end
-    end
+    end in
+  Jv.callback ~arity:1 (fun context -> promise_of (fun () -> source context))
 
 (* The UTF-16 index of the byte offset b of text (UTF-8) *)
 let from_bytes t b =
   let bytes = Js.encode t in
   Js.Str.length (Js.decode (Brr.Tarray.sub ~stop:(min b (Brr.Tarray.length bytes)) bytes))
 
-let definition_at state pos ask path : Jv.t Fut.or_error =
+(* The definition of a control sequence, as the engine has it *)
+type definition = {
+  name : Jstr.t; (* (empty: no control sequence there) *)
+  defined : [ `At of Jstr.t * int * int (* path (bundle://NAME: of the bundle), line, column in bytes *)
+            | `Not of Jstr.t (* why: undefined, primitive... *) ];
+}
+
+let definition_at state pos ask path : definition option Fut.t =
   let line = Jv.call (Jv.get state "doc") "lineAt" [| Jv.of_int pos |] in
   let line_text = Jv.to_jstr (Jv.get line "text") in
   let head = Js.Str.slice line_text 0 (pos - Jv.to_int (Jv.get line "from")) in
   let column = Jv.Jarray.length (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.of_jstr head |]) in
-  let* fields = Sync.await_js (ask (Jv.obj [| "kind", Jv.of_int (q "definition"); "path", path; "line", Jv.get line "number";
-                                             "column", Jv.of_int column; "arg", Jv.of_jstr line_text |])) in
-  if not (Js.truthy fields) then ok Jv.null
-  else begin
-    let f i = Jv.Jarray.get fields i in
-    let number x = Jv.apply (Jv.get Jv.global "Number") [| x |] in
-    if not (Js.truthy (f 1)) then ok (Jv.obj [| "name", (if Js.truthy (f 0) then f 0 else Jv.null); "reason", f 2 |])
-    else ok (Jv.obj [| "name", f 0; "path", f 1; "line", number (f 2); "column", number (f 3) |]) (* (column: in bytes) *)
-  end
-
-let exports =
-  Jv.obj [|
-    "QUERY", Jv.obj (Array.of_list (List.map (fun (k, n) -> k, Jv.of_int n) query));
-    "argumentContext", Jv.callback ~arity:2 (fun t col ->
-        match argument_context (text t) (Jv.to_int col) with
-        | Some a -> Jv.obj [| "kind", Jv.of_string a.kind; "command", Jv.of_jstr a.command; "start", Jv.of_int a.start |]
-        | None -> Jv.null);
-    "openEnvironment", Jv.callback ~arity:2 (fun t e -> Js.nullable Jv.of_jstr (open_environment (text t) (Jv.to_int e)));
-    "inMath", Jv.callback ~arity:2 (fun t p -> Jv.of_bool (in_math (text t) (Jv.to_int p)));
-    "previousCommand", Jv.callback ~arity:2 (fun t e -> Js.nullable Jv.of_jstr (previous_command (text t) (Jv.to_int e)));
-    "texCompletion", Jv.callback ~arity:1 (fun o ->
-        let f k = Jv.get o k in
-        let source = tex_completion
-            ~ask:(fun question -> Jv.call (Jv.get Jv.global "Promise") "resolve" [| Jv.apply (f "ask") [| question |] |])
-            ~path:(fun () -> Jv.apply (f "path") [||]) ~labels:(fun () -> Jv.apply (f "labels") [||])
-            ~files:(fun () -> Jv.call (Jv.get Jv.global "Promise") "resolve" [| Jv.apply (f "files") [||] |]) in
-        Jv.callback ~arity:1 (fun context -> promise_of (fun () -> source context)));
-    "fromBytes", Jv.callback ~arity:2 (fun t b -> Jv.of_int (from_bytes (text t) (Jv.to_int b)));
-    "definitionAt", Jv.callback ~arity:4 (fun state pos ask path ->
-        promise_of (fun () ->
-            definition_at state (Jv.to_int pos)
-              (fun question -> Jv.call (Jv.get Jv.global "Promise") "resolve" [| Jv.apply ask [| question |] |]) path));
-  |]
+  Fut.map (fun fields ->
+      if not (Js.truthy fields) then None
+      else
+        let f i = Jv.Jarray.get fields i in
+        let str i = if Js.truthy (f i) then text (f i) else Jstr.empty in
+        let number i = Jv.to_int (Jv.apply (Jv.get Jv.global "Number") [| f i |]) in
+        Some { name = str 0;
+               defined = (if Js.truthy (f 1) then `At (str 1, number 2, number 3) else `Not (str 2)) })
+    (ask (Jv.obj [| "kind", Jv.of_int (q "definition"); "path", Jv.of_jstr path; "line", Jv.get line "number";
+                    "column", Jv.of_int column; "arg", Jv.of_jstr line_text |]))
