@@ -31,7 +31,7 @@ let line_number doc pos = Jv.to_int (Jv.get (Jv.call doc "lineAt" [| Jv.of_int p
 let show_file_keeping_focus path =
   if not (Jv.strict_equal (open_path_js ()) path && not (source_hidden ())) then begin
     let focused = Jv.get (Jv.get Jv.global "document") "activeElement" in
-    ignore (call "openFile" [| path |]);
+    hooks.open_file (if Jv.is_none path then None else Some (Jv.to_jstr path)) None None;
     if Js.truthy focused && Jv.to_bool (Jv.call (El.to_jv (el "feedback-dialog")) "contains" [| focused |]) then
       ignore (Jv.call focused "focus" [||])
   end
@@ -40,7 +40,7 @@ let show_file_keeping_focus path =
 let ai_edits = ref 0
 let ai_edit_idle_ms = 1500.
 let rec wait_typing () =
-  let left = !App_compile.last_edit +. ai_edit_idle_ms -. performance_now () in
+  let left = !last_edit +. ai_edit_idle_ms -. performance_now () in
   if left > 0. then
     let* _ = Sync.await_js (new_promise (fun resolve -> ignore (Jv.call Jv.global "setTimeout" [| resolve; Jv.of_float left |]))) in
     wait_typing ()
@@ -348,8 +348,8 @@ let setup () =
       ~changed:panel.refresh
       ~review:r
       ~show:(fun (path, _, from) ->
-          ignore (call "openFile" [| Jv.of_jstr path |]);
-          reveal "edit";
+          open_file path;
+          App_layout.reveal "edit";
           let pos = min from (Jv.to_int (Jv.get (doc ()) "length")) in
           dispatch [| "selection", Jv.obj [| "anchor", Jv.of_int pos |]; "effects", scroll_into_view (Jv.of_int pos) |])
       ~store:conversation_store);

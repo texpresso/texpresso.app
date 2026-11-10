@@ -151,9 +151,3 @@ let setup () : unit Fut.or_error =
         Ok ())
       (hold_lock (Jv.obj [| "ifAvailable", Jv.true' |]))
   else ok ()
-
-let exports =
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard setup));
-    "held", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (held ()));
-  |]

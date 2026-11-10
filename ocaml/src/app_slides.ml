@@ -54,7 +54,7 @@ let slide_of_cursor () =
       else if (match last pages with
           | Some l -> current > l
                       && l = Array.length (viewer ()).doc.pages - 1
-                      && not (Js.truthy (call "outputComplete" [||]))
+                      && not (hooks.output_complete ())
           | None -> false) then `None
       else (match pages with p :: _ -> `Page p | [] -> `Next)
     | None when list <> [] ->
@@ -129,7 +129,7 @@ let update_slides () =
     El.set_at (v "aria-pressed") (Some (v (if on then "true" else "false"))) (el "slides");
     Dom.set_prop (el "present") "hidden" (Jv.of_bool (not on));
     Dom.set_prop (el "slide-window") "hidden"
-      (Jv.of_bool (not on && not (Js.truthy (Jv.get (get "slideWindow") "open"))));
+      (Jv.of_bool (not on && not (!slide_window_open ())));
     let preview = preview () in
     Preview.set_single preview on;
     let zoom = Jv.get (meta ()) "zoom" in
@@ -193,7 +193,7 @@ let setup () =
         ignore (Jv.call editor "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", pos |];
                                                       "effects", scroll_into_view (Jv.to_int pos) |] |]);
         ignore (Jv.call editor "focus" [||]);
-        ignore (call "sendCursor" [||]);
+        send_cursor ();
         follow ());
   Dom.on' (el "new-frame") Ev.click (fun _ ->
       let editor = editor () in
@@ -208,19 +208,3 @@ let setup () =
           "selection", Jv.obj [| "anchor", Jv.of_int title; "head", Jv.of_int (title + 5) |];
           "effects", scroll_into_view title |] |]);
       ignore (Jv.call editor "focus" [||]))
-
-let exports =
-  let o = Jv.obj [|
-      "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-      "updateSlides", Jv.callback ~arity:1 (fun _ -> update_slides (); Jv.undefined);
-      "slideOfCursor", Jv.callback ~arity:1 (fun _ -> Js.nullable Jv.of_int (slide_of_cursor ()));
-      "follow", Jv.callback ~arity:1 (fun _ -> follow (); Jv.undefined);
-      "slidePage", Jv.callback ~arity:1 (fun m -> Jv.of_bool (slide_page (Jv.to_int m)));
-      "slideKey", Jv.callback ~arity:1 (fun e -> slide_key (Ev.of_jv e); Jv.undefined);
-      "updateFrames", Jv.callback ~arity:1 (fun _ -> update_frames (); Jv.undefined);
-    |] in
-  Js.getter o "on" (fun () -> Jv.of_bool !slides);
-  Js.property o "followPending" ~get:(fun () -> Jv.of_bool !follow_pending)
-    ~set:(fun x -> follow_pending := Js.truthy x; Jv.undefined);
-  Js.property o "paged" ~get:(fun () -> Jv.of_bool !paged) ~set:(fun x -> paged := Js.truthy x; Jv.undefined);
-  o

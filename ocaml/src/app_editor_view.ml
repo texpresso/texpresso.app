@@ -99,11 +99,6 @@ let set_text text =
             [| Jv.obj [| "changes", Jv.obj [| "from", Jv.of_int 0; "to", Jv.get (doc ()) "length"; "insert", text |] |] |])
 
 let setup () =
-  the_editor := Some (make_editor ());
-  state_of_ref := state_of
+  the_editor := Some (make_editor ())
 
-let exports =
-  Jv.obj [|
-    "getText", Jv.callback ~arity:1 (fun _ -> get_text ());
-    "setText", Jv.callback ~arity:1 (fun text -> set_text text; Jv.undefined);
-  |]
+let () = hooks.state_of <- state_of

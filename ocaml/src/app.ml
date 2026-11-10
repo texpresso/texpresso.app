@@ -1,21 +1,11 @@
-(* The page of the app: the script of index.html, moving to OCaml one
-   section at a time (app_*.ml, in the order of the script; see the
-   README). A section moved has its setup called where it was, and the
-   script keeps a function of one line for each of its functions that the
-   rest calls, so that nothing else changes.
-
-   What a section moved uses of the parts still in the script, it reads
-   here, through [js]: an object of the script with getters for its
-   variables and its functions. These go from here to OCaml as the parts
-   that own them move.
+(* The state the sections of the page share (app_*.ml, set up in order by
+   app_main.ml): the project open, the editor, the outputs of the engine,
+   the preview, the compilation, the settings of this browser; and the
+   hooks through which a section calls one set up after it.
 
    (A port of the script of index.html.) *)
 
 open Brr
-
-let js = ref Jv.undefined
-let get k = Jv.get !js k
-let call k args = Jv.apply (get k) args
 
 let v = Jstr.v
 (* String(x), `${x}` *)
@@ -67,9 +57,30 @@ let log_shown () = Tarray.to_jv (Output.shown log)
    diagnostics then the log (app_problems.ml) *)
 let problems : (int * Diagnostics.problem) list ref = ref []
 
-(* The message of a run that failed, shown as a problem when TeX left no
-   error *)
-let fatal_message () = let m = get "fatalMessage" in if Js.truthy m then Some (Jv.to_jstr m) else None
+(* The compilation (app_compile.ml): the worker, whether the engine works
+   on the latest change, whether a change waits to be sent (dirty, and its
+   timer: debounce), whether the run must start again (main file
+   changed...), the message of a run that failed (shown as a problem when
+   TeX left no error, see app_problems.ml), the time of the last edit, the
+   page waited for to be drawn, the version of the texts that bytes of the
+   output are made of (a WeakMap) *)
+let worker = ref Jv.null
+let busy = ref false
+let dirty = ref false
+let debounce = ref Jv.null
+let need_restart = ref false
+let fatal_message = ref Jv.null
+let last_edit = ref Float.neg_infinity
+let waiting_draw = ref (-1)
+let text_version_of = Jv.new' (Jv.get Jv.global "WeakMap") [||]
+(* The paths put and removed since the files were last sent to the worker
+   (Sets) *)
+let pending_put = Jv.new' (Jv.get Jv.global "Set") [||]
+let pending_remove = Jv.new' (Jv.get Jv.global "Set") [||]
+(* Changes sent, the engine not rolled back for them yet (app_tags.ml) *)
+let changes_untaken = ref false
+(* Whether the slide window is open (app_preview.ml) *)
+let slide_window_open = ref (fun () -> false)
 
 (* The outputs of the engine (diagnostics, log): their bytes shown *)
 let diag_shown () = Tarray.to_jv (Output.shown diag)
@@ -171,13 +182,66 @@ let editor_spell = lazy (Lazy.force compartment ())
 (* The state of a file: the editor's for the file open *)
 let editor_state path =
   if is_open path then Jv.get (editor ()) "state" else Jv.call states "get" [| Jv.of_jstr path |]
-(* The state of a text file, made if need be (app_editor_view.ml) *)
-let state_of_ref : (Jstr.t -> Jv.t) ref = ref (fun _ -> Jv.undefined)
-let state_of path = !state_of_ref path
-
-let reveal pane = ignore (call "reveal" [| Jv.of_string pane |])
-let open_file ?line ?column path =
-  ignore (call "openFile" [| Jv.of_jstr path; Js.nullable Jv.of_int line; Js.nullable Jv.of_int column |])
+(* The functions of the sections that those before them call: set by
+   their sections as they load *)
+type hooks = {
+  (* app_editor_view.ml: the state of a text file, made if need be *)
+  mutable state_of : Jstr.t -> Jv.t;
+  (* app_views.ml: a file in the editor (none: no file), at a line and a
+     column (in bytes from 1, as the engine has it) *)
+  mutable open_file : Jstr.t option -> int option -> int option -> unit;
+  (* app_editor.ml: the editor's texts into the project; the edits sent to
+     the worker; the cursor sent; a text sent whole at a version; patches
+     sent (whether any) *)
+  mutable save_edits : unit -> unit;
+  mutable flush_edits : unit -> unit;
+  mutable send_cursor : unit -> unit;
+  mutable sent_whole : Jstr.t -> int -> unit;
+  mutable send_patches : unit -> bool;
+  (* app_compile.ml *)
+  mutable compile : unit -> unit;
+  mutable output_complete : unit -> bool;
+  mutable send_view : unit -> unit;
+  mutable drawn_page : unit -> unit;
+  (* app_files.ml: the files pane *)
+  mutable render_files : unit -> unit;
+  (* app_definitions.ml: a question to the engine (see QUERY in
+     complete.ml), its fields or null; a file of the bundle shown; whether
+     the document loads a package at a line of a file *)
+  mutable ask_engine : Jv.t -> Jv.t Fut.t;
+  mutable show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit;
+  mutable package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t;
+  (* app_tags.ml: the line of the cursor shown in the preview (whether it
+     could be) *)
+  mutable show_in_preview : unit -> bool;
+  (* app_settings.ml: the project compiled with another engine (asked
+     first) *)
+  mutable change_engine : Jstr.t -> unit;
+  (* app_spelling.ml: the mode of the spelling, the dictionaries there
+     are (a promise), the spelling set again *)
+  mutable spell_mode : unit -> string;
+  mutable dictionary_list : unit -> Jv.t;
+  mutable set_spell : unit -> unit;
+}
+let unset _ = failwith "App.hooks: not set"
+let hooks = {
+  state_of = unset; open_file = (fun _ _ _ -> unset ()); save_edits = unset; flush_edits = unset;
+  send_cursor = unset; sent_whole = (fun _ _ -> unset ()); send_patches = unset; compile = unset;
+  output_complete = unset; send_view = unset; drawn_page = unset; render_files = unset; ask_engine = unset;
+  show_bundle_file = (fun ~name:_ ~path:_ ~line:_ ~column:_ -> unset ()); package_loaded = (fun _ _ _ -> unset ());
+  show_in_preview = unset; change_engine = unset; spell_mode = unset; dictionary_list = unset; set_spell = unset;
+}
+let state_of path = hooks.state_of path
+let open_file ?line ?column path = hooks.open_file (Some path) line column
+let save_edits () = hooks.save_edits ()
+let flush_edits () = hooks.flush_edits ()
+let send_cursor () = hooks.send_cursor ()
+let compile () = hooks.compile ()
+let render_files () = hooks.render_files ()
+let ask_engine question = Fut.map Result.ok (hooks.ask_engine question)
+let show_bundle_file ~name ~path ~line ~column = hooks.show_bundle_file ~name ~path ~line ~column
+let package_loaded name line path = hooks.package_loaded name line path
+let change_engine name = hooks.change_engine name
 
 (* The panel in a corner and AI assistance in it (app_assistance.ml), once
    set up *)
@@ -192,15 +256,6 @@ let ask_ai text =
 (* A crash of the page, the engine or the worker, reported unless turned
    off (crashes.ml, set up in app_start.ml): kind, message, stack *)
 let report_crash : (string -> Jstr.t -> Jstr.t -> unit) ref = ref (fun _ _ _ -> ())
-(* A question to the engine (see QUERY in complete.ml): its answer, the
-   fields, or null *)
-let ask_engine question = Sync.await_js (call "askEngine" [| question |])
-let show_bundle_file def = ignore (call "showBundleFile" [| def |])
-(* The bytes of a file as TeX sees it (the editor's text for the open one) *)
-let package_loaded name line path =
-  Sync.await_js (call "packageLoaded" [| Jv.of_jstr name; Jv.of_int line; Jv.of_jstr path |])
-
-let change_engine name = ignore (call "changeEngine" [| Jv.of_jstr name |])
 
 (* The Shared of the project while it is shared and this tab edits it
    (collab.ml) *)
@@ -212,8 +267,6 @@ let set_shared x = the_shared := x
    is saved from it *)
 let leaving = ref false
 
-(* The editor's texts into the project *)
-let save_edits () = ignore (call "saveEdits" [||])
 
 (* The parameters of the address after #, as URLSearchParams *)
 let hash_params () =
@@ -246,14 +299,7 @@ let outputs () = written
 let the_kept = ref Jv.null
 let kept () = !the_kept
 
-(* The run must start again (main file changed...) *)
-let set_need_restart b = Jv.set !js "needRestart" (Jv.of_bool b)
-let compile () = ignore (call "compile" [||])
-let render_files () = ignore (call "renderFiles" [||])
 
-(* The editing state, of the editor and compilation sections *)
-let last_edit () = Jv.to_float (get "lastEdit")
-let busy () = Js.truthy (get "busy")
 (* The tags of the run (tags.ml), or null *)
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
 

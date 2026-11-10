@@ -141,13 +141,3 @@ let setup () =
   Dom.on' (el "toggle-bottom") Ev.click (fun _ ->
       let collapsed = Jv.to_bool (Jv.call (Jv.get (El.to_jv (el "bottom")) "classList") "toggle" [| Jv.of_string "collapsed" |]) in
       Dom.set_text (el "toggle-bottom") (v (if collapsed then "▴" else "▾")))
-
-let exports =
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "magicEngine", Jv.callback ~arity:1 (fun t -> Js.nullable Jv.of_jstr (magic_engine (Jv.to_jstr t)));
-    "textOfData", Jv.callback ~arity:1 (fun d -> Jv.of_jstr (text_of_data d));
-    "showEngineFix", Jv.callback ~arity:1 (fun _ -> show_fix (); Jv.undefined);
-    "projectFile", Jv.callback ~arity:1 (fun n -> if Js.truthy n then Jv.of_jstr (project_file (Jv.to_jstr n)) else n);
-    "firstError", Jv.callback ~arity:1 (fun _ -> Js.nullable Jv.of_jstr (first_error ()));
-  |]

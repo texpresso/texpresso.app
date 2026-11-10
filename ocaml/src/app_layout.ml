@@ -316,7 +316,7 @@ let setup () =
   Dom.on' (el "source") (Ev.Type.void (v "focusin")) (fun _ -> El.set_class (v "editing") true body);
   Dom.on' (el "source") (Ev.Type.void (v "focusout")) (fun _ -> El.set_class (v "editing") false body);
   let keys = List.map (fun k -> k, k, (fun () -> type_key (v k))) [ "\\"; "{}"; "[]"; "$"; "^"; "_"; "&"; "%"; "~"; "#" ]
-             @ [ "⇥", "Show this line in the preview", (fun () -> ignore (call "showInPreview" [||])) ] in
+             @ [ "⇥", "Show this line in the preview", (fun () -> ignore (hooks.show_in_preview ())) ] in
   List.iter (fun (key, title, f) ->
       let b = Dom.el "button" in
       Dom.set_text b (v key);
@@ -327,18 +327,3 @@ let setup () =
       El.append_children (el "keys") [ b ])
     keys;
   l ()
-
-let exports =
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup ());
-    "mode", Jv.callback ~arity:1 (fun _ -> Jv.of_string !mode);
-    "orient", Jv.callback ~arity:1 (fun _ -> Jv.of_string !orient);
-    "view", Jv.callback ~arity:1 (fun _ -> match !view with Some x -> Jv.of_string x | None -> Jv.null);
-    "applyLayout", Jv.callback ~arity:1 (fun _ -> apply_layout (); Jv.undefined);
-    "setView", Jv.callback ~arity:1 (fun x -> set_view (Jv.to_string x); Jv.undefined);
-    "setPanes", Jv.callback ~arity:1 (fun x -> set_panes (Jv.to_string x); Jv.undefined);
-    "reveal", Jv.callback ~arity:1 (fun x -> reveal (Jv.to_string x); Jv.undefined);
-    "toggleFiles", Jv.callback ~arity:1 (fun s -> (if Jv.is_undefined s then toggle_files () else toggle_files ~show:(Js.truthy s) ()); Jv.undefined);
-    "saveLayout", Jv.callback ~arity:1 (fun _ -> save_layout (); Jv.undefined);
-    "setKeyboard", Jv.callback ~arity:1 (fun h -> set_keyboard (Jv.to_float h); Jv.undefined);
-  |]

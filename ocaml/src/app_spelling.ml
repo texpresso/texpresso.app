@@ -126,11 +126,7 @@ let setup () =
       end;
       Jv.undefined) |])
 
-let exports =
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "spellMode", Jv.callback ~arity:1 (fun _ -> Jv.of_string (spell_mode ()));
-    "dictionaryList", Jv.callback ~arity:1 (fun _ -> dictionary_list ());
-    "spellFor", Jv.callback ~arity:1 spell_for;
-    "setSpell", Jv.callback ~arity:1 (fun _ -> set_spell (); Jv.undefined);
-  |]
+let () =
+  hooks.spell_mode <- spell_mode;
+  hooks.dictionary_list <- dictionary_list;
+  hooks.set_spell <- set_spell

@@ -20,7 +20,7 @@ let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
 let questions : (int, Jv.t -> unit) Hashtbl.t = Hashtbl.create 8
 let question_id = ref 0
 let ask question : Jv.t Fut.t =
-  let worker = get "worker" in
+  let worker = !worker in
   if not (Js.truthy worker) then Fut.return Jv.null
   else begin
     incr question_id;
@@ -67,12 +67,9 @@ let document_labels () =
     (Project.entries (project ()));
   List.rev !labels
 
-(* The path of the file open *)
-let open_file () = let p = open_path_js () in if Js.truthy p then Some (Jv.to_jstr p) else None
-
 (* Completion (complete.ml): the control sequences the engine has at the
    cursor, the arguments of \begin, \ref, \cite, \usepackage... *)
-let tex_complete = lazy (Complete.tex_completion ~ask ~path:open_file ~labels:document_labels
+let tex_complete = lazy (Complete.tex_completion ~ask ~path:open_path ~labels:document_labels
                            ~files:App_preview.bundle_names)
 
 (* Whether the document loads the package at that line of the file open
@@ -210,7 +207,7 @@ let go_to_definition pos : unit Fut.t =
           end else begin
             ignore (Jv.call definition_stack "push" [| from |]);
             if Jv.to_int (Jv.get definition_stack "length") > 100 then ignore (Jv.call definition_stack "shift" [||]);
-            ignore (call "openFile" [| Jv.of_jstr def_path; Jv.of_int line |]);
+            open_file ~line def_path;
             scroll_to (editor ()) (at_column (line_of (doc ()) line) column);
             Fut.return ()
           end)
@@ -220,7 +217,7 @@ let go_back () =
   if Jv.is_none back then false
   else begin
     if has_file (Jv.to_jstr (Jv.get back "path")) then begin
-      ignore (call "openFile" [| Jv.get back "path" |]);
+      open_file (Jv.to_jstr (Jv.get back "path"));
       scroll_to (editor ()) (min (Jv.to_int (Jv.get back "pos")) (Jv.to_int (Jv.get (doc ()) "length")))
     end;
     true
@@ -287,23 +284,7 @@ let setup () =
       end;
       Jv.undefined) |])
 
-let exports =
-  let promise f = Fut.to_promise ~ok:Fun.id (Fut.map Result.ok f) in
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "askEngine", Jv.callback ~arity:1 (fun q -> promise (ask q));
-    "answered", Jv.callback ~arity:1 (fun o -> answered o; Jv.undefined);
-    "isTexFile", Jv.callback ~arity:1 (fun p -> Jv.of_bool (is_tex_file p));
-    "packageLoaded", Jv.callback ~arity:3 (fun name line path ->
-        promise (Fut.map Jv.of_bool (package_loaded ?path:(if Jv.is_undefined path then None else Some (Jv.to_jstr path))
-                                       (Jv.to_jstr name) (Jv.to_int line))));
-    "goToDefinition", Jv.callback ~arity:1 (fun pos ->
-        promise (Fut.map (fun () -> Jv.undefined) (go_to_definition (if Jv.is_none pos then None else Some (Jv.to_int pos)))));
-    "goBack", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (go_back ()));
-    "definitionStack", definition_stack;
-    "showBundleFile", Jv.callback ~arity:1 (fun def ->
-        let int k = Jv.to_int (Jv.get def k) and name = Jv.get def "name" in
-        promise (Fut.map (fun () -> Jv.undefined)
-                   (show_bundle_file ~name:(if Jv.is_none name then Jstr.empty else Jv.to_jstr name)
-                      ~path:(Jv.to_jstr (Jv.get def "path")) ~line:(int "line") ~column:(int "column"))));
-  |]
+let () =
+  hooks.ask_engine <- ask;
+  hooks.show_bundle_file <- (fun ~name ~path ~line ~column -> ignore (show_bundle_file ~name ~path ~line ~column));
+  hooks.package_loaded <- (fun name line path -> package_loaded ~path name line)

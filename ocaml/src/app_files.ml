@@ -23,9 +23,8 @@ let data_of path = match file path with Some d -> Tarray.to_jv d | None -> Jv.un
 let is_open path = match open_path () with Some o -> Jstr.equal o path | None -> false
 let folders () = Project.folders (p ())
 let set_folders l = Project.set_folders (p ()) l
-let flush_edits () = ignore (call "flushEdits" [||])
-let open_ path = ignore (call "openFile" [| Jv.of_jstr path |])
-let open_nullable = function Some p -> open_ p | None -> ignore (call "openFile" [| Jv.null |])
+let open_ path = open_file path
+let open_nullable path = hooks.open_file path None None
 let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr text |])
 let alert text = ignore (Jv.call Jv.global "alert" [| Jv.of_jstr text |])
 let notify_error text = notify ~is_error:true (text)
@@ -190,7 +189,7 @@ let new_file_in dir =
   | Some path ->
     if not (has path) then Project.put_text (p ()) path Jstr.empty;
     open_ path;
-    reveal "edit"
+    App_layout.reveal "edit"
 
 let new_folder_in dir =
   match ask_path (v "Name of the new folder:") (in_folder dir (v "figures")) with
@@ -305,7 +304,7 @@ let open_file_menu_js items x y =
                     items) (Jv.to_float x) (Jv.to_float y)
 let close_file_menu () = Dom.set_prop (file_menu ()) "hidden" Jv.true'
 
-let open_in_editor path = open_ path; reveal "edit"
+let open_in_editor path = open_ path; App_layout.reveal "edit"
 let archive_kind path data = Zip.archive_kind path (Tarray.of_jv data) <> None
 
 (* Archives (zip, tar, gzip: see zip.ml) *)
@@ -863,19 +862,4 @@ let setup () =
       if confirm (v "Remove all the files of the project, and start again from the example?") then
         ignore (let* () = Project.clear (project ()) in App_sharing.seed ()))
 
-let exports =
-  let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) f in
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "renderFiles", Jv.callback ~arity:1 (fun _ -> render_files (); Jv.undefined);
-    "renderMainSelect", Jv.callback ~arity:1 (fun _ -> render_main_select (); Jv.undefined);
-    "openDirsOf", Jv.callback ~arity:1 (fun path -> open_dirs_of (Jv.to_jstr path); Jv.undefined);
-    "openFileMenu", Jv.callback ~arity:3 (fun items x y -> open_file_menu_js items x y; Jv.undefined);
-    "extractZip", Jv.callback ~arity:1 (fun path -> promise (Fut.map (fun () -> Ok ()) (extract_zip (Jv.to_jstr path))));
-    "addFiles", Jv.callback ~arity:2 (fun entries o ->
-        let into = if Jv.is_none o then Jstr.empty else let i = Jv.get o "into" in if Jv.is_none i then Jstr.empty else Jv.to_jstr i in
-        promise (Sync.guard (fun () ->
-            add_files ~into (Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Jv.Jarray.get e 1) entries))));
-    "projectZip", Jv.callback ~arity:1 (fun _ -> Fut.to_promise ~ok:Blob.to_jv (project_zip ()));
-    "setReplaceExample", Jv.callback ~arity:1 (fun b -> replace_example := Js.truthy b; Jv.undefined);
-  |]
+let () = hooks.render_files <- render_files

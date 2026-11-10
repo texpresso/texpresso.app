@@ -189,17 +189,3 @@ let setup () =
       | _ -> ());
   Dom.on' (el "rename-project") Ev.click (fun _ -> ignore (rename (current_project ())));
   Dom.on' (el "delete-project") Ev.click (fun _ -> ignore (delete (current_project ())))
-
-let exports =
-  let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard f) in
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "renderProjects", Jv.callback ~arity:1 (fun _ -> render_projects (); Jv.undefined);
-    "showProjects", Jv.callback ~arity:1 (fun _ -> show (); Jv.undefined);
-    "duplicateProject", Jv.callback ~arity:1 (fun p -> promise (fun () -> duplicate p));
-    "openProject", Jv.callback ~arity:1 (fun id -> open_project (str id); Jv.undefined);
-    "useBundle", Jv.callback ~arity:2 (fun n why -> promise (fun () -> use_bundle (str n) (str why)));
-    "useEngine", Jv.callback ~arity:2 (fun n why -> promise (fun () -> use_engine n (str why)));
-    "bundleTitle", Jv.callback ~arity:1 (fun n -> Jv.of_jstr (bundle_title (str n)));
-    "currentProject", Jv.callback ~arity:1 (fun _ -> current_project ());
-  |]

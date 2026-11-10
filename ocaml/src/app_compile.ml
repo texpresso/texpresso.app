@@ -29,7 +29,6 @@ let then_ p f = Jv.call p "then" [| Jv.callback ~arity:1 f |]
 let notify_error text = notify ~is_error:true (text)
 
 (* The worker *)
-let worker = ref Jv.null
 let ready = ref false
 let post_message ?(transfer = []) message =
   ignore (Jv.call !worker "postMessage" (Array.of_list (message :: (if transfer = [] then [] else [ Jv.of_list Fun.id transfer ]))))
@@ -37,12 +36,7 @@ let post_message ?(transfer = []) message =
 (* The state of the runs *)
 let incremental = ref false (* the worker keeps runs alive (JSPI backend) *)
 let live = ref false        (* a run is in progress, possibly waiting for changes *)
-let busy = ref false        (* the engine is working on the latest change *)
 let stopping = ref false    (* the run was asked to stop, to start again *)
-let dirty = ref false
-let debounce = ref Jv.null
-let need_restart = ref false (* the run must start again (main file changed...) *)
-let fatal_message = ref Jv.null (* the message of a run that failed (see app_problems) *)
 (* The times reported are from the change, without the waits of the engine
    for the typing to pause (idle_ms, see TYPING_IDLE_MS in worker.ml) *)
 let change_start = ref 0. and idle_ms = ref 0. and last_duration = ref 0.
@@ -69,7 +63,7 @@ let run name =
    before going on (see POLL_PAGE in engine/src/rmain.c); while the user
    types, it stops after the last page in the viewport (see TYPING_IDLE_MS
    in worker.ml) *)
-let view_sent = ref (-1) and last_sent = ref (-1.) and waiting_draw = ref (-1)
+let view_sent = ref (-1) and last_sent = ref (-1.)
 
 (* Low power mode: the engine stops after the pages in the viewport
    ('shown', at shown_at), and goes on when a later one is shown, or the
@@ -112,9 +106,8 @@ let render_request = ref Jv.null and finished = ref (-1) and drawn_version = ref
 (* The version of the texts the output is made of (see textVersion), and of
    the bytes drawn *)
 let dvi_version = ref Jv.(of_int 0)
-let text_version_of = Jv.new' (Jv.get Jv.global "WeakMap") [||]
 let trim_quiet = 1000.
-let last_edit = ref Float.neg_infinity and trim_timer = ref Jv.null
+let trim_timer = ref Jv.null
 let dvi_version_now () = dvi.version
 
 let rec trim_when_quiet () =
@@ -144,7 +137,7 @@ let schedule_render ?(delay = 16.) () =
                 if version = !finished then trim_when_quiet ();
                 if !App_slides.follow_pending then App_slides.follow ();
                 if App_tags.show_cursor () then ignore (App_tags.mark_cursor ());
-                ignore (Jv.call (get "slideWindow") "updated" [||]);
+                App_preview.Slide_window.updated ();
                 Jv.of_int (Preview.count p)) |]))
           delay));
   !render_request
@@ -180,7 +173,6 @@ let notify_idle () =
 
 (* Send the files changed since the last call; returns true if any *)
 let send_files () =
-  let pending_put = get "pendingPut" and pending_remove = get "pendingRemove" in
   if Jv.to_int (Jv.get pending_put "size") = 0 && Jv.to_int (Jv.get pending_remove "size") = 0 then false
   else begin
     let put = Jv.obj [||] and pictures = ref false in
@@ -216,7 +208,7 @@ let rec compile () : unit Fut.t =
   debounce := Jv.null;
   (* A running incremental engine takes patches *)
   let patching = !ready && !live && !incremental && not !need_restart in
-  if not patching then ignore (call "flushEdits" [||]);
+  if not patching then flush_edits ();
   if not !ready then Fut.return () (* compiles when ready *)
   else begin
     let name = Js.nullable Jv.of_jstr (main ()) in
@@ -234,10 +226,10 @@ let rec compile () : unit Fut.t =
     end else begin
       (* The cursor first: the engine takes a snapshot before the cursor
          line when it gets there again, after rolling back for the change *)
-      ignore (call "sendCursor" [||]);
-      let patched = patching && Js.truthy (call "sendPatches" [||]) in
+      send_cursor ();
+      let patched = patching && hooks.send_patches () in
       let sent = send_files () || patched in
-      if sent then App_tags.changes_untaken := true;
+      if sent then changes_untaken := true;
       if not (Js.truthy name) then begin
         report ~error:true (v "No main file: create or upload a .tex file");
         notify_idle ();
@@ -499,7 +491,7 @@ let on_worker_message e =
       let chunk = Tarray.of_jv (Jv.new' (Jv.get Jv.global "Uint8Array") [| Jv.get data "data" |]) in
       Output.write output (Jv.to_int (Jv.get data "offset")) chunk;
       (* The engine rolled back: it has the changes *)
-      if output == clock_out && Tarray.byte_length chunk = 0 then App_tags.changes_untaken := false;
+      if output == clock_out && Tarray.byte_length chunk = 0 then changes_untaken := false;
       if output == dvi && not (Jv.is_undefined (Jv.get data "version")) then dvi_version := Jv.get data "version";
       if output == dvi && !busy then ignore (schedule_render ());
       if List.exists (( == ) output) [ log; diag; terminal; calls_out ] then App_runs.schedule_outputs ()
@@ -618,9 +610,9 @@ let start_worker () =
         (if not (Jv.is_none stack) then stack
          else Jv.of_jstr (Jstr.concat [ str (Jv.get ev "filename"); v ":"; str (Jv.get ev "lineno"); v ":"; str (Jv.get ev "colno") ]));
       Jv.undefined));
-  ignore (call "flushEdits" [||]);
-  ignore (Jv.call (get "pendingPut") "clear" [||]);
-  ignore (Jv.call (get "pendingRemove") "clear" [||]);
+  flush_edits ();
+  ignore (Jv.call pending_put "clear" [||]);
+  ignore (Jv.call pending_remove "clear" [||]);
   ignore (Jv.call (sent_texts) "clear" [||]);
   let open_path = (Js.nullable Jv.of_jstr (open_path ())) in
   let open_state = if Js.truthy open_path then editor_state (Jv.to_jstr open_path) else open_path in
@@ -631,7 +623,7 @@ let start_worker () =
     Overlay.sent (Option.get overlay) (Jv.to_jstr open_path) (Jv.get open_state "doc") version
   end;
   let files = Project.entries (project ()) in
-  List.iter (fun (path, _) -> ignore (call "sentWhole" [| Jv.of_jstr path; (Jv.of_int !text_version) |])) files;
+  List.iter (fun (path, _) -> hooks.sent_whole path !text_version) files;
   if files <> [] then begin
     let put = Jv.obj [||] in
     List.iter (fun (path, data) -> Jv.set' put path (Tarray.to_jv data)) files;
@@ -657,33 +649,8 @@ let setup () =
       Dom.set_prop (el "jspi-warning") "hidden" Jv.true';
       try ignore (Jv.call (Jv.get Jv.global "localStorage") "setItem" [| Jv.of_string jspi_warned; Jv.of_string "1" |]) with Jv.Error _ -> ())
 
-let exports =
-  let unit_promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) (Fut.map (fun () -> Ok ()) f) in
-  let o = Jv.obj [|
-      "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-      "run", Jv.callback ~arity:1 run;
-      "compile", Jv.callback ~arity:1 (fun _ -> unit_promise (compile ()));
-      "requestCompile", Jv.callback ~arity:1 (fun _ -> request_compile (); Jv.undefined);
-      "idle", Jv.callback ~arity:1 (fun _ -> idle ());
-      "exportPdf", Jv.callback ~arity:1 (fun o ->
-          let download = Jv.is_none o || (let d = Jv.get o "download" in Jv.is_undefined d || Js.truthy d) in
-          Fut.to_promise ~ok:Fun.id (Fut.map (fun x -> Ok x) (export_pdf ~download ())));
-      "scheduleRender", Jv.callback ~arity:1 (fun d -> schedule_render ?delay:(if Jv.is_undefined d then None else Some (Jv.to_float d)) ());
-      "rendered", Jv.callback ~arity:1 (fun _ -> rendered ());
-      "renderPages", Jv.callback ~arity:1 (fun _ -> render_pages ());
-      "outputComplete", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (output_complete ()));
-      "sendView", Jv.callback ~arity:1 (fun _ -> send_view (); Jv.undefined);
-      "sendPower", Jv.callback ~arity:1 (fun _ -> send_power (); Jv.undefined);
-      "drawnPage", Jv.callback ~arity:1 (fun _ -> drawn_page (); Jv.undefined);
-      "startWorker", Jv.callback ~arity:1 (fun _ -> start_worker (); Jv.undefined);
-      "textVersionOf", text_version_of;
-    |] in
-  let prop name ~get ~set = Js.property o name ~get ~set:(fun x -> set x; Jv.undefined) in
-  let bool name r = prop name ~get:(fun () -> Jv.of_bool !r) ~set:(fun x -> r := Js.truthy x) in
-  bool "ready" ready; bool "incremental" incremental; bool "busy" busy; bool "dirty" dirty; bool "needRestart" need_restart;
-  prop "debounce" ~get:(fun () -> !debounce) ~set:(fun x -> debounce := x);
-  prop "worker" ~get:(fun () -> !worker) ~set:(fun x -> worker := x);
-  prop "fatalMessage" ~get:(fun () -> !fatal_message) ~set:(fun x -> fatal_message := x);
-  prop "waitingDraw" ~get:(fun () -> Jv.of_int !waiting_draw) ~set:(fun x -> waiting_draw := Jv.to_int x);
-  prop "lastEdit" ~get:(fun () -> Jv.of_float !last_edit) ~set:(fun x -> last_edit := Jv.to_float x);
-  o
+let () =
+  hooks.compile <- (fun () -> ignore (compile ()));
+  hooks.output_complete <- output_complete;
+  hooks.send_view <- send_view;
+  hooks.drawn_page <- drawn_page

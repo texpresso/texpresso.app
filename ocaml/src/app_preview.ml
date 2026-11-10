@@ -247,11 +247,14 @@ let follow_link (action : Xdv.action option) : unit Fut.or_error =
 
 (* (the theme's colors, as rgb(): those of the body) *)
 let page_colors () =
-  let body = Jv.call Jv.global "getComputedStyle" [| El.to_jv (Document.body G.document) |] in
-  let dark = is_dark () && Js.truthy (Jv.get (settings ()) "darkPages") in
-  ignore (Preview.set_colors (preview ())
-            (if dark then Color.dark_palette (Jv.to_jstr (Jv.get body "backgroundColor")) (Jv.to_jstr (Jv.get body "color"))
-             else None))
+  match !the_preview with
+  | None -> () (* (not set up yet: set_colors comes with it) *)
+  | Some preview ->
+    let body = Jv.call Jv.global "getComputedStyle" [| El.to_jv (Document.body G.document) |] in
+    let dark = is_dark () && Js.truthy (Jv.get (settings ()) "darkPages") in
+    ignore (Preview.set_colors preview
+              (if dark then Color.dark_palette (Jv.to_jstr (Jv.get body "backgroundColor")) (Jv.to_jstr (Jv.get body "color"))
+               else None))
 
 let setup () =
   let page_report = ref None in
@@ -267,17 +270,16 @@ let setup () =
             (fun _ -> if Slide_window.is_open () then ignore (Jv.call Slide_window.t.win "close" [||]))
             (Window.as_target G.window));
   let zoom_select = el "zoom" and page_input = el "page-input" in
-  Jv.set !js "pageColors" (Jv.callback ~arity:1 (fun _ -> page_colors (); Jv.undefined));
   let overlay () = Option.get !the_overlay in
   let preview = Preview.create (el "pages") viewer
       ~on_page:(fun current count ->
           if not (Jv.strict_equal (Jv.get (Jv.get Jv.global "document") "activeElement") (El.to_jv page_input)) then
             Dom.set_prop page_input "value" (Jv.of_int (current + 1));
           Dom.set_prop (el "page-count") "textContent" (Jv.of_int count);
-          ignore (call "sendView" [||]);
+          hooks.send_view ();
           Slide_window.show ())
       ~on_draw:(fun index page ->
-          if Jv.strict_equal (Jv.of_int index) (get "waitingDraw") then ignore (call "drawnPage" [||]);
+          if index = !waiting_draw then hooks.drawn_page ();
           (* The caret moves with the page drawn *)
           Option.iter (fun page ->
               Slide_window.drawn index;
@@ -310,16 +312,10 @@ let setup () =
           else Jv.get (editor_state ()) "doc")
       ~head:(fun () -> Jv.to_int (Jv.get (Jv.get (Jv.get (editor_state ()) "selection") "main") "head"))
       ~version_of:(fun bytes ->
-          let v = Jv.call (get "textVersionOf") "get" [| Tarray.to_jv bytes |] in
+          let v = Jv.call (text_version_of) "get" [| Tarray.to_jv bytes |] in
           if Jv.is_none v then None else Some (Jv.to_int v))
       ~enabled:(fun () -> let p = Jv.get (settings ()) "predict" in Jv.is_none p || Js.truthy p) in
   the_overlay := Some overlay;
   let zoom = Jv.get (project ()).meta "zoom" in
   if Js.truthy zoom then preview.mode <- Preview.mode_of zoom;
-  Jv.obj [| "slideWindow", Slide_window.to_js () |]
-
-let exports =
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup ());
-    "showDownloads", Jv.callback ~arity:1 (fun _ -> show_downloads (); Jv.undefined);
-  |]
+  slide_window_open := Slide_window.is_open

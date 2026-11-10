@@ -34,7 +34,7 @@ let when_idle key fn =
     let task = { timer = Jv.null; wait = ignore } in
     task.wait <- (fun () ->
         clear_timeout task.timer;
-        let left = if !engine_held then Float.infinity else last_edit () +. typing_idle_ms -. performance_now () in
+        let left = if !engine_held then Float.infinity else !last_edit +. typing_idle_ms -. performance_now () in
         set_task key task;
         if left > 0. then begin
           if left < Float.infinity then task.timer <- set_timeout left task.wait
@@ -129,7 +129,7 @@ let render ?(t = App_index.tag_index ()) () =
                   [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "start"; "yMargin", Jv.of_int 40 |] |] in
               ignore (Jv.call editor "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int at |];
                                                             "effects", scroll |] |]);
-              reveal "edit";
+              App_layout.reveal "edit";
               ignore (Jv.call editor "focus" [||]));
           li) entries);
       mark ()
@@ -159,7 +159,7 @@ let flush_edits () =
 let rec update ?(done_ = false) () =
   if visible () then begin
     done_pending := !done_pending || done_;
-    if !engine_held || performance_now () -. last_edit () < typing_idle_ms || has_task "outline" then
+    if !engine_held || performance_now () -. !last_edit < typing_idle_ms || has_task "outline" then
       when_idle "outline" (fun () -> update ())
     else begin
       let done_ = !done_pending in
@@ -167,10 +167,10 @@ let rec update ?(done_ = false) () =
       flush_edits ();
       (* (the tags of the text before the changes the engine has not taken
          yet: the entries stay, moved by the edits) *)
-      let busy = busy () in
-      if not busy then Jv.set !js "changesUntaken" Jv.false';
-      let pending = Js.truthy (get "debounce") || Js.truthy (get "dirty")
-                    || Jv.to_int (Jv.get (edited) "size") > 0 || Js.truthy (get "changesUntaken") in
+      let busy = !busy in
+      if not busy then changes_untaken := false;
+      let pending = Js.truthy !debounce || !dirty
+                    || Jv.to_int (Jv.get (edited) "size") > 0 || !changes_untaken in
       if not done_ && pending then render ()
       else begin
         let t = App_index.tag_index () in
@@ -217,29 +217,14 @@ let show_side side =
   let is_outline = Jstr.equal side (v "outline") in
   El.set_class (v "outline-mode") is_outline (el "sidebar");
   Dom.set_prop (el "outline") "hidden" (Jv.of_bool (not is_outline));
-  Jv.set (get "layout") "side" (Jv.of_jstr side);
-  ignore (call "saveLayout" [||]);
+  Jv.set (App_layout.l ()) "side" (Jv.of_jstr side);
+  App_layout.save_layout ();
   if is_outline then begin
     outline_key := "";
-    update ~done_:(not (busy ())) ()
+    update ~done_:(not !busy) ()
   end
 
 let setup () =
   List.iter (fun tab ->
       Dom.on' tab Ev.click (fun _ -> show_side (Option.value ~default:(Jv.to_jstr Jv.undefined) (Dom.data tab "side"))))
     (Dom.query_all (Document.body G.document) ".side-tab")
-
-let exports =
-  let o = Jv.obj [|
-      "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-      "whenIdle", Jv.callback ~arity:2 (fun key f -> when_idle (Jv.to_string key) (fun () -> ignore (Jv.apply f [||])); Jv.undefined);
-      "setEngineHeld", Jv.callback ~arity:1 (fun h -> set_engine_held (Js.truthy h); Jv.undefined);
-      "updateOutline", Jv.callback ~arity:1 (fun d -> update ~done_:(Js.truthy d) (); Jv.undefined);
-      "renderOutline", Jv.callback ~arity:1 (fun _ -> render (); Jv.undefined);
-      "markOutline", Jv.callback ~arity:1 (fun _ -> mark (); Jv.undefined);
-      "outlineEdited", Jv.callback ~arity:3 (fun p c b -> edited (Jv.to_jstr p) c b; Jv.undefined);
-      "showSide", Jv.callback ~arity:1 (fun s -> show_side (Jv.to_jstr s); Jv.undefined);
-      "shown", Jv.callback ~arity:1 (fun _ -> Jv.of_list shown_js !outline_shown);
-    |] in
-  Js.getter o "engineHeld" (fun () -> Jv.of_bool !engine_held);
-  o
