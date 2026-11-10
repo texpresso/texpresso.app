@@ -38,7 +38,7 @@ let parse_diagnostics (bytes : Brr.Tarray.uint8) =
   Jstr.cuts ~sep:(Jstr.v "\000") text |> List.iter (fun record ->
     if not (Jstr.is_empty record) then begin
       let severity =
-        if Jstr.equal (Jstr.get_jstr record 0) (Jstr.v "E") then Error else Warning in
+        if Jstr.equal (Js.char_at record 0) (Jstr.v "E") then Error else Warning in
       let text = ref (Jstr.slice ~start:1 record) in
       let file = ref None and line = ref None and column = ref None and error = ref None in
       (match Js.exec (Js.re {|^#(\d+)#|}) !text with

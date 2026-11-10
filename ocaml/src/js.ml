@@ -49,3 +49,7 @@ let getter o name get =
 
 (* [a[i]] of a Uint8Array (undefined out of it, as in JavaScript) *)
 let byte (a : Brr.Tarray.uint8) i : int = Jv.to_int (Jv.Jarray.get (Brr.Tarray.to_jv a) i)
+
+(* [s.charAt(i)]: s[i], a UTF-16 unit as JavaScript indexes strings; ""
+   out of it (Jstr.get_jstr is a code point, and fails out of it) *)
+let char_at (s : Jstr.t) i : Jstr.t = Jv.to_jstr (Jv.call (Jv.of_jstr s) "charAt" [| Jv.of_int i |])
