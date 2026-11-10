@@ -575,7 +575,7 @@ let meta_set t k x = ignore (Jv.call t.meta "set" [| Jv.of_string k; x |])
 let states t = entries (Jv.call t.sawareness "getStates" [||])
 
 let can_keep t = t.mailbox <> None
-let kept t = match t.mailbox with Some m -> if Jv.is_none m.state then Jv.null else m.state | None -> Jv.null
+let kept t = match t.mailbox with Some m -> let s = Mailbox.state m in if Jv.is_none s then Jv.null else s | None -> Jv.null
 let no_mailbox k = Jv.throw ~name:(v "TypeError") (Jstr.concat [ v "Cannot read properties of null (reading '"; v k; v "')" ])
 let keep t = match t.mailbox with Some m -> Mailbox.keep m | None -> no_mailbox "keep"
 let stop_keeping t = match t.mailbox with Some m -> Mailbox.stop m | None -> no_mailbox "stop"
@@ -815,7 +815,7 @@ let create project share ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on
       let kept = List.exists (fun e ->
           Js.truthy (Jv.get (Jv.Jarray.get e 1) "kept") && not (Jv.strict_equal (Jv.Jarray.get e 0) own)) (states t) in
       (match t.mailbox with
-       | Some m when kept <> !others_kept && kept <> Js.truthy m.state -> ignore (Mailbox.refresh m)
+       | Some m when kept <> !others_kept && kept <> Js.truthy (Mailbox.state m) -> ignore (Mailbox.refresh m)
        | _ -> ());
       others_kept := kept;
       Jv.undefined) |]);
