@@ -1,7 +1,7 @@
 #!/bin/sh
 # Write usage.json, how often LaTeX documents use each package, class,
 # environment and command, from a sample of documents: the completion of
-# the editor ranks its options by it (ui/complete.js). The sample was the
+# the editor ranks its options by it (ocaml/src/complete.ml). The sample was the
 # sources of 328 arXiv papers of October 2026, up to 15 of each of 27
 # categories of math, computer science, physics, statistics, biology,
 # economics and engineering, picked at random (their .tex files, a
@@ -12,7 +12,7 @@
 # A name counts once per document (the share of the documents using it),
 # out of the comments; only the names used by 1% of the documents are kept.
 # The commands and environments are counted where they are, as
-# ui/complete.js reads it at the cursor:
+# ocaml/src/complete.ml reads it at the cursor:
 #   - in text in the preamble (preamble), in text in the body (commands,
 #     environments), in math (math, mathEnvironments): in $…$, \[…\], \(…\),
 #     the math environments, out of \text{…} and the like;

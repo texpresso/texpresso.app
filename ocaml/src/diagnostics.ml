@@ -195,16 +195,3 @@ let to_js ?i p =
               "error", Js.nullable of_int p.error ])
     @ (match i with Some i -> ["i", of_int i] | None -> []) in
   obj (Array.of_list fields)
-
-let exports =
-  Jv.obj [|
-    "parseDiagnostics", Jv.callback ~arity:1 (fun bytes ->
-        Jv.of_list to_js (parse_diagnostics (Brr.Tarray.of_jv bytes)));
-    "parseLog", Jv.callback ~arity:1 (fun log ->
-        Jv.of_list to_js (parse_log (Jv.to_jstr log)));
-    "collectProblems", Jv.callback ~arity:3 (fun diag log fatal ->
-        let fatal = if not (Js.truthy fatal) then None
-          else Some (Jv.to_jstr fatal) in
-        Jv.of_list (fun (i, p) -> to_js ~i p)
-          (collect_problems (Brr.Tarray.of_jv diag) (Jv.to_jstr log) fatal));
-  |]

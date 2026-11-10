@@ -7,14 +7,11 @@
    packages.desc.json. The package of a file is its folder in TeX Live
    (packages.json), its documentation on texdoc.org and CTAN.
 
-     hint_for name where kind: the hint of the control sequence name
-       (\frac), or of the environment name (kind 'environments'), where
-       { path, kind } it is defined, as the engine says (path: bundle://FILE
-       for a file of the distribution, a file of the project, or none: the
-       format; kind: macro or primitive), or None where it is not known.
-       A command undefined where it is (where { path: '?', undefined: true,
-       loaded }: loaded(package), a promise of whether the document loads
-       it) gets the packages defining it (providers.json, the most used
+     hint_for ~kind name where: the hint of the control sequence name
+       (\frac), or of the environment name (kind "environments"), where it
+       is defined, as the engine says (see where), or None where it is not
+       known. A command undefined where it is (path "?", undefined, with
+       loaded) gets the packages defining it (providers.json, the most used
        first) that the document does not load: suggest.
        The hint of a math symbol has its character (symbols.json): symbol.
      providers_of name: the packages defining the command
@@ -22,15 +19,12 @@
      package_hint name kind: the hint of the package (or class) name
      hint_element hint: the hint shown, an element
      hover_hints hint_at delay: the hint of the control sequence or
-       environment the mouse stays on (hint_at view target: a promise of a
-       hint, or null; target, see hint_target_at)
+       environment the mouse stays on (hint_at view target: its hint, see
+       hint_target_at)
 
-   The tables (JSON), the where of the engine and the targets are values of
-   JavaScript. Differences: a hint_at answering null (not a promise) gives
-   no hint, where JavaScript throws (an unhandled rejection); the names of
-   the properties of Object.prototype (\constructor) are looked up in the
-   tables as JavaScript does, and fail for an undefined command, with
-   another error.
+   The tables (JSON) are values of JavaScript. The names of the properties
+   of Object.prototype (\constructor) are looked up in the tables as
+   JavaScript does, and fail for an undefined command, with another error.
 
    (A port of ui/hints.js.) *)
 
@@ -41,6 +35,18 @@ let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 let text x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
+
+(* Where a name is defined, as the engine says *)
+type where = {
+  path : Jstr.t;      (* bundle://FILE for a file of the distribution, a
+                         file of the project, "?" (not known there), or
+                         empty: the format *)
+  primitive : bool;
+  undefined : bool;   (* undefined where it is used *)
+  loaded : Jstr.t -> bool Fut.or_error; (* whether the document loads that package there *)
+}
+let defined_in path = { path; primitive = false; undefined = false; loaded = (fun _ -> Fut.return (Ok false)) }
+
 let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 let opt' o k = if Jv.is_none o then Jv.undefined else Jv.get' o k
 
@@ -122,8 +128,8 @@ let symbols = shared (fun () -> Fut.map (fun t -> if Jv.is_none t then Jv.obj [|
 
 let providers = shared (fun () -> get (v "providers.json") "json")
 let backslash_re = Js.re {|^\\|}
-let providers_of name : Jv.t Fut.t =
-  Fut.map (fun p -> let x = opt' p (Js.replace backslash_re ~by:"" name) in if Jv.is_none x then Jv.Jarray.create 0 else x)
+let providers_of name : Jstr.t list Fut.t =
+  Fut.map (fun p -> let x = opt' p (Js.replace backslash_re ~by:"" name) in if Jv.is_none x then [] else Jv.to_list Jv.to_jstr x)
     (providers ())
 
 let args_text entry =
@@ -143,16 +149,11 @@ let rec first_entry kind bare = function
    is loaded (the command is defined only in an environment, or later). *)
 let suggestion bare where : hint option Fut.or_error =
   let* names = Fut.map (fun x -> Ok x) (providers_of bare) in
-  let names = Jv.to_list Jv.to_jstr names in
-  let loaded = Jv.get where "loaded" in
   let* answers =
-    let asks = List.map (fun p ->
-        let a = if Jv.is_none loaded then Jv.undefined else Jv.apply loaded [| Jv.of_jstr p |] in
-        if Jv.is_none a then ok Jv.false' else Sync.await_js (Jv.call (Jv.get Jv.global "Promise") "resolve" [| a |]))
-        names in
+    let asks = List.map where.loaded names in
     let rec all acc = function [] -> ok (List.rev acc) | f :: rest -> let* x = f in all (x :: acc) rest in
     all [] asks in
-  if names = [] || List.exists Js.truthy answers then ok None
+  if names = [] || List.mem true answers then ok None
   else begin
     let* local = Fut.map (fun t -> Ok t) (load ()) in
     let candidates =
@@ -167,10 +168,10 @@ let suggestion bare where : hint option Fut.or_error =
                suggest = Some names; symbol = Some (Jv.get' symbols bare) })
   end
 
-let hint_for ?(kind = "commands") name where : hint option Fut.or_error =
+let hint_for ?(kind = "commands") name (where : where option) : hint option Fut.or_error =
   let commands = kind = "commands" in
   let bare = if commands then Js.replace backslash_re ~by:"" name else name in
-  let path = let p = opt where "path" in if Jv.is_none p then Jstr.empty else text p in
+  let path = match where with Some w -> w.path | None -> Jstr.empty in
   let prefix = v "bundle://" in
   let file = if Jstr.starts_with ~prefix path then Jv.of_jstr (Jstr.slice ~start:(Jstr.length prefix) path) else Jv.null in
   (* The tables where it is described: that of its file, else as LaTeX or
@@ -181,20 +182,21 @@ let hint_for ?(kind = "commands") name where : hint option Fut.or_error =
      (local.json). *)
   let* tables = Fut.map (fun x -> Ok x) (load ()) in
   let local = opt' (Jv.get tables.local kind) bare in
-  let* suggested =
-    if Js.truthy (opt where "undefined") && commands then suggestion bare where else ok None in
+  let* suggested = match where with
+    | Some w when w.undefined && commands -> suggestion bare w
+    | _ -> ok None in
   match suggested with
   | Some h -> ok (Some h)
   | None ->
     let s = Jv.of_string in
-    let primitive = Jv.strict_equal (opt where "kind") (s "primitive") in
+    let primitive = match where with Some w -> w.primitive | None -> false in
     let order =
       if not (Jv.is_null file) then [ file; s "latex.ltx"; s "primitives" ]
       else if Jstr.equal path (v "?") then [ local ]
       else if not (Jstr.is_empty path) then []
       else if primitive then [ s "primitives"; s "latex.ltx" ]
       else [ s "latex.ltx"; s "primitives" ] in
-    let order = if Jv.is_none where then order @ [ local ] else order in
+    let order = if where = None then order @ [ local ] else order in
     let* entry, found = Fut.map (fun x -> Ok x) (first_entry kind bare order) in
     let file = if Jv.is_null file && Jv.strict_equal found local && Js.truthy local then local else file in
     let* pkg =
@@ -219,23 +221,6 @@ let package_hint ?(kind = "package") name : hint Fut.t =
           { name = Jstr.empty; args = Jv.of_string ""; text = (if Jv.is_none t then Jv.of_string "" else t);
             file = Jv.null; package = Some pkg; suggest = None; symbol = None })
         (descriptions ()))
-
-(* Hints as objects of JavaScript, and back *)
-let package_js p = Jv.obj [| "name", Jv.of_jstr p.pname; "docs", Jv.of_jstr p.docs; "ctan", Jv.of_jstr p.ctan |]
-let hint_js h =
-  Jv.obj (Array.concat [
-      [| "name", Jv.of_jstr h.name; "args", h.args; "text", h.text; "file", h.file;
-         "package", (match h.package with Some p -> package_js p | None -> Jv.null) |];
-      (match h.suggest with Some s -> [| "suggest", Jv.of_list Jv.of_jstr s |] | None -> [||]);
-      (match h.symbol with Some s -> [| "symbol", s |] | None -> [||]) ])
-let hint_of_js o =
-  let p = Jv.get o "package" in
-  let s = Jv.get o "suggest" in
-  { name = text (Jv.get o "name"); args = Jv.get o "args"; text = Jv.get o "text"; file = Jv.get o "file";
-    package = (if Js.truthy p then Some { pname = text (Jv.get p "name"); docs = text (Jv.get p "docs"); ctan = text (Jv.get p "ctan") }
-               else None);
-    suggest = (if Js.truthy s then Some (Jv.to_list text s) else None);
-    symbol = Some (Jv.get o "symbol") }
 
 let word_re = Js.re {|^\w|}
 
@@ -279,10 +264,6 @@ let hint_element h =
    backslash), or the name of an environment *)
 type target = { from : int; to_ : int; environment : Jstr.t option }
 
-let target_js t =
-  Jv.obj (Array.append [| "from", Jv.of_int t.from; "to", Jv.of_int t.to_ |]
-            (match t.environment with Some e -> [| "environment", Jv.of_jstr e |] | None -> [||]))
-
 (* (flag g, for matchAll, which leaves their lastIndex alone) *)
 let environment_re = Js.re ~flags:"g" {|\\(?:begin|end)\{([^{}\s]+)\}|}
 let control_re = Js.re ~flags:"gu" {|\\(?:[\p{L}@]+|[^\p{L}\s])|}
@@ -313,7 +294,7 @@ type hover = {
   mutable asked : int;
 }
 
-let hover_hints ?(delay = 1000) (hint_at : Jv.t -> Jv.t -> Jv.t) =
+let hover_hints ?(delay = 1000) (hint_at : Jv.t -> target -> hint option Fut.t) =
   let contains box node = Jv.to_bool (Jv.call (El.to_jv box) "contains" [| node |]) in
   let hide h =
     G.stop_timer h.timer;
@@ -323,30 +304,25 @@ let hover_hints ?(delay = 1000) (hint_at : Jv.t -> Jv.t -> Jv.t) =
   let ask h cs =
     h.asked <- h.asked + 1;
     let asked = h.asked in
-    let answer = hint_at h.view (target_js cs) in
-    let hint =
-      if Jv.is_none answer then Fut.return Jv.null
-      else Fut.map (function Ok x -> x | Error _ -> Jv.null)
-          (Sync.await_js (Jv.call (Jv.get Jv.global "Promise") "resolve" [| answer |])) in
-    Fut.await hint (fun hint ->
-        if asked = h.asked && Js.truthy hint then begin
-          let start = Jv.call h.view "coordsAtPos" [| Jv.of_int cs.from |] in
-          if Js.truthy start then begin
-            let box = hint_element (hint_of_js hint) in
-            El.set_class (v "tex-hint-hover") true box;
-            Dom.on' box Ev.mouseleave (fun e ->
-                let related = Jv.get (Ev.to_jv e) "relatedTarget" in
-                if not (Jv.to_bool (Jv.call (Jv.get h.view "contentDOM") "contains" [| related |])) then hide h);
-            El.append_children (Document.body G.document) [ box ];
-            let width = Jv.to_float (Dom.get_prop box "offsetWidth") and height = Jv.to_float (Dom.get_prop box "offsetHeight") in
-            let f k = Jv.to_float (Jv.get start k) in
-            let left = Float.max 8. (Float.min (f "left") (Dom.inner_width () -. width -. 8.)) in
-            let top = if f "bottom" +. height +. 8. < Dom.inner_height () then f "bottom" +. 2. else f "top" -. height -. 2. in
-            Dom.style box "left" (Dom.px left);
-            Dom.style box "top" (Dom.px (Float.max 8. top));
-            h.shown <- Some (box, cs)
-          end
-        end) in
+    Fut.await (hint_at h.view cs) (function
+    | Some hint when asked = h.asked ->
+        let start = Jv.call h.view "coordsAtPos" [| Jv.of_int cs.from |] in
+        if Js.truthy start then begin
+          let box = hint_element hint in
+          El.set_class (v "tex-hint-hover") true box;
+          Dom.on' box Ev.mouseleave (fun e ->
+              let related = Jv.get (Ev.to_jv e) "relatedTarget" in
+              if not (Jv.to_bool (Jv.call (Jv.get h.view "contentDOM") "contains" [| related |])) then hide h);
+          El.append_children (Document.body G.document) [ box ];
+          let width = Jv.to_float (Dom.get_prop box "offsetWidth") and height = Jv.to_float (Dom.get_prop box "offsetHeight") in
+          let f k = Jv.to_float (Jv.get start k) in
+          let left = Float.max 8. (Float.min (f "left") (Dom.inner_width () -. width -. 8.)) in
+          let top = if f "bottom" +. height +. 8. < Dom.inner_height () then f "bottom" +. 2. else f "top" -. height -. 2. in
+          Dom.style box "left" (Dom.px left);
+          Dom.style box "top" (Dom.px (Float.max 8. top));
+          h.shown <- Some (box, cs)
+        end
+    | _ -> ()) in
   let move h e =
     let ev = Ev.to_jv e in
     match h.shown with
@@ -387,23 +363,3 @@ let hover_hints ?(delay = 1000) (hint_at : Jv.t -> Jv.t -> Jv.t) =
       "keydown", handler (fun h _ -> hide h);
       "wheel", handler (fun h _ -> hide h) |] |] |];
   !spec
-
-let exports =
-  let promise ok f = Fut.to_promise ~ok (guard f) in
-  let plain ok f = Fut.to_promise ~ok (Fut.map (fun x -> Ok x) (f ())) in
-  Jv.obj [|
-    "hintFor", Jv.callback ~arity:3 (fun name where kind ->
-        let kind = if Jv.is_undefined kind then "commands" else Jv.to_string kind in
-        promise (function Some h -> hint_js h | None -> Jv.null) (fun () -> hint_for ~kind (text name) where));
-    "symbols", Jv.callback ~arity:1 (fun _ -> plain Fun.id symbols);
-    "providersOf", Jv.callback ~arity:1 (fun name -> plain Fun.id (fun () -> providers_of (text name)));
-    "packageHint", Jv.callback ~arity:2 (fun name kind ->
-        let kind = if Jv.is_undefined kind then "package" else Jv.to_string kind in
-        plain hint_js (fun () -> package_hint ~kind (text name)));
-    "hintElement", Jv.callback ~arity:1 (fun h -> El.to_jv (hint_element (hint_of_js h)));
-    "hintTargetAt", Jv.callback ~arity:2 (fun state pos ->
-        match hint_target_at state (Jv.to_int pos) with Some t -> target_js t | None -> Jv.null);
-    "hoverHints", Jv.callback ~arity:2 (fun hint_at delay ->
-        let delay = if Jv.is_undefined delay then 1000 else Jv.to_int delay in
-        hover_hints ~delay (fun view target -> Jv.apply hint_at [| view; target |]));
-  |]

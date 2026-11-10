@@ -146,7 +146,6 @@ let exports =
     "magicEngine", Jv.callback ~arity:1 (fun t -> Js.nullable Jv.of_jstr (magic_engine (Jv.to_jstr t)));
     "textOfData", Jv.callback ~arity:1 (fun d -> Jv.of_jstr (text_of_data d));
     "showEngineFix", Jv.callback ~arity:1 (fun _ -> show_fix (); Jv.undefined);
-    "engineItems", Jv.callback ~arity:1 (fun _ -> Jv.of_list Menubar.item_js (items ()));
     "projectFile", Jv.callback ~arity:1 (fun n -> if Js.truthy n then Jv.of_jstr (project_file (Jv.to_jstr n)) else n);
     "firstError", Jv.callback ~arity:1 (fun _ -> Js.nullable Jv.of_jstr (first_error ()));
   |]
