@@ -1,11 +1,4 @@
-(* A folder on disk (Chrome, Edge, Opera on desktop: see folder.ml) or of
-   Dropbox (dropbox.ml), synced both ways while the project is open
-   (sync.ml). Also: the dialog asking what the files of a folder or of a
-   repository (app_github) replace or join, the first time.
-
-   The sync is App.folder_sync, its link JSON (stored by Project).
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

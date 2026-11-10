@@ -1,10 +1,4 @@
-(* The engine: a menu in the header, and the other engine offered when the
-   document seems to need it: its main file asks for it (a magic comment),
-   or the errors of TeX are those of the other engine. Also: the files of
-   the project as TeX names them, the first error, the tabs of the bottom
-   pane.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

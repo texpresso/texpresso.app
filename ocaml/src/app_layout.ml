@@ -1,13 +1,4 @@
-(* Pane sizes: the file list and the problems in px, the editor as a
-   fraction of the space it shares with the preview. Remembered in this
-   browser. Small screens (see the CSS): wide, compact (the files in a
-   drawer) or single (one pane at a time), from the size of the window.
-   The editor and the preview of compact are side by side in landscape,
-   one above the other in portrait. Also: the keys of on-screen keyboards.
-
-   The layout saved is JSON (Jv).
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

@@ -1,17 +1,4 @@
-(* The engine side: the worker (started, restarted), its runs, its
-   messages; the compilation loop (live preview: edits trigger a
-   compilation, and pages are rendered as soon as the engine outputs them;
-   with the JSPI backend, a single run lasts the whole session, changed
-   files are sent to the engine, which rolls back to a snapshot before the
-   first change; otherwise each change starts a new run, at most one
-   running, plus one pending with the latest files); the rendering of the
-   output, the view and the power sent to the engine; the export of the
-   PDF.
-
-   The editor's state stays the script's for now (textVersion, sentTexts,
-   pendingPut...), and the outputs (dvi, log...).
-
-   (A port of sections of the script of index.html.) *)
+(* (A port of sections of the script of index.html.) *)
 
 open Brr
 open App

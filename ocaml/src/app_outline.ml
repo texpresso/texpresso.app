@@ -1,15 +1,4 @@
-(* Background analyses wait for the typing to pause, as the engine does
-   before going on past the pages in the viewport: when_idle key f runs f
-   once the edits have stopped for typing_idle_ms and the engine is not
-   held by them (from its message 'typing' to 'idled'), at once if so; once
-   for the tasks of a key asked meanwhile.
-
-   The outline (outline.ml), beside the files: the sectioning commands as
-   TeX ran them, from the clock. While the engine runs again after an
-   edit, the entries it has not reached yet stay, from its last run (moved
-   by the edits), dimmed.
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

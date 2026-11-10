@@ -1,13 +1,4 @@
-(* The edits of the editor and the engine: the texts the worker has, so
-   that changes are sent as patches; the edits saved in the project; the
-   cursor sent to the engine; what an edit or a move of the cursor starts;
-   the changes of the project made outside of the editor.
-
-   The editor, its states, the path open, the overlay and the version of
-   the texts sent stay the script's for now (editor, states, openPath,
-   overlay, textVersion, edited, sentTexts).
-
-   (A port of sections of the script of index.html.) *)
+(* (A port of sections of the script of index.html.) *)
 
 open Brr
 open App
