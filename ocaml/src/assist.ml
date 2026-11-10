@@ -400,7 +400,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
   Dom.on' input Ev.input (fun _ -> fit ());
   Dom.on' input Ev.keydown (fun e ->
       let k = Ev.as_type e in
-      if Jstr.equal (Ev.Keyboard.key k) (v "Enter") && not (Ev.Keyboard.shift_key k)
+      if Js.Str.equal (Ev.Keyboard.key k) (v "Enter") && not (Ev.Keyboard.shift_key k)
          && not (Js.truthy (Jv.get (Ev.to_jv e) "isComposing")) then begin
         prevent e;
         if !running = None then ignore (Jv.call (jv form) "requestSubmit" [||])

@@ -161,7 +161,7 @@ let special c text =
   | Some m ->
     (* An unknown color is pushed as the current one, so that the matching
        pop stays balanced. *)
-    if Jstr.equal (g m 1) (Jstr.v "pop") then pop stack
+    if Js.Str.equal (g m 1) (Jstr.v "pop") then pop stack
     else stack.items <- (match parse_color (g m 2) with Some c -> Some c | None -> top stack) :: stack.items;
     done_ stack
   | None ->

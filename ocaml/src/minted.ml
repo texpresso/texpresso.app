@@ -58,10 +58,10 @@ and dict = {
 }
 
 let new_dict () = { items = []; code_at = None }
-let find d k = List.find_map (fun (k', x) -> if Jstr.equal k k' then Some x else None) d.items
+let find d k = List.find_map (fun (k', x) -> if Js.Str.equal k k' then Some x else None) d.items
 let set d k x =
-  if List.exists (fun (k', _) -> Jstr.equal k k') d.items
-  then d.items <- List.map (fun (k', y) -> k', if Jstr.equal k k' then x else y) d.items
+  if List.exists (fun (k', _) -> Js.Str.equal k k') d.items
+  then d.items <- List.map (fun (k', y) -> k', if Js.Str.equal k k' then x else y) d.items
   else d.items <- (k, x) :: d.items
 
 (* An array index: "0", "1"... below 2³² - 1 *)
@@ -94,7 +94,7 @@ let str = function Some x -> to_string x | None -> v "undefined"
 let get o k = match o with Dict d -> (match find d (v k) with Some (Str s) -> Some s | _ -> None) | _ -> None
 (* o[k] when truthy (a string not empty) *)
 let opt o k = match get o k with Some s when not (Jstr.is_empty s) -> Some s | _ -> None
-let is o k s = match get o k with Some x -> Jstr.equal x (v s) | None -> false
+let is o k s = match get o k with Some x -> Js.Str.equal x (v s) | None -> false
 let field o k = match o with Dict d -> find d (v k) | _ -> None
 let truthy = function Some (Str s) -> not (Jstr.is_empty s) | Some _ -> true | None -> false
 
@@ -126,7 +126,7 @@ let parse_python ?(origins = false) text =
   let n = len text and i = ref 0 and at = ref None in
   let fail what = raise (Parse_error (Printf.sprintf "%s at offset %d" what !i)) in
   let c k = ch text k in
-  let is k s = Jstr.equal (c k) (v s) in
+  let is k s = Js.Str.equal (c k) (v s) in
   let space () =
     let rec loop () =
       while !i < n && is_space (Js.char_code text !i) do incr i done;
@@ -149,8 +149,8 @@ let parse_python ?(origins = false) text =
         while Dynarray.length offsets < !slen do Dynarray.add_last offsets (-1) done;
         let x = c !i in
         incr i;
-        if not (Jstr.equal x (v "\\")) then begin
-          if Jstr.equal x (v "\n") && not triple then fail "newline in string";
+        if not (Js.Str.equal x (v "\\")) then begin
+          if Js.Str.equal x (v "\n") && not triple then fail "newline in string";
           Dynarray.add_last offsets (!i - 1);
           add x
         end else begin
@@ -182,7 +182,7 @@ let parse_python ?(origins = false) text =
   let rec value () =
     space ();
     let x = c !i in
-    if Jstr.equal x (v "\"") || Jstr.equal x (v "'") then begin
+    if Js.Str.equal x (v "\"") || Js.Str.equal x (v "'") then begin
       let s = ref (string ()) and offsets = Dynarray.copy (Option.get !at) in
       (* adjacent literals are concatenated *)
       space ();
@@ -198,8 +198,8 @@ let parse_python ?(origins = false) text =
       at := Some offsets;
       Str !s
     end
-    else if Jstr.equal x (v "[") || Jstr.equal x (v "{") then begin
-      let list = Jstr.equal x (v "[") in
+    else if Js.Str.equal x (v "[") || Js.Str.equal x (v "{") then begin
+      let list = Js.Str.equal x (v "[") in
       let close = if list then "]" else "}" in
       let items = ref [] and dict = new_dict () in
       incr i;
@@ -216,7 +216,7 @@ let parse_python ?(origins = false) text =
             let x = value () in
             set dict (to_string k) x;
             (match x, k, !at with
-             | Str _, Str k, Some a when origins && Jstr.equal k (v "code") -> dict.code_at <- Some (Dynarray.to_array a)
+             | Str _, Str k, Some a when origins && Js.Str.equal k (v "code") -> dict.code_at <- Some (Dynarray.to_array a)
              | _ -> ())
           end else items := k :: !items;
           space ();
@@ -256,7 +256,7 @@ let load_data text =
   let expand obj =
     let d = new_dict () in
     List.iter (fun (k, v0) ->
-        let x = if Jstr.equal k (v "cachefiles") then
+        let x = if Js.Str.equal k (v "cachefiles") then
             (match v0 with Str s -> parse_python s | _ -> raise (Parse_error "cachefiles"))
           else v0 in
         let path = Jstr.cuts ~sep:(v ".") k in
@@ -450,7 +450,7 @@ let language name =
   let candidates = match Jv.find' (Jv.get lex "lexers") lower with
     | Some c -> Jv.to_list Jv.to_jstr c
     | None -> [ lower ] in
-  if (match candidates with c :: _ -> Jstr.equal c (v "plaintext") | [] -> false) then `Plain
+  if (match candidates with c :: _ -> Js.Str.equal c (v "plaintext") | [] -> false) then `Plain
   else begin
     let h = Lazy.force hljs in
     let has c = Js.truthy (Jv.call h "getLanguage" [| Jv.of_jstr c |]) in
@@ -459,7 +459,7 @@ let language name =
       | [] -> `Unknown
       | c :: rest ->
         if has c then `Lang c
-        else if List.exists (Jstr.equal c) files && not (Hashtbl.mem loaded_languages (Jstr.to_string c)) then begin
+        else if List.exists (Js.Str.equal c) files && not (Hashtbl.mem loaded_languages (Jstr.to_string c)) then begin
           (* (offline, a language never fetched is missing: plain text) *)
           match eval (load_text (Js.url ("vendor/highlight/languages/" ^ Jstr.to_string c ^ ".min.js"))) with
           | exception e -> warn (exn_jv e); `Unknown
@@ -539,7 +539,7 @@ let dedent code =
         | None -> margin := Some indent
         | Some m when not (Jstr.starts_with ~prefix:m indent) ->
           let k = ref 0 in
-          while !k < len m && !k < len indent && Jstr.equal (ch m !k) (ch indent !k) do incr k done;
+          while !k < len m && !k < len indent && Js.Str.equal (ch m !k) (ch indent !k) do incr k done;
           margin := Some (slice ~stop:!k m)
         | Some _ -> ()
       end)
@@ -642,7 +642,7 @@ let filters tokens o =
   let out = ref (List.map (fun (t, x) ->
       (if is_name t then Option.value (Hashtbl.find_opt words (Jstr.to_string x)) ~default:t else t), x) tokens) in
   (match opt o "keywordcase" with
-   | Some c when not (Jstr.equal c (v "none")) ->
+   | Some c when not (Js.Str.equal c (v "none")) ->
      let f = match Jstr.to_string c with
        | "lower" -> Some Jstr.lowercased | "upper" -> Some Jstr.uppercased
        | "capitalize" -> Some (fun s -> Jstr.append (Jstr.uppercased (ch s 0)) (Jstr.lowercased (slice ~start:1 s)))
@@ -787,7 +787,7 @@ let format tokens o =
         if is_comment typ then begin
           if texcomments then begin
             let n = ref 1 in
-            while !n < vlen && Jstr.equal (ch value !n) (ch value 0) do incr n done;
+            while !n < vlen && Js.Str.equal (ch value !n) (ch value 0) do incr n done;
             chars (slice ~stop:!n value) !pos true cp @ chars (slice ~start:!n value) (!pos + !n) false cp
           end else if mathescape then begin
             let k = ref 0 in
@@ -830,7 +830,7 @@ let format tokens o =
             raw' "}"
           end;
           line := [] in
-        List.iter (fun c -> if Jstr.equal c.written (v "\n") then (flush (); put w c) else line := c :: !line) x;
+        List.iter (fun c -> if Js.Str.equal c.written (v "\n") then (flush (); put w c) else line := c :: !line) x;
         flush ()
       end)
     tokens;
@@ -848,7 +848,7 @@ let align text code =
   Array.iteri (fun i x ->
       let lim = if i = 0 then n else min n (!j + 256) in
       let k = ref !j in
-      while !k < lim && not (Jstr.equal c.(!k) x) do incr k done;
+      while !k < lim && not (Js.Str.equal c.(!k) x) do incr k done;
       if !k < lim then (m.(i) <- !k; j := !k + 1))
     t;
   m
@@ -910,7 +910,7 @@ let style_def d error =
        of the character in the code, see places), not in this file *)
     let t = Js.replace chardef_re ~by:{|\chardef\$1=`$2|} (Jv.to_jstr s) in
     match get d "commandprefix" with
-    | Some p when not (Jstr.is_empty p) && not (Jstr.equal p (v "PYG")) ->
+    | Some p when not (Jstr.is_empty p) && not (Js.Str.equal p (v "PYG")) ->
       Some (Jv.to_jstr (Jv.call (Jv.of_jstr t) "replaceAll" [| Jv.of_string "PYG"; Jv.of_jstr p |]))
     | _ -> Some t
 
@@ -1002,7 +1002,7 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
   let n = Array.length args in
   let md5 = if n > 0 then args.(n - 1) else v "undefined" in
   let command = if n > 0 then Jstr.to_string args.(0) else "undefined" in
-  let ts_at = let rec f i = if i >= n then -1 else if Jstr.equal args.(i) (v "--timestamp") then i else f (i + 1) in f 0 in
+  let ts_at = let rec f i = if i >= n then -1 else if Js.Str.equal args.(i) (v "--timestamp") then i else f (i + 1) in f 0 in
   let timestamp = if ts_at >= 0 && ts_at + 1 < n then Some args.(ts_at + 1) else None in
   let files = ref [] in (* reversed *)
   let add f = files := f :: !files in
@@ -1034,7 +1034,7 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
                   md5s (Jstr.to_string is_for) command)
        else (match first with
            | Some r when not (match get r.d "timestamp", timestamp with
-               | Some a, Some b -> Jstr.equal a b | _ -> false) ->
+               | Some a, Some b -> Js.Str.equal a b | _ -> false) ->
              error (Printf.sprintf {|minted data file \detokenize{"_%s.data.minted"} has incorrect timestamp|} md5s)
            | _ -> ())
      | None -> ());
@@ -1073,10 +1073,10 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
         List.iter (fun (r : request) ->
             messages.context <- Some r.d;
             match get r.d "command" with
-            | Some c when Jstr.equal c (v "styledef") ->
+            | Some c when Js.Str.equal c (v "styledef") ->
               Option.iter (fun s -> add (plus (field r.d "cachepath") (field r.d "styledeffilename"), s, None))
                 (style_def r.d error)
-            | Some c when Jstr.equal c (v "highlight") ->
+            | Some c when Js.Str.equal c (v "highlight") ->
               let request = match r.d with
                 | Dict d -> Dict { d with items = List.filter (fun (k, _) ->
                     not (List.mem (Jstr.to_string k) [ "jobname"; "timestamp"; "currentfilepath"; "currentfile"; "inputlineno" ])) d.items }
@@ -1101,7 +1101,7 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
                   h
                 end in
               Option.iter (fun (h : highlight) -> add (plus (field r.d "cachepath") (field r.d "highlightfilename"), h.text, places r h)) h
-            | Some c when Jstr.equal c (v "clean") ->
+            | Some c when Js.Str.equal c (v "clean") ->
               let cachepath = str (field r.d "cachepath") in
               let cached = match field r.d "cachefiles" with
                 | Some (List l) -> List.map to_jv l

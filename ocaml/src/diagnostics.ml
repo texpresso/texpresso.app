@@ -43,7 +43,7 @@ let parse_diagnostics (bytes : Brr.Tarray.uint8) =
   Jstr.cuts ~sep:(Jstr.v "\000") text |> List.iter (fun record ->
     if not (Jstr.is_empty record) then begin
       let severity =
-        if Jstr.equal (Js.char_at record 0) (Jstr.v "E") then Error else Warning in
+        if Js.Str.equal (Js.char_at record 0) (Jstr.v "E") then Error else Warning in
       let text = ref (Jstr.slice ~start:1 record) in
       let file = ref None and line = ref None and column = ref None and error = ref None in
       (match Js.exec count_re !text with
@@ -98,7 +98,7 @@ let parse_log log =
       match Js.exec re text with
       | None -> ()
       | Some m ->
-        if Jstr.equal (Brr.Regexp.Result.match' m) (Jstr.v ")") then
+        if Js.Str.equal (Brr.Regexp.Result.match' m) (Jstr.v ")") then
           (match !stack with _ :: rest -> stack := rest | [] -> ())
         else begin
           let name = match Js.group m 1 with Some n -> n | None -> Option.get (Js.group m 2) in

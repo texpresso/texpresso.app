@@ -8,7 +8,7 @@ open App
 
 let click id () = El.click (el id)
 let shown id = not (Js.truthy (Dom.get_prop (el id) "hidden"))
-let pressed id = match El.at (v "aria-pressed") (el id) with Some p -> Jstr.equal p (v "true") | None -> false
+let pressed id = match El.at (v "aria-pressed") (el id) with Some p -> Js.Str.equal p (v "true") | None -> false
 
 let item ?action ?shortcut ?checked ?(disabled = false) ?(hidden = false) ?submenu label =
   Menubar.Item { label = v label; action; shortcut = Option.map v shortcut; checked; disabled; hidden; submenu }

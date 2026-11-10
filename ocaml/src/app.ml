@@ -24,7 +24,7 @@ let has_file path = Project.has (project ()) path
 let file path = Project.file (project ()) path
 (* The main file of the project, if any *)
 let main () = Project.main (project ())
-let is_main path = match main () with Some m -> Jstr.equal m path | None -> false
+let is_main path = match main () with Some m -> Js.Str.equal m path | None -> false
 
 (* The engine of the project, and those its bundle allows *)
 (* The bundle of the project (BUNDLES of config.js: { name, title, ... }),
@@ -160,7 +160,7 @@ let the_editor : Jv.t option ref = ref None
 let editor () = Option.get !the_editor
 let the_open_path : Jstr.t option ref = ref None
 let open_path () = !the_open_path
-let is_open path = match !the_open_path with Some p -> Jstr.equal p path | None -> false
+let is_open path = match !the_open_path with Some p -> Js.Str.equal p path | None -> false
 (* path → EditorState of the text files (a Map) *)
 let states = Jv.new' (Jv.get Jv.global "Map") [||]
 (* path → the Y.Text of the state of a file of a shared project (a Map) *)

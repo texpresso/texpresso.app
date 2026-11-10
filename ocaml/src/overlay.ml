@@ -225,7 +225,7 @@ let drawn ?source t index (page : Xdv.result) =
         let tag = g.tag in
         let i = Tags.entry_of tags tag in
         let off =
-          if i >= 0 && (let e = tags.log.(i) in e.file >= 0 && e.file < Array.length tags.files && Jstr.equal tags.files.(e.file) path)
+          if i >= 0 && (let e = tags.log.(i) in e.file >= 0 && e.file < Array.length tags.files && Js.Str.equal tags.files.(e.file) path)
              && tag < Tags.entry_end tags i
           then Tags.offset_of ~target:version tags i tag
           else -1 in
@@ -334,7 +334,7 @@ let literal_spaces record base g0 at =
   | Some kept -> kept
   | None ->
     let text = Js.Str.slice base.string (max 0 (at - lookback)) at in
-    Array.fold_left (fun _ m -> match Js.group m 1 with Some b -> Jstr.equal b (v "begin") | None -> false)
+    Array.fold_left (fun _ m -> match Js.group m 1 with Some b -> Js.Str.equal b (v "begin") | None -> false)
       false (Js.match_all verbatim_re text)
 
 type char_ = { space : bool; ccode : int; mutable cadvance : int; units : int }
@@ -366,7 +366,7 @@ let rec make ?only t : shown option =
       | [] -> None
       | index :: rest ->
         match Hashtbl.find_opt t.records index with
-        | Some r when Jstr.equal r.rpath path ->
+        | Some r when Js.Str.equal r.rpath path ->
           let base = doc_at t path r.version in
           if not (Js.truthy base) then go rest
           else if Jv.strict_equal base now then None

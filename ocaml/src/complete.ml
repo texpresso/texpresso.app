@@ -103,7 +103,7 @@ let open_environment text end_ =
       else begin
         (match Js.group m 1 with
          | Some kind when index m + Js.Str.length (whole m) <= end_ ->
-           if Jstr.equal kind (v "begin") then stack := Option.get (Js.group m 2) :: !stack
+           if Js.Str.equal kind (v "begin") then stack := Option.get (Js.group m 2) :: !stack
            else (match !stack with _ :: rest -> stack := rest | [] -> ())
          | _ -> ());
         true
@@ -209,7 +209,7 @@ let in_math t pos =
   let re = Js.re ~flags:"g" {|%[^\n]*|\\(?:(begin|end)\s*\{([^{}\s]*)\}|([A-Za-z]+)|([^]))|(\$\$?)|([{}])|} in
   set_last_index re !blank;
   let push f = stack := f :: !stack and pop () = match !stack with _ :: rest -> stack := rest | [] -> () in
-  let is m i s = match Js.group m i with Some x -> Jstr.equal x (v s) | None -> false in
+  let is m i s = match Js.group m i with Some x -> Js.Str.equal x (v s) | None -> false in
   scan re t (fun m ->
       if index m + Js.Str.length (whole m) > pos then false
       else begin
@@ -261,7 +261,7 @@ let previous_command t end_ =
       else begin
         let g i = Js.group m i in
         (match g 5 with
-         | Some b when Jstr.equal b (v "{") -> incr depth; Hashtbl.replace last !depth None
+         | Some b when Js.Str.equal b (v "{") -> incr depth; Hashtbl.replace last !depth None
          | Some _ ->
            Hashtbl.remove last !depth;
            decr depth;
@@ -272,7 +272,7 @@ let previous_command t end_ =
              Hashtbl.replace last !depth (Some (Jstr.concat [ kind; v "{"; Option.value (g 2) ~default:(v "undefined"); v "}" ]))
            | _, Some cs, _ when not (Jstr.is_empty cs) -> Hashtbl.replace last !depth (Some cs)
            | _, _, Some s when not (Jstr.is_empty s) -> Hashtbl.replace last !depth None (* (into or out of math) *)
-           | _ -> if Jstr.equal (whole m) (v "$") then Hashtbl.replace last !depth None);
+           | _ -> if Js.Str.equal (whole m) (v "$") then Hashtbl.replace last !depth None);
         true
       end);
   Option.join (Hashtbl.find_opt last !depth)
@@ -291,7 +291,7 @@ let context_at state end_ path =
   { (* (in math: a paragraph back at most) *)
     math = in_math (Js.Str.slice_from head (max 0 (len - 20000))) (min end_ 20000);
     preamble = Js.test package_path_re path || (has "\\documentclass" && not (has "\\begin{document}"));
-    environment = (match environment with Some e when Jstr.equal e (v "document") -> None | e -> e);
+    environment = (match environment with Some e when Js.Str.equal e (v "document") -> None | e -> e);
     previous = previous_command head end_ }
 
 (* How many times the document uses each command (\name) and environment
@@ -386,7 +386,7 @@ let tex_completion ~ask ~path ~labels ~files =
             if not (Js.truthy fields) then ok Jv.null
             else begin
               let open_ =
-                if Jstr.equal arg.command (v "end") then
+                if Js.Str.equal arg.command (v "end") then
                   open_environment (Jv.to_jstr (Jv.call (Jv.get state "doc") "sliceString" [| Jv.of_int 0; Jv.of_int pos |])) pos
                 else None in
               let ctx = context_at state (line_from + arg.start) path_text in

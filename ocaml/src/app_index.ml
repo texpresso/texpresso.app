@@ -21,7 +21,7 @@ let tag_index () =
   | None -> None
   | Some t ->
     let version = Jstr.v (Printf.sprintf "%d %d %d" clock_out.version files_out.version calls_out.version) in
-    if not (Jstr.equal version !tags_version) then begin
+    if not (Js.Str.equal version !tags_version) then begin
       tags_version := version;
       Tags.update t (Output.data clock_out) (Output.data files_out) (Output.data calls_out)
     end;

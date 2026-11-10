@@ -71,8 +71,8 @@ let normalize_path path =
   let rec go acc = function
     | [] -> if acc = [] then None else Some (Jstr.concat ~sep:(v "/") (List.rev acc))
     | part :: rest ->
-      if Jstr.is_empty part || Jstr.equal part (v ".") then go acc rest
-      else if Jstr.equal part (v "..") then None
+      if Jstr.is_empty part || Js.Str.equal part (v ".") then go acc rest
+      else if Js.Str.equal part (v "..") then None
       else go (part :: acc) rest in
   go [] parts
 
@@ -461,7 +461,7 @@ let paths t =
   let a = Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call t.files "keys" [||] |] in
   Jv.to_list str (Jv.call a "sort" [| Jv.callback ~arity:2 (fun a b -> Jv.call a "localeCompare" [| b |]) |])
 
-let tex_files t = List.filter (fun p -> Jstr.equal (extension p) (v "tex")) (paths t)
+let tex_files t = List.filter (fun p -> Js.Str.equal (extension p) (v "tex")) (paths t)
 
 (* A field of the meta naming a file (main, open) *)
 let meta_path t k = let p = Jv.get t.meta k in if Jv.is_none p then None else Some (str p)
@@ -547,7 +547,7 @@ let guess_main t =
 let put_file ?(silent = false) t path (data : Tarray.uint8) =
   set_file t path data;
   save t path (Some data);
-  if (match main t with None -> true | Some m -> Jstr.is_empty m) && Jstr.equal (extension path) (v "tex") then
+  if (match main t with None -> true | Some m -> Jstr.is_empty m) && Js.Str.equal (extension path) (v "tex") then
     set_main t (Some path);
   if not silent then notify t (change ~put:[ path ] ())
 
@@ -570,7 +570,7 @@ let remove t path =
 
 let rename t from to_ =
   match file t from with
-  | Some data when not (Jstr.equal from to_) ->
+  | Some data when not (Js.Str.equal from to_) ->
     ignore (delete_file t from);
     set_file t to_ data;
     save t from None;
@@ -583,7 +583,7 @@ let rename t from to_ =
 
 (* Several renames at once (a folder moved): (from, to) pairs *)
 let rename_all t pairs =
-  let pairs = List.filter (fun (from, to_) -> not (Jstr.equal from to_) && has t from) pairs in
+  let pairs = List.filter (fun (from, to_) -> not (Js.Str.equal from to_) && has t from) pairs in
   if pairs <> [] then begin
     let moved = List.map (fun (from, to_) -> from, to_, Option.get (file t from)) pairs in
     List.iter (fun (from, _, _) -> ignore (delete_file t from); save t from None) moved;
@@ -594,9 +594,9 @@ let rename_all t pairs =
         if is_meta t "open" from then Jv.set t.meta "open" (Jv.of_jstr to_))
       moved;
     save_meta t;
-    let targets = List.fold_left (fun acc (_, to_, _) -> if List.exists (Jstr.equal to_) acc then acc else acc @ [ to_ ]) [] moved in
+    let targets = List.fold_left (fun acc (_, to_, _) -> if List.exists (Js.Str.equal to_) acc then acc else acc @ [ to_ ]) [] moved in
     notify t (change ~put:targets ~remove:(List.filter_map (fun (from, _, _) ->
-        if List.exists (Jstr.equal from) targets then None else Some from) moved) ())
+        if List.exists (Js.Str.equal from) targets then None else Some from) moved) ())
   end
 
 (* Several files deleted at once (a folder) *)

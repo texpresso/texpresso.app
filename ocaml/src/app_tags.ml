@@ -139,7 +139,7 @@ let is_drag d = match !drag with Some x -> x == d | None -> false
 (* The selection of a drag, to the place head: from the range of its start
    (or the anchor of the editor, with Shift) to that of head *)
 let select_to d ((head, head_path) : Tags.place * Jstr.t) =
-  let is_place_path () = match d.place with Some (_, p) -> Jstr.equal p head_path | None -> false in
+  let is_place_path () = match d.place with Some (_, p) -> Js.Str.equal p head_path | None -> false in
   let go =
     if not (is_open head_path) then begin
       if d.extend || not (is_place_path ()) then false
@@ -148,7 +148,7 @@ let select_to d ((head, head_path) : Tags.place * Jstr.t) =
         is_open head_path
       end
     end else true in
-  if go && (if d.extend then Option.equal Jstr.equal d.anchor_path (Some head_path) else is_place_path ()) then begin
+  if go && (if d.extend then Option.equal Js.Str.equal d.anchor_path (Some head_path) else is_place_path ()) then begin
     let from = if d.extend then d.anchor_pos, d.anchor_pos else range_of (fst (Option.get d.place)) d.unit in
     let to_ = range_of head d.unit in
     let anchor, end_ = if fst to_ < fst from then snd from, fst to_ else fst from, snd to_ in
@@ -426,7 +426,7 @@ let open_preview_menu e =
               | Some "cut" -> not text || read_only
               | Some "copy" -> not text
               | Some "paste" -> read_only
-              | _ -> (match Dom.data b "ai" with Some a when Jstr.equal a (v "selection") -> not text | _ -> false) in
+              | _ -> (match Dom.data b "ai" with Some a when Js.Str.equal a (v "selection") -> not text | _ -> false) in
             Dom.set_prop b "disabled" (Jv.of_bool disabled))
           (Dom.query_all menu "button");
         Dom.set_prop menu "hidden" Jv.false';
@@ -639,7 +639,7 @@ let setup () =
   let zoom = el "zoom" and page_input = el "page-input" in
   listen (El.to_jv zoom) "change" (fun _ ->
       let value = Jv.to_jstr (Dom.get_prop zoom "value") in
-      if not (Jstr.equal value (v "custom")) then
+      if not (Js.Str.equal value (v "custom")) then
         Preview.set_zoom (preview ()) (Preview.mode_of (Jv.of_jstr value)));
   Dom.on' (el "zoom-in") Ev.click (fun _ -> Preview.zoom_step (preview ()) 1.);
   Dom.on' (el "zoom-out") Ev.click (fun _ -> Preview.zoom_step (preview ()) (-1.));

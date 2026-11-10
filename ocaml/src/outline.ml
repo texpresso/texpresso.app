@@ -89,7 +89,7 @@ let name_at tags tag text_of =
   | Some p ->
     let chars = Js.chars (Js.decode (Brr.Tarray.sub ~start:p.start ~stop:p.end_ p.data)) in
     let n = Array.length chars in
-    let is i s = i >= 0 && i < n && Jstr.equal chars.(i) (Jstr.v s) in
+    let is i s = i >= 0 && i < n && Js.Str.equal chars.(i) (Jstr.v s) in
     (* (on the name or its backslash) *)
     let c = ref (min p.column (n - 1)) in
     while !c > 0 && Js.test name_letter chars.(!c) && not (is (!c - 1) "\\") do decr c done;
@@ -193,7 +193,7 @@ let line_of t data offset =
   !lo
 
 let ch = Js.char_at
-let is c s = Jstr.equal c (Jstr.v s)
+let is c s = Js.Str.equal c (Jstr.v s)
 let space = Js.re {|\s|}
 
 (* TeX as plain text, roughly: the arguments of the commands kept, the
@@ -269,7 +269,7 @@ let entries t tags text_of =
           (* \frametitle names the frame before it, if it had no title *)
           match !out with
           | prev :: _ when kind = "frametitle" && prev.kind = "frame" && Jstr.is_empty prev.title
-                           && Jstr.equal prev.file entry.file ->
+                           && Js.Str.equal prev.file entry.file ->
             prev.title <- title
           | _ -> out := entry :: !out
       end)

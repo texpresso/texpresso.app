@@ -32,7 +32,7 @@ let sent_whole path version =
   let path = Jv.to_jstr path in
   let data = file path in
   if Option.is_some data && Project.is_text path data then
-    Option.iter (Edits.whole sent_edits (Jstr.to_string path) version) (App_index.text_of path)
+    Option.iter (Edits.whole sent_edits path version) (App_index.text_of path)
 
 let unsaved = Jv.new' (Jv.get Jv.global "Set") [||] (* paths sent as patches, not yet in the project *)
 let save_timer = ref Jv.null
@@ -142,7 +142,7 @@ let send_patches () =
           let edits = Jv.of_list Fun.id (List.mapi (fun i (_, _, text) ->
               Jv.of_list Fun.id [ Jv.of_int offsets.(2 * i); Jv.of_int offsets.(2 * i + 1); text ]) ranges) in
           let version = next_version () in
-          Edits.patch sent_edits (Jv.to_string path) version
+          Edits.patch sent_edits (Jv.to_jstr path) version
             (List.mapi (fun i (_, _, text) -> offsets.(2 * i), offsets.(2 * i + 1), Tarray.of_jv text) ranges);
           ignore (Jv.call !worker "postMessage" [|
               Jv.obj [| "cmd", Jv.of_string "patch"; "path", path; "edits", edits; "version", Jv.of_int version |];

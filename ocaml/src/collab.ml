@@ -526,7 +526,7 @@ let same_bytes a b =
 (* Change a Y.Text into a text, by replacing only what differs *)
 let set_text ytext text =
   let old = Jv.to_jstr (Jv.call ytext "toString" [||]) in
-  if not (Jstr.equal old text) then begin
+  if not (Js.Str.equal old text) then begin
     let lo = Jstr.length old and lt = Jstr.length text in
     let code s i = Js.Str.code_at s i in
     let start = ref 0 in
@@ -612,21 +612,21 @@ let on_remote_meta t =
       let main = meta_get t "main" in
       if not (Jv.is_undefined main) then begin
         let main = if Jv.is_null main then None else Some (str main) in
-        if not (Option.equal Jstr.equal main (Project.main project))
+        if not (Option.equal Js.Str.equal main (Project.main project))
            && (match main with None -> true | Some m -> Project.has project m) then
           Project.set_main project main
       end;
       let name = meta_get t "name" in
       let named = Js.truthy name in
-      if named && not (Jstr.equal (str name) project.name) then t.on_name (str name);
+      if named && not (Js.Str.equal (str name) project.name) then t.on_name (str name);
       (* Once the document has come (with a name): shared before bundles
          had names, it has none *)
       let bundle = Project.bundle_name (meta_get t "bundle") in
-      let same_bundle = Jstr.equal bundle project.bundle in
+      let same_bundle = Js.Str.equal bundle project.bundle in
       if named && not same_bundle then t.on_bundle bundle;
       (* (none: shared before there was a choice, XeLaTeX) *)
       let engine = Project.engine_name (meta_get t "engine") in
-      if named && same_bundle && not (Jstr.equal engine project.engine) then t.on_engine engine)
+      if named && same_bundle && not (Js.Str.equal engine project.engine) then t.on_engine engine)
 
 let apply t paths =
   if paths <> [] then begin

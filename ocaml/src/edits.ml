@@ -75,7 +75,7 @@ let compose map step =
   Array.of_list (List.rev !out)
 
 (* The index of the first of items (in order) with end item > x *)
-let search items x end_ =
+let search items (x : int) end_ =
   let lo = ref 0 and hi = ref (Array.length items) in
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
@@ -86,25 +86,42 @@ let search items x end_ =
 type step = { version : int; kept : piece array }
 
 (* A text: its edits, and the text last sent (the patches since not applied) *)
+(* Versions v0, v1 *)
+module Versions = Hashtbl.Make (struct
+    type t = int * int
+    let equal ((a, b) : t) (c, d) = a = c && b = d
+    let hash ((a, b) : t) = (a * 65599 + b) land max_int
+  end)
+
 type file = {
   mutable steps : step array;
   mutable text : Brr.Tarray.uint8 option;
   mutable pending : (int * int * Brr.Tarray.uint8) list list;
+  cache : piece array Versions.t; (* (v0, v1) → the pieces kept from v0 to v1 *)
 }
 
+(* By path *)
 type t = {
-  files : (string, file) Hashtbl.t;
-  cache : (string, piece array) Hashtbl.t; (* "path v0 v1" → the pieces kept from v0 to v1 *)
+  files : file Js.Tbl.t;
+  mutable last : (Jstr.t * file) option; (* the file looked up last *)
 }
 
-let create () = { files = Hashtbl.create 16; cache = Hashtbl.create 16 }
+let create () = { files = Js.Tbl.create 16; last = None }
+
+let find t path =
+  match t.last with
+  | Some (p, f) when Js.Str.equal p path -> Some f
+  | _ ->
+    let f = Js.Tbl.find_opt t.files path in
+    Option.iter (fun f -> t.last <- Some (path, f)) f;
+    f
 
 let file t path =
-  match Hashtbl.find_opt t.files path with
+  match find t path with
   | Some f -> f
   | None ->
-    let f = { steps = [||]; text = None; pending = [] } in
-    Hashtbl.replace t.files path f;
+    let f = { steps = [||]; text = None; pending = []; cache = Versions.create 16 } in
+    Js.Tbl.replace t.files path f;
     f
 
 let step f version ranges =
@@ -156,9 +173,9 @@ let whole t path version bytes =
 
 (* The pieces kept from version to target, or None if nothing changed *)
 let pieces t path version target =
-  match Hashtbl.find_opt t.files path with
+  match find t path with
   | None -> None
-  | Some { steps; _ } ->
+  | Some { steps; cache; _ } ->
     let n = Array.length steps in
     if n = 0 || steps.(n - 1).version <= version then None
     else begin
@@ -166,19 +183,19 @@ let pieces t path version target =
       let j = if target = inf then n else search steps target (fun s -> s.version) in
       if i >= j then None
       else begin
-        let key v = Printf.sprintf "%s %d %d" path steps.(i).version v in
+        let key v = (steps.(i).version, v) in
         (* (the longest composition cached, then the steps after it) *)
         let k = ref j and map = ref None in
-        while !k > i && (map := Hashtbl.find_opt t.cache (key steps.(!k - 1).version); !map = None) do
+        while !k > i && (map := Versions.find_opt cache (key steps.(!k - 1).version); Option.is_none !map) do
           decr k
         done;
         let map = match !map with
           | Some m -> ref m
           | None -> k := i + 1; ref steps.(i).kept in
-        if Hashtbl.length t.cache > cached then Hashtbl.reset t.cache;
+        if Versions.length cache > cached then Versions.reset cache;
         while !k < j do
           map := compose !map steps.(!k).kept;
-          Hashtbl.replace t.cache (key steps.(!k).version) !map;
+          Versions.replace cache (key steps.(!k).version) !map;
           incr k
         done;
         Some !map
@@ -205,11 +222,8 @@ let backward ?(target = inf) t path version offset =
       if offset >= c then a + (offset - c) else a
 
 let prune t version =
-  Hashtbl.iter (fun _ f ->
+  Js.Tbl.iter (fun _ f ->
       let k = search f.steps version (fun s -> s.version) in
-      if k > 0 then f.steps <- Array.sub f.steps k (Array.length f.steps - k))
-    t.files;
-  Hashtbl.reset t.cache
-
-(* The JavaScript class of ui/edits.js: new Edits(), its OCaml value in
-   _ml (tags.ml uses it) *)
+      if k > 0 then f.steps <- Array.sub f.steps k (Array.length f.steps - k);
+      Versions.reset f.cache)
+    t.files

@@ -306,7 +306,7 @@ let preamble_files tex =
     match Js.exec re head with
     | None -> ()
     | Some m ->
-      let ext = if Jstr.equal (Option.get (Js.group m 1)) (Jstr.v "documentclass") then ".cls" else ".sty" in
+      let ext = if Js.Str.equal (Option.get (Js.group m 1)) (Jstr.v "documentclass") then ".cls" else ".sty" in
       List.iter (fun arg ->
           let arg = Jstr.trim arg in
           if not (Jstr.is_empty arg) then files := (Jstr.to_string arg ^ ext) :: !files)

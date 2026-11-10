@@ -104,12 +104,12 @@ let sty_cls_re = Js.re {|\.(sty|cls)$|}
    finds that of a package or class by its name (array.sty, of tools), that
    of another file by its package's (tikz.code.tex, of pgf) *)
 let package_for file : package Fut.t =
-  if Jstr.equal file (v "latex.ltx") then Fut.return latex
+  if Js.Str.equal file (v "latex.ltx") then Fut.return latex
   else Fut.map (fun { package_of; _ } ->
       let stem = Js.replace ext_re ~by:"" file in
       let name = Option.value (Js.Tbl.find_opt package_of file) ~default:stem in
       let docs = if Js.test sty_cls_re file then stem else name in
-      { pname = (if Jstr.equal name (v "base") then v "LaTeX" else name);
+      { pname = (if Js.Str.equal name (v "base") then v "LaTeX" else name);
         docs = Jstr.append (v "https://texdoc.org/pkg/") (uri docs);
         ctan = Jstr.append (v "https://ctan.org/pkg/") (uri (v (ctan_name (Jstr.to_string name)))) })
       (load ())
@@ -192,7 +192,7 @@ let hint_for ?(kind = "commands") name (where : where option) : hint option Fut.
     let primitive = match where with Some w -> w.primitive | None -> false in
     let order =
       if not (Jv.is_null file) then [ file; s "latex.ltx"; s "primitives" ]
-      else if Jstr.equal path (v "?") then [ local ]
+      else if Js.Str.equal path (v "?") then [ local ]
       else if not (Jstr.is_empty path) then []
       else if primitive then [ s "primitives"; s "latex.ltx" ]
       else [ s "latex.ltx"; s "primitives" ] in

@@ -74,7 +74,7 @@ let trace_link li (p : Diagnostics.problem) error =
             let line = number fields.(!i + 1) and column = number fields.(!i + 2) in
             let text = Jv.to_jstr fields.(!i + 3) in
             let place = Jstr.concat [ path; v ":"; v (num line); v ":"; v (num column) ] in
-            if not (match !last with Some l -> Jstr.equal l place | None -> false) then begin
+            if not (match !last with Some l -> Js.Str.equal l place | None -> false) then begin
               last := Some place;
               let bundle = Jstr.starts_with ~prefix:(v bundle_prefix) path in
               let at = Complete.from_bytes text (column - 1) in
@@ -170,7 +170,7 @@ let suggest_packages li (p : Diagnostics.problem) =
         if (match at with Some a -> index <> a | None -> false) then each rest
         else
           let* names = Fut.map (fun n -> Ok n) (Hints.providers_of command) in
-          if names = [] || List.exists (Jstr.equal command) !seen then each rest
+          if names = [] || List.exists (Js.Str.equal command) !seen then each rest
           else begin
             seen := command :: !seen;
             let column = Jv.to_int (Jv.get (Jv.call (Jv.get Jv.global "Array") "from"
@@ -229,9 +229,9 @@ let update () =
   let rows = ref (List.map (fun li -> Option.value ~default:Jstr.empty (Dom.data li "key"), li) (El.children ~only_els:true list)) in
   El.set_children list (List.map (fun (p : Diagnostics.problem) ->
       let key = Jstr.v (key p) in
-      match List.find_opt (fun (k, _) -> Jstr.equal k key) !rows with
+      match List.find_opt (fun (k, _) -> Js.Str.equal k key) !rows with
       | Some (_, row) ->
-        rows := List.filter (fun (k, _) -> not (Jstr.equal k key)) !rows;
+        rows := List.filter (fun (k, _) -> not (Js.Str.equal k key)) !rows;
         row
       | None ->
         let li = Dom.el "li" in

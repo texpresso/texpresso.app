@@ -275,7 +275,7 @@ let rec compile () : unit Fut.t =
                     | Some f ->
                       let f = str f in
                       report ~error:true (Jstr.concat [ v "Failed after "; v (ms_text ()); v ": "; f;
-                                                        (match tex_error with Some e when not (Jstr.equal e f) -> Jstr.append (v " — ") e | _ -> Jstr.empty) ])
+                                                        (match tex_error with Some e when not (Js.Str.equal e f) -> Jstr.append (v " — ") e | _ -> Jstr.empty) ])
                     | None ->
                       report ~error:true (Jstr.concat [ v "Stopped after "; v (ms_text ()); v ": ";
                                                         (match tex_error with Some e -> e | None -> str fatal) ]))
@@ -415,7 +415,7 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
           let log = let l = Jv.get result "log" in if Jv.is_undefined l then Jv.of_string "" else l in
           if Js.truthy log then ignore (Jv.call (Jv.get Jv.global "console") "log" [| Jv.of_jstr (Jstr.append (v "xdvipdfmx:\n") (str log)) |]);
           let left = List.fold_left (fun acc m ->
-              let f = Jv.to_jstr (Jv.Jarray.get m 1) in if List.exists (Jstr.equal f) acc then acc else acc @ [ f ]) []
+              let f = Jv.to_jstr (Jv.Jarray.get m 1) in if List.exists (Js.Str.equal f) acc then acc else acc @ [ f ]) []
               (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call log "matchAll" [| Regexp.to_jv left_re |] |])) in
           let answer = Jv.obj [| "pdf", pdf; "log", log; "left", Jv.of_list Jv.of_jstr left |] in
           if not (Js.truthy pdf) then begin

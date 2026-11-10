@@ -44,7 +44,7 @@ let next_id = ref 1
 
 let find t path =
   let rec go i = if i = Dynarray.length t.hunks then None
-    else let p, h = Dynarray.get t.hunks i in if Jstr.equal p path then Some (i, h) else go (i + 1) in
+    else let p, h = Dynarray.get t.hunks i in if Js.Str.equal p path then Some (i, h) else go (i + 1) in
   go 0
 let hunks t path = match find t path with Some (_, h) -> h | None -> []
 
@@ -53,8 +53,8 @@ let hunks t path = match find t path with Some (_, h) -> h | None -> []
 let set t path hunks =
   let items = Dynarray.to_list t.hunks in
   let items =
-    if List.exists (fun (p, _) -> Jstr.equal p path) items then
-      List.filter_map (fun (p, h) -> if Jstr.equal p path then (if hunks = [] then None else Some (p, hunks)) else Some (p, h)) items
+    if List.exists (fun (p, _) -> Js.Str.equal p path) items then
+      List.filter_map (fun (p, h) -> if Js.Str.equal p path then (if hunks = [] then None else Some (p, hunks)) else Some (p, h)) items
     else if hunks = [] then items
     else items @ [ (path, hunks) ] in
   Dynarray.clear t.hunks;

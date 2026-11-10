@@ -349,7 +349,7 @@ let changed e =
       Jv.set s "spellAuto" (Jv.get (f "spellAuto") "checked");
       Jv.set s "spellLangs" (Jv.of_list (fun i -> Dom.get_prop i "value") (Dom.query_all (form ()) "[name=spellLang]:checked"));
       spell_langs_enabled ();
-      let spell_changed = not (Jstr.equal spell (spell_state ())) in
+      let spell_changed = not (Js.Str.equal spell (spell_state ())) in
       Jv.set s "crashes" (Jv.get (f "crashes") "checked");
       let power_changed = not (strict (Jv.get s "lowPower") (Jv.get (f "lowPower") "checked")) in
       Jv.set s "lowPower" (Jv.get (f "lowPower") "checked");
