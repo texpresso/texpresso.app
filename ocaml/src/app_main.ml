@@ -125,7 +125,7 @@ let main loaders : unit Fut.or_error =
   (* Editor: one state per text file, the view: app_editor_view.ml *)
   let view = Jv.call App_editor_view.exports "setup" [||] in
   List.iter (fun k -> set k (Jv.get view k))
-    [ "states"; "sentEdits"; "edited"; "editorTheme"; "editorKeys"; "editorSpell"; "editor"; "stateTexts"; "sentTexts" ];
+    [ "states"; "edited"; "editorTheme"; "editorKeys"; "editorSpell"; "editor"; "stateTexts"; "sentTexts" ];
   setup App_editor.exports;
   setup App_spelling.exports;
   set "definitionStack" (Jv.get App_definitions.exports "definitionStack");

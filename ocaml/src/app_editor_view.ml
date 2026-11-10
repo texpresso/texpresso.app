@@ -15,9 +15,6 @@ let open_path = ref Jv.null
 (* The version of the texts sent to the worker (the output says which it
    is made of) *)
 let text_version = ref 0
-(* The edits sent, by version: the places of the clock read before them
-   move with them (edits.ml, tags.ml) *)
-let sent_edits = lazy (Jv.new' (Jv.get Edits.exports "Edits") [||])
 let edited = lazy (new_ "Set" [||]) (* paths edited, not yet saved in the project *)
 
 let compartment () = Jv.new' (cm "Compartment") [||]
@@ -126,7 +123,7 @@ let set_text text =
 let exports =
   let o = Jv.obj [|
       "setup", Jv.callback ~arity:1 (fun _ ->
-          Jv.obj [| "states", Lazy.force states; "sentEdits", Lazy.force sent_edits; "edited", Lazy.force edited;
+          Jv.obj [| "states", Lazy.force states; "edited", Lazy.force edited;
                     "editorTheme", Lazy.force editor_theme; "editorKeys", Lazy.force editor_keys;
                     "editorSpell", Lazy.force editor_spell; "editor", Lazy.force editor;
                     "stateTexts", Lazy.force state_texts; "sentTexts", Lazy.force sent_texts |]);

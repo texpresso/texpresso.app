@@ -141,3 +141,7 @@ let viewer () = Option.get !the_viewer
 let the_preview : Preview.t option ref = ref None
 let preview () = Option.get !the_preview
 let the_overlay : Overlay.t option ref = ref None
+
+(* The edits sent to the engine, by version (edits.ml): the places of the
+   clock read before them move with them *)
+let sent_edits = Edits.create ()

@@ -447,7 +447,7 @@ let open_preview_menu e =
 let setup () =
   let dots = Js.re {|^(?:\.\/+)+|} in
   tags := Some (Tags.create ~resolve:(fun name -> project_file (Js.replace dots ~by:"" name))
-                  ~edits:(Edits.of_js (get "sentEdits")) ());
+                  ~edits:sent_edits ());
   let pages = El.to_jv (el "pages") in
   (* With the tags, the editor's selection is made from the preview, as in
      the editor: a click puts the caret at the character clicked, a
