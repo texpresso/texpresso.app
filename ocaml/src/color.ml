@@ -35,12 +35,13 @@ let css_color (c : rgb) =
 
 let spaces = Js.re {|\s+|}
 
+let named_re = Js.re ~flags:"i" "^[a-z]"
 (* "rgb 1 0 0", "gray 0.5", "cmyk 0 1 1 0"; dvipdfmx also accepts "[1 0 0]"
    style arrays as in pdf:bcolor. None when not understood. *)
 let parse_components spec =
   let t = Js.split spaces (Jstr.trim (Js.replace (Js.re ~flags:"g" {|[\[\]]|}) ~by:" " (Jstr.trim spec))) in
   let model = t.(0) in
-  let named = Js.test (Js.re ~flags:"i" "^[a-z]") model in
+  let named = Js.test named_re model in
   let n = Array.map Js.number (if named then Js.slice ~start:1 t else t) in
   if Array.exists Float.is_nan n then None
   else
@@ -55,9 +56,10 @@ let parse_components spec =
 
 let parse_color spec = Option.map (fun c -> { fill = c; stroke = c }) (parse_components spec)
 
+let set_color_re = Js.re {|^\s*(\[[^\]]*\]|[\d.\s]+?)\s*(\[[^\]]*\]|[\d.\s]+)?\s*$|}
 (* pdf:bcolor FILL [STROKE], each a number list or an array *)
 let parse_set_color args =
-  match Js.exec (Js.re {|^\s*(\[[^\]]*\]|[\d.\s]+?)\s*(\[[^\]]*\]|[\d.\s]+)?\s*$|}) args with
+  match Js.exec set_color_re args with
   | None -> parse_color args
   | Some m ->
     let fill = parse_components (Option.get (Js.group m 1)) in
@@ -83,7 +85,8 @@ let parse_pdf_color ?(base = black) literal =
     tokens;
   if !found then Some { fill = !fill; stroke = !stroke } else None
 
-let pdf_literal text = Option.bind (Js.exec (Js.re ~flags:"s" {|\((.*)\)|}) text) (fun m -> Js.group m 1)
+let literal_re = Js.re ~flags:"s" {|\((.*)\)|}
+let pdf_literal text = Option.bind (Js.exec literal_re text) (fun m -> Js.group m 1)
 
 (* A literal of a stack that is not a color (None: none, a color) *)
 let is_code = function
@@ -136,15 +139,21 @@ let set_stack c i s =
   if List.mem_assoc i c.stacks then c.stacks <- List.map (fun (j, t) -> if j = i then (j, s) else (j, t)) c.stacks
   else c.stacks <- c.stacks @ [i, s]
 
+let color_push_re = Js.re ~flags:"s" {|^\s*color\s+(push|pop)\b\s*(.*)$|}
+let color_re = Js.re ~flags:"s" {|^\s*color\s+(.*)$|}
+let pdf_color_re = Js.re ~flags:"s" {|^\s*pdf:\s*(bcolor|scolor|ecolor)\b\s*(.*)$|}
+let stack_init_re = Js.re ~flags:"s" {|^\s*pdfcolorstackinit\s+(\d+)\s*(.*)$|}
+let page_re = Js.re {|^\s*page\b|}
+let stack_re = Js.re ~flags:"s" {|^\s*pdfcolorstack\s+(\d+)\s+(push|pop|set|current)\b\s*(.*)$|}
 (* Interpret a special. true if it is a color special, after updating
    current; false otherwise. *)
 let special c text =
   c.code <- None;
-  let exec source = Js.exec (Js.re ~flags:"s" source) text in
+  let exec re = Js.exec re text in
   let g m i = Option.value (Js.group m i) ~default:Jstr.empty in
   let done_ stack = c.current <- top stack; true in
   let stack = c.main in
-  match exec {|^\s*color\s+(push|pop)\b\s*(.*)$|} with
+  match exec color_push_re with
   | Some m ->
     (* An unknown color is pushed as the current one, so that the matching
        pop stays balanced. *)
@@ -152,14 +161,14 @@ let special c text =
     else stack.items <- (match parse_color (g m 2) with Some c -> Some c | None -> top stack) :: stack.items;
     done_ stack
   | None ->
-  match exec {|^\s*color\s+(.*)$|} with
+  match exec color_re with
   | Some m ->
     (match parse_color (g m 1) with
      | Some color -> stack.items <- []; stack.origin <- Some color
      | None -> ());
     done_ stack
   | None ->
-  match exec {|^\s*pdf:\s*(bcolor|scolor|ecolor)\b\s*(.*)$|} with
+  match exec pdf_color_re with
   | Some m ->
     (* Arguments: FILL [STROKE], each a number list or an array *)
     let op = Jstr.to_string (g m 1) in
@@ -169,17 +178,17 @@ let special c text =
        | None -> ());
     done_ stack
   | None ->
-  match exec {|^\s*pdfcolorstackinit\s+(\d+)\s*(.*)$|} with
+  match exec stack_init_re with
   | Some m ->
     let literal = Option.value (pdf_literal (g m 2)) ~default:Jstr.empty in
     let stack = new_stack ~origin:(parse_pdf_color literal) () in
-    stack.page <- Js.test (Js.re {|^\s*page\b|}) (g m 2);
+    stack.page <- Js.test page_re (g m 2);
     stack.literals <- [Some literal];
     set_stack c (Js.number (g m 1)) stack;
     (* (a stack of other code: nothing to run when declared) *)
     if is_code (Some literal) then true else done_ stack
   | None ->
-  match exec {|^\s*pdfcolorstack\s+(\d+)\s+(push|pop|set|current)\b\s*(.*)$|} with
+  match exec stack_re with
   | Some m ->
     (match List.assoc_opt (Js.number (g m 1)) c.stacks with
      | None -> true (* undefined stack: ignored *)
@@ -215,8 +224,9 @@ let special c text =
    others kept), with its key. *)
 let hue_half_turn = [| [| -0.574; 1.430; 0.144 |]; [| 0.426; 0.430; 0.144 |]; [| 0.426; 1.430; -0.856 |] |]
 
+let rgba_re = Js.re {|^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$|}
 let dark_palette bg fg =
-  let re = Js.re {|^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$|} in
+  let re = rgba_re in
   let parse css = Option.map (fun m -> m) (Js.exec re css) in
   let channels css = Option.map (fun m -> Array.init 3 (fun i -> Js.number (Option.get (Js.group m (i + 1))) /. 255.)) (parse css) in
   match channels bg, channels fg with

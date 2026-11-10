@@ -136,8 +136,9 @@ let bp_per = [ "pt", 72. /. 72.27; "bp", 1.; "in", 72.; "cm", 72. /. 2.54; "mm",
                "pc", 12. *. 72. /. 72.27; "dd", 1238. /. 1157. *. 72. /. 72.27;
                "cc", 12. *. 1238. /. 1157. *. 72. /. 72.27; "sp", 72. /. 72.27 /. 65536. ]
 let parse_float s = Jv.to_float (Jv.apply (Jv.get Jv.global "parseFloat") [| Jv.of_jstr s |])
+let true_re = Js.re "^true"
 let to_bp value unit =
-  let unit = Jstr.to_string (Js.replace (Js.re "^true") ~by:"" unit) in
+  let unit = Jstr.to_string (Js.replace true_re ~by:"" unit) in
   parse_float value *. Option.value (List.assoc_opt unit bp_per) ~default:1.
 
 let float_re = {|([-+]?(?:\d+(?:\.\d*)?|\.\d+))|}
@@ -159,6 +160,7 @@ let xform_keys = lazy (List.map (fun (key, re) -> key, Js.re ~flags:"y" ({|\s*|}
     "matrix", "matrix" ^ repeat 6 ({|\s+|} ^ float_re);
   ])
 
+let letter_re = Js.re ~flags:"i" "[a-z]"
 (* Dimensions and transformations of dvipdfmx specials (parse_xform_or_dim):
    the xform, and the rest of the text *)
 let parse_xform text : Pdfobj.xform * string =
@@ -166,7 +168,7 @@ let parse_xform text : Pdfobj.xform * string =
   let xf = ref { Pdfobj.ctm = identity; width = nan; height = nan; depth = nan; bbox = None;
                  clip = 0.; hide = false; page = 0.; pagebox = None } in
   let r = ref 0. and sx = ref 1. and sy = ref 1. and matrix = ref None and pos = ref 0 in
-  let letter = Js.re ~flags:"i" "[a-z]" in
+  let letter = letter_re in
   let rec loop () =
     let found = List.find_map (fun (key, re) ->
         Brr.Regexp.set_last_index re !pos;
@@ -208,12 +210,14 @@ let parse_xform text : Pdfobj.xform * string =
 
 type size = { width : float; height : float }
 
+let pagesize_re = Js.re {|^\s*pdf:\s*pagesize\s+width\s+([\d.]+)\s*(\w+)\s+height\s+([\d.]+)\s*(\w+)|}
+let papersize_re = Js.re {|^\s*papersize\s*=\s*([\d.]+)\s*(\w+)\s*,\s*([\d.]+)\s*(\w+)|}
 (* Page size from "papersize=" or "pdf:pagesize" specials, in bp. *)
 let parse_page_size special =
   let s = Js.of_bytes special in
-  let m = match Js.exec (Js.re {|^\s*pdf:\s*pagesize\s+width\s+([\d.]+)\s*(\w+)\s+height\s+([\d.]+)\s*(\w+)|}) s with
+  let m = match Js.exec pagesize_re s with
     | Some m -> Some m
-    | None -> Js.exec (Js.re {|^\s*papersize\s*=\s*([\d.]+)\s*(\w+)\s*,\s*([\d.]+)\s*(\w+)|}) s in
+    | None -> Js.exec papersize_re s in
   Option.map (fun m -> let g i = Option.get (Js.group m i) in
                { width = to_bp (g 1) (g 2); height = to_bp (g 3) (g 4) }) m
 
@@ -221,21 +225,26 @@ let parse_page_size special =
 let utf8 (text : Jstr.t) =
   match Js.decode_fatal (Js.uint8_of_bytes (Js.to_bytes text)) with Some s -> s | None -> text
 
+let file_name_re = Js.re ~flags:"s" {|^\s*\(((?:\\.|[^\\)])*)\)|}
+let dot_slashes_re = Js.re {|^(?:\.\/+)+|}
 (* File name of pdf:image: "(name)" with backslash escapes, as UTF-8.
    Like texpresso, leading "./" are removed. *)
 let parse_file_name text =
-  match Js.exec (Js.re ~flags:"s" {|^\s*\(((?:\\.|[^\\)])*)\)|}) (Js.of_bytes text) with
+  match Js.exec file_name_re (Js.of_bytes text) with
   | None -> None
   | Some m ->
     let name = Js.replace (Js.re ~flags:"gs" {|\\(.)|}) ~by:"$1" (Option.get (Js.group m 1)) in
-    Some (Jstr.to_string (Js.replace (Js.re {|^(?:\.\/+)+|}) ~by:"" (utf8 name)))
+    Some (Jstr.to_string (Js.replace dot_slashes_re ~by:"" (utf8 name)))
 
+let paren_string_re = Js.re {|^\s*\(((?:\\[\s\S]|[^\\)])*)\)|}
+let hex_string_re = Js.re {|^\s*<([0-9a-fA-F\s]*)>|}
+let name_string_re = Js.re {|^\s*\/([^\s\/<>\[\]()]+)|}
 (* A PDF string "(...)" (with escapes) or "<hex>", or a name "/name", at
    the start of text, as a JavaScript string: the value and the rest *)
 let pdf_string_at text =
   let jt = Js.of_bytes text in
   let rest m = String.sub text (Brr.Regexp.Result.stop_index m) (String.length text - Brr.Regexp.Result.stop_index m) in
-  match Js.exec (Js.re {|^\s*\(((?:\\[\s\S]|[^\\)])*)\)|}) jt with
+  match Js.exec paren_string_re jt with
   | Some m ->
     let s = Js.to_bytes (Option.get (Js.group m 1)) in
     (* (the codes of the value: octal escapes may go beyond a byte) *)
@@ -265,7 +274,7 @@ let pdf_string_at text =
                               [| Jv.null; Jv.of_array Jv.of_int (Dynarray.to_array out) |]) in
     Some (value, rest m)
   | None ->
-    match Js.exec (Js.re {|^\s*<([0-9a-fA-F\s]*)>|}) jt with
+    match Js.exec hex_string_re jt with
     | Some m ->
       let hex = Js.to_bytes (Js.replace (Js.re ~flags:"g" {|\s+|}) ~by:"" (Option.get (Js.group m 1))) in
       let v c = Pdfobj.hex_value c in
@@ -275,7 +284,7 @@ let pdf_string_at text =
           Char.chr (16 * a + b)) in
       Some (Js.of_bytes value, rest m)
     | None ->
-      match Js.exec (Js.re {|^\s*\/([^\s\/<>\[\]()]+)|}) jt with
+      match Js.exec name_string_re jt with
       | Some m -> Some (Js.of_bytes (Pdfobj.decode_name (Js.to_bytes (Option.get (Js.group m 1)))), rest m)
       | None -> None
 
@@ -285,23 +294,27 @@ let dest_name args = Option.map fst (pdf_string_at args)
 (* The action of a link annotation *)
 type action = Uri of Jstr.t | Dest of Jstr.t
 
+let uri_re = Js.re {|\/URI\s*(?=[(<])|}
+let remote_re = Js.re {|\/S\s*\/GoToR\b|\/S\s*\/Launch\b|}
+let dest_re = Js.re {|\/(?:D|Dest)\s*(?=[(<\/])|}
 let link_action dict =
   let jd = Js.of_bytes dict in
   let after m = String.sub dict (Brr.Regexp.Result.stop_index m) (String.length dict - Brr.Regexp.Result.stop_index m) in
-  let uri = match Js.exec (Js.re {|\/URI\s*(?=[(<])|}) jd with
+  let uri = match Js.exec uri_re jd with
     | Some m -> Option.map (fun (u, _) -> Uri (utf8 u)) (pdf_string_at (after m))
     | None -> None in
   match uri with
   | Some _ -> uri
   | None ->
-    if Js.test (Js.re {|\/S\s*\/GoToR\b|\/S\s*\/Launch\b|}) jd then None
-    else match Js.exec (Js.re {|\/(?:D|Dest)\s*(?=[(<\/])|}) jd with
+    if Js.test remote_re jd then None
+    else match Js.exec dest_re jd with
       | Some m -> Option.map (fun (d, _) -> Dest d) (pdf_string_at (after m))
       | None -> None
 
+let pdf_keyword_re = Js.re ~flags:"s" {|^\s*pdf:\s*([a-z]+)\b\s*(.*)$|}
 let pdf_keyword text =
   Option.map (fun m -> Js.to_bytes (Option.get (Js.group m 1)), Js.to_bytes (Option.get (Js.group m 2)))
-    (Js.exec (Js.re ~flags:"s" {|^\s*pdf:\s*([a-z]+)\b\s*(.*)$|}) (Js.of_bytes text))
+    (Js.exec pdf_keyword_re (Js.of_bytes text))
 
 (* Specials with a document-wide effect: objects, forms and named images.
    start is the DVI offset of the special (opcode), end_ the offset after
@@ -836,8 +849,9 @@ let background it st spec =
       fill_path it.dc st (rect_path (-1e5) (-1e5) 1e5 1e5);
       st.gs <- saved
 
+let spaces_re = Js.re {|\s+|}
 let xetex it st op args =
-  let nums = Array.map Js.number (Js.split (Js.re {|\s+|}) (Jstr.trim (Js.of_bytes args))) in
+  let nums = Array.map Js.number (Js.split spaces_re (Jstr.trim (Js.of_bytes args))) in
   let n i = if i < Array.length nums then nums.(i) else nan in
   match op with
   | "gsave" -> ignore (gs_push st)
@@ -861,6 +875,10 @@ let unhandled_specials = Js.re {|^\s*(?:landscape|papersize=|src:|pos:|om:|dvipd
 (* (a slice of latin-1 text, for messages) *)
 let shown text n = Jstr.to_string (Js.of_bytes (if String.length text > n then String.sub text 0 n else text))
 
+let direction_re = Js.re {|^\s*(direct|reverse)\b|}
+let space_re = Js.re {|\s|}
+let x_special_re = Js.re ~flags:"s" {|^\s*x:\s*([a-z]+)\b\s*(.*)$|}
+let background_re = Js.re ~flags:"s" {|^\s*background\s+(.*)$|}
 let rec special it st text start end_ =
   let dc = it.dc in
   if Color.special it.icolors (Js.of_bytes text) then
@@ -870,13 +888,13 @@ let rec special it st text start end_ =
   else
     let jt = Js.of_bytes text in
     let g m i = Js.to_bytes (Option.get (Js.group m i)) in
-    match Js.exec (Js.re ~flags:"s" {|^\s*x:\s*([a-z]+)\b\s*(.*)$|}) jt with
+    match Js.exec x_special_re jt with
     | Some m -> xetex it st (g m 1) (g m 2)
     | None ->
       match pdf_keyword text with
       | Some (op, args) -> pdf it st op args start end_
       | None ->
-        match Js.exec (Js.re ~flags:"s" {|^\s*background\s+(.*)$|}) jt with
+        match Js.exec background_re jt with
         | Some m -> background it st (g m 1)
         | None ->
           if not (Js.test unhandled_specials jt) then
@@ -909,7 +927,7 @@ and pdf it st op args _start _end =
   | "code" | "direct" | "page" -> run_pdf_code dc st args
   | "literal" ->
     let args = ref args and direct = ref false in
-    let re = Js.re {|^\s*(direct|reverse)\b|} in
+    let re = direction_re in
     let rec loop () = match Js.exec re (Js.of_bytes !args) with
       | Some m ->
         if Js.group m 1 = Some (Jstr.v "direct") then direct := true;
@@ -956,7 +974,7 @@ and pdf it st op args _start _end =
      | Some (num, rest) ->
        match Hashtbl.find_opt dc.store.objects num with
        | v when (match v with None -> true | Some v -> not (Pdfobj.truthy v)) ->
-         let first = (Js.split (Js.re {|\s|}) (Jstr.trim (Js.of_bytes args))).(0) in
+         let first = (Js.split space_re (Jstr.trim (Js.of_bytes args))).(0) in
          warn_once (Printf.sprintf "pdf:uxobj: undefined object %s" (Jstr.to_string first))
        | Some (Dict xobj) -> draw_xobject ~xf:(fst (parse_xform rest)) dc st xobj (ctm it st)
        | Some _ | None -> ())
@@ -1202,6 +1220,20 @@ let testing =
               with e when error_message e <> None -> s ("error " ^ Option.get (error_message e)));
         |]);
     "stripTags", callback ~arity:1 (fun b -> Brr.Tarray.to_jv (strip_tags (Brr.Tarray.of_jv b)));
+    (* The time to scan bytes and interpret all its pages, reps times (ms) *)
+    "time", callback ~arity:3 (fun b reps width ->
+        let bytes = Brr.Tarray.of_jv b in
+        let metrics : Fonts.def -> Fonts.metrics option = function
+          | Tfm d when not (is_null (apply width [| of_string d.name; of_int 65; of_int 65536 |])) ->
+            Some { width = (fun code scale -> to_float (apply width [| of_string d.name; of_int code; of_float scale |])) }
+          | _ -> None in
+        let now () = to_float (call (get global "performance") "now" [||]) in
+        let t0 = now () in
+        for _ = 1 to to_int reps do
+          let d = update (create_scanner ()) bytes in
+          Array.iteri (fun i _ -> ignore (interpret_page bytes d i metrics)) d.pages
+        done;
+        of_float (now () -. t0));
   |]
 
 let exports =

@@ -45,6 +45,12 @@ Each JavaScript module `app/X.js` becomes `ocaml/src/x.ml`:
 Integers are 32 bits: Infinity of JavaScript is `max_int` (`Edits.inf`),
 converted by the bridges (`Js.of_int_inf`, `Js.to_int_inf`).
 
+A literal `/re/` of JavaScript is compiled once; `Js.re` compiles at each
+call. A regular expression used in a loop or per input (a special, a line)
+is a top-level value (`let pdf_keyword_re = Js.re ...`, before its
+function), except with the flags g or y, whose state (lastIndex) a fresh
+one starts with. (Compiling per call made xdv.ml 3 times slower.)
+
 ## Testing
 
 Each port is compared with the original JavaScript (`git show

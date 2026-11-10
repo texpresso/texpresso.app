@@ -191,7 +191,7 @@ let token l =
         if l.pos = start then (l.pos <- l.pos + 1; V (Op (String.make 1 t.[start])))
         else
           let word = String.sub t start (l.pos - start) in
-          if is_number word then V (Num (float_of_string word))
+          if is_number word then V (Num (Js.number (Js.of_bytes word)))
           else match word with
             | "true" -> V (Bool true) | "false" -> V (Bool false) | "null" -> V Null
             | _ -> V (Op word)
