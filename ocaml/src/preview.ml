@@ -1,29 +1,4 @@
-(* The pages of the document, in a scrolling container.
-
-   Every page has a placeholder of its size, so the layout (and the scroll
-   position) is stable across compilations. Only the pages near the
-   viewport have a canvas: they are drawn when they become visible, or when
-   their content changes, and dropped when they are far away.
-
-     let t = Preview.create container viewer ~on_page ~on_zoom ~on_link ~on_draw
-     update t bytes changed_from        (* after the XDV changed, determined once drawn *)
-     set_zoom t (Fit_width | Fit_page | Scale s)  (* also by pinch and Ctrl + wheel *)
-     goto t index
-     set_single t true                  (* one page at a time (slides) *)
-     highlight t index rects            (* a moment, scrolled to *)
-     mark t (Some index) rects ~scroll ~kind  (* lasting (None: none);
-                                           kind caret or selection: exact *)
-     point_at t client_x client_y
-     goto_point t index y               (* y in bp from the top of the page *)
-     set_override t override            (* a page drawn from other bytes (ui/overlay.js) *)
-
-   Links of the drawn pages are followed on click with on_link action.
-
-   The viewer is render.ml's, the layouts of the pages drawn and their
-   links those of xdv.ml; the overlay (overlay.ml) shows a page drawn from
-   other bytes by an override.
-
-   Differences on malformed values: a mode other than a number, fit-width
+(* Differences on malformed values: a mode other than a number, fit-width
    or fit-page is a scale (Number of it); the pinch zooms only once the
    fingers moved.
 
