@@ -111,3 +111,16 @@ let char_code (s : Jstr.t) i =
    UTF-16 unit per byte, and back: the same strings in js_of_ocaml *)
 external of_bytes : string -> Jstr.t = "caml_jsbytes_of_string"
 external to_bytes : Jstr.t -> string = "caml_string_of_jsbytes"
+
+(* [new TextDecoder('utf-8', { fatal: true }).decode(bytes)], or None *)
+let fatal_decoder = lazy (Jv.new' (Jv.get Jv.global "TextDecoder")
+                            [| Jv.of_string "utf-8"; Jv.obj [| "fatal", Jv.true' |] |])
+let decode_fatal (bytes : Brr.Tarray.uint8) =
+  try Some (Jv.to_jstr (Jv.call (Lazy.force fatal_decoder) "decode" [| Brr.Tarray.to_jv bytes |]))
+  with Jv.Error _ -> None
+
+(* The bytes of a byte string *)
+let uint8_of_bytes (s : string) =
+  let a = Brr.Tarray.create Brr.Tarray.Uint8 (String.length s) in
+  String.iteri (fun i c -> Jv.Jarray.set (Brr.Tarray.to_jv a) i (Jv.of_int (Char.code c))) s;
+  a
