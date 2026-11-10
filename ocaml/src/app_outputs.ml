@@ -147,7 +147,7 @@ let clean_outputs paths =
       obj_delete (Jv.get (kept ()) "files") path) paths;
   save_kept ();
   render_written ();
-  set_need_restart true;
+  need_restart := true;
   compile ()
 
 let download_output path =
@@ -274,13 +274,3 @@ let setup () =
         Ev.prevent_default e;
         add_output (Jv.to_jstr (Jv.call (Jv.get (Ev.to_jv e) "dataTransfer") "getData" [| Jv.of_string output_type |]))
       end)
-
-let exports =
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "keeps", Jv.callback ~arity:1 (fun p -> Jv.of_bool (keeps (Jv.to_jstr p)));
-    "rewritten", Jv.callback ~arity:1 (fun p -> Jv.of_bool (rewritten (Jv.to_jstr p)));
-    "outputSeeds", Jv.callback ~arity:1 (fun _ -> output_seeds ());
-    "gotOutputs", Jv.callback ~arity:1 (fun c -> got_outputs c; Jv.undefined);
-    "updateFromTex", Jv.callback ~arity:1 (fun p -> update_from_tex (Jv.to_jstr p); Jv.undefined);
-  |]

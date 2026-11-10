@@ -141,17 +141,17 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
 
 (* The editor states, made again (shared or not) *)
 let rebind_states () =
-  ignore (call "flushEdits" [||]);
+  flush_edits ();
   ignore (Jv.call (states) "clear" [||]);
   ignore (Jv.call (state_texts) "clear" [||]);
-  let path = (Js.nullable Jv.of_jstr (open_path ())) in
+  let path = open_path () in
   the_open_path := None;
-  ignore (call "openFile" [| path |])
+  hooks.open_file path None None
 
 let start_sharing () : unit Fut.or_error =
   if is_shared () || not (App_lock.held ()) then ok ()
   else begin
-    ignore (call "flushEdits" [||]);
+    flush_edits ();
     let* () = Project.set_share (project ()) (Collab.new_share ()) in
     let* () = start_shared ~seed:true () in
     rebind_states ();
@@ -163,7 +163,7 @@ let start_sharing () : unit Fut.or_error =
 let stop_sharing () : unit Fut.or_error =
   if not (is_shared ()) then ok ()
   else begin
-    ignore (call "flushEdits" [||]);
+    flush_edits ();
     let old = Option.get (shared ()) in
     set_shared None;
     let* () = Sync.guard (fun () -> Collab.clear old) in
@@ -208,7 +208,7 @@ let seed () : unit Fut.or_error =
     else begin
       example := text;
       Project.put_text (project ()) (v "manual.tex") (Jv.to_jstr text);
-      ignore (call "openFile" [| Jv.of_string "manual.tex" |]);
+      open_file (v "manual.tex");
       ok ()
     end
 
@@ -292,16 +292,3 @@ let setup () =
       if not (Jstr.is_empty name) then Option.iter (fun sh -> Collab.set_user_name sh (Jv.of_jstr name)) (shared ());
       render_share ();
       Jv.undefined) |])
-
-let exports =
-  let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) f in
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "startShared", Jv.callback ~arity:1 (fun seed -> promise (Sync.guard (fun () -> start_shared ~seed:(Js.truthy seed) ())));
-    "startSharing", Jv.callback ~arity:1 (fun _ -> promise (Sync.guard start_sharing));
-    "stopSharing", Jv.callback ~arity:1 (fun _ -> promise (Sync.guard stop_sharing));
-    "renderShare", Jv.callback ~arity:1 (fun _ -> render_share (); Jv.undefined);
-    "showAuthors", Jv.callback ~arity:1 (fun _ -> Jv.of_bool !show_authors);
-    "example", Jv.callback ~arity:1 (fun _ -> !example);
-    "seed", Jv.callback ~arity:1 (fun _ -> promise (Sync.guard seed));
-  |]

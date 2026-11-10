@@ -58,7 +58,7 @@ let go_to_source (index, x, y) =
                 "selection", Jv.obj [| "anchor", Jv.of_int pos |];
                 "effects", Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj [| "y", Jv.of_string "center" |] |] |] |])
           end;
-          reveal "edit")
+          App_layout.reveal "edit")
         (page_glyphs index))
 
 let point_at x y = Preview.point_at (preview ()) x y
@@ -267,7 +267,7 @@ let show_in_preview () =
   | None -> false
   | Some _ when Js.truthy (Dom.get_prop (el "source") "hidden") -> false
   | Some path -> begin
-    reveal "pdf";
+    App_layout.reveal "pdf";
     let slide = if !App_slides.slides then App_slides.slide_of_cursor () else None in
     match slide with
     | Some page -> Preview.goto (preview ()) page; true
@@ -302,12 +302,11 @@ let show_cursor () =
 
 (* Until the engine has the changes of the text (rolled back for them),
    the tags are those of the text before: the mark stays *)
-let changes_untaken = ref false (* changes sent, the engine not rolled back for them *)
 
 (* The mark with the pages laid out, or the pages it needs *)
 let mark_tags_now scroll =
-  if not (Js.truthy (get "busy")) then changes_untaken := false;
-  if Js.truthy (get "debounce") || Js.truthy (get "dirty") || Jv.to_int (Jv.get (edited) "size") > 0 || !changes_untaken then None
+  if not (!busy) then changes_untaken := false;
+  if Js.truthy !debounce || !dirty || Jv.to_int (Jv.get (edited) "size") > 0 || !changes_untaken then None
   else match !tags with
     | None -> None
     | Some tags ->
@@ -342,7 +341,7 @@ let mark_tags_now scroll =
       | `Missing l -> Some l
       | `Caret caret ->
         (* While the engine works, the place may not be in the pages yet *)
-        if (Js.truthy (get "busy") || Js.truthy (get "dirty") || Js.truthy (get "debounce")) && not (exact caret) then None
+        if (!busy || !dirty || Js.truthy !debounce) && not (exact caret) then None
         else match caret with
           | None -> Preview.mark preview None []; None
           | Some caret ->
@@ -656,20 +655,4 @@ let setup () =
       end);
   listen (El.to_jv page_input) "focus" (fun _ -> ignore (Jv.call (El.to_jv page_input) "select" [||]))
 
-let exports =
-  let o = Jv.obj [|
-      "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-      "showInPreview", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (show_in_preview ()));
-      "platform", Jv.of_string platform;
-      "mod", Jv.of_string mod_;
-      "editable", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (editable ()));
-      "runKey", Jv.callback ~arity:1 (fun names -> Jv.of_bool (run_key (Jv.to_list Jv.to_string names)));
-      "selectedText", Jv.callback ~arity:1 (fun _ -> Jv.of_jstr (selected_text ()));
-      "editing", editing_js;
-      "showCursor", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (show_cursor ()));
-      "markCursor", Jv.callback ~arity:1 (fun o ->
-          mark_cursor ~scroll:(not (Jv.is_none o) && Js.truthy (Jv.get o "scroll")) (); Jv.undefined);
-    |] in
-  Js.property o "cursorMoved" ~get:(fun () -> Jv.of_bool !cursor_moved) ~set:(fun x -> cursor_moved := Js.truthy x; Jv.undefined);
-  Js.property o "changesUntaken" ~get:(fun () -> Jv.of_bool !changes_untaken) ~set:(fun x -> changes_untaken := Js.truthy x; Jv.undefined);
-  o
+let () = hooks.show_in_preview <- show_in_preview

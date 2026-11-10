@@ -148,7 +148,7 @@ let open_file path line column =
                                                  "effects", scroll_into_view pos [| "y", Jv.of_string "center" |] |] |])
     end else if switched || fresh then restore_view path fresh;
     ignore (Jv.call ed "focus" [||]);
-    ignore (call "sendCursor" [||])
+    send_cursor ()
   end else show_binary path (match data with Some d -> Tarray.to_jv d | None -> Jv.undefined);
   App_files.render_files ();
   App_slides.update_frames ();
@@ -166,9 +166,6 @@ let setup () =
   ignore (Jv.call (Jv.get Jv.global "document") "addEventListener" [| Jv.of_string "visibilitychange"; Jv.callback ~arity:1 (fun _ ->
       if Js.truthy (Jv.get (Jv.get Jv.global "document") "hidden") then save_view (); Jv.undefined) |])
 
-let exports =
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "saveView", Jv.callback ~arity:1 (fun _ -> save_view (); Jv.undefined);
-    "openFile", Jv.callback ~arity:3 (fun path line column -> open_file path line column; Jv.undefined);
-  |]
+let () =
+  hooks.open_file <- (fun path line column ->
+      open_file (Js.nullable Jv.of_jstr path) (Js.nullable Jv.of_int line) (Js.nullable Jv.of_int column))

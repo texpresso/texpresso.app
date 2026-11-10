@@ -92,8 +92,8 @@ let setup_crashes () =
   let url = Config.get "CRASH_URL" in
   if Js.truthy url then begin
     let backend () =
-      if Js.truthy (Jv.get App_compile.exports "ready") then
-        Jv.of_string (if Js.truthy (Jv.get App_compile.exports "incremental") then "jspi" else "sync")
+      if !App_compile.ready then
+        Jv.of_string (if !App_compile.incremental then "jspi" else "sync")
       else Jv.null in
     let report = Crashes.setup ~url:(Jv.to_string url) ~version:(Jv.to_string (Jv.call Jv.global "String" [| Config.get "VERSION" |]))
         ~bundle:(fun () -> str (Jv.get ((bundle ())) "name")) ~backend
@@ -151,10 +151,9 @@ let start () : unit Fut.or_error =
   App_runs.render_outputs ();
   App_slides.update_slides ();
   let t = project () in
-  let first = List.find_opt (fun x -> not (Jv.is_none x))
-      [ Jv.get t.meta "open"; Js.nullable Jv.of_jstr (Project.main t);
-        Js.nullable Jv.of_jstr (List.nth_opt (Project.paths t) 0) ] in
-  ignore (call "openFile" [| Option.value first ~default:Jv.null |]);
+  let meta_open = Project.meta_path t "open" in
+  let first = List.find_opt Option.is_some [ meta_open; Project.main t; List.nth_opt (Project.paths t) 0 ] in
+  hooks.open_file (Option.join first) None None;
   App_compile.start_worker ();
   (try
      let session = Jv.get Jv.global "sessionStorage" in
@@ -240,6 +239,6 @@ let links () : unit Fut.or_error =
       Project.set_main (project ()) (if Js.truthy value then Some (Jv.to_jstr value) else None));
   (* Start again: the auxiliary files of the run are forgotten *)
   on "run" "click" (fun _ ->
-      Jv.set App_compile.exports "needRestart" Jv.true';
+      need_restart := true;
       compile ());
   ok ()

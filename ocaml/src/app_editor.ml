@@ -106,7 +106,7 @@ let flush_edits () =
       let state = Jv.call states "get" [| path |] in
       if Js.truthy state && has_file path then begin
         put_silent path (Jv.call (Jv.get state "doc") "toString" [||]);
-        ignore (Jv.call (get "pendingPut") "add" [| path |]);
+        ignore (Jv.call pending_put "add" [| path |]);
         ignore (Jv.call sent_texts "set" [| path; sent_text_of path state |]);
         (match !the_overlay with
          | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
@@ -125,7 +125,7 @@ let send_patches () =
       if Js.truthy state && has_file path then begin
         if Jv.is_none sent_text then begin
           put_silent path (Jv.call (Jv.get state "doc") "toString" [||]);
-          ignore (Jv.call (get "pendingPut") "add" [| path |]);
+          ignore (Jv.call pending_put "add" [| path |]);
           ignore (Jv.call sent_texts "set" [| path; sent_text_of path state |]);
           (match !the_overlay with
            | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
@@ -144,7 +144,7 @@ let send_patches () =
           let version = next_version () in
           Edits.patch sent_edits (Jv.to_string path) version
             (List.mapi (fun i (_, _, text) -> offsets.(2 * i), offsets.(2 * i + 1), Tarray.of_jv text) ranges);
-          ignore (Jv.call !App_compile.worker "postMessage" [|
+          ignore (Jv.call !worker "postMessage" [|
               Jv.obj [| "cmd", Jv.of_string "patch"; "path", path; "edits", edits; "version", Jv.of_int version |];
               Jv.of_list (fun (_, _, text) -> Jv.get text "buffer") ranges |]);
           Jv.set sent_text "doc" (Jv.get state "doc");
@@ -167,7 +167,7 @@ let cursor_timer = ref Jv.null
 let send_cursor () =
   clear_timeout !cursor_timer;
   let path = open_path_js () in
-  if Js.truthy !App_compile.worker && Js.truthy path && not (Js.truthy (Dom.get_prop (el "source") "hidden")) then begin
+  if Js.truthy !worker && Js.truthy path && not (Js.truthy (Dom.get_prop (el "source") "hidden")) then begin
     let state = Jv.get (editor ()) "state" in
     let head = Jv.to_int (Jv.get (Jv.get (Jv.get state "selection") "main") "head") in
     (* The sent text is ASCII if the current one is: patches are sent just
@@ -175,7 +175,7 @@ let send_cursor () =
     let sent_text = Jv.call sent_texts "get" [| path |] in
     let ascii = not (Jv.is_none sent_text) && Js.truthy (Jv.get sent_text "ascii") in
     let offset = List.hd (byte_offsets (Jv.get state "doc") [ head ] ascii) in
-    ignore (Jv.call !App_compile.worker "postMessage" [| Jv.obj [| "cmd", Jv.of_string "cursor"; "path", path; "offset", Jv.of_int offset |] |])
+    ignore (Jv.call !worker "postMessage" [| Jv.obj [| "cmd", Jv.of_string "cursor"; "path", path; "offset", Jv.of_int offset |] |])
   end
 
 (* The frames and the slide shown follow the cursor and the edits *)
@@ -202,7 +202,7 @@ let on_cursor from_preview =
 
 let non_ascii = Js.re {|[^\x00-\x7f]|}
 let on_edit changes =
-  App_compile.last_edit := performance_now ();
+  last_edit := performance_now ();
   App_slides.paged := false;
   App_slides.follow_pending := true;
   on_slides_edit ();
@@ -226,7 +226,6 @@ let on_edit changes =
 let watch_project () =
   Project.on_change (project ()) (fun change ->
       let put = List.map Jv.of_jstr change.put and remove = List.map Jv.of_jstr change.remove in
-      let pending_put = get "pendingPut" and pending_remove = get "pendingRemove" in
       let forget path =
         ignore (Jv.call edited "delete" [| path |]);
         ignore (Jv.call sent_texts "delete" [| path |]);
@@ -247,7 +246,7 @@ let watch_project () =
           forget path)
         remove;
       (* The engine cannot forget a file: start again *)
-      if remove <> [] || change.main_changed then App_compile.need_restart := true;
+      if remove <> [] || change.main_changed then need_restart := true;
       let open_ = open_path_js () in
       if List.exists (Jv.strict_equal open_) remove || (not (Js.truthy open_) && put <> []) then begin
         let p = project () in
@@ -267,17 +266,9 @@ let setup () =
       end;
       Jv.undefined) |])
 
-let exports =
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "watchProject", Jv.callback ~arity:1 (fun _ -> watch_project (); Jv.undefined);
-    "sentWhole", Jv.callback ~arity:2 (fun path version -> sent_whole path (Jv.to_int version); Jv.undefined);
-    "byteOffsets", Jv.callback ~arity:3 (fun doc positions ascii ->
-        Jv.of_list Jv.of_int (byte_offsets doc (Jv.to_list Jv.to_int positions) (Js.truthy ascii)));
-    "saveEdits", Jv.callback ~arity:1 (fun _ -> save_edits (); Jv.undefined);
-    "flushEdits", Jv.callback ~arity:1 (fun _ -> flush_edits (); Jv.undefined);
-    "sendPatches", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (send_patches ()));
-    "sendCursor", Jv.callback ~arity:1 (fun _ -> send_cursor (); Jv.undefined);
-    "onCursor", Jv.callback ~arity:1 (fun p -> on_cursor (Js.truthy p); Jv.undefined);
-    "onEdit", Jv.callback ~arity:1 (fun changes -> on_edit changes; Jv.undefined);
-  |]
+let () =
+  hooks.save_edits <- save_edits;
+  hooks.flush_edits <- flush_edits;
+  hooks.send_cursor <- send_cursor;
+  hooks.sent_whole <- (fun path version -> sent_whole (Jv.of_jstr path) version);
+  hooks.send_patches <- send_patches

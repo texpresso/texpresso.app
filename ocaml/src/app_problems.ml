@@ -98,11 +98,10 @@ let trace_link li (p : Diagnostics.problem) error =
                 Dom.set_prop item "title" (Jv.of_string (if bundle then "Show in the distribution" else "Show in the editor"));
                 Dom.on' item Ev.click (fun _ ->
                     if bundle then
-                      show_bundle_file (Jv.obj [| "name", Jv.of_jstr name; "path", Jv.of_jstr path; "line", Jv.of_int line;
-                                                  "column", Jv.of_int (column - 1) |])
+                      show_bundle_file ~name ~path ~line ~column:(column - 1)
                     else begin
                       open_file ~line ~column path;
-                      reveal "edit"
+                      App_layout.reveal "edit"
                     end)
               end
             end;
@@ -124,7 +123,7 @@ let add_package name =
   | Some main when Jstr.is_empty main -> notify (v "No main file to add the package to.")
   | Some main ->
     open_file main;
-    reveal "edit";
+    App_layout.reveal "edit";
     let editor = editor () in
     let doc = Jv.get (Jv.get editor "state") "doc" in
     let text = Jv.to_jstr (Jv.call doc "toString" [||]) in
@@ -183,8 +182,7 @@ let suggest_packages li (p : Diagnostics.problem) =
                || not (Jv.strict_equal (Jv.Jarray.get def 2) (Jv.of_string "undefined")) then each rest
             else
               let* loaded = Fut.map (fun l -> Ok l)
-                  (Fut.of_list (List.map (fun n -> Fut.map (function Ok x -> Js.truthy x | Error _ -> false)
-                                             (package_loaded n line file)) names)) in
+                  (Fut.of_list (List.map (fun n -> package_loaded n line file) names)) in
               if List.exists Fun.id loaded then each rest
               else begin
                 let fix = el_of "span" ~cls:"fix" in
@@ -215,7 +213,7 @@ let key (p : Diagnostics.problem) =
     Diagnostics.field_text p.of_log p.error ]
 
 let update () =
-  let collected = Diagnostics.collect_problems (Tarray.of_jv (diag_shown ())) (decode (log_shown ())) (fatal_message ()) in
+  let collected = Diagnostics.collect_problems (Tarray.of_jv (diag_shown ())) (decode (log_shown ())) (let m = !fatal_message in if Js.truthy m then Some (Jv.to_jstr m) else None) in
   problems := List.map (fun (i, (p : Diagnostics.problem)) ->
       i, { p with file = Option.map App_engine.project_file p.file }) collected;
   let all = List.map snd !problems in
@@ -255,15 +253,8 @@ let update () =
          | Some f when not (Jstr.is_empty f) && has_file f ->
            El.set_class (v "link") true li;
            Dom.set_prop li "title" (Jv.of_string "Show in the editor");
-           Dom.on' li Ev.click (fun _ -> open_file ?line:p.line ?column:p.column f; reveal "edit")
+           Dom.on' li Ev.click (fun _ -> open_file ?line:p.line ?column:p.column f; App_layout.reveal "edit")
          | _ -> ());
         li) all);
   if all = [] then Dom.set_prop list "innerHTML" (Jv.of_string "<li class=\"empty\">No problems</li>");
   App_engine.show_fix ()
-
-let exports =
-  Jv.obj [|
-    "updateProblems", Jv.callback ~arity:1 (fun _ -> update (); Jv.undefined);
-    "addPackage", Jv.callback ~arity:1 (fun n -> add_package (Jv.to_jstr n); Jv.undefined);
-    "list", Jv.callback ~arity:1 (fun _ -> Jv.of_list problem_js !problems);
-  |]

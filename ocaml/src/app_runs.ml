@@ -23,12 +23,12 @@ let render_outputs () =
   Option.iter G.stop_timer !output_timer;
   output_timer := None;
   let versions = Printf.sprintf "%d %d %s" log.version diag.version
-      (Jstr.to_string (str (get "fatalMessage"))) in
+      (Jstr.to_string (str (!fatal_message))) in
   if versions <> !shown_versions then begin
     shown_versions := versions;
     App_problems.update ()
   end;
-  ignore (call "updateOutline" [||]);
+  App_outline.update ();
   let stdout = el "stdout" in
   let text = decode (Tarray.to_jv (Output.shown terminal)) in
   if not (Jv.strict_equal (Dom.get_prop stdout "textContent") (Jv.of_jstr text)) then begin
@@ -45,10 +45,3 @@ let schedule_outputs () =
 let finish_outputs () =
   List.iter Output.finish [ log; terminal; diag ];
   render_outputs ()
-
-let exports =
-  Jv.obj [|
-    "scheduleOutputs", Jv.callback ~arity:1 (fun _ -> schedule_outputs (); Jv.undefined);
-    "renderOutputs", Jv.callback ~arity:1 (fun _ -> render_outputs (); Jv.undefined);
-    "finishOutputs", Jv.callback ~arity:1 (fun _ -> finish_outputs (); Jv.undefined);
-  |]

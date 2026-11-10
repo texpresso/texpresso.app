@@ -17,11 +17,10 @@ let item' ?action ?checked label = Menubar.Item { label; action; shortcut = None
 let flag x = Js.truthy x
 let s k = Jv.get (settings ()) k
 let ai_enabled () = flag (Jv.get (s "ai") "enabled")
-let change_setting name value = ignore (call "changeSetting" [| Jv.of_string name; value |])
-let fn name () = ignore (call name [||])
+let change_setting name value = App_settings.change_setting (Jv.of_string name) value
 
 let menus () =
-  let platform = Jv.to_string (get "platform") and mod_ = Jv.to_string (get "mod") in
+  let platform = App_tags.platform and mod_ = App_tags.mod_ in
   let alt = if platform = "mac" then "⌥" else "Alt+" in
   let editor () = editor () in
   let project_menu () = [
@@ -46,11 +45,11 @@ let menus () =
     item "Settings…" ~action:(click "settings");
   ] in
   let edit_menu () =
-    let off = not (flag (call "editable" [||])) in
+    let off = not (App_tags.editable ()) in
     let read_only = off || flag (Jv.get (Jv.get (editor ()) "state") "readOnly") in
-    let text = not off && flag (call "selectedText" [||]) in
-    let run action () = ignore (Jv.call (editor ()) "focus" [||]); ignore (Jv.call (get "editing") action [||]) in
-    let run_key key () = ignore (Jv.call (editor ()) "focus" [||]); ignore (call "runKey" [| Jv.of_list Jv.of_string [ key ] |]) in
+    let text = not off && not (Jstr.is_empty (App_tags.selected_text ())) in
+    let run action () = ignore (Jv.call (editor ()) "focus" [||]); List.assoc action App_tags.editing () in
+    let run_key key () = ignore (Jv.call (editor ()) "focus" [||]); ignore (App_tags.run_key [ key ]) in
     [ item "Undo" ~shortcut:(mod_ ^ "Z") ~action:(run "undo") ~disabled:read_only;
       item "Redo" ~shortcut:(mod_ ^ if platform = "mac" then "⇧Z" else "Y") ~action:(run "redo") ~disabled:read_only;
       Menubar.Separator;
@@ -62,14 +61,14 @@ let menus () =
       item "Find and replace" ~shortcut:(mod_ ^ "F") ~disabled:off ~action:(run_key "Mod-f");
       item "Go to line…" ~shortcut:(mod_ ^ alt ^ "G") ~disabled:off ~action:(run_key "Mod-Alt-g");
       item "Go to the definition" ~shortcut:"F12"
-        ~disabled:(off || not (flag (call "isTexFile" [| (Js.nullable Jv.of_jstr (open_path ())) |])))
-        ~action:(fun () -> ignore (Jv.call (editor ()) "focus" [||]); fn "goToDefinition" ());
+        ~disabled:(off || not (App_definitions.is_tex_file (Js.nullable Jv.of_jstr (open_path ()))))
+        ~action:(fun () -> ignore (Jv.call (editor ()) "focus" [||]); ignore (App_definitions.go_to_definition None));
       item "Back from the definition" ~shortcut:(alt ^ ",")
-        ~disabled:(Jv.to_int (Jv.get (get "definitionStack") "length") = 0)
-        ~action:(fun () -> ignore (Jv.call (editor ()) "focus" [||]); fn "goBack" ());
+        ~disabled:(Jv.to_int (Jv.get App_definitions.definition_stack "length") = 0)
+        ~action:(fun () -> ignore (Jv.call (editor ()) "focus" [||]); ignore (App_definitions.go_back ()));
       Menubar.Separator;
-      item "Show the line in the preview" ~shortcut:(alt ^ "Enter") ~disabled:off ~hidden:(flag (call "showCursor" [||]))
-        ~action:(fn "showInPreview") ]
+      item "Show the line in the preview" ~shortcut:(alt ^ "Enter") ~disabled:off ~hidden:(App_tags.show_cursor ())
+        ~action:(fun () -> ignore (App_tags.show_in_preview ())) ]
     @ (if ai_enabled () then
          [ Menubar.Separator;
            item "Explain the selection with AI" ~disabled:(not text) ~action:(fun () -> ask_ai (v "Explain the selected text."));
@@ -124,7 +123,7 @@ let menus () =
       item "TeX Live" ~submenu:(List.map (fun b ->
           let same = Jv.strict_equal (Jv.get b "name") (Jv.get bundle "name") in
           item' (str (Jv.get b "title")) ~checked:same
-            ~action:(fun () -> if not same then ignore (call "changeBundle" [| Jv.get b "name" |]))) bundles);
+            ~action:(fun () -> if not same then ignore (App_settings.change_bundle (Jv.get b "name")))) bundles);
       Menubar.Separator;
       item "Rebuild from scratch" ~action:(click "run") ~disabled:(flag (Dom.get_prop (el "run") "disabled")) ] in
   [ { Menubar.label = v "Project"; title = None; items = project_menu };
@@ -147,5 +146,3 @@ let setup () =
     let storage = Jv.get (Jv.get Jv.global "navigator") "storage" in
     if not (Jv.is_none storage) && not (Jv.is_none (Jv.get storage "persist")) then ignore (Jv.call storage "persist" [||])
   end
-
-let exports = Jv.obj [| "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined) |]

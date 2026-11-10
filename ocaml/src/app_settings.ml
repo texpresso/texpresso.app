@@ -33,7 +33,7 @@ let set_theme () =
     "content" (Jv.of_string (if dark then "#1c1d20" else "#ffffff"));
   ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [|
       "effects", Jv.call ((Lazy.force editor_theme)) "reconfigure" [| (if dark then Cm.get "oneDark" else Jv.of_list Fun.id []) |] |] |]);
-  ignore (call "pageColors" [||])
+  App_preview.page_colors ()
 
 (* Vim keys (vendor/codemirror/vim.js, loaded the first time they are
    turned on), before the other keys of the editor. :w saves the edits. *)
@@ -54,7 +54,7 @@ let vim_shared_undo m =
     let shared_file () =
       let path = (Js.nullable Jv.of_jstr (open_path ())) in
       Js.truthy path && Js.truthy (Jv.call (state_texts) "get" [| path |]) in
-    let run_key ks = call "runKey" [| Jv.of_list Jv.of_string ks |] in
+    let run_key ks = Jv.of_bool (App_tags.run_key ks) in
     Jv.set commands "undo" (Jv.callback ~arity:1 (fun cm ->
         if shared_file () then run_key [ "Mod-z" ] else Jv.apply undo [| cm |]));
     Jv.set commands "redo" (Jv.callback ~arity:1 (fun cm ->
@@ -96,7 +96,7 @@ let set_keys () : unit Fut.t =
 (* Licenses whose works come with their sources *)
 let copyleft = Js.re "GPL|MPL|EPL|EUPL|CC-BY-SA|OFL"
 
-let spell_mode () = call "spellMode" [||]
+let spell_mode () = Jv.of_string (hooks.spell_mode ())
 let spell_langs_enabled () =
   let custom = not (strict (spell_mode ()) (Jv.of_string "custom")) in
   List.iter (fun i -> Dom.set_prop i "disabled" (Jv.of_bool custom)) (Dom.query_all (el "spell-langs") "input")
@@ -218,7 +218,7 @@ let fill_form () =
   Jv.set (f "vim") "checked" (setting "vim");
   Jv.set (f "spell") "value" (spell_mode ());
   set_checked (f "spellAuto") (or_true "spellAuto");
-  ignore (Jv.call (call "dictionaryList" [||]) "then" [| Jv.callback ~arity:1 (fun dicts ->
+  ignore (Jv.call (hooks.dictionary_list ()) "then" [| Jv.callback ~arity:1 (fun dicts ->
       let chosen d = if includes (spell_langs ()) (Jv.get d "file") then 0 else 1 in
       let dicts = List.stable_sort (fun a b -> compare (chosen a) (chosen b))
           (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| dicts |])) in
@@ -359,10 +359,10 @@ let changed e =
       App_layout.apply_layout ();
       set_theme ();
       if vim_changed then ignore (set_keys ());
-      if spell_changed then ignore (call "setSpell" [||]);
-      if power_changed then ignore (call "sendPower" [||]);
+      if spell_changed then hooks.set_spell ();
+      if power_changed then App_compile.send_power ();
       Option.iter Overlay.update !the_overlay;
-      ignore (call "markCursor" [| Jv.obj [| "scroll", Jv.true' |] |])
+      App_tags.mark_cursor ~scroll:true ()
     end
 
 let setup () =
@@ -403,15 +403,4 @@ let setup () =
   Dom.on' (el "settings") Ev.click (fun _ -> show_settings Jv.undefined);
   ignore (Jv.call (El.to_jv (form ())) "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun e -> changed e; Jv.undefined) |])
 
-let exports =
-  let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) f in
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "setTheme", Jv.callback ~arity:1 (fun _ -> set_theme (); Jv.undefined);
-    "setKeys", Jv.callback ~arity:1 (fun _ -> promise (Fut.map (fun () -> Ok ()) (set_keys ())));
-    "keys", Jv.callback ~arity:1 (fun _ -> !keys);
-    "showSettings", Jv.callback ~arity:1 (fun topic -> show_settings topic; Jv.undefined);
-    "changeSetting", Jv.callback ~arity:2 (fun name value -> change_setting name value; Jv.undefined);
-    "changeEngine", Jv.callback ~arity:1 (fun name -> promise (change_engine name));
-    "changeBundle", Jv.callback ~arity:1 (fun name -> promise (change_bundle name));
-  |]
+let () = hooks.change_engine <- (fun name -> ignore (change_engine (Jv.of_jstr name)))
