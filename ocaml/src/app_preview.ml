@@ -27,68 +27,65 @@ let project_file_nocase name =
     List.find_opt (fun p -> Jstr.equal (Js.Str.lower p) lower)
       (Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (files ()) "keys" [||] |]))
 
-(* The list of the bundle, loaded again at the next file if it could not
-   be: a promise *)
+(* The list of the bundle (None: it could not be loaded, tried again at the
+   next file) *)
 let bundle_list = ref None
 let list_of_bundle () =
   match !bundle_list with
-  | Some p -> p
+  | Some f -> f
   | None ->
-    let prefetch = Prefetch.exports in
-    let p = Jv.apply (cons prefetch "loadList") [| get "bundle"; cons prefetch "STARTUP_DELAYS" |] in
-    let p = Jv.call p "catch" [| Jv.callback ~arity:1 (fun err ->
-        Console.error [ err ];
-        bundle_list := None;
-        Jv.null) |] in
-    bundle_list := Some p;
-    p
+    let bundle = get "bundle" in
+    let f = Fut.map (function
+        | Ok list -> Some list
+        | Error msg -> Console.error [ Jv.of_string msg ]; bundle_list := None; None)
+        (Prefetch.load_list ~delays:Prefetch.startup_delays ~list:(Jv.to_string (Jv.get bundle "list"))
+           ~files:(Jv.to_string (Jv.get bundle "files")) ()) in
+    bundle_list := Some f;
+    f
+
+(* The names of the files of the bundle *)
+let bundle_names () =
+  Fut.map (function Some (list : Prefetch.list) -> list.names | None -> [||]) (list_of_bundle ())
 
 (* Bundle files of the renderer: downloaded ahead when the worker says they
    will be needed *)
-let bundle_files = lazy (
-  let prefetch = Prefetch.exports in
-  Jv.new' (cons prefetch "Prefetcher") [| Jv.callback ~arity:1 (fun name ->
-      Fut.to_promise ~ok:Fun.id (Sync.guard (fun () ->
-          let* list = Sync.await_js (list_of_bundle ()) in
-          if Jv.is_none list || not (Jv.to_bool (Jv.call list "has" [| name |])) then ok Jv.null
-          else
-            let url = Jv.apply (cons prefetch "fileUrl") [| list; name |] in
-            let* got = Sync.await_js (Jv.apply (cons prefetch "fetchRetrying") [| url; Jv.get list "hashed" |]) in
-            ok (Jv.get got "data")))); Jv.of_int 6 |])
+let bundle_files = Prefetch.create ~jobs:6 (fun name _ ->
+    Fut.bind (list_of_bundle ()) (function
+        | Some (list : Prefetch.list) when Hashtbl.mem list.folders name ->
+          Fut.map (fun { Prefetch.data; _ } -> Ok data)
+            (Prefetch.fetch_retrying ~hashed:list.hashed (Prefetch.file_url list name))
+        | _ -> Fut.return (Ok None)))
 
 (* Bundle files downloading, next to the status mark: those of the worker
    and of the renderer. The file waited for, or how many. *)
-let downloads = lazy (
-  let state () = Jv.obj [| "name", Jv.null; "count", Jv.of_int 0 |] in
-  Jv.obj [| "worker", state (); "page", state () |])
+type downloads = { mutable name : string option; mutable count : int }
+let worker_downloads = { name = None; count = 0 }
+let page_downloads = { name = None; count = 0 }
 
 let show_downloads () =
-  let d = Lazy.force downloads in
-  let worker = Jv.get d "worker" and page = Jv.get d "page" in
-  let count = Jv.to_int (Jv.get worker "count") + Jv.to_int (Jv.get page "count") in
-  let name = let n = Jv.get worker "name" in if Jv.is_none n then Jv.get page "name" else n in
+  let count = worker_downloads.count + page_downloads.count in
+  let name = match worker_downloads.name with Some _ as n -> n | None -> page_downloads.name in
   let el = el "downloads" in
   Dom.set_prop el "hidden" (Jv.of_bool (count = 0));
   if count <> 0 then begin
     let files = Printf.sprintf "%d file%s" count (if count > 1 then "s" else "") in
-    if Jv.is_none name then begin
+    match name with
+    | None ->
       Dom.set_text el (v ("↓ " ^ files));
       Dom.set_prop el "title" (Jv.of_string ("Downloading " ^ files ^ " ahead"))
-    end else begin
-      Dom.set_text el (Jstr.append (v "↓ ") (str name));
-      Dom.set_prop el "title" (Jv.of_jstr (Jstr.concat [ v "Downloading "; str name;
-                                                        (if count > 1 then v (Printf.sprintf " (%d files in all)" count) else Jstr.empty) ]))
-    end
+    | Some name ->
+      Dom.set_text el (v ("↓ " ^ name));
+      Dom.set_prop el "title" (Jv.of_string ("Downloading " ^ name
+                                             ^ (if count > 1 then Printf.sprintf " (%d files in all)" count else "")))
   end
 
-let load_file name =
-  let name = Js.replace (Lazy.force leading_dots) ~by:"" name in
-  match project_file_nocase name with
-  | Some path -> Jv.call (Jv.get Jv.global "Promise") "resolve" [| file path |]
-  | None -> Jv.call (Lazy.force bundle_files) "get" [| Jv.of_jstr name |]
-
+(* A file of the project (or one whose name differs only by case), else of
+   the bundle *)
 let load name =
-  Fut.map (function Ok b when Js.truthy b -> Some (Tarray.of_jv b) | _ -> None) (Js.await_js (load_file (Jstr.v name)))
+  let name = Jstr.to_string (Js.replace (Lazy.force leading_dots) ~by:"" (Jstr.v name)) in
+  match project_file_nocase (Jstr.v name) with
+  | Some path -> let b = file path in Fut.return (if Js.truthy b then Some (Tarray.of_jv b) else None)
+  | None -> Prefetch.get bundle_files name
 
 let current () = (preview ()).current
 let project_name () = (project_ml ()).name
@@ -258,11 +255,11 @@ let page_colors () =
 
 let setup () =
   let page_report = ref None in
-  Jv.set (Lazy.force bundle_files) "onChange" (Jv.callback ~arity:1 (fun state ->
-      Jv.set (Lazy.force downloads) "page" state;
+  bundle_files.on_change <- Some (fun ~name ~count ->
+      page_downloads.name <- name;
+      page_downloads.count <- count;
       if !page_report = None then
-        page_report := Some (G.request_animation_frame (fun _ -> page_report := None; show_downloads ()));
-      Jv.undefined));
+        page_report := Some (G.request_animation_frame (fun _ -> page_report := None; show_downloads ())));
   let viewer = Render.create load in
   the_viewer := Some viewer;
   Dom.on' (el "slide-window") Ev.click (fun _ -> Slide_window.toggle ());
@@ -319,12 +316,10 @@ let setup () =
   the_overlay := Some overlay;
   let zoom = Jv.get (Jv.get (project ()) "meta") "zoom" in
   if Js.truthy zoom then preview.mode <- Preview.mode_of zoom;
-  Jv.obj [| "slideWindow", Slide_window.to_js ();
-            "bundleFiles", Lazy.force bundle_files; "downloads", Lazy.force downloads |]
+  Jv.obj [| "slideWindow", Slide_window.to_js () |]
 
 let exports =
   Jv.obj [|
     "setup", Jv.callback ~arity:1 (fun _ -> setup ());
-    "listOfBundle", Jv.callback ~arity:1 (fun _ -> list_of_bundle ());
     "showDownloads", Jv.callback ~arity:1 (fun _ -> show_downloads (); Jv.undefined);
   |]

@@ -9,7 +9,7 @@ const config = {
     //   files   address of the files
     //   list    their names, one per line; deployed, '@folder' lines say
     //           in which folder of files/ the names after them are, and
-    //           its first line how they are stored (see ui/prefetch.js)
+    //           its first line how they are stored (see ocaml/src/prefetch.ml)
     //   deps    what to download together (make-prefetch.py)
     //   format  the format, made from the bundle for this build of the engine
     //   luatexFormat  the format of the LuaTeX engine, if the bundle has one:

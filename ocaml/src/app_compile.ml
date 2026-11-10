@@ -540,12 +540,14 @@ let on_worker_message e =
         idle_ms := !idle_ms +. Float.min (Jv.to_float (Jv.get data "ms")) (now () -. !change_start -. !idle_ms);
       App_outline.set_engine_held false
     | "failed" -> on_failed (Jv.get data "message")
-    | "prefetch" -> ignore (Jv.call (get "bundleFiles") "want" [| Jv.get data "names" |])
+    | "prefetch" -> Prefetch.want App_preview.bundle_files (Jv.to_list Jv.to_string (Jv.get data "names"))
     | "downloads" ->
-      Jv.set (get "downloads") "worker" (Jv.obj [| "name", Jv.get data "name"; "count", Jv.get data "count" |]);
+      let name = Jv.get data "name" in
+      App_preview.worker_downloads.name <- (if Jv.is_none name then None else Some (Jv.to_string name));
+      App_preview.worker_downloads.count <- Jv.to_int (Jv.get data "count");
       App_preview.show_downloads ()
     | "file" -> (* a font the worker downloaded *)
-      ignore (Jv.call (get "bundleFiles") "put" [| Jv.get data "name"; Jv.get data "data" |])
+      Prefetch.put App_preview.bundle_files (Jv.to_string (Jv.get data "name")) (Tarray.of_jv (Jv.get data "data"))
     | "network" ->
       (* A bundle file could not be downloaded, even after a few attempts:
          TeX went on as if it did not exist *)
