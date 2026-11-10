@@ -3,8 +3,7 @@
    (sync.ml). Also: the dialog asking what the files of a folder or of a
    repository (app_github) replace or join, the first time.
 
-   The sync is the object of JavaScript of Sync (the script's folderSync),
-   its link JSON.
+   The sync is App.folder_sync, its link JSON (stored by Project).
 
    (A port of a section of the script of index.html.) *)
 
@@ -14,15 +13,13 @@ open App
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
-let folder_sync () = get "folderSync"
-let set_folder_sync x = Jv.set !js "folderSync" x
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 
-let same_text text data =
+let same_text text (data : Tarray.uint8) =
   let bytes = Js.encode text in
   let n = Tarray.length bytes in
-  n = Jv.to_int (Jv.get data "length")
-  && (let rec from i = i >= n || (Js.byte bytes i = Jv.to_int (Jv.Jarray.get data i) && from (i + 1)) in from 0)
+  n = Tarray.length data
+  && (let rec from i = i >= n || (Js.byte bytes i = Js.byte data i && from (i + 1)) in from 0)
 
 (* ⇄ (a folder on disk) or ☁ (Dropbox) stays pressed while the project is
    linked (synced or waiting for Reconnect); pressed again, it unlinks *)
@@ -36,11 +33,11 @@ let kind_of link = if Jv.is_none link then None else let k = Jv.get link "kind" 
 let linked link =
   let kind = kind_of link in
   let is k = match kind with Some x -> Jv.strict_equal x (Jv.of_string k) | None -> false in
-  let name = let s = folder_sync () in if Jv.is_none s then Jv.undefined else Jv.get s "name" in
+  let name = match !folder_sync with Some s -> Sync.name s | None -> Jstr.empty in
   let folder = el "link-folder" and dropbox = el "link-dropbox" in
   if not (El.class' (v "unavailable") folder) then begin
     El.set_at (v "aria-pressed") (Some (v (if is "folder" then "true" else "false"))) folder;
-    Dom.set_prop folder "title" (Jv.of_jstr (if is "folder" then Jstr.concat [ v "Stop syncing with "; str name; v " (the files stay on both sides)" ]
+    Dom.set_prop folder "title" (Jv.of_jstr (if is "folder" then Jstr.concat [ v "Stop syncing with "; name; v " (the files stay on both sides)" ]
                                              else v folder_title))
   end;
   El.set_at (v "aria-pressed") (Some (v (if is "dropbox" then "true" else "false"))) dropbox;
@@ -55,12 +52,11 @@ let linked link =
 (* The open file through the editor (its cursor and undo kept), when its
    text is UTF-8; the others into the project *)
 let apply entries =
-  let rest = ref [] in
-  List.iter (fun e ->
-      let path = Jv.Jarray.get e 0 and data = Jv.Jarray.get e 1 in
+  let rest = List.filter (fun (path, data) ->
       let text =
-        if Jv.strict_equal path (get "openPath") && not (source_hidden ()) && Project.is_text (Jv.to_jstr path) data
-        then Some (Project.decode_text (Tarray.of_jv data)) else None in
+        if Jv.strict_equal (Jv.of_jstr path) (get "openPath") && not (source_hidden ())
+           && Project.is_text path (Tarray.to_jv data)
+        then Some (Project.decode_text data) else None in
       match text with
       | Some text when same_text text data ->
         let editor = editor () in
@@ -75,70 +71,65 @@ let apply entries =
         let b = !b in
         ignore (Jv.call editor "dispatch" [| Jv.obj [| "changes", Jv.obj [|
             "from", Jv.of_int a; "to", Jv.of_int (ld - b); "insert", Jv.of_jstr (Jstr.slice ~start:a ~stop:(lt - b) text) |] |] |]);
-        save_edits ()
-      | _ -> rest := e :: !rest)
-    (Jv.to_list Fun.id entries);
-  if !rest <> [] then ignore (Jv.call (project ()) "putAll" [| Jv.of_list Fun.id (List.rev !rest) |])
+        save_edits ();
+        false
+      | _ -> true)
+      entries in
+  if rest <> [] then
+    ignore (Jv.call (project ()) "putAll"
+              [| Jv.of_list (fun (p, d) -> Jv.of_list Fun.id [ Jv.of_jstr p; Tarray.to_jv d ]) rest |])
 
-let hooks = lazy (Jv.obj [|
-    "before", Jv.callback ~arity:1 (fun _ -> save_edits (); Jv.undefined);
-    "apply", Jv.callback ~arity:1 (fun entries -> apply entries; Jv.undefined);
-    "remove", Jv.callback ~arity:1 (fun paths ->
-        List.iter (fun p -> ignore (Jv.call (project ()) "remove" [| p |])) (Jv.to_list Fun.id paths); Jv.undefined);
-    "confirm", Jv.callback ~arity:1 (fun text -> Jv.call Jv.global "confirm" [| text |]);
-    "status", Jv.callback ~arity:2 (fun state text ->
-        let box = el "folder-box" in
-        Dom.set_prop box "hidden" Jv.false';
-        Jv.set (Dom.get_prop box "dataset") "state" state;
-        Dom.set_prop (el "folder-status") "textContent" text;
-        Dom.set_prop (el "folder-status") "title" text;
-        Dom.set_prop (el "folder-reconnect") "hidden" (Jv.of_bool (not (Jv.strict_equal state (Jv.of_string "permission"))));
-        let is s = Jv.strict_equal state (Jv.of_string s) in
-        if is "error" then ignore (call "notify" [| text; Jv.true' |]);
-        if is "conflict" then notify (str text);
-        if is "stopped" then begin
-          set_folder_sync Jv.null;
-          linked Jv.null;
-          notify (str text)
-        end;
-        Jv.undefined);
-  |])
+let hooks : Sync.hooks = {
+  before = save_edits;
+  apply;
+  remove_paths = (fun paths -> List.iter (fun p -> ignore (Jv.call (project ()) "remove" [| Jv.of_jstr p |])) paths);
+  confirm = (fun text -> Js.truthy (Jv.call Jv.global "confirm" [| Jv.of_jstr text |]));
+  status = (fun state text ->
+      let box = el "folder-box" in
+      Dom.set_prop box "hidden" Jv.false';
+      Jv.set (Dom.get_prop box "dataset") "state" (Jv.of_string state);
+      Dom.set_prop (el "folder-status") "textContent" (Jv.of_jstr text);
+      Dom.set_prop (el "folder-status") "title" (Jv.of_jstr text);
+      Dom.set_prop (el "folder-reconnect") "hidden" (Jv.of_bool (state <> "permission"));
+      match state with
+      | "error" -> ignore (call "notify" [| Jv.of_jstr text; Jv.true' |])
+      | "conflict" -> notify text
+      | "stopped" ->
+        folder_sync := None;
+        linked Jv.null;
+        notify text
+      | _ -> ());
+}
 
 let message err = str (Jv.get err "message")
 
 let start_folder link : unit Fut.or_error =
-  let s = folder_sync () in
-  if not (Jv.is_none s) then ignore (Jv.call s "stop" [||]);
+  Option.iter Sync.stop !folder_sync;
   let dropbox = Jv.strict_equal (Jv.get link "kind") (Jv.of_string "dropbox") in
-  let start remote =
-    let s = Jv.new' (Jv.get Sync.exports "Sync")
-        [| project (); (if dropbox then link else Folder.upgrade_folder_link link); remote; Lazy.force hooks |] in
-    set_folder_sync s;
-    linked link;
-    ignore (Jv.call s "start" [||]) in
-  let failed err =
+  match if dropbox then Dropbox.remote link else Folder.remote (Jv.get link "handle") with
+  | exception Jv.Error err ->
     Console.warn [ Jv.of_string "sync:"; Jv.of_error err ];
-    ignore (call "notify" [| Jv.of_jstr (Jstr.append (v "Cannot sync: ") (message (Jv.repr err))); Jv.true' |]) in
-  if dropbox then
-    Fut.bind (Sync.guard (fun () ->
-        let* m = Sync.await_js (call "loadDropbox" [||]) in
-        ok (Jv.new' (Jv.get m "DropboxRemote") [| link |]))) (function
-        | Error err -> failed err; ok ()
-        | Ok remote -> Sync.guard (fun () -> start remote; ok ()))
-  else
-    match Jv.new' (Jv.get Folder.exports "FolderRemote") [| Jv.get link "handle" |] with
-    | exception Jv.Error err -> failed err; ok ()
-    | remote -> Sync.guard (fun () -> start remote; ok ())
+    ignore (call "notify" [| Jv.of_jstr (Jstr.append (v "Cannot sync: ") (message (Jv.repr err))); Jv.true' |]);
+    ok ()
+  | remote ->
+    Sync.guard (fun () ->
+        let s = Sync.create (project_ml ()) (if dropbox then link else Folder.upgrade_folder_link link) remote hooks in
+        folder_sync := Some s;
+        linked link;
+        ignore (Sync.start s);
+        ok ())
 
 let unlink ?(quiet = false) () : unit Fut.or_error =
-  let s = folder_sync () in
-  let where = Jv.get (Jv.get s "remote") "where" in
-  ignore (Jv.call s "stop" [||]);
-  set_folder_sync Jv.null;
-  linked Jv.null;
-  let* () = Project.set_folder (project_ml ()).id Jv.null in
-  if not quiet then notify (Jstr.concat [ v "No longer synced: the files stay in "; str where; v " and in the project." ]);
-  ok ()
+  match !folder_sync with
+  | None -> ok ()
+  | Some s ->
+    let where = s.remote.where () in
+    Sync.stop s;
+    folder_sync := None;
+    linked Jv.null;
+    let* () = Project.set_folder (project_ml ()).id Jv.null in
+    if not quiet then notify (Jstr.concat [ v "No longer synced: the files stay in "; where; v " and in the project." ]);
+    ok ()
 
 (* What the folder's (or repository's) files replace or join, the first
    time *)
@@ -201,14 +192,14 @@ let link_to link name there : unit Fut.or_error =
 
 (* Already synced with something else: stop that first? *)
 let switching_from kind : bool Fut.or_error =
-  let s = folder_sync () in
-  if Jv.is_none s then ok true
-  else
-    let k = Jv.get (Jv.get s "link") "kind" in
+  match !folder_sync with
+  | None -> ok true
+  | Some s ->
+    let k = Jv.get s.link "kind" in
     let k = if Jv.is_none k then Jv.of_string "folder" else k in
     if Jv.strict_equal k (Jv.of_string kind) then let* () = unlink () in ok false
     else if not (Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr (Jstr.concat [
-        v "Stop syncing with "; str (Jv.get (Jv.get s "remote") "where"); v "? (the files stay there and in the project)" ]) |]))
+        v "Stop syncing with "; s.remote.where (); v "? (the files stay there and in the project)" ]) |]))
     then ok false
     else let* () = unlink ~quiet:true () in ok true
 
@@ -217,8 +208,6 @@ let li ~text = let l = Dom.el "li" in Dom.set_prop l "className" (Jv.of_string "
 
 (* The Dropbox folder to sync with, chosen in a dialog: its path, or null *)
 let choose_dropbox_folder () : Jv.t Fut.or_error =
-  let* m = Sync.await_js (call "loadDropbox" [||]) in
-  let dropbox = Jv.get m "Dropbox" in
   let dialog = el "dropbox-dialog" and list = el "dropbox-folders" in
   let path = ref Jstr.empty in
   let rec show to_ : unit Fut.t =
@@ -241,7 +230,7 @@ let choose_dropbox_folder () : Jv.t Fut.or_error =
             if folders = [] then El.set_children list [ li ~text:(v "No folders here") ]
           end
         | Error err -> El.set_children list [ li ~text:(message (Jv.repr err)) ])
-      (Sync.guard (fun () -> Sync.await_js (Jv.call dropbox "folders" [| Jv.of_jstr to_ |]))) in
+      (Sync.guard (fun () -> Dropbox.folders (Jv.of_jstr to_))) in
   let set_onclick id f = Dom.set_prop (el id) "onclick" (Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined)) in
   set_onclick "dropbox-up" (fun () ->
       let p = !path in
@@ -254,15 +243,16 @@ let choose_dropbox_folder () : Jv.t Fut.or_error =
           ignore (Fut.map (function
               | Ok made -> ignore (show (Jv.to_jstr made))
               | Error err -> notify_error (Jstr.append (v "Cannot make the folder: ") (message (Jv.repr err))))
-              (Sync.guard (fun () -> Sync.await_js (Jv.call dropbox "createFolder" [| Jv.of_jstr (Jstr.concat [ !path; v "/"; name ]) |]))))
+              (Sync.guard (fun () -> Dropbox.create_folder (Jv.of_jstr (Jstr.concat [ !path; v "/"; name ])))))
       end);
   set_onclick "dropbox-disconnect" (fun () ->
       ignore (Jv.call (El.to_jv dialog) "close" [||]);
       ignore (Fut.map (function Ok _ -> notify (v "Disconnected from Dropbox") | Error _ -> ())
-                (Sync.await_js (Jv.call dropbox "disconnect" [||]))));
-  ignore (Jv.call (Jv.call dropbox "accountName" [||]) "then" [| Jv.callback ~arity:1 (fun name ->
-      Dom.set_text (el "dropbox-account") (if Js.truthy name then Jstr.append (v "Dropbox of ") (str name) else v "Dropbox");
-      Jv.undefined) |]);
+                (Sync.guard Dropbox.disconnect)));
+  Fut.await (Sync.guard Dropbox.account_name) (function
+      | Ok name ->
+        Dom.set_text (el "dropbox-account") (if Js.truthy name then Jstr.append (v "Dropbox of ") (str name) else v "Dropbox")
+      | Error _ -> ());
   Dom.set_prop dialog "returnValue" (Jv.of_string "");
   ignore (Jv.call (El.to_jv dialog) "showModal" [||]);
   ignore (show Jstr.empty);
@@ -296,14 +286,11 @@ let setup () =
       if not switching then ok ()
       else
         let connected = Sync.guard (fun () ->
-            let* m = Sync.await_js (call "loadDropbox" [||]) in
-            let dropbox = Jv.get m "Dropbox" in
-            let* c = Sync.await_js (Jv.call dropbox "connected" [||]) in
-            let* _ = if Js.truthy c then ok Jv.undefined else Sync.await_js (Jv.call dropbox "connect" [||]) in
-            ok m) in
+            let* c = Dropbox.connected () in
+            if c then ok () else Fut.map (Result.map ignore) (Dropbox.connect ())) in
         Fut.bind connected (function
             | Error err -> notify_error (Jstr.append (v "Not connected to Dropbox: ") (message (Jv.repr err))); ok ()
-            | Ok m ->
+            | Ok () ->
               let* path = choose_dropbox_folder () in
               if Jv.is_null path then ok ()
               else if not (Js.truthy path)
@@ -311,34 +298,21 @@ let setup () =
               then ok ()
               else begin
                 save_edits ();
-                Fut.bind (Sync.guard (fun () -> Sync.await_js (Jv.call m "dropboxPaths" [| path |]))) (function
+                Fut.bind (Sync.guard (fun () -> Dropbox.dropbox_paths path)) (function
                     | Error err -> notify_error (Jstr.append (v "Cannot read the folder: ") (message (Jv.repr err))); ok ()
                     | Ok there ->
                       link_to (Jv.obj [| "kind", Jv.of_string "dropbox"; "path", path |])
                         (Jstr.append (v "Dropbox: ") (if Js.truthy path then str path else v "/"))
-                        (Jv.to_list Jv.to_jstr there))
+                        there)
               end)));
   Dom.on' (el "folder-reconnect") Ev.click (fun _ -> ignore (
-      let s = folder_sync () in
       Fut.map (function
           | Ok () -> Ok ()
           | Error err -> notify_error (Jstr.append (v "Cannot reconnect: ") (message (Jv.repr err))); Ok ())
         (Sync.guard (fun () ->
-             if Jv.is_none s then ok ()
-             else
-               let* allowed = Sync.await_js (Jv.call s "permitted" [| Jv.true' |]) in
-               if Js.truthy allowed then ignore (Jv.call (folder_sync ()) "start" [||]);
+             match !folder_sync with
+             | None -> ok ()
+             | Some s ->
+               let* allowed = Sync.permitted ~prompt:true s in
+               if allowed then Option.iter (fun s -> ignore (Sync.start s)) !folder_sync;
                ok ()))))
-
-let exports =
-  let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard f) in
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "hooks", Jv.callback ~arity:1 (fun _ -> Lazy.force hooks);
-    "startFolder", Jv.callback ~arity:1 (fun link -> promise (fun () -> start_folder link));
-    "askFolder", Jv.callback ~arity:5 (fun name there here doc kind ->
-        Fut.to_promise ~ok:Fun.id (Fut.map (fun x -> Ok x)
-                                     (ask_folder ?kind:(if Jv.is_undefined kind then None else Some (Jv.to_string kind))
-                                        (str name) (Jv.to_int there) (Jv.to_int here) (Js.truthy doc))));
-    "FOLDER_UNAVAILABLE", Jv.of_string unavailable;
-  |]

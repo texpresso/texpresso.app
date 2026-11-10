@@ -11,7 +11,7 @@
      flush t                (* write pending changes *)
 
      list (), create name entries, set_name id name, delete id,
-     folder id, set_folder id link  (* see ui/folder.js *)
+     folder id, set_folder id link  (* see folder.ml *)
 
    Listeners registered with on_change t f are called as f { put, remove }
    with the paths that changed; meta changes (main file...) call f {}.
@@ -326,9 +326,9 @@ let set_state key value : unit Fut.or_error =
     if Js.truthy value then put (store tx "state") value (state_key key) else delete (store tx "state") (state_key key);
     done_ tx
 
-(* What the project is synced with (ui/sync.js), in the state store: a
-   folder on disk { handle, base, prefer } (ui/folder.js), or a folder of
-   Dropbox { kind: 'dropbox', path, base, prefer } (ui/dropbox.js); or null *)
+(* What the project is synced with (sync.ml), in the state store: a
+   folder on disk { handle, base, prefer } (folder.ml), or a folder of
+   Dropbox { kind: 'dropbox', path, base, prefer } (dropbox.ml); or null *)
 let folder id = state ("folder:" ^ Jstr.to_string id)
 let set_folder id value = set_state ("folder:" ^ Jstr.to_string id) value
 

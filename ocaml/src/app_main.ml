@@ -88,9 +88,7 @@ let preview_js () =
   Js.getter o "scale" (fun () -> Jv.of_float (App.preview ()).scale);
   o
 
-(* loaders: { loadDropbox, loadGitHub }, the code of Dropbox and GitHub
-   loaded on demand (import() of index.html) *)
-let main loaders : unit Fut.or_error =
+let main () : unit Fut.or_error =
   let env = Jv.obj [||] in
   App.js := env;
   let set k x = Jv.set env k x in
@@ -102,8 +100,6 @@ let main loaders : unit Fut.or_error =
   set "openFile" (Jv.callback ~arity:3 (fun path line column ->
       let null x = if Jv.is_undefined x then Jv.null else x in
       Jv.call App_views.exports "openFile" [| path; null line; null column |]));
-  set "loadDropbox" (Jv.get loaders "loadDropbox");
-  set "loadGitHub" (Jv.get loaders "loadGitHub");
   set "decoder" (Jv.new' (Jv.get Jv.global "TextDecoder") [||]);
   (* The state of the document, the notices, the settings of this
      browser, the project opened, its bundle and engine: app_start.ml *)
@@ -136,8 +132,6 @@ let main loaders : unit Fut.or_error =
   ignore (Jv.call App_editor.exports "watchProject" [||]);
   setup App_files.exports;
   setup App_projects.exports;
-  (* the folder on disk the project is synced with, if any *)
-  set "folderSync" Jv.null;
   let* _ = await_js (Jv.call App_lock.exports "setup" [||]) in
   (* The colors of the pages of the preview (set once the preview is made) *)
   set "pageColors" (Jv.callback ~arity:1 (fun _ -> Jv.undefined));
@@ -199,8 +193,6 @@ let main loaders : unit Fut.or_error =
           Jv.undefined);
       "problems", thunk (fun () -> Jv.call App_problems.exports "list" [||]);
       "worker", thunk (fun () -> get "worker");
-      "folderSync", thunk (fun () -> get "folderSync");
-      "github", thunk (fun () -> Jv.call App_github.exports "repo" [||]);
       "written", thunk (fun () -> get "outputs"); "kept", thunk (fun () -> get "kept");
       "seeds", thunk (fun () -> Jv.call App_outputs.exports "outputSeeds" [||]);
       "exportPdf", fn App_compile.exports "exportPdf";
@@ -210,12 +202,11 @@ let main loaders : unit Fut.or_error =
   (* The main menu *)
   setup App_menu.exports;
   (* A folder on disk, Dropbox; a GitHub repository *)
-  ignore (Jv.call App_folder.exports "hooks" [||]);
-  setup App_folder.exports;
-  setup App_github.exports;
+  App_folder.setup ();
+  App_github.setup ();
   (* The links of the project restored; the main file, the run button *)
   let* _ = await_js (Jv.call App_start.exports "links" [||]) in
   ok ()
 
-let exports = Jv.callback ~arity:1 (fun loaders ->
-    Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard (fun () -> main loaders)))
+let exports = Jv.callback ~arity:1 (fun _ ->
+    Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard main))

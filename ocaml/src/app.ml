@@ -119,8 +119,9 @@ let session_set key value =
   with Jv.Error _ -> ()
 let reload () = ignore (Jv.call (Jv.get Jv.global "location") "reload" [||])
 
-(* The folder on disk the project is synced with (folder.ml), or null *)
-let folder_sync () = get "folderSync"
+(* The sync of the project with a folder on disk or of Dropbox (sync.ml),
+   if any *)
+let folder_sync : Sync.t option ref = ref None
 
 (* Files written by TeX: those of the current run (a Map: path → bytes),
    and those kept for the next visit ({ keep, files, over }, JSON) *)

@@ -14,7 +14,7 @@
 <p id="message">Connecting to Dropbox…</p>
 <script>
   // Where dropbox.com sends the login window back: the code goes to the app
-  // (ui/dropbox.js) through a BroadcastChannel, then the window closes
+  // (ocaml/src/dropbox.ml) through a BroadcastChannel, then the window closes
   const params = new URLSearchParams(location.search);
   const message = { state: params.get('state'), code: params.get('code'), error: params.get('error') };
   new BroadcastChannel('texpresso-dropbox').postMessage(message);
