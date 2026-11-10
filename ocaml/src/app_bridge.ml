@@ -8,6 +8,9 @@ let exports =
       "problems", App_problems.exports;
       "projects", App_projects.exports;
       "lock", App_lock.exports;
+      "outputs", App_outputs.exports;
+      "runs", App_runs.exports;
+      "outline", App_outline.exports;
     |] in
   Js.property o "leaving" ~get:(fun () -> Jv.of_bool !App.leaving)
     ~set:(fun x -> App.leaving := Js.truthy x; Jv.undefined);

@@ -121,3 +121,16 @@ let kept () = get "kept"
 let set_need_restart b = Jv.set !js "needRestart" (Jv.of_bool b)
 let compile () = ignore (call "compile" [||])
 let render_files () = ignore (call "renderFiles" [||])
+
+(* The editing state, of the editor and compilation sections *)
+let last_edit () = Jv.to_float (get "lastEdit")
+let busy () = Js.truthy (get "busy")
+let open_path () = let p = get "openPath" in if Jv.is_none p then None else Some (Jv.to_jstr p)
+(* path → EditorState of the files not open *)
+let states () = get "states"
+(* The tags of the run (tags.ml), or null *)
+let tag_index () = call "tagIndex" [||]
+let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
+
+(* The settings of this browser (the ⚙ dialog), JSON *)
+let settings () = get "settings"
