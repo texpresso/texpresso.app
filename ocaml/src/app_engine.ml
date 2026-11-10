@@ -45,12 +45,14 @@ let suggestion () =
   let other = if Jstr.equal engine (v "xetex") then v "luatex" else v "xetex" in
   if !fix_dismissed || not (List.exists (Jstr.equal other) (engines ())) then None
   else begin
-    let p = project () in
-    let main = Jv.get p "main" in
-    let data = if Js.truthy main then Jv.call (files ()) "get" [| main |] else main in
-    if not (Jv.is_undefined data) && (match magic_engine (text_of_data data) with Some e -> Jstr.equal e other | None -> false)
-    then Some { engine = other; why = Jstr.append (str main) (v " asks for it (% !TEX program)") }
-    else
+    let magic = match main () with
+      | Some main when not (Jstr.is_empty main) ->
+        Option.bind (file main) (fun data -> Option.map (fun e -> main, e) (magic_engine (decode (Tarray.to_jv data))))
+      | _ -> None in
+    match magic with
+    | Some (main, e) when Jstr.equal e other ->
+      Some { engine = other; why = Jstr.append main (v " asks for it (% !TEX program)") }
+    | _ ->
       let re = Lazy.force (if Jstr.equal other (v "luatex") then needs_luatex else needs_xetex) in
       List.find_map (fun block ->
           let block = Option.get (Js.group block 0) in
@@ -112,7 +114,7 @@ let first_error () =
       | Some line when line <> 0 ->
         Jstr.concat [ v " (";
                       (match p.file with
-                       | Some f when not (Jstr.is_empty f) && not (Jv.strict_equal (Jv.of_jstr f) (Jv.get (project ()) "main")) ->
+                       | Some f when not (Jstr.is_empty f) && not (is_main f) ->
                          Jstr.append f (v ", ")
                        | _ -> Jstr.empty);
                       v "line "; v (string_of_int line); v ")" ]

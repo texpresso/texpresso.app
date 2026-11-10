@@ -99,7 +99,7 @@ let state_of path =
             :: Authors.authorship ytext sh (fun () -> !App_sharing.show_authors)
             :: Lazy.force common))
       | _ ->
-        create_state (Jv.call Project.exports "decodeText" [| Jv.call (files ()) "get" [| path |] |])
+        create_state (Jv.of_jstr (Project.decode_text (Option.get (file (Jv.to_jstr path)))))
           (Lazy.force extensions) in
     ignore (Jv.call states "set" [| path; state |]);
     ignore (Jv.call state_texts "set" [| path; ytext |]);

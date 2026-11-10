@@ -21,14 +21,17 @@ let current () = (preview ()).current
 let count () = Preview.count (preview ())
 let goto page = Preview.goto (preview ()) page
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
-let meta () = Jv.get (project ()) "meta"
+let meta () = (project ()).meta
 
 let main_text () =
-  let main = Jv.get (project ()) "main" in
-  if Js.truthy main && has_file (Jv.to_jstr main) then
-    if (match open_path () with Some p -> Jv.strict_equal (Jv.of_jstr p) main | None -> false) then doc_text ()
-    else Project.decode_text (Tarray.of_jv (file (Jv.to_jstr main)))
-  else Jstr.empty
+  match main () with
+  | Some main when not (Jstr.is_empty main) ->
+    (match file main with
+     | None -> Jstr.empty
+     | Some data ->
+       if (match open_path () with Some p -> Jstr.equal p main | None -> false) then doc_text ()
+       else Project.decode_text data)
+  | _ -> Jstr.empty
 
 (* The slide of the cursor, or None: the pages of its frame (the current
    one if it is among them: overlays), else the place of its line *)
@@ -162,7 +165,7 @@ let scroll_into_view pos =
 
 let setup () =
   Dom.on' (el "slides") Ev.click (fun _ ->
-      ignore (Jv.call (project ()) "setMeta" [| Jv.obj [| "slides", Jv.of_bool (not !slides) |] |]);
+      Project.set_meta (project ()) (Jv.obj [| "slides", Jv.of_bool (not !slides) |]);
       update_slides ());
   Dom.on' (el "present") Ev.click (fun _ ->
       let pages = El.to_jv (el "pages") in

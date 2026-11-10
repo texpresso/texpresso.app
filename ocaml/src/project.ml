@@ -51,11 +51,14 @@ let extension path =
   | None -> Jstr.empty
 
 (* Text files are edited, others are only previewed *)
-let is_text path (data : Jv.t) =
+let is_text path (data : Tarray.uint8 option) =
   List.mem (Jstr.to_string (extension path)) text_extensions
-  || (Js.truthy data && not (Jv.to_int (Jv.get data "length") > 1 lsl 20)
-      && not (Jv.to_bool (Jv.call data "includes" [| Jv.of_int 0 |]))
-      && Js.decode_fatal (Tarray.of_jv data) <> None)
+  || (match data with
+      | Some data ->
+        Tarray.length data <= 1 lsl 20
+        && not (Jv.to_bool (Jv.call (Tarray.to_jv data) "includes" [| Jv.of_int 0 |]))
+        && Js.decode_fatal data <> None
+      | None -> false)
 
 let decode_text (data : Tarray.uint8) =
   match Js.decode_fatal data with
@@ -241,7 +244,7 @@ let bundle_name (name : Jv.t) =
 (* The engine of a project: XeLaTeX for those made before there was a
    choice, and for an engine this version of the app does not know *)
 let engine_name (name : Jv.t) =
-  if Jv.to_bool (Jv.call (Config.get "ENGINES") "has" [| name |]) then name else Config.get "DEFAULT_ENGINE"
+  str (if Jv.to_bool (Jv.call (Config.get "ENGINES") "has" [| name |]) then name else Config.get "DEFAULT_ENGINE")
 
 let done_ tx : unit Fut.or_error =
   let fut, set = once () in
@@ -251,17 +254,22 @@ let done_ tx : unit Fut.or_error =
   Jv.set tx "onabort" failed;
   fut
 
+(* What changed in a project: the paths put (new or changed), those
+   removed, whether the main file changed *)
+type change = { put : Jstr.t list; remove : Jstr.t list; main_changed : bool }
+let change ?(put = []) ?(remove = []) ?(main_changed = false) () = { put; remove; main_changed }
+
 type t = {
   mutable db : Jv.t; (* null: nothing is saved *)
   id : Jstr.t;
   mutable name : Jstr.t;
   mutable share : Jv.t;
   mutable bundle : Jstr.t;
-  mutable engine : Jv.t;
+  mutable engine : Jstr.t;
   mutable record : Jv.t;
-  files : Jv.t; (* Map: path → Uint8Array *)
+  files : Jv.t; (* Map: path → Uint8Array, in the order they came *)
   mutable meta : Jv.t; (* { main, open, ... } *)
-  listeners : (Jv.t -> unit) Dynarray.t;
+  listeners : (change -> unit) Dynarray.t;
   unsaved : Tarray.uint8 option Js.Tbl.t; (* path → data | None (deleted) *)
   mutable meta_unsaved : bool;
   mutable save_timer : int;
@@ -280,10 +288,16 @@ let make db record =
 (* The files *)
 let file t path : Tarray.uint8 option =
   let d = Jv.call t.files "get" [| Jv.of_jstr path |] in if Jv.is_undefined d then None else Some (Tarray.of_jv d)
-let has t path = Jv.to_bool (Jv.call t.files "has" [| path |])
+let has t path = Jv.to_bool (Jv.call t.files "has" [| Jv.of_jstr path |])
+let size t = Jv.to_int (Jv.get t.files "size")
 let set_file t path (data : Tarray.uint8) = ignore (Jv.call t.files "set" [| Jv.of_jstr path; Tarray.to_jv data |])
 let delete_file t path = Jv.to_bool (Jv.call t.files "delete" [| Jv.of_jstr path |])
+(* The paths, in the order they came *)
 let keys t = Jv.to_list str (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call t.files "keys" [||] |])
+(* The files, in the order they came *)
+let entries t =
+  Jv.to_list (fun e -> str (Jv.Jarray.get e 0), Tarray.of_jv (Jv.Jarray.get e 1))
+    (Jv.call (Jv.get Jv.global "Array") "from" [| t.files |])
 
 let list () : Jv.t Fut.or_error =
   let* tx = transaction [ "projects" ] in
@@ -442,8 +456,6 @@ let notify t change =
     incr i
   done
 
-let paths_js names = Jv.of_list Jv.of_jstr names
-
 (* A sorted list of the paths *)
 let paths t =
   let a = Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call t.files "keys" [||] |] in
@@ -451,7 +463,9 @@ let paths t =
 
 let tex_files t = List.filter (fun p -> Jstr.equal (extension p) (v "tex")) (paths t)
 
-let main t = Jv.get t.meta "main"
+(* A field of the meta naming a file (main, open) *)
+let meta_path t k = let p = Jv.get t.meta k in if Jv.is_none p then None else Some (str p)
+let main t = meta_path t "main"
 
 (* Persistence: changes are written in batches *)
 
@@ -513,9 +527,9 @@ let set_meta t values =
   save_meta t
 
 let set_main ?(silent = false) t path =
-  Jv.set t.meta "main" path;
+  Jv.set t.meta "main" (Js.nullable Jv.of_jstr path);
   save_meta t;
-  if not silent then notify t (Jv.obj [| "main", path |])
+  if not silent then notify t (change ~main_changed:true ())
 
 let main_re = Js.re {|\\documentclass|\\begin\s*\{document\}|}
 let main_tex_re = Js.re {|(^|\/)main\.tex$|}
@@ -524,22 +538,25 @@ let main_tex_re = Js.re {|(^|\/)main\.tex$|}
 let guess_main t =
   let candidates = List.filter (fun p -> Js.test main_re (decode_text (Option.get (file t p)))) (tex_files t) in
   match List.find_opt (Js.test main_tex_re) candidates with
-  | Some p -> Jv.of_jstr p
+  | Some p -> Some p
   | None ->
     match candidates, tex_files t with
-    | p :: _, _ | [], p :: _ -> Jv.of_jstr p
-    | [], [] -> Jv.null
+    | p :: _, _ | [], p :: _ -> Some p
+    | [], [] -> None
 
 let put_file ?(silent = false) t path (data : Tarray.uint8) =
   set_file t path data;
   save t path (Some data);
-  if not (Js.truthy (main t)) && Jstr.equal (extension path) (v "tex") then set_main t (Jv.of_jstr path);
-  if not silent then notify t (Jv.obj [| "put", paths_js [ path ] |])
+  if (match main t with None -> true | Some m -> Jstr.is_empty m) && Jstr.equal (extension path) (v "tex") then
+    set_main t (Some path);
+  if not silent then notify t (change ~put:[ path ] ())
+
+let put_text ?silent t path text = put_file ?silent t path (Js.encode text)
 
 (* Several files at once (uploads) *)
 let put_all t entries =
   List.iter (fun (path, data) -> put_file ~silent:true t path data) entries;
-  notify t (Jv.obj [| "put", paths_js (List.map fst entries) |])
+  notify t (change ~put:(List.map fst entries) ())
 
 let is_meta t k path = Jv.strict_equal (Jv.get t.meta k) (Jv.of_jstr path)
 
@@ -548,7 +565,7 @@ let remove t path =
     save t path None;
     if is_meta t "main" path then set_main ~silent:true t (guess_main t);
     if is_meta t "open" path then set_meta t (Jv.obj [| "open", Jv.null |]);
-    notify t (Jv.obj [| "remove", paths_js [ path ] |])
+    notify t (change ~remove:[ path ] ())
   end
 
 let rename t from to_ =
@@ -561,12 +578,12 @@ let rename t from to_ =
     if is_meta t "main" from then Jv.set t.meta "main" (Jv.of_jstr to_);
     if is_meta t "open" from then Jv.set t.meta "open" (Jv.of_jstr to_);
     save_meta t;
-    notify t (Jv.obj [| "put", paths_js [ to_ ]; "remove", paths_js [ from ] |])
+    notify t (change ~put:[ to_ ] ~remove:[ from ] ())
   | _ -> ()
 
 (* Several renames at once (a folder moved): (from, to) pairs *)
 let rename_all t pairs =
-  let pairs = List.filter (fun (from, to_) -> not (Jstr.equal from to_) && has t (Jv.of_jstr from)) pairs in
+  let pairs = List.filter (fun (from, to_) -> not (Jstr.equal from to_) && has t from) pairs in
   if pairs <> [] then begin
     let moved = List.map (fun (from, to_) -> from, to_, Option.get (file t from)) pairs in
     List.iter (fun (from, _, _) -> ignore (delete_file t from); save t from None) moved;
@@ -578,9 +595,8 @@ let rename_all t pairs =
       moved;
     save_meta t;
     let targets = List.fold_left (fun acc (_, to_, _) -> if List.exists (Jstr.equal to_) acc then acc else acc @ [ to_ ]) [] moved in
-    notify t (Jv.obj [| "put", paths_js targets;
-                        "remove", paths_js (List.filter_map (fun (from, _, _) ->
-                            if List.exists (Jstr.equal from) targets then None else Some from) moved) |])
+    notify t (change ~put:targets ~remove:(List.filter_map (fun (from, _, _) ->
+        if List.exists (Jstr.equal from) targets then None else Some from) moved) ())
   end
 
 (* Several files deleted at once (a folder) *)
@@ -590,23 +606,23 @@ let remove_all t paths =
     List.iter (fun path -> save t path None) paths;
     if List.exists (is_meta t "main") paths then set_main ~silent:true t (guess_main t);
     if List.exists (is_meta t "open") paths then set_meta t (Jv.obj [| "open", Jv.null |]);
-    notify t (Jv.obj [| "remove", paths_js paths |])
+    notify t (change ~remove:paths ())
   end
 
 (* Empty folders, made in the files pane: kept with the project until a
    file goes in (the files alone say which folders exist) *)
-let folders t = let f = Jv.get t.meta "folders" in if Jv.is_none f then Jv.of_array Fun.id [||] else f
+let folders t = let f = Jv.get t.meta "folders" in if Jv.is_none f then [] else Jv.to_list str f
 
 let set_folders t folders =
-  let unique = Jv.call (Jv.get Jv.global "Array") "from" [| Jv.new' (Jv.get Jv.global "Set") [| folders |] |] in
-  set_meta t (Jv.obj [| "folders", Jv.call unique "sort" [||] |])
+  let unique = List.sort_uniq Jstr.compare folders in
+  set_meta t (Jv.obj [| "folders", Jv.of_list Jv.of_jstr unique |])
 
 let clear t : unit Fut.or_error =
   let paths = keys t in
   ignore (Jv.call t.files "clear" [||]);
   Js.Tbl.reset t.unsaved;
   t.meta <- Jv.obj [| "main", Jv.null; "open", Jv.null |];
-  let finish () = notify t (Jv.obj [| "remove", paths_js paths |]); ok () in
+  let finish () = notify t (change ~remove:paths ()); ok () in
   if Jv.is_null t.db then finish ()
   else
     let* tx = transaction_or_none ~mode:"readwrite" [ "files"; "meta" ] in
@@ -643,8 +659,8 @@ let set_bundle t bundle =
 
 let set_engine t engine =
   t.engine <- engine;
-  t.record <- merge t.record (Jv.obj [| "engine", engine |]);
-  update t.id (Jv.obj [| "engine", engine |])
+  t.record <- merge t.record (Jv.obj [| "engine", Jv.of_jstr engine |]);
+  update t.id (Jv.obj [| "engine", Jv.of_jstr engine |])
 
 let loaded t =
   (* Save pending changes when the page is hidden (or closed) *)
@@ -699,109 +715,67 @@ let open_ id : t Fut.or_error =
                       (Jv.to_list Fun.id keys);
                     if Js.truthy saved then ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| project.meta; saved |]);
                     (* Created with files: the main file is guessed *)
-                    if Jv.to_int (Jv.get project.files "size") <> 0 && not (has project (main project)) then
+                    if size project <> 0 && not (match main project with Some m -> has project m | None -> false) then
                       set_main ~silent:true project (guess_main project);
                     ok (loaded project)))))
 
-(* The class of project.js *)
+(* A project as an object of JavaScript, for the tests and the console
+   (window.texpresso.project), and the functions of the import page
+   (import.html) *)
 
 let promise ok f = Fut.to_promise ~ok (guard f)
 let undefined () = Jv.undefined
 let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 let pairs v f = List.map (fun p -> f (Jv.Jarray.get p 0) (Jv.Jarray.get p 1)) (Jv.to_list Fun.id v)
-let bytes_of data = if Jv.typeof data = v "string" then Jv.call (Lazy.force encoder) "encode" [| data |] else data
+let bytes_of data = Tarray.of_jv (if Jv.typeof data = v "string" then Jv.call (Lazy.force encoder) "encode" [| data |] else data)
+let paths_js names = Jv.of_list Jv.of_jstr names
 
-let rec to_js t =
+let to_js t =
   if Jv.is_undefined t.js then begin
     let silent o = Js.truthy (opt o "silent") in
     let o = Jv.obj [|
-        "_ml", Jv.repr t;
-        "discard", Jv.callback ~arity:1 (fun _ -> discard t; Jv.undefined);
-        "setName", Jv.callback ~arity:1 (fun name -> promise undefined (fun () -> set_name t (str name)));
-        "setShare", Jv.callback ~arity:1 (fun share -> promise undefined (fun () -> set_share t share));
-        "setBundle", Jv.callback ~arity:1 (fun bundle -> promise undefined (fun () -> set_bundle t (str bundle)));
-        "setEngine", Jv.callback ~arity:1 (fun engine -> promise undefined (fun () -> set_engine t engine));
-        "onChange", Jv.callback ~arity:1 (fun f -> on_change t (fun change -> ignore (Jv.apply f [| change |])); Jv.undefined);
-        "notify", Jv.callback ~arity:1 (fun change -> notify t change; Jv.undefined);
-        "paths", Jv.callback ~arity:1 (fun _ -> paths_js (paths t));
-        "texFiles", Jv.callback ~arity:1 (fun _ -> paths_js (tex_files t));
-        "put", Jv.callback ~arity:3 (fun path data o ->
-            put_file ~silent:(silent o) t (str path) (Tarray.of_jv (bytes_of data)); Jv.undefined);
-        "putAll", Jv.callback ~arity:1 (fun entries ->
-            put_all t (pairs entries (fun p d -> str p, Tarray.of_jv (bytes_of d))); Jv.undefined);
+        "put", Jv.callback ~arity:3 (fun path data o -> put_file ~silent:(silent o) t (str path) (bytes_of data); Jv.undefined);
+        "putAll", Jv.callback ~arity:1 (fun entries -> put_all t (pairs entries (fun p d -> str p, bytes_of d)); Jv.undefined);
         "remove", Jv.callback ~arity:1 (fun path -> remove t (str path); Jv.undefined);
-        "rename", Jv.callback ~arity:2 (fun from to_ -> rename t (str from) (str to_); Jv.undefined);
-        "renameAll", Jv.callback ~arity:1 (fun p -> rename_all t (pairs p (fun a b -> str a, str b)); Jv.undefined);
-        "removeAll", Jv.callback ~arity:1 (fun p -> remove_all t (Jv.to_list str p); Jv.undefined);
-        "folders", Jv.callback ~arity:1 (fun _ -> folders t);
-        "setFolders", Jv.callback ~arity:1 (fun f -> set_folders t f; Jv.undefined);
-        "guessMain", Jv.callback ~arity:1 (fun _ -> guess_main t);
-        "setMain", Jv.callback ~arity:2 (fun path o -> set_main ~silent:(silent o) t path; Jv.undefined);
-        "setMeta", Jv.callback ~arity:1 (fun values -> set_meta t values; Jv.undefined);
-        "clear", Jv.callback ~arity:1 (fun _ -> promise undefined (fun () -> clear t));
-        "save", Jv.callback ~arity:2 (fun path data ->
-            save t (str path) (if Js.truthy data then Some (Tarray.of_jv data) else None); Jv.undefined);
-        "saveMeta", Jv.callback ~arity:1 (fun _ -> save_meta t; Jv.undefined);
-        "flush", Jv.callback ~arity:1 (fun retry ->
-            let retry = Jv.is_undefined retry || Js.truthy retry in
-            promise undefined (fun () -> flush ~retry t));
+        "paths", Jv.callback ~arity:1 (fun _ -> paths_js (paths t));
+        "setMain", Jv.callback ~arity:2 (fun path o ->
+            set_main ~silent:(silent o) t (if Jv.is_none path then None else Some (str path)); Jv.undefined);
+        "setEngine", Jv.callback ~arity:1 (fun engine -> promise undefined (fun () -> set_engine t (str engine)));
+        "flush", Jv.callback ~arity:1 (fun _ -> promise undefined (fun () -> flush t));
       |] in
     Js.getter o "id" (fun () -> Jv.of_jstr t.id);
     Js.getter o "name" (fun () -> Jv.of_jstr t.name);
     Js.getter o "share" (fun () -> t.share);
     Js.getter o "bundle" (fun () -> Jv.of_jstr t.bundle);
-    Js.getter o "engine" (fun () -> t.engine);
-    Js.getter o "record" (fun () -> t.record);
+    Js.getter o "engine" (fun () -> Jv.of_jstr t.engine);
     Js.getter o "files" (fun () -> t.files);
     Js.getter o "meta" (fun () -> t.meta);
-    Js.getter o "main" (fun () -> main t);
+    Js.getter o "main" (fun () -> Js.nullable Jv.of_jstr (main t));
     t.js <- o
   end;
   t.js
 
-and of_js o : t = Obj.magic (Jv.get o "_ml")
-
-let exports =
-  let p f = promise Fun.id f in
-  let project = Jv.callback ~arity:2 (fun db record -> to_js (make (if Jv.is_none db then Jv.null else db) record)) in
-  let statics = [
-    "list", Jv.callback ~arity:1 (fun _ -> p list);
+(* The class Project of JavaScript, with the functions on all projects the
+   tests use *)
+let class_js =
+  let o = Jv.obj [||] in
+  List.iter (fun (k, f) -> Jv.set o k f) [
+    "list", Jv.callback ~arity:1 (fun _ -> promise Fun.id list);
     "create", Jv.callback ~arity:3 (fun name entries o ->
         let given k = let x = opt o k in if Jv.is_undefined x then None else Some x in
         let entries = if Jv.is_undefined entries then [] else pairs entries (fun path data -> str path, data) in
         promise Jv.of_jstr (fun () ->
             create ?share:(given "share") ?bundle:(given "bundle") ?engine:(given "engine") name entries));
-    "copy", Jv.callback ~arity:2 (fun id name -> p (fun () -> copy (str id) name));
-    "setName", Jv.callback ~arity:2 (fun id name -> promise undefined (fun () -> set_name_of (str id) name));
     "update", Jv.callback ~arity:2 (fun id values -> promise undefined (fun () -> update (str id) values));
-    "delete", Jv.callback ~arity:1 (fun id -> promise undefined (fun () -> delete_project (str id)));
-    "folder", Jv.callback ~arity:1 (fun id -> p (fun () -> folder (str id)));
-    "setFolder", Jv.callback ~arity:2 (fun id value -> promise undefined (fun () -> set_folder (str id) value));
-    "state", Jv.callback ~arity:1 (fun key -> p (fun () -> state (Jv.to_string key)));
-    "setState", Jv.callback ~arity:2 (fun key value -> promise undefined (fun () -> set_state (Jv.to_string key) value));
+  ];
+  o
+
+let exports =
+  Jv.obj [|
     "bring", Jv.callback ~arity:1 (fun o ->
         promise Jv.of_bool (fun () ->
             bring ~record:(Jv.get o "record") ~meta:(Jv.get o "meta")
               ~files:(pairs (Jv.get o "files") (fun a b -> a, b)) ~state:(pairs (Jv.get o "state") (fun a b -> a, b))));
     "bringState", Jv.callback ~arity:1 (fun entries ->
         promise undefined (fun () -> bring_state (pairs entries (fun a b -> a, b))));
-    "outputs", Jv.callback ~arity:1 (fun id -> p (fun () -> outputs (str id)));
-    "setOutputs", Jv.callback ~arity:2 (fun id value -> promise undefined (fun () -> set_outputs (str id) value));
-    "open", Jv.callback ~arity:1 (fun id ->
-        promise to_js (fun () -> open_ (if Jv.is_undefined id then Jv.null else id)));
-    "loaded", Jv.callback ~arity:1 (fun o -> to_js (loaded (of_js o)));
-  ] in
-  List.iter (fun (k, f) -> Jv.set project k f) statics;
-  Jv.obj [|
-    "Project", project;
-    "isText", Jv.callback ~arity:2 (fun path data -> Jv.of_bool (is_text (str path) data));
-    "decodeText", Jv.callback ~arity:1 (fun data -> Jv.of_jstr (decode_text (Tarray.of_jv data)));
-    "normalizePath", Jv.callback ~arity:1 (fun path ->
-        Js.nullable Jv.of_jstr (normalize_path (str path)));
-    "extension", Jv.callback ~arity:1 (fun path -> Jv.of_jstr (extension (str path)));
-    "onReplaced", Jv.callback ~arity:1 (fun f -> on_replaced (fun () -> ignore (Jv.apply f [||])); Jv.undefined);
-    "onBlocked", Jv.callback ~arity:1 (fun f -> on_blocked (fun () -> ignore (Jv.apply f [||])); Jv.undefined);
-    "FIRST_BUNDLE", Jv.of_jstr first_bundle;
-    "bundleName", Jv.callback ~arity:1 (fun name -> Jv.of_jstr (bundle_name name));
-    "engineName", Jv.callback ~arity:1 engine_name;
   |]

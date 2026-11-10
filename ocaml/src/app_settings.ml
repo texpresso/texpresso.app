@@ -71,7 +71,7 @@ let set_keys () : unit Fut.t =
             vim_module := Some m;
             ignore (Jv.call (Jv.get m "Vim") "defineEx" [| Jv.of_string "write"; Jv.of_string "w"; Jv.callback ~arity:1 (fun _ ->
                 save_edits ();
-                ignore (Jv.call (project ()) "flush" [||]);
+                ignore (Project.flush (project ()));
                 notify (v "Saved.");
                 Jv.undefined) |]);
             true
@@ -192,8 +192,8 @@ let render_bundles () =
   Jv.set select "disabled" (Jv.of_bool (size < 2));
   let everyone = if shared then v " Changed for everyone editing the project." else Jstr.empty in
   Dom.set_text (el "bundle-hint")
-    (if not (strict (Jv.get bundle "name") (Jv.get project "bundle")) then
-       Jstr.concat [ v "This project used "; str (Jv.get project "bundle"); v ", which this version of the app does not have." ]
+    (if not (strict (Jv.get bundle "name") (Jv.of_jstr project.bundle)) then
+       Jstr.concat [ v "This project used "; project.bundle; v ", which this version of the app does not have." ]
      else if size < 2 then v "The only version of TeX Live of this version of the app."
      else Jstr.append (v "Another version of TeX Live may typeset the document differently.") everyone);
   let engines = get "engines" and engine = get "engine" in
@@ -205,8 +205,8 @@ let render_bundles () =
   Jv.set select "disabled" (Jv.of_bool (n < 2));
   let title = str (Jv.get bundle "title") in
   Dom.set_text (el "engine-hint")
-    (if not (strict engine (Jv.get project "engine")) then
-       Jstr.concat [ v "This project used "; str (engine_title (Jv.get project "engine")); v ", which "; title; v " does not have here." ]
+    (if not (strict engine (Jv.of_jstr project.engine)) then
+       Jstr.concat [ v "This project used "; str (engine_title (Jv.of_jstr project.engine)); v ", which "; title; v " does not have here." ]
      else if n < 2 then Jstr.concat [ title; v " has only "; str (engine_title engine); v " here." ]
      else Jstr.append (v "LuaLaTeX and XeLaTeX may typeset the document differently.") everyone)
 
@@ -304,15 +304,15 @@ let change_setting name value =
   ignore (Jv.call input "dispatchEvent" [| Jv.new' (Jv.get Jv.global "Event") [| Jv.of_string "change"; Jv.obj [| "bubbles", Jv.true' |] |] |])
 
 let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr text |])
-let project_name () = str (Jv.get (project ()) "name")
+let project_name () = (project ()).name
 
 let change_engine name : unit Fut.or_error =
   if not (confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; str (engine_title name);
                                  v "? The document may change; you can come back to "; str (engine_title (get "engine")); v " here." ]))
   then (render_bundles (); ok ())
   else begin
-    Option.iter (fun sh -> Collab.set_engine sh name) (shared ());
-    App_projects.use_engine name (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; str (engine_title name); v "." ])
+    Option.iter (fun sh -> Collab.set_engine sh (str name)) (shared ());
+    App_projects.use_engine (str name) (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; str (engine_title name); v "." ])
   end
 
 let change_bundle name : unit Fut.or_error =
@@ -321,7 +321,7 @@ let change_bundle name : unit Fut.or_error =
                                  v "? The document may change; you can come back to "; str (Jv.get (get "bundle") "title"); v " here." ]))
   then (render_bundles (); ok ())
   else begin
-    Option.iter (fun sh -> Collab.set_bundle sh name) (shared ());
+    Option.iter (fun sh -> Collab.set_bundle sh (str name)) (shared ());
     App_projects.use_bundle (str name) (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; title; v "." ])
   end
 

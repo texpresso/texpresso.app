@@ -35,7 +35,7 @@ let kept_timer = ref 0
 let save_kept () =
   G.stop_timer !kept_timer;
   kept_timer := G.set_timeout ~ms:500 (fun () ->
-      ignore (Project.set_outputs (project_ml ()).id (kept ())))
+      ignore (Project.set_outputs (project ()).id (kept ())))
 
 let same_bytes a b =
   Js.truthy a && Js.truthy b
@@ -45,7 +45,8 @@ let same_bytes a b =
 
 (* TeX's version of a file of the project differs from it (the file list
    asks, from the start) *)
-let rewritten path = has_file path && has_output path && not (same_bytes (output path) (file path))
+let file_jv path = match file path with Some d -> Tarray.to_jv d | None -> Jv.undefined
+let rewritten path = has_file path && has_output path && not (same_bytes (output path) (file_jv path))
 
 (* For the next run *)
 let output_seeds () =
@@ -53,7 +54,7 @@ let output_seeds () =
   let over = Jv.get k "over" in
   Jv.call (Jv.get Jv.global "Object") "fromEntries" [| Jv.of_list Fun.id (List.filter (fun e ->
       let path = Jv.to_jstr (Jv.Jarray.get e 0) in
-      keeps path && (not (has_file path) || same_bytes (file path) (obj_get over path)))
+      keeps path && (not (has_file path) || same_bytes (file_jv path) (obj_get over path)))
       (entries (Jv.get k "files"))) |]
 
 let size_text size =
@@ -103,15 +104,15 @@ let got_outputs change =
   save_edits ();
   List.iter (fun path ->
       let path = Jv.to_jstr path in
-      let data = file path in
-      if has_output path && Js.truthy data then Jv.set' (Jv.get k "over") path data
-      else obj_delete (Jv.get k "over") path)
+      match file path with
+      | Some data when has_output path -> Jv.set' (Jv.get k "over") path (Tarray.to_jv data)
+      | _ -> obj_delete (Jv.get k "over") path)
     (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "keys" [| Jv.get k "files" |]));
   save_kept ();
   render_written ();
   render_files ()
 
-let put_project path data = ignore (Jv.call (project ()) "put" [| Jv.of_jstr path; data |])
+let put_project path data = Project.put_file (project ()) path (Tarray.of_jv data)
 
 (* Takes TeX's version of a file of the project *)
 let update_from_tex path =
@@ -166,7 +167,7 @@ let show_output path =
     Dom.set_text (Option.get (Dom.query dialog "button[value=add]"))
       (v (if has_file path then "Update the project's file" else "Add to the project"));
     Dom.set_text (el "output-text")
-      (if Project.is_text path data then Project.decode_text (Tarray.of_jv data)
+      (if Project.is_text path (Some (Tarray.of_jv data)) then Project.decode_text (Tarray.of_jv data)
        else Jstr.append (Jv.to_jstr (Jv.call (Jv.of_float (Jv.to_float (Jv.get data "length") /. 1024.)) "toFixed" [| Jv.of_int 1 |]))
            (v " KiB, not text."));
     Dom.set_prop dialog "returnValue" (Jv.of_string "");
@@ -198,7 +199,7 @@ let drags_output e =
   not (Jv.is_none dt) && Jv.to_bool (Jv.call (Jv.get dt "types") "includes" [| Jv.of_string output_type |])
 
 let setup () =
-  ignore (Jv.call (project ()) "onChange" [| Jv.callback ~arity:1 (fun _ -> render_written (); Jv.undefined) |]);
+  Project.on_change (project ()) (fun _ -> render_written ());
   let menu = el "output-menu" in
   let close_menu () = Dom.set_prop menu "hidden" Jv.true'; menu_path := None in
   Dom.on' menu Ev.click (fun e ->

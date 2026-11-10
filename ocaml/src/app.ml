@@ -27,11 +27,14 @@ let el id = El.of_jv (Jv.call (Jv.get Jv.global "document") "getElementById" [| 
 let decoder = lazy (Jv.new' (Jv.get Jv.global "TextDecoder") [||])
 let decode bytes = Jv.to_jstr (Jv.call (Lazy.force decoder) "decode" [| bytes |])
 
-(* The project (ui/project.js), its files (a Map) *)
-let project () = get "project"
-let files () = Jv.get (project ()) "files"
-let has_file path = Jv.to_bool (Jv.call (files ()) "has" [| Jv.of_jstr path |])
-let file path = Jv.call (files ()) "get" [| Jv.of_jstr path |]
+(* The project open (project.ml), its files *)
+let the_project : Project.t option ref = ref None
+let project () = Option.get !the_project
+let has_file path = Project.has (project ()) path
+let file path = Project.file (project ()) path
+(* The main file of the project, if any *)
+let main () = Project.main (project ())
+let is_main path = match main () with Some m -> Jstr.equal m path | None -> false
 
 (* The engine of the project, and those its bundle allows *)
 let engine () = Jv.to_jstr (get "engine")
@@ -95,9 +98,6 @@ let package_loaded name line path =
   Sync.await_js (call "packageLoaded" [| Jv.of_jstr name; Jv.of_int line; Jv.of_jstr path |])
 
 let change_engine name = ignore (call "changeEngine" [| Jv.of_jstr name |])
-
-(* The project, as OCaml has it (project.ml) *)
-let project_ml () = Project.of_js (project ())
 
 (* The Shared of the project while it is shared and this tab edits it
    (collab.ml) *)

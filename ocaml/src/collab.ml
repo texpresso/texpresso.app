@@ -542,15 +542,15 @@ let set_text ytext text =
   end
 
 type shared = {
-  project : Jv.t;
+  project : Project.t;
   share : Jv.t;
   is_open : Jstr.t -> bool;
   signaling_url : Jv.t;
   ice_servers : Jv.t;
   shared_on_peers : int -> unit;
-  on_name : Jv.t -> unit;
+  on_name : Jstr.t -> unit;
   on_bundle : Jstr.t -> unit;
-  on_engine : Jv.t -> unit;
+  on_engine : Jstr.t -> unit;
   sdoc : Jv.t;
   files : Jv.t;
   meta : Jv.t;
@@ -566,8 +566,7 @@ type shared = {
   mutable sdestroyed : bool;
 }
 
-let project_files t = Jv.get t.project "files"
-let get_file t path = Jv.call (project_files t) "get" [| Jv.of_jstr path |]
+let get_file t path = match Project.file t.project path with Some d -> Tarray.to_jv d | None -> Jv.undefined
 let y_text () = Jv.get (y ()) "Text"
 let is_ytext x = instance_of x (y_text ())
 let transact t f = ignore (Jv.call t.sdoc "transact" [| callback (fun _ -> f (); Jv.undefined) |])
@@ -584,48 +583,50 @@ let peers t = match t.provider with Some p -> count p | None -> 0
 
 (* A file of the project into the document *)
 let put_file t path =
-  let data = get_file t path in
-  if not (Js.truthy data) then ignore (Jv.call t.files "delete" [| Jv.of_jstr path |])
-  else begin
+  match Project.file t.project path with
+  | None -> ignore (Jv.call t.files "delete" [| Jv.of_jstr path |])
+  | Some bytes ->
+    let data = Tarray.to_jv bytes in
     let value = Jv.call t.files "get" [| Jv.of_jstr path |] in
-    if Project.is_text path data then begin
-      let text = Project.decode_text (Tarray.of_jv data) in
+    if Project.is_text path (Some bytes) then begin
+      let text = Project.decode_text bytes in
       if is_ytext value then set_text value text
       else ignore (Jv.call t.files "set" [| Jv.of_jstr path; Jv.new' (y_text ()) [| Jv.of_jstr text |] |])
     end else if not (instance_of value (Jv.get Jv.global "Uint8Array") && same_bytes value data) then
       ignore (Jv.call t.files "set" [| Jv.of_jstr path; data |])
-  end
 
-let on_local t change =
-  let list k = let x = Jv.get change k in if Jv.is_undefined x then [] else entries x in
-  let main = Jv.get change "main" in
+let on_local t (change : Project.change) =
   transact t (fun () ->
-      List.iter (fun path -> ignore (Jv.call t.files "delete" [| path |])) (list "remove");
-      List.iter (fun path -> put_file t (str path)) (list "put");
-      if not (Jv.is_undefined main) then meta_set t "main" main)
+      List.iter (fun path -> ignore (Jv.call t.files "delete" [| Jv.of_jstr path |])) change.remove;
+      List.iter (put_file t) change.put;
+      if change.main_changed then meta_set t "main" (Js.nullable Jv.of_jstr (Project.main t.project)))
 
-let set_name t name = meta_set t "name" name
-let set_bundle t bundle = meta_set t "bundle" bundle
-let set_engine t engine = meta_set t "engine" engine
+let set_name t name = meta_set t "name" (Jv.of_jstr name)
+let set_bundle t bundle = meta_set t "bundle" (Jv.of_jstr bundle)
+let set_engine t engine = meta_set t "engine" (Jv.of_jstr engine)
 
 let on_remote_meta t =
   t.applying <- true;
   Fun.protect ~finally:(fun () -> t.applying <- false) (fun () ->
+      let project = t.project in
       let main = meta_get t "main" in
-      let pmain = Jv.get t.project "main" in
-      if not (Jv.is_undefined main) && not (Jv.strict_equal main pmain)
-         && (Jv.is_null main || Jv.to_bool (Jv.call (project_files t) "has" [| main |])) then
-        ignore (Jv.call t.project "setMain" [| main |]);
+      if not (Jv.is_undefined main) then begin
+        let main = if Jv.is_null main then None else Some (str main) in
+        if not (Option.equal Jstr.equal main (Project.main project))
+           && (match main with None -> true | Some m -> Project.has project m) then
+          Project.set_main project main
+      end;
       let name = meta_get t "name" in
-      if Js.truthy name && not (Jv.strict_equal name (Jv.get t.project "name")) then t.on_name name;
+      let named = Js.truthy name in
+      if named && not (Jstr.equal (str name) project.name) then t.on_name (str name);
       (* Once the document has come (with a name): shared before bundles
          had names, it has none *)
       let bundle = Project.bundle_name (meta_get t "bundle") in
-      let same_bundle = Jv.strict_equal (Jv.of_jstr bundle) (Jv.get t.project "bundle") in
-      if Js.truthy name && not same_bundle then t.on_bundle bundle;
+      let same_bundle = Jstr.equal bundle project.bundle in
+      if named && not same_bundle then t.on_bundle bundle;
       (* (none: shared before there was a choice, XeLaTeX) *)
       let engine = Project.engine_name (meta_get t "engine") in
-      if Js.truthy name && same_bundle && not (Jv.strict_equal engine (Jv.get t.project "engine")) then t.on_engine engine)
+      if named && same_bundle && not (Jstr.equal engine project.engine) then t.on_engine engine)
 
 let apply t paths =
   if paths <> [] then begin
@@ -633,16 +634,15 @@ let apply t paths =
     t.applying <- true;
     Fun.protect ~finally:(fun () -> t.applying <- false) (fun () ->
         List.iter (fun path ->
-            let value = Jv.call t.files "get" [| path |] in
+            let value = Jv.call t.files "get" [| path |] and path = str path in
             if Jv.is_undefined value then begin
-              if Jv.to_bool (Jv.call (project_files t) "has" [| path |]) then
-                ignore (Jv.call t.project "remove" [| path |])
+              if Project.has t.project path then Project.remove t.project path
             end else begin
-              ignore (Jv.call t.project "put" [| path; (if is_ytext value then Jv.call value "toString" [||] else value);
-                                                  Jv.obj [| "silent", Jv.true' |] |]);
+              let data = if is_ytext value then Js.encode (Jv.to_jstr (Jv.call value "toString" [||])) else Tarray.of_jv value in
+              Project.put_file ~silent:true t.project path data;
               put := path :: !put
             end) paths;
-        if !put <> [] then ignore (Jv.call t.project "notify" [| Jv.obj [| "put", Jv.of_list Fun.id (List.rev !put) |] |]));
+        if !put <> [] then Project.notify t.project (Project.change ~put:(List.rev !put) ()));
     (* The main file may have come before its file *)
     on_remote_meta t
   end
@@ -660,9 +660,8 @@ let pull t =
       let path = Jv.Jarray.get e 0 in
       if same t (str path) (Jv.Jarray.get e 1) then None else Some path) (entries t.files) in
   apply t changed;
-  let extra = List.filter (fun p -> not (Jv.to_bool (Jv.call t.files "has" [| p |])))
-      (entries (Jv.call (project_files t) "keys" [||])) in
-  if extra <> [] then transact t (fun () -> List.iter (fun p -> put_file t (str p)) extra);
+  let extra = List.filter (fun p -> not (Jv.to_bool (Jv.call t.files "has" [| Jv.of_jstr p |]))) (Project.keys t.project) in
+  if extra <> [] then transact t (fun () -> List.iter (put_file t) extra);
   on_remote_meta t
 
 let on_remote t events =
@@ -689,16 +688,17 @@ let start t ~seed : unit Fut.or_error =
     let own = Jv.get t.sdoc "clientID" in
     Jv.set t.sdoc "clientID" (Jv.of_int nobody);
     transact t (fun () ->
-        List.iter (fun path -> put_file t (str path)) (entries (Jv.call (project_files t) "keys" [||]));
-        List.iter (fun k -> meta_set t k (Jv.get t.project k)) [ "main"; "name"; "bundle"; "engine" ]);
+        List.iter (put_file t) (Project.keys t.project);
+        let p = t.project in
+        meta_set t "main" (Js.nullable Jv.of_jstr (Project.main p));
+        List.iter (fun (k, x) -> meta_set t k (Jv.of_jstr x)) [ "name", p.name; "bundle", p.bundle; "engine", p.engine ]);
     Jv.set t.sdoc "clientID" own
   end else pull t;
   ignore (Jv.call t.files "observeDeep" [| callback2 (fun events txn ->
       if not (Js.truthy (Jv.get txn "local")) then on_remote t events; Jv.undefined) |]);
   ignore (Jv.call t.meta "observe" [| callback2 (fun _ txn ->
       if not (Js.truthy (Jv.get txn "local")) then on_remote_meta t; Jv.undefined) |]);
-  ignore (Jv.call t.project "onChange" [| callback (fun change ->
-      if not (t.applying || t.sdestroyed) then on_local t change; Jv.undefined) |]);
+  Project.on_change t.project (fun change -> if not (t.applying || t.sdestroyed) then on_local t change);
   ok ()
 
 let connect t =

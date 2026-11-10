@@ -27,8 +27,12 @@
 </head>
 <body>
 <script type="module">
-import { MOVED_FROM } from './config.js';
-import { Project } from './ui/project.js';
+import * as config from './config.js';
+import './ocaml.js';
+const { MOVED_FROM } = config;
+globalThis.texpresso_ocaml.config(config);
+// (ocaml/src/project.ml)
+const Project = globalThis.texpresso_ocaml.project;
 
 const request = req => new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);

@@ -32,11 +32,12 @@ let dictionary_list () =
     p
 
 let main_source () =
-  let p = project () in
-  let main = Jv.get p "main" in
-  if not (Js.truthy main) || not (Jv.to_bool (Jv.call (files ()) "has" [| main |])) then Jstr.empty
-  else if Jv.strict_equal main (get "openPath") then Jv.to_jstr (Jv.call (Jv.get (Jv.get (editor ()) "state") "doc") "toString" [||])
-  else Project.decode_text (Tarray.of_jv (Jv.call (files ()) "get" [| main |]))
+  match Option.bind (main ()) (fun m -> Option.map (fun d -> m, d) (file m)) with
+  | None -> Jstr.empty
+  | Some (main, data) ->
+    if Jv.strict_equal (Jv.of_jstr main) (get "openPath") then
+      Jv.to_jstr (Jv.call (Jv.get (Jv.get (editor ()) "state") "doc") "toString" [||])
+    else Project.decode_text data
 
 (* The dictionaries to use: those of the languages of the document, and
    those chosen; else the browser's language *)

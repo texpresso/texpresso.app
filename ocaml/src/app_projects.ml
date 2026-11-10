@@ -32,7 +32,7 @@ let confirm message = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr mess
 
 let id_of p = str (Jv.get p "id")
 let name_of p = str (Jv.get p "name")
-let is_current p = Jv.strict_equal (Jv.get p "id") (Jv.of_jstr (project_ml ()).id)
+let is_current p = Jv.strict_equal (Jv.get p "id") (Jv.of_jstr (project ()).id)
 
 let open_project id =
   let params = hash_params () in
@@ -40,14 +40,14 @@ let open_project id =
   Jv.set (Jv.get Jv.global "location") "hash" (Jv.of_jstr (Jstr.append (v "#") (str params))) (* see hashchange *)
 
 let rec render_projects () =
-  let p = project_ml () in
+  let p = project () in
   Dom.set_text (el "project-name") p.name;
   Jv.set (Jv.get Jv.global "document") "title" (Jv.of_jstr (Jstr.append p.name (v " — TeXpresso")));
   if Js.truthy (Dom.get_prop (el "projects-dialog") "open") then ignore (render_list ())
 
 and render_list () : unit Fut.or_error =
   let* list = Project.list () in
-  let t = project_ml () in
+  let t = project () in
   let current p = if Jv.strict_equal (Jv.get p "id") (Jv.of_jstr t.id) then 1. else 0. in
   let cmp a b =
     let d = current b -. current a in
@@ -56,7 +56,7 @@ and render_list () : unit Fut.or_error =
   let list = List.stable_sort cmp (Jv.to_list Fun.id list) in
   let list =
     if List.exists is_current list then list
-    else Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "engine", t.engine; "modified", Jv.of_float (now ()) |]
+    else Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "engine", Jv.of_jstr t.engine; "modified", Jv.of_float (now ()) |]
          :: list in
   El.set_children (el "projects-list") (List.map (fun p ->
       let li = Dom.el "li" and current = is_current p in
@@ -96,8 +96,8 @@ and rename p : unit Fut.or_error =
   | Some name when not (Jstr.is_empty name) && not (Jstr.equal name (name_of p)) ->
     let* () =
       if is_current p then begin
-        let* () = Project.set_name (project_ml ()) name in
-        Option.iter (fun sh -> Collab.set_name sh (Jv.of_jstr name)) (shared ());
+        let* () = Project.set_name (project ()) name in
+        Option.iter (fun sh -> Collab.set_name sh name) (shared ());
         ok ()
       end else Project.set_name_of (id_of p) (Jv.of_jstr name) in
     render_projects ();
@@ -107,7 +107,7 @@ and rename p : unit Fut.or_error =
 and duplicate p : unit Fut.or_error =
   match prompt "Name of the copy:" (Jstr.append (name_of p) (v " (copy)")) with
   | Some name when not (Jstr.is_empty name) ->
-    let* () = if is_current p then (save_edits (); Project.flush (project_ml ())) else ok () in
+    let* () = if is_current p then (save_edits (); Project.flush (project ())) else ok () in
     let* id = Project.copy (id_of p) (Jv.of_jstr name) in
     if Js.truthy id then open_project (str id);
     ok ()
@@ -125,7 +125,7 @@ and delete p : unit Fut.or_error =
       let* () = Project.delete_project (id_of p) in
       render_list ()
     end else begin
-      let t = project_ml () in
+      let t = project () in
       Project.discard t;
       let* () = match shared () with Some sh -> Sync.guard (fun () -> Collab.clear sh) | None -> ok () in
       set_shared None;
@@ -154,7 +154,7 @@ let reopen_with set why : unit Fut.or_error =
   else begin
     leaving := true;
     save_edits ();
-    let t = project_ml () in
+    let t = project () in
     let* () = set t in
     let* () = Project.flush t in
     session_set "texpresso.notice" why;
@@ -165,7 +165,7 @@ let use_bundle name why = reopen_with (fun t -> Project.set_bundle t name) why
 let use_engine name why = reopen_with (fun t -> Project.set_engine t name) why
 
 let current_project () =
-  let t = project_ml () in
+  let t = project () in
   Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "share", t.share |]
 
 let setup () =
@@ -176,11 +176,11 @@ let setup () =
       let id = Jv.call params "get" [| Jv.of_string "project" |] in
       let join = Jv.to_bool (Jv.call params "has" [| Jv.of_string "join" |]) in
       (* A link to a shared project: see the start *)
-      if not (!leaving || (not join && (not (Js.truthy id) || Jv.strict_equal id (Jv.of_jstr (project_ml ()).id))))
+      if not (!leaving || (not join && (not (Js.truthy id) || Jv.strict_equal id (Jv.of_jstr (project ()).id))))
       then begin
         leaving := true;
         save_edits ();
-        ignore (Fut.map (fun _ -> reload ()) (Project.flush (project_ml ())))
+        ignore (Fut.map (fun _ -> reload ()) (Project.flush (project ())))
       end) (Window.as_target G.window) |> ignore;
   Dom.on' (el "new-project") Ev.click (fun _ ->
       match prompt "Name of the new project:" (v "Untitled") with

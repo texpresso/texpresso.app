@@ -16,8 +16,9 @@ let open_path () = get "openPath"
 let edited () = get "edited"
 let sent_texts () = get "sentTexts"
 let states () = get "states"
-let has_file p = Jv.to_bool (Jv.call (files ()) "has" [| p |])
-let file p = Jv.call (files ()) "get" [| p |]
+let has_file p = has_file (Jv.to_jstr p)
+let file_jv p = match file (Jv.to_jstr p) with Some d -> Tarray.to_jv d | None -> Jv.undefined
+let put_silent path text = Project.put_text ~silent:true (project ()) (Jv.to_jstr path) (Jv.to_jstr text)
 let set_has s x = Jv.to_bool (Jv.call s "has" [| x |])
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
@@ -29,9 +30,10 @@ let next_version () =
 
 (* A text sent whole (after it is the text last sent: textOf) *)
 let sent_whole path version =
+  let path = Jv.to_jstr path in
   let data = file path in
-  if not (Jv.is_undefined data) && Project.is_text (Jv.to_jstr path) data then
-    Option.iter (Edits.whole sent_edits (Jv.to_string path) version) (App_index.text_of (Jv.to_jstr path))
+  if Option.is_some data && Project.is_text path data then
+    Option.iter (Edits.whole sent_edits (Jstr.to_string path) version) (App_index.text_of path)
 
 let unsaved = Jv.new' (Jv.get Jv.global "Set") [||] (* paths sent as patches, not yet in the project *)
 let save_timer = ref Jv.null
@@ -88,12 +90,12 @@ let save_edits () =
   List.iter (fun path ->
       let state = editor_state path in
       if Js.truthy state && has_file path then
-        ignore (Jv.call (project ()) "put" [| path; Jv.call (Jv.get state "doc") "toString" [||]; Jv.obj [| "silent", Jv.true' |] |]))
+        put_silent path (Jv.call (Jv.get state "doc") "toString" [||]))
     (list_of paths);
   ignore (Jv.call unsaved "clear" [||])
 
 let sent_text_of path state =
-  Jv.obj [| "doc", Jv.get state "doc"; "ascii", Jv.of_bool (is_ascii (file path)); "changes", Jv.null |]
+  Jv.obj [| "doc", Jv.get state "doc"; "ascii", Jv.of_bool (is_ascii (file_jv path)); "changes", Jv.null |]
 
 (* Save the edited texts in the project; the engine gets them with the next
    sendFiles. *)
@@ -104,7 +106,7 @@ let flush_edits () =
   List.iter (fun path ->
       let state = Jv.call states "get" [| path |] in
       if Js.truthy state && has_file path then begin
-        ignore (Jv.call (project ()) "put" [| path; Jv.call (Jv.get state "doc") "toString" [||]; Jv.obj [| "silent", Jv.true' |] |]);
+        put_silent path (Jv.call (Jv.get state "doc") "toString" [||]);
         ignore (Jv.call (get "pendingPut") "add" [| path |]);
         ignore (Jv.call (sent_texts ()) "set" [| path; sent_text_of path state |]);
         (match !the_overlay with
@@ -123,7 +125,7 @@ let send_patches () =
       let state = editor_state path and sent_text = Jv.call (sent_texts ()) "get" [| path |] in
       if Js.truthy state && has_file path then begin
         if Jv.is_none sent_text then begin
-          ignore (Jv.call (project ()) "put" [| path; Jv.call (Jv.get state "doc") "toString" [||]; Jv.obj [| "silent", Jv.true' |] |]);
+          put_silent path (Jv.call (Jv.get state "doc") "toString" [||]);
           ignore (Jv.call (get "pendingPut") "add" [| path |]);
           ignore (Jv.call (sent_texts ()) "set" [| path; sent_text_of path state |]);
           (match !the_overlay with
@@ -183,7 +185,7 @@ let on_slides_edit ?(from_preview = false) () =
   clear_timeout !slides_timer;
   if not from_preview then App_tags.cursor_moved := true;
   slides_timer := set_timeout (fun () ->
-      if Jv.strict_equal (open_path ()) (Jv.get (project ()) "main") then App_slides.update_slides ();
+      if (match main () with Some m -> Jv.strict_equal (open_path ()) (Jv.of_jstr m) | None -> Jv.is_null (open_path ())) then App_slides.update_slides ();
       App_slides.update_frames ();
       App_slides.follow ();
       ignore (App_tags.mark_cursor ())) 300
@@ -223,9 +225,8 @@ let on_edit changes =
 
 (* Changes made outside of the editor (uploads, renames...) *)
 let watch_project () =
-  ignore (Jv.call (project ()) "onChange" [| Jv.callback ~arity:1 (fun change ->
-      let list k = let l = Jv.get change k in if Jv.is_undefined l then [] else Jv.to_list Fun.id l in
-      let put = list "put" and remove = list "remove" and main = Jv.get change "main" in
+  Project.on_change (project ()) (fun change ->
+      let put = List.map Jv.of_jstr change.put and remove = List.map Jv.of_jstr change.remove in
       let pending_put = get "pendingPut" and pending_remove = get "pendingRemove" in
       let forget path =
         ignore (Jv.call (edited ()) "delete" [| path |]);
@@ -247,26 +248,23 @@ let watch_project () =
           forget path)
         remove;
       (* The engine cannot forget a file: start again *)
-      if remove <> [] || not (Jv.is_undefined main) then App_compile.need_restart := true;
+      if remove <> [] || change.main_changed then App_compile.need_restart := true;
       let open_ = open_path () in
       if List.exists (Jv.strict_equal open_) remove || (not (Js.truthy open_) && put <> []) then begin
         let p = project () in
-        let m = Jv.get p "main" in
-        let target = if not (Jv.is_none m) then m
-          else let first = Jv.Jarray.get (Jv.call p "paths" [||]) 0 in if Jv.is_none first then Jv.null else first in
-        App_views.open_file target Jv.null Jv.null
+        let target = match Project.main p with Some m -> Some m | None -> List.nth_opt (Project.paths p) 0 in
+        App_views.open_file (Js.nullable Jv.of_jstr target) Jv.null Jv.null
       end;
       App_files.render_files ();
       App_files.render_main_select ();
       App_slides.update_slides ();
-      App_compile.request_compile ();
-      Jv.undefined) |])
+      App_compile.request_compile ())
 
 let setup () =
   ignore (Jv.call (Jv.get Jv.global "document") "addEventListener" [| Jv.of_string "visibilitychange"; Jv.callback ~arity:1 (fun _ ->
       if Jv.strict_equal (Jv.get (Jv.get Jv.global "document") "visibilityState") (Jv.of_string "hidden") && not !leaving then begin
         save_edits ();
-        ignore (Jv.call (project ()) "flush" [||])
+        ignore (Project.flush (project ()))
       end;
       Jv.undefined) |])
 

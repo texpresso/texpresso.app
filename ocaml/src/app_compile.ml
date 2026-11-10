@@ -187,12 +187,12 @@ let send_files () =
     let put = Jv.obj [||] and pictures = ref false in
     let images = (viewer ()).images in
     List.iter (fun path ->
-        if Jv.to_bool (Jv.call (files ()) "has" [| path |]) then begin
-          let data = Jv.call (files ()) "get" [| path |] in
-          Jv.set' put (Jv.to_jstr path) data;
+        match file (Jv.to_jstr path) with
+        | Some data ->
+          Jv.set' put (Jv.to_jstr path) (Tarray.to_jv data);
           Images.forget images (Jv.to_string path);
-          if not (Project.is_text (Jv.to_jstr path) data) then pictures := true
-        end)
+          if not (Project.is_text (Jv.to_jstr path) (Some data)) then pictures := true
+        | None -> ())
       (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| pending_put |]));
     let removed = Jv.call (Jv.get Jv.global "Array") "from" [| pending_remove |] in
     List.iter (fun path -> Images.forget images (Jv.to_string path)) (Jv.to_list Fun.id removed);
@@ -220,7 +220,7 @@ let rec compile () : unit Fut.t =
   if not patching then ignore (call "flushEdits" [||]);
   if not !ready then Fut.return () (* compiles when ready *)
   else begin
-    let name = Jv.get (project ()) "main" in
+    let name = Js.nullable Jv.of_jstr (main ()) in
     if !live && (not !incremental || !need_restart) then begin
       dirty := true;
       if !incremental && not !stopping then begin
@@ -435,8 +435,7 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
             answer
           end else begin
             if download then begin
-              let main = Jv.get (project ()) "main" in
-              let path = if Jv.is_none main then v "document" else str main in
+              let path = Option.value (main ()) ~default:(v "document") in
               let parts = Jstr.cuts ~sep:(v "/") path in
               let stem = Js.replace (Js.re {|\.tex$|}) ~by:"" (List.nth parts (List.length parts - 1)) in
               let a = Dom.el "a" in
@@ -632,11 +631,13 @@ let start_worker () =
     Jv.set !js "textVersion" (Jv.of_int version);
     Overlay.sent (Option.get overlay) (Jv.to_jstr open_path) (Jv.get open_state "doc") version
   end;
-  List.iter (fun path -> ignore (call "sentWhole" [| path; get "textVersion" |]))
-    (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (files ()) "keys" [||] |]));
-  if Jv.to_int (Jv.get (files ()) "size") > 0 then
-    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", Jv.call (Jv.get Jv.global "Object") "fromEntries" [| files () |];
-                            "version", get "textVersion" |])
+  let files = Project.entries (project ()) in
+  List.iter (fun (path, _) -> ignore (call "sentWhole" [| Jv.of_jstr path; get "textVersion" |])) files;
+  if files <> [] then begin
+    let put = Jv.obj [||] in
+    List.iter (fun (path, data) -> Jv.set' put path (Tarray.to_jv data)) files;
+    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "version", get "textVersion" |])
+  end
 
 (* The engine cannot be interrupted: terminate the worker, and start a new
    one with the same files. *)

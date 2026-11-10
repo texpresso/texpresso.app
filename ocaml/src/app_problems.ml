@@ -119,10 +119,11 @@ let begin_document_re = lazy (Js.re ~flags:"m" {|^[ \t]*\\begin\{document\}|})
 let usepackage_re = lazy (Js.re ~flags:"gm" {|^[ \t]*\\usepackage\b.*$|})
 
 let add_package name =
-  let main = Jv.get (project ()) "main" in
-  if not (Js.truthy main) then notify (v "No main file to add the package to.")
-  else begin
-    open_file (Jv.to_jstr main);
+  match main () with
+  | None -> notify (v "No main file to add the package to.")
+  | Some main when Jstr.is_empty main -> notify (v "No main file to add the package to.")
+  | Some main ->
+    open_file main;
     reveal "edit";
     let editor = editor () in
     let doc = Jv.get (Jv.get editor "state") "doc" in
@@ -143,7 +144,6 @@ let add_package name =
         "selection", Jv.obj [| "anchor", Jv.of_int (pos + Jstr.length insert - 1) |];
         "scrollIntoView", Jv.true' |] |]);
     ignore (Jv.call editor "focus" [||])
-  end
 
 (* An undefined command: the package defining it (hints.ml), with a button
    adding it to the preamble *)

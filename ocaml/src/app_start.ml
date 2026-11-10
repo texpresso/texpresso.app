@@ -86,7 +86,8 @@ let first_visit = ref false
 
 let param params k = Jv.call params "get" [| Jv.of_string k |]
 
-(* { project, kept, bundle, engines, engine } *)
+(* The project opened (App.the_project), and { kept, bundle, engines,
+   engine } *)
 let open_project () : Jv.t Fut.or_error =
   let join = Collab.parse_join (param (hash_params ()) "join") in
   (* A newer version of the app waits for the tabs of the former one to
@@ -115,7 +116,7 @@ let open_project () : Jv.t Fut.or_error =
       | _ -> let* id = Project.create ~share:join (Jv.of_string "Shared project") [] in ok (Jv.of_jstr id)
     else ok (param (hash_params ()) "project") in
   let* t = Project.open_ (if Jv.is_undefined id then Jv.null else id) in
-  let project = Project.to_js t in
+  the_project := Some t;
   Dom.set_prop (el "lock") "hidden" Jv.true';
   Dom.set_prop (el "lock-claim") "hidden" Jv.false';
   (* Files written by TeX kept for the next visit (see the outputs pane) *)
@@ -133,7 +134,7 @@ let open_project () : Jv.t Fut.or_error =
   (* The bundle of TeX Live files of the project (see config.js), or the
      default one when this version of the app does not have it *)
   let bundles = Config.get "BUNDLES" in
-  let bundle = Jv.call bundles "get" [| Jv.get project "bundle" |] in
+  let bundle = Jv.call bundles "get" [| Jv.of_jstr t.bundle |] in
   let bundle = if Jv.is_none bundle then Jv.call bundles "get" [| Config.get "DEFAULT_BUNDLE" |] else bundle in
   (* Its engine: LuaLaTeX with a bundle that has its format, XeLaTeX
      otherwise *)
@@ -141,9 +142,9 @@ let open_project () : Jv.t Fut.or_error =
                                    [| Jv.call (Config.get "ENGINES") "keys" [||] |]) in
   let engines = List.filter (fun name ->
       not (Jv.strict_equal name (Jv.of_string "luatex")) || Js.truthy (Jv.get bundle "luatexFormat")) names in
-  let asked = Jv.get project "engine" in
+  let asked = Jv.of_jstr t.engine in
   let engine = if List.exists (Jv.strict_equal asked) engines then asked else Jv.of_string "xetex" in
-  ok (Jv.obj [| "project", project; "kept", kept; "bundle", bundle;
+  ok (Jv.obj [| "kept", kept; "bundle", bundle;
                 "engines", Jv.of_list Fun.id engines; "engine", engine |])
 
 (* Crash reports (see crashes.ml), unless turned off in the settings *)
@@ -198,8 +199,7 @@ let start () : unit Fut.or_error =
       App_files.replace_example := true;
       El.click (el "upload-input"));
   on "upload-input" "cancel" (fun _ -> App_files.replace_example := false);
-  let project = project () in
-  let share = Jv.get project "share" in
+  let share = (project ()).share in
   let* () =
     if Js.truthy share && App_lock.held () then App_sharing.start_shared ()
     else if not (Js.truthy share) then App_sharing.seed ()
@@ -210,9 +210,10 @@ let start () : unit Fut.or_error =
   App_files.render_main_select ();
   App_runs.render_outputs ();
   App_slides.update_slides ();
-  let t = project_ml () in
+  let t = project () in
   let first = List.find_opt (fun x -> not (Jv.is_none x))
-      [ Jv.get t.meta "open"; Jv.get project "main"; Jv.Jarray.get (Jv.call project "paths" [||]) 0 ] in
+      [ Jv.get t.meta "open"; Js.nullable Jv.of_jstr (Project.main t);
+        Js.nullable Jv.of_jstr (List.nth_opt (Project.paths t) 0) ] in
   ignore (call "openFile" [| Option.value first ~default:Jv.null |]);
   App_compile.start_worker ();
   (try
@@ -222,8 +223,8 @@ let start () : unit Fut.or_error =
      if Js.truthy why then notify (Jv.to_jstr why)
    with Jv.Error _ -> ());
   let bundle = get "bundle" in
-  if not (Jv.strict_equal (Jv.get bundle "name") (Jv.get project "bundle")) then
-    notify ~is_error:true (Jstr.concat [ v "This project used "; str (Jv.get project "bundle");
+  if not (Jv.strict_equal (Jv.get bundle "name") (Jv.of_jstr t.bundle)) then
+    notify ~is_error:true (Jstr.concat [ v "This project used "; t.bundle;
                                          v ", which this version of the app does not have: it is compiled with ";
                                          str (Jv.get bundle "title"); v "." ]);
   (* An installable app (manifest.webmanifest) that works offline (sw.js) *)
@@ -253,7 +254,7 @@ let warn what err = Console.warn [ Jv.of_string what; err ]
 (* The links of the project, to a GitHub repository and to a folder (on
    disk, or of Dropbox), restored; the main file, the run button *)
 let links () : unit Fut.or_error =
-  let id = (project_ml ()).id in
+  let id = (project ()).id in
   let* () =
     if hidden "lock" && not (Jv.is_null (Config.get "GITHUB")) then begin
       Dom.set_prop (el "link-github") "hidden" Jv.false';
@@ -296,7 +297,7 @@ let links () : unit Fut.or_error =
   let main = el "main" in
   on "main" "change" (fun _ ->
       let value = Dom.get_prop main "value" in
-      ignore (Jv.call (project ()) "setMain" [| if Js.truthy value then value else Jv.null |]));
+      Project.set_main (project ()) (if Js.truthy value then Some (Jv.to_jstr value) else None));
   (* Start again: the auxiliary files of the run are forgotten *)
   on "run" "click" (fun _ ->
       Jv.set App_compile.exports "needRestart" Jv.true';
