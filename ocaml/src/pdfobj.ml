@@ -1,10 +1,4 @@
-(* PDF objects in specials (pdf:obj, pdf:put, pdf:stream, pdf:code...), and
-   the document-level object store of dvipdfmx (see dvi_pdfstore.c and
-   dvi_xobject.c in texpresso).
-
-   Text is bytes (latin-1), as OCaml strings: names, strings, streams.
-
-   (A port of renderer/pdfobj.js.) *)
+(* (A port of renderer/pdfobj.js.) *)
 
 (* The references: "@name" of dvipdfmx (an object number), or "N G R" *)
 type ref_key = Num_ref of int | Text_ref of string
@@ -46,7 +40,6 @@ let new_dict () =
   { entries = Hashtbl.create 8; order = Dynarray.create (); stream = None; file = None; xf = None; dvi = None }
 
 let get (d : dict) key = Option.map fst (Hashtbl.find_opt d.entries key)
-let has (d : dict) key = Hashtbl.mem d.entries key
 let set (d : dict) key v =
   match Hashtbl.find_opt d.entries key with
   | Some (_, rank) -> Hashtbl.replace d.entries key (v, rank)
@@ -90,8 +83,6 @@ let skip_space l =
       while l.pos < l.end_ && t.[l.pos] <> '\n' && t.[l.pos] <> '\r' do l.pos <- l.pos + 1 done
     else stop := true
   done
-
-let at_end l = skip_space l; l.pos >= l.end_
 
 let hex_value c = match c with
   | '0' .. '9' -> Char.code c - 48 | 'a' .. 'f' -> Char.code c - 87 | 'A' .. 'F' -> Char.code c - 55 | _ -> -1
@@ -368,9 +359,6 @@ let resolve s value =
     | None -> Null in
   go 0 value
 
-let lookup_name s name =
-  match Hashtbl.find_opt s.names name with None -> Null | Some num -> resolve s (Some (Ref (Num_ref num)))
-
 (* Resolved dictionary entry *)
 let get_entry s dict key =
   match resolve s (Some dict) with
@@ -532,11 +520,6 @@ let nth v i = match v with
 let length = function Array a -> float (Dynarray.length a) | _ -> nan
 
 let is_array = function Array _ -> true | _ -> false
-
-(* The numbers of an array (others NaN) *)
-let to_floats = function
-  | Array a -> Array.map to_number (Dynarray.to_array a)
-  | _ -> [||]
 
 (* `${v}`: as a template prints a value *)
 let rec text ?(in_array = false) v = match v with
