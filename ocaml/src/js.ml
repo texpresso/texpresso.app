@@ -9,11 +9,14 @@ let group (r : Brr.Regexp.Result.t) i : Jstr.t option =
   Jv.to_option Jv.to_jstr (Jv.Jarray.get (Jv.repr r) i)
 
 (* [r.exec(s)], [re.test(s)] *)
-let exec r s = Brr.Regexp.exec r s
-let test r s = Brr.Regexp.test r s
+external exec' : Brr.Regexp.t -> Jstr.t -> Jv.t = "texpresso_re_exec"
+external test : Brr.Regexp.t -> Jstr.t -> bool = "texpresso_re_test"
+let exec r s : Brr.Regexp.Result.t option =
+  let m = exec' r s in if Jv.is_null m then None else Some (Obj.magic m)
 
 (* [s.replace(re, by)]: the first match, or all of them for a /g re *)
-let replace r ~by s = Brr.Regexp.replace r ~by:(Jstr.v by) s
+external replace' : Jstr.t -> Brr.Regexp.t -> Jstr.t -> Jstr.t = "texpresso_str_replace_re"
+let replace r ~by s = replace' s r (Jstr.v by)
 
 (* Number(s), for strings of digits *)
 let int_of s = match Jstr.to_int s with Some n -> n | None -> 0

@@ -691,7 +691,7 @@ type interp = {
 
 let text_box it st h0 h1 dy size =
   let s = it.s in
-  let x = (st.h -. st.origin.h) *. s and y = -. (st.v -. st.origin.v) *. s in
+  let x = (st.regs.h -. st.origin.h) *. s and y = -. (st.regs.v -. st.origin.v) *. s in
   let base = y -. dy *. s in
   let m = st.gs.ctm in
   let a = m.(0) and b = m.(1) and c = m.(2) and d = m.(3) and e = m.(4) and f = m.(5) in
@@ -778,7 +778,7 @@ let to_page st x y =
   (m.(0) *. x +. m.(2) *. y +. m.(4), m.(1) *. x +. m.(3) *. y +. m.(5))
 
 (* Position of the DVI cursor in the current user space *)
-let current_point it st = ((st.h -. st.origin.h) *. it.s, -. (st.v -. st.origin.v) *. it.s)
+let current_point it st = ((st.regs.h -. st.origin.h) *. it.s, -. (st.regs.v -. st.origin.v) *. it.s)
 
 (* Material of the user-space box (x0, y0)-(x1, y1) is part of the current
    link: extend its rectangle on this line, or start one *)
@@ -810,7 +810,7 @@ let extend_link_text it st dx dy width =
 
 (* A DVI content state, see new_state in pdfcode.ml *)
 let dvi_state ?font st =
-  st.h <- 0.; st.v <- 0.; st.w <- 0.; st.x <- 0.; st.y <- 0.; st.z <- 0.; st.reg_stack <- [];
+  st.regs.h <- 0.; st.regs.v <- 0.; st.regs.w <- 0.; st.regs.x <- 0.; st.regs.y <- 0.; st.regs.z <- 0.; st.reg_stack <- [];
   st.font <- font; st.origin <- { h = 0.; v = 0. }; st.origin_stack <- [];
   st
 
@@ -830,7 +830,7 @@ let glyph it st glyph dx dy =
   match st.font with
   | Some font when it.dc.out <> None ->
     let s = it.s and gs = st.gs in
-    let gx = (st.h -. st.origin.h) *. s +. dx *. s and gy = -. (st.v -. st.origin.v) *. s -. dy *. s in
+    let gx = (st.regs.h -. st.origin.h) *. s +. dx *. s and gy = -. (st.regs.v -. st.origin.v) *. s -. dy *. s in
     (* Glyph matrices (fonts.ml) are in DVI units, y down: their CTM is
        compose [s, 0, 0, -s, gx, gy] gs.ctm, written out (once per glyph) *)
     let m = gs.ctm in
@@ -852,7 +852,7 @@ let rule it st r move =
     fill_path it.dc st (rect_path x y (x +. float width *. s) (y +. float height *. s));
     extend_link it st x y (x +. float width *. s) (y +. float height *. s)
   end;
-  if move then st.h <- st.h +. float width
+  if move then st.regs.h <- st.regs.h +. float width
 
 (* Fill the page with a color *)
 let background it st spec =
@@ -934,7 +934,7 @@ and pdf it st op args _start _end =
     if gs_push st then begin
       st.origin_stack <- st.origin :: st.origin_stack;
       st.gs.ctm <- ctm it st;
-      st.origin <- { h = st.h; v = st.v }
+      st.origin <- { h = st.regs.h; v = st.regs.v }
     end
   | "econtent" ->
     (match st.origin_stack with
@@ -1043,12 +1043,13 @@ and pdf it st op args _start _end =
 (* Interpret DVI from start to end_ (or EOP) *)
 let rec run it st start end_ =
   let r = reader ~pos:start it.ibytes in
+  let g = st.regs in
   let fonts = it.doc.fonts in
   let set_char code move pos =
     glyph it st code 0. 0.;
     let width = char_width it st.font code in
     tag_char it st width code pos r.pos;
-    if move then st.h <- st.h +. width in
+    if move then g.h <- g.h +. width in
   let font id = Hashtbl.find_opt fonts id in
   let stop = ref false in
   while not !stop && r.pos < end_ do
@@ -1062,21 +1063,21 @@ let rec run it st start end_ =
     else if op = put_rule then rule it st r false
     else if op = nop then ()
     else if op = eop then stop := true
-    else if op = push then st.reg_stack <- (st.h, st.v, st.w, st.x, st.y, st.z) :: st.reg_stack
+    else if op = push then st.reg_stack <- (g.h, g.v, g.w, g.x, g.y, g.z) :: st.reg_stack
     else if op = pop then
       (match st.reg_stack with
-       | (h, v, w, x, y, z) :: rest -> st.h <- h; st.v <- v; st.w <- w; st.x <- x; st.y <- y; st.z <- z; st.reg_stack <- rest
+       | (h, v, w, x, y, z) :: rest -> g.h <- h; g.v <- v; g.w <- w; g.x <- x; g.y <- y; g.z <- z; st.reg_stack <- rest
        | [] -> ())
-    else if op >= right1 && op < right1 + 4 then st.h <- st.h +. float (sN r (op - right1 + 1))
-    else if op = w0 then st.h <- st.h +. st.w
-    else if op > w0 && op <= w0 + 4 then (st.w <- float (sN r (op - w0)); st.h <- st.h +. st.w)
-    else if op = x0 then st.h <- st.h +. st.x
-    else if op > x0 && op <= x0 + 4 then (st.x <- float (sN r (op - x0)); st.h <- st.h +. st.x)
-    else if op >= down1 && op < down1 + 4 then st.v <- st.v +. float (sN r (op - down1 + 1))
-    else if op = y0 then st.v <- st.v +. st.y
-    else if op > y0 && op <= y0 + 4 then (st.y <- float (sN r (op - y0)); st.v <- st.v +. st.y)
-    else if op = z0 then st.v <- st.v +. st.z
-    else if op > z0 && op <= z0 + 4 then (st.z <- float (sN r (op - z0)); st.v <- st.v +. st.z)
+    else if op >= right1 && op < right1 + 4 then g.h <- g.h +. float (sN r (op - right1 + 1))
+    else if op = w0 then g.h <- g.h +. g.w
+    else if op > w0 && op <= w0 + 4 then (g.w <- float (sN r (op - w0)); g.h <- g.h +. g.w)
+    else if op = x0 then g.h <- g.h +. g.x
+    else if op > x0 && op <= x0 + 4 then (g.x <- float (sN r (op - x0)); g.h <- g.h +. g.x)
+    else if op >= down1 && op < down1 + 4 then g.v <- g.v +. float (sN r (op - down1 + 1))
+    else if op = y0 then g.v <- g.v +. g.y
+    else if op > y0 && op <= y0 + 4 then (g.y <- float (sN r (op - y0)); g.v <- g.v +. g.y)
+    else if op = z0 then g.v <- g.v +. g.z
+    else if op > z0 && op <= z0 + 4 then (g.z <- float (sN r (op - z0)); g.v <- g.v +. g.z)
     else if op >= fnt1 && op < fnt1 + 4 then st.font <- font (uN r (op - fnt1 + 1))
     else if op >= xxx1 && op < xxx1 + 4 then begin
       let text = latin1 r (uN r (op - xxx1 + 1)) in
@@ -1108,7 +1109,7 @@ let rec run it st start end_ =
       done;
       tag_glyphs it st width dx dy ids pos r.pos;
       if it.link <> None && n > 0 then extend_link_text it st 0. 0. (float width);
-      st.h <- st.h +. float width
+      g.h <- g.h +. float width
     end
     else if op = begin_reflect then (if has_tags it.doc.version then read_tags it r)
     else if op = end_reflect then ()

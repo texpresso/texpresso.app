@@ -88,9 +88,11 @@ type point = { h : float; v : float }
    - base: the default coordinate space, for patterns;
    - resources: the resource dictionary of the content (Null for pages);
    DVI contents have the registers, the font and the origin (see xdv.ml). *)
+(* (floats only: unboxed, changed in place without allocating) *)
+type registers = { mutable h : float; mutable v : float; mutable w : float; mutable x : float; mutable y : float; mutable z : float }
 type state = {
   mutable gs : gs; mutable gs_stack : gs list; base : matrix; resources : value;
-  mutable h : float; mutable v : float; mutable w : float; mutable x : float; mutable y : float; mutable z : float;
+  regs : registers;
   mutable font : Fonts.def option;
   mutable origin : point;
   mutable origin_stack : point list;
@@ -99,7 +101,7 @@ type state = {
 
 let new_state ctm base resources =
   { gs = new_graphic_state ctm; gs_stack = []; base; resources;
-    h = 0.; v = 0.; w = 0.; x = 0.; y = 0.; z = 0.; font = None;
+    regs = { h = 0.; v = 0.; w = 0.; x = 0.; y = 0.; z = 0. }; font = None;
     origin = { h = 0.; v = 0. }; origin_stack = []; reg_stack = [] }
 
 (* A state for a sub-content (form XObject or pattern cell) *)
@@ -284,7 +286,7 @@ and apply_soft_mask dc st smask =
      | Dict form ->
        let luminosity = get_entry store smask "S" <> Name "Alpha" in
        let bc = numbers (get_entry store smask "BC") None in
-       let sub = { st with gs = { (new_graphic_state st.gs.ctm) with clip_depth = st.gs.clip_depth } } in
+       let sub = { st with gs = { (new_graphic_state st.gs.ctm) with clip_depth = st.gs.clip_depth }; regs = { st.regs with h = st.regs.h } } in
        let items = Dynarray.create () in
        ignore (with_output dc (Some items) (fun () -> draw_form ~mask:true dc sub form st.gs.ctm));
        emit dc (Mask { items; luminosity;

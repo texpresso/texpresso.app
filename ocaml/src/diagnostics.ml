@@ -86,6 +86,8 @@ let in_paragraph_re = Js.re {|\s+in (paragraph|alignment) at lines?.*$|}
 let package_warning_re = Js.re {|^(?:Package|Class|Module)\s+(\S+)\s+Warning:\s*|}
 let latex_warning_re = Js.re {|^LaTeX(?: Font)? Warning:\s*|}
 let on_input_line_re = Js.re {|\s*on input line \d+\.?|}
+let parens_re = Js.re ~flags:"g" {|\((?:"([^"]+)"|([^\s()"]+))|\)|}
+let spaces_re = Js.re ~flags:"g" {|\s+|}
 (* Warnings of the log text *)
 let parse_log log =
   let problems = ref [] in
@@ -93,7 +95,8 @@ let parse_log log =
   let stack = ref [] in (* files open at the current position, innermost first *)
   (* Update the file stack with the parentheses of a line (outside warnings) *)
   let scan_files text =
-    let re = Js.re ~flags:"g" {|\((?:"([^"]+)"|([^\s()"]+))|\)|} in
+    let re = parens_re in
+    Brr.Regexp.set_last_index re 0;
     let rec loop () =
       match Js.exec re text with
       | None -> ()
@@ -145,7 +148,7 @@ let parse_log log =
        end;
        message := Js.replace package_warning_re ~by:"$1: "
            (Js.replace latex_warning_re ~by:"" !message);
-       message := Jstr.trim (Js.replace (Js.re ~flags:"g" {|\s+|}) ~by:" "
+       message := Jstr.trim (Js.replace spaces_re ~by:" "
                                (Js.replace on_input_line_re ~by:"" !message));
        problems := { severity = !severity; file = current_file (); line = !line; column = None;
                      message = !message; error = None; of_log = true } :: !problems);
