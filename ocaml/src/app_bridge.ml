@@ -11,6 +11,8 @@ let exports =
       "outputs", App_outputs.exports;
       "runs", App_runs.exports;
       "outline", App_outline.exports;
+      "layout", App_layout.exports;
+      "slides", App_slides.exports;
     |] in
   Js.property o "leaving" ~get:(fun () -> Jv.of_bool !App.leaving)
     ~set:(fun x -> App.leaving := Js.truthy x; Jv.undefined);

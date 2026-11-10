@@ -1173,6 +1173,15 @@
         set changesUntaken(value) { changesUntaken = value; },
         get layout() { return layout; },
         get saveLayout() { return saveLayout; },
+        get settings() { return settings; },
+        get showInPreview() { return showInPreview; },
+        get preview() { return preview; },
+        get viewer() { return viewer; },
+        get pagesShowing() { return pagesShowing; },
+        get previewAt() { return previewAt; },
+        get outputComplete() { return outputComplete; },
+        get sendCursor() { return sendCursor; },
+        get slideWindow() { return slideWindow; },
     });
 
     // -----------------------------------------------------------
@@ -1527,7 +1536,7 @@
         const w = { file: null, preview: { page: preview.current + 1, count,
             onScreen: [...preview.visible].filter(i => i < count).sort((a, b) => a - b).map(i => i + 1) } };
         const slideWindowShows = slideWindow.open && slideWindow.index >= 0 ? slideWindow.index + 1 : null;
-        if (slides) w.slides = { frame: null, slide: null, slideWindow: slideWindowShows };
+        if (ml.slides.on) w.slides = { frame: null, slide: null, slideWindow: slideWindowShows };
         if (!openPath || $('source').hidden) return w;
         const doc = editor.state.doc, sel = editor.state.selection.main;
         const at = pos => {
@@ -1542,7 +1551,7 @@
             w.selection = { from: at(sel.from), to: at(sel.to), text };
         }
         w.cursorPages = tagIndex() ? pagesShowing(openPath, w.cursor.line, w.cursor.line).map(p => p + 1) : null;
-        if (slides) {
+        if (ml.slides.on) {
             const list = frames(doc.toString());
             const i = list.findIndex(f => w.cursor.line >= f.from && w.cursor.line <= f.to);
             const slide = slideOfCursor();
@@ -3485,250 +3494,15 @@
     // fraction of the space it shares with the preview. Remembered in this
     // browser.
     // -----------------------------------------------------------
-    const LAYOUT_KEY = 'texpresso.layout';
-    // (filesHidden: the files folded away in the wide layout)
-    const layoutDefaults = { sidebar: null, split: 0.5, splitRows: 0.5, bottom: null, view: null, panes: 'both', filesHidden: false };
-    const layout = { ...layoutDefaults };
-    try { Object.assign(layout, JSON.parse(localStorage.getItem(LAYOUT_KEY)) ?? {}); } catch {}
-    // (saved before: the preview hidden or not)
-    if (layout.preview === false && layout.panes === 'both') layout.panes = 'edit';
-    delete layout.preview;
-    if (!['edit', 'both', 'pdf'].includes(layout.panes)) layout.panes = 'both';
-    const mainEl = document.querySelector('main');
-    const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), Math.max(lo, hi));
-
-    const limits = {
-        sidebar: w => clamp(w, 120, mainEl.clientWidth * 0.4),
-        split: f => clamp(f, 0.15, 0.85),
-        bottom: h => clamp(h, 60, $('editor').clientHeight - 120),
-    };
-    // Small screens (see the CSS): wide, compact (the files in a drawer)
-    // or single (one pane at a time), from the size of the window. The
-    // editor and the preview of compact are side by side in landscape, one
-    // above the other in portrait.
-    let layoutMode = 'wide', orient = 'cols', view = null; // view: files, edit, both or pdf
-    // f is the editor's: the preview comes first when swapped
-    const fraction = f => {
-        if (settings.swap) f = 1 - f;
-        return `minmax(0, ${f}fr) minmax(0, ${1 - f}fr)`;
-    };
-    function applyLayout() {
-        const body = document.body;
-        layoutMode = innerWidth >= 1100 ? 'wide' : innerWidth >= 700 ? 'compact' : 'single';
-        orient = layoutMode === 'wide' || (layoutMode === 'compact' && innerWidth > innerHeight) ? 'cols' : 'rows';
-        body.dataset.layout = layoutMode;
-        if (layoutMode === 'wide') {
-            delete body.dataset.orient;
-            delete body.dataset.view;
-            body.dataset.panes = layout.panes;
-            body.classList.remove('drawer');
-        } else {
-            delete body.dataset.panes;
-            body.dataset.orient = orient;
-            // Files is a pane of its own only on the smallest screens
-            if (!view || (view === 'both' && layoutMode === 'single') || (view === 'files' && layoutMode === 'compact'))
-                view = layoutMode === 'single' ? (layout.view === 'pdf' ? 'pdf' : 'edit') : layout.view ?? 'both';
-            body.dataset.view = view;
-            for (const b of document.querySelectorAll('#views button'))
-                b.setAttribute('aria-pressed', String(b.dataset.view === view || (b.dataset.view === 'files' && body.classList.contains('drawer'))));
-        }
-        document.documentElement.style.setProperty('--header', `${document.querySelector('header').offsetHeight}px`);
-        const sidebar = layout.sidebar === null ? '13rem' : `${limits.sidebar(layout.sidebar)}px`;
-        const both = layoutMode === 'wide' ? layout.panes === 'both' : view === 'both';
-        for (const b of document.querySelectorAll('#panes button'))
-            b.setAttribute('aria-pressed', String(b.dataset.panes === layout.panes));
-        const files = layoutMode === 'wide' && !layout.filesHidden;
-        body.classList.toggle('files-hidden', !files);
-        placeDrawer(both, layoutMode === 'wide' ? layout.panes : view);
-        $('drawer').setAttribute('aria-expanded', String(layoutMode === 'wide' ? files
-            : layoutMode === 'compact' ? body.classList.contains('drawer') : view === 'files'));
-        mainEl.style.gridTemplateColumns = layoutMode === 'wide'
-            ? `${files ? sidebar + ' ' : ''}${both ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)'}`
-            : both && orient === 'cols' ? fraction(limits.split(layout.split)) : 'minmax(0, 1fr)';
-        mainEl.style.gridTemplateRows = both && orient === 'rows' ? fraction(limits.split(layout.splitRows)) : '';
-        $('bottom').style.height = layout.bottom === null ? '' : `${limits.bottom(layout.bottom)}px`;
-    }
-
-    // The button of the files: at the left of the pane at the left (the
-    // editor, or the preview when alone or swapped), in the header on the
-    // smallest screens (where the files are a view of their own)
-    const drawerHome = $('drawer').nextElementSibling;
-    function placeDrawer(both, panes) {
-        const bar = layoutMode === 'single' ? null
-            : (both ? settings.swap : panes === 'pdf') ? $('preview-bar') : $('editor-bar');
-        if (!bar) drawerHome.before($('drawer'));
-        else if (bar.firstElementChild !== $('drawer')) bar.prepend($('drawer'));
-    }
-    function setView(v) {
-        if (v === 'files' && layoutMode === 'compact') return toggleDrawer();
-        view = v;
-        if (v !== 'files') {
-            layout.view = v;
-            saveLayout();
-        }
-        toggleDrawer(false);
-        if (v === 'edit' || v === 'both') requestAnimationFrame(() => editor.requestMeasure());
-    }
-    function toggleDrawer(open = !document.body.classList.contains('drawer')) {
-        document.body.classList.toggle('drawer', open && layoutMode === 'compact');
-        applyLayout();
-    }
-    // The panes of the wide layout: 'edit', 'both' or 'pdf'
-    function setPanes(panes) {
-        layout.panes = panes;
-        saveLayout();
-        applyLayout();
-        if (panes !== 'pdf') requestAnimationFrame(() => editor.requestMeasure());
-        if (panes === 'edit') editor.focus();
-    }
-    for (const b of document.querySelectorAll('#panes button'))
-        b.addEventListener('click', () => setPanes(b.dataset.panes));
-    // Show the editor or the preview, if hidden
-    function reveal(pane) {
-        toggleDrawer(false);
-        if (layoutMode === 'wide') {
-            if (layout.panes !== 'both' && layout.panes !== pane) setPanes('both');
-            return;
-        }
-        if (view === 'both' || view === pane) return;
-        setView(layoutMode === 'compact' ? 'both' : pane);
-    }
-    for (const b of document.querySelectorAll('#views button'))
-        b.addEventListener('click', () => setView(b.dataset.view));
-    // The files: folded away or back (wide), the drawer, or their view
-    function toggleFiles(show) {
-        if (layoutMode === 'wide') {
-            layout.filesHidden = !(show ?? layout.filesHidden);
-            saveLayout();
-            applyLayout();
-            requestAnimationFrame(() => editor.requestMeasure());
-        } else if (layoutMode === 'compact') toggleDrawer(show);
-        else setView(show ?? view !== 'files' ? 'files' : layout.view ?? 'edit');
-    }
-    $('drawer').addEventListener('click', () => toggleFiles());
-    // Taps outside the drawer close it
-    mainEl.addEventListener('pointerdown', e => {
-        if (document.body.classList.contains('drawer') && !$('sidebar').contains(e.target)) toggleDrawer(false);
-    });
-    $('more').addEventListener('click', () => {
-        const open = document.querySelector('header').classList.toggle('more');
-        $('more').setAttribute('aria-expanded', String(open));
-        applyLayout();
-    });
-    // The details of the status, without a pointer to hover it
-    statusEl.addEventListener('click', () => notify(statusEl.title, statusEl.classList.contains('error')));
-    function saveLayout() {
-        try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch {}
-    }
-
-    // A handle sets a size from the pointer position (or the arrow keys)
-    function splitter(el, axisOf, size, set) {
-        let start = null, axis = null;
-        el.addEventListener('pointerdown', e => {
-            if (e.button !== 0) return;
-            e.preventDefault();
-            try { el.setPointerCapture(e.pointerId); } catch {} // not for synthetic events
-            axis = typeof axisOf === 'function' ? axisOf() : axisOf;
-            start = { pos: axis === 'cols' ? e.clientX : e.clientY, size: size() };
-            el.classList.add('dragging');
-            document.body.classList.add('resizing', axis);
-        });
-        el.addEventListener('pointermove', e => {
-            if (!start) return;
-            set(start.size + (axis === 'cols' ? e.clientX : e.clientY) - start.pos);
-            applyLayout();
-        });
-        const end = () => {
-            if (!start) return;
-            start = null;
-            el.classList.remove('dragging');
-            document.body.classList.remove('resizing', axis);
-            saveLayout();
-        };
-        el.addEventListener('pointerup', end);
-        el.addEventListener('pointercancel', end);
-        el.addEventListener('keydown', e => {
-            const step = { ArrowLeft: -16, ArrowUp: -16, ArrowRight: 16, ArrowDown: 16 }[e.key];
-            if (!step) return;
-            e.preventDefault();
-            set(size() + step);
-            applyLayout();
-            saveLayout();
-        });
-    }
-    const sidebarEl = $('sidebar'), editorEl = $('editor'), bottomEl = $('bottom');
-    splitter($('split-sidebar'), 'cols', () => sidebarEl.offsetWidth, w => { layout.sidebar = limits.sidebar(w); });
-    // The editor's width (or height), as a fraction of the editor and the
-    // preview
-    // (on the other side of the editor when swapped: moves the other way)
-    const swapSign = () => settings.swap ? -1 : 1;
-    splitter($('split-editor'), () => orient, () => swapSign() * (orient === 'cols' ? editorEl.offsetWidth : editorEl.offsetHeight), w => {
-        w *= swapSign();
-        if (orient === 'cols') layout.split = limits.split(w / (editorEl.offsetWidth + $('preview').offsetWidth));
-        else layout.splitRows = limits.split(w / (editorEl.offsetHeight + $('preview').offsetHeight));
-    });
-    // The bottom pane grows upwards
-    splitter($('split-bottom'), 'rows', () => -bottomEl.offsetHeight, h => { layout.bottom = limits.bottom(-h); });
-    for (const [id, key] of [['split-sidebar', 'sidebar'], ['split-editor', 'split'], ['split-bottom', 'bottom']])
-        $(id).addEventListener('dblclick', () => {
-            const k = key === 'split' && orient === 'rows' ? 'splitRows' : key;
-            layout[k] = layoutDefaults[k];
-            applyLayout();
-            saveLayout();
-        });
-    applyLayout();
-    window.addEventListener('resize', applyLayout);
-
-    // Safari zooms the page with pinch gestures despite user-scalable=no
-    // (touch-action stops them in recent versions)
-    for (const type of ['gesturestart', 'gesturechange'])
-        document.addEventListener(type, e => e.preventDefault(), { passive: false });
-
-    // On-screen keyboards: the page is laid out above them, with a bar of
-    // the keys TeX needs, which they hide (\ { } $...). Nothing changes with
-    // a hardware keyboard.
-    function setKeyboard(height) {
-        height = Math.max(0, Math.round(height));
-        document.documentElement.style.setProperty('--keyboard', `${height}px`);
-        document.body.classList.toggle('keyboard', height > 80);
-        if (height) scrollTo(0, 0);
-        applyLayout();
-    }
-    if (navigator.virtualKeyboard) {
-        navigator.virtualKeyboard.overlaysContent = true;
-        navigator.virtualKeyboard.addEventListener('geometrychange',
-            () => setKeyboard(navigator.virtualKeyboard.boundingRect.height));
-    } else if (window.visualViewport && matchMedia('(pointer: coarse)').matches) {
-        // Safari: the keyboard shrinks the visual viewport only
-        visualViewport.addEventListener('resize',
-            () => setKeyboard(innerHeight - visualViewport.height - visualViewport.offsetTop));
-    }
-    $('source').addEventListener('focusin', () => document.body.classList.add('editing'));
-    $('source').addEventListener('focusout', () => document.body.classList.remove('editing'));
-
-    // Pairs go around the selection
-    function typeKey(key) {
-        const [open, close = ''] = key.length === 2 ? [...key] : [key];
-        editor.dispatch({
-            ...editor.state.changeByRange(range => ({
-                changes: [{ from: range.from, insert: open }, { from: range.to, insert: close }],
-                range: EditorSelection.range(range.anchor + open.length, range.head + open.length),
-            })),
-            userEvent: 'input.type', scrollIntoView: true,
-        });
-    }
-    for (const [key, title, f] of [
-        ...['\\', '{}', '[]', '$', '^', '_', '&', '%', '~', '#'].map(key => [key, key, () => typeKey(key)]),
-        ['⇥', 'Show this line in the preview', () => showInPreview()],
-    ]) {
-        const b = document.createElement('button');
-        b.textContent = key;
-        b.title = title;
-        b.tabIndex = -1;
-        b.addEventListener('pointerdown', e => e.preventDefault()); // keeps the focus, and the keyboard
-        b.addEventListener('click', f);
-        $('keys').append(b);
-    }
+    // ocaml/src/app_layout.ml (with the keys of on-screen keyboards)
+    function applyLayout() { ml.layout.applyLayout(); }
+    function setView(v) { ml.layout.setView(v); }
+    function setPanes(panes) { ml.layout.setPanes(panes); }
+    function reveal(pane) { ml.layout.reveal(pane); }
+    function toggleFiles(show) { ml.layout.toggleFiles(show); }
+    function saveLayout() { ml.layout.saveLayout(); }
+    function setKeyboard(height) { ml.layout.setKeyboard(height); }
+    const layout = ml.layout.setup();
 
     // -----------------------------------------------------------
     // Preview
@@ -3827,7 +3601,7 @@
             if (this.open) return;
             this.win = this.canvas = null;
             $('slide-window').setAttribute('aria-pressed', 'false');
-            $('slide-window').hidden = !slides;
+            $('slide-window').hidden = !ml.slides.on;
         },
         // The page shown in the preview, if it is not there yet
         show() {
@@ -3909,7 +3683,7 @@
             custom.hidden = !!known;
             custom.textContent = `${Math.round(scale * 100)}%`;
             zoomSelect.value = known ? known.value : 'custom';
-            if (!slides && project.meta.zoom !== mode) project.setMeta({ zoom: mode });
+            if (!ml.slides.on && project.meta.zoom !== mode) project.setMeta({ zoom: mode });
         },
         onLink: followLink,
     });
@@ -3944,140 +3718,14 @@
     // Slides (beamer): the preview shows one slide at a time, the one of
     // the frame being edited. On by default for beamer documents.
     // -----------------------------------------------------------
-    let slides = false, followPending = false;
-    const mainText = () => project.main && project.files.has(project.main)
-        ? (project.main === openPath ? editor.state.doc.toString() : decodeText(project.files.get(project.main))) : '';
-
-    function updateSlides() {
-        const on = project.meta.slides ?? isBeamer(mainText());
-        if (on === slides) return;
-        slides = on;
-        $('slides').setAttribute('aria-pressed', String(on));
-        $('present').hidden = !on;
-        $('slide-window').hidden = !on && !slideWindow.open;
-        preview.setSingle(on);
-        preview.setZoom(on ? 'fit-page' : project.meta.zoom ?? 'fit-width');
-        updateFrames();
-        if (on) follow();
-    }
-    $('slides').addEventListener('click', () => {
-        project.setMeta({ slides: !slides });
-        updateSlides();
-    });
-    $('present').addEventListener('click', () => {
-        $('pages').requestFullscreen?.().then(() => $('pages').focus(), () => {});
-    });
-
-    // The slide of the cursor, or null: the pages of its frame (the current
-    // one if it is among them: overlays), else the place of its line
-    function slideOfCursor() {
-        const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
-        const list = frames(editor.state.doc.toString());
-        const frame = list.find(f => line >= f.from && line <= f.to);
-        const pagesOf = f => pagesShowing(openPath, f.from, f.to);
-        if (frame) {
-            const pages = pagesOf(frame);
-            if (pages.includes(preview.current)) return preview.current;
-            // The engine shipping the frame again an overlay at a time (a
-            // run after an edit), the slide shown later than those shipped
-            // yet: it stays, rather than go back to the first one meanwhile
-            if (pages.length && preview.current > pages.at(-1) && pages.at(-1) === viewer.doc.pages.length - 1 && !outputComplete())
-                return null;
-            if (pages.length) return pages[0];
-        } else if (list.length) {
-            // Between frames: a slide of the line between those of the
-            // frames around it (a frame made by a macro: \calloutframe{...}),
-            // else the last slide of the frame before, if any
-            const before = list.filter(f => f.to < line).at(-1), after = list.find(f => f.from > line);
-            const pages = before ? pagesOf(before) : [], next = after ? pagesOf(after) : [];
-            const own = pagesShowing(openPath, line, line)
-                .filter(p => p > (pages.at(-1) ?? -1) && p < (next[0] ?? Infinity));
-            if (own.length) return own.includes(preview.current) ? preview.current : own[0];
-            return pages.length ? pages.at(-1) : null;
-        }
-        if (frame) return null;
-        return previewAt(openPath, line);
-    }
-
-    // Show the slide of the cursor, once it is in the preview
-    function follow() {
-        if (paged) return void (followPending = false);
-        followPending = true;
-        if (!slides || !openPath || $('source').hidden) return;
-        const page = slideOfCursor();
-        if (page === null) return;
-        followPending = false;
-        if (page !== preview.current) preview.goto(page);
-    }
-
-    // A click on a slide leaves the focus in the editor (to type at the
-    // place clicked), whose PageUp/PageDown move between slides (see
-    // slidePage). Without the editor, the preview takes the focus: arrows,
-    // PageUp/PageDown, Space, Home and End move between slides.
-    $('pages').addEventListener('click', () => {
-        if (!slides) return;
-        if ($('source').hidden) $('pages').focus({ preventScroll: true });
-        else editor.focus();
-    });
-    $('pages').addEventListener('keydown', e => { if (slides) slideKey(e); });
-    // (paged: the slide shown was chosen by the keys since the cursor last
-    // moved or the text changed, which follow then leaves)
-    let paged = false;
-    function slidePage(move) {
-        if (!slides || !$('pages').clientHeight) return false;
-        paged = true;
-        preview.goto(Math.max(0, Math.min(preview.current + move, preview.count - 1)));
-        return true;
-    }
-    function slideKey(e) {
-        if (e.ctrlKey || e.altKey || e.metaKey) return;
-        const moves = { ArrowDown: 1, ArrowRight: 1, PageDown: 1, ' ': 1, ArrowUp: -1, ArrowLeft: -1, PageUp: -1 };
-        let target = null;
-        if (e.key in moves) target = preview.current + (e.shiftKey && e.key === ' ' ? -1 : moves[e.key]);
-        else if (e.key === 'Home') target = 0;
-        else if (e.key === 'End') target = preview.count - 1;
-        if (target === null) return;
-        e.preventDefault();
-        preview.goto(Math.max(0, Math.min(target, preview.count - 1)));
-    }
-
-    // The frames of the open file, in the editor bar
-    let frameList = [];
-    function updateFrames() {
-        const select = $('frames');
-        const show = slides && !!openPath && !$('source').hidden && extension(openPath) === 'tex';
-        frameList = show ? frames(editor.state.doc.toString()) : [];
-        select.hidden = !show || !frameList.length;
-        $('new-frame').hidden = !show;
-        if (select.hidden) return;
-        const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
-        const current = frameList.findIndex(f => line >= f.from && line <= f.to);
-        const options = frameList.map((f, i) =>
-            new Option(`${i + 1}. ${f.title || '(untitled)'}`, String(i)));
-        if (current < 0) options.unshift(Object.assign(new Option('Frames…', ''), { disabled: true }));
-        select.replaceChildren(...options);
-        select.value = current < 0 ? '' : String(current);
-    }
-    $('frames').addEventListener('change', () => {
-        const frame = frameList[+$('frames').value];
-        if (!frame) return;
-        const pos = editor.state.doc.line(frame.from).to;
-        editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
-        editor.focus();
-        sendCursor();
-        follow();
-    });
-    $('new-frame').addEventListener('click', () => {
-        const doc = editor.state.doc;
-        const line = doc.lineAt(editor.state.selection.main.head).number;
-        const frame = frames(doc.toString()).find(f => line >= f.from && line <= f.to);
-        const at = doc.line(frame ? frame.to : line).to;
-        const text = '\n\n\\begin{frame}{Title}\n  \n\\end{frame}';
-        const title = at + text.indexOf('Title');
-        editor.dispatch({ changes: { from: at, insert: text }, selection: { anchor: title, head: title + 5 },
-                          effects: EditorView.scrollIntoView(title, { y: 'center' }) });
-        editor.focus();
-    });
+    // ocaml/src/app_slides.ml (ml.slides.on: slides shown)
+    function updateSlides() { ml.slides.updateSlides(); }
+    function slideOfCursor() { return ml.slides.slideOfCursor(); }
+    function follow() { ml.slides.follow(); }
+    function slidePage(move) { return ml.slides.slidePage(move); }
+    function slideKey(e) { ml.slides.slideKey(e); }
+    function updateFrames() { ml.slides.updateFrames(); }
+    ml.slides.setup();
 
     // -----------------------------------------------------------
     // Tags (ui/tags.js): with the retcon engine, the exact places of the
@@ -4523,7 +4171,7 @@
     function showInPreview() {
         if (!openPath || $('source').hidden) return false;
         reveal('pdf');
-        if (slides) {
+        if (ml.slides.on) {
             const page = slideOfCursor();
             if (page !== null) {
                 preview.goto(page);
@@ -4620,7 +4268,7 @@
                 // ... and not when a later update overtook this one
                 if (preview.bytes === bytes) drawnVersion = version;
                 if (version === finished) trimWhenQuiet();
-                if (followPending) follow();
+                if (ml.slides.followPending) follow();
                 if (showCursor()) markCursor();
                 slideWindow.updated();
                 return preview.count;
@@ -4679,7 +4327,7 @@
     function notifyIdle() {
         if (busy || dirty || debounce || stopping) return;
         rendered().then(() => {
-            if (followPending) follow();
+            if (ml.slides.followPending) follow();
             idleWaiters.forEach(resolve => resolve());
             idleWaiters = [];
         });
@@ -4931,8 +4579,8 @@
 
     function onEdit(changes) {
         lastEdit = performance.now();
-        paged = false;
-        followPending = true;
+        ml.slides.paged = false;
+        ml.slides.followPending = true;
         onSlidesEdit();
         if (openPath) {
             edited.add(openPath);
@@ -4965,7 +4613,7 @@
     // fromPreview: placed by a click or a drag on the preview, which shows
     // it already (the preview does not scroll under the pointer)
     function onCursor(fromPreview = false) {
-        paged = false;
+        ml.slides.paged = false;
         whenIdle('outline-mark', markOutline);
         // The caret follows at once, kept on screen
         if (!fromPreview) cursorMoved = true;
@@ -4994,8 +4642,8 @@
         project, openFile, compile, idle, getText, setText, editor, preview, renderPages, run,
         setFile: (path, contents) => project.put(path, contents),
         removeFile: path => project.remove(path),
-        addFiles, projectZip, slides: () => slides, Project, openProject,
-        layout: () => ({ mode: layoutMode, orient, view }), setView, setKeyboard, settings,
+        addFiles, projectZip, slides: () => ml.slides.on, Project, openProject,
+        layout: () => ({ mode: ml.layout.mode(), orient: ml.layout.orient(), view: ml.layout.view() }), setView, setKeyboard, settings,
         shared: () => shared, startSharing, stopSharing, shareLink: () => project.share && shareLink(project.share),
         dvi: () => dvi.data, outputs: () => ({ log, terminal, diag }),
         previewAt, pagesShowing, showInPreview, askEngine, goToDefinition, goBack,
@@ -5344,7 +4992,7 @@
             ];
         } },
         { label: 'View', items: () => {
-            const wide = layoutMode === 'wide';
+            const wide = ml.layout.mode() === 'wide';
             return [
                 { label: 'Files', checked: wide ? !layout.filesHidden : document.body.classList.contains('drawer'),
                   action: () => toggleFiles() },
@@ -5385,10 +5033,10 @@
     ];
     // (the manual: the ? at the right, with the version)
     if (VERSION) $('help').title = `Manual (TeXpresso ${VERSION})`;
-    const menuBar = new MenuBar($('menubar'), menus, { compact: () => layoutMode !== 'wide' });
-    let menuCompact = layoutMode !== 'wide';
+    const menuBar = new MenuBar($('menubar'), menus, { compact: () => ml.layout.mode() !== 'wide' });
+    let menuCompact = ml.layout.mode() !== 'wide';
     window.addEventListener('resize', () => {
-        if ((layoutMode !== 'wide') !== menuCompact) { menuCompact = layoutMode !== 'wide'; menuBar.render(); }
+        if ((ml.layout.mode() !== 'wide') !== menuCompact) { menuCompact = ml.layout.mode() !== 'wide'; menuBar.render(); }
     });
     // Installed: the projects are kept even when the device is short of space
     if (matchMedia('(display-mode: standalone)').matches) navigator.storage?.persist?.();
