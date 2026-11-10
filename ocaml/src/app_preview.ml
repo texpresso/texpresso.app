@@ -1,13 +1,4 @@
-(* Preview: the viewer of the document (render.ml), whose files are those of
-   the project, else of the bundle (downloaded ahead: prefetch.ml), the
-   pages in the preview (preview.ml), the overlay of the edits not compiled
-   yet (overlay.ml), the downloads shown next to the status mark, the links
-   of the document, and the slide window.
-
-   The viewer, the preview and the overlay are those of App (the_viewer,
-   the_preview, the_overlay).
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App
@@ -15,7 +6,6 @@ open App
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
-let cons m name = Jv.get m name
 let leading_dots = lazy (Js.re {|^(?:\.\/+)+|})
 
 (* The project file with this name, or one whose name differs only by case
@@ -106,6 +96,7 @@ module Slide_window = struct
   let t = { win = Jv.null; canvas = Jv.null; index = -1; busy = false; again = false; waiting = false }
 
   let is_open () = Js.truthy t.win && not (Js.truthy (Jv.get t.win "closed"))
+  let index () = t.index
 
   let rec draw () : unit Fut.t =
     if not (is_open ()) then Fut.return ()
@@ -205,16 +196,6 @@ module Slide_window = struct
       end
     end
 
-  let to_js () =
-    let o = Jv.obj [|
-        "toggle", Jv.callback ~arity:1 (fun _ -> toggle (); Jv.undefined);
-        "show", Jv.callback ~arity:1 (fun _ -> show (); Jv.undefined);
-        "drawn", Jv.callback ~arity:1 (fun i -> drawn (Jv.to_int i); Jv.undefined);
-        "updated", Jv.callback ~arity:1 (fun _ -> updated (); Jv.undefined);
-        "draw", Jv.callback ~arity:1 (fun _ -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Fut.map (fun () -> Ok ()) (draw ())));
-      |] in
-    Js.getter o "open" (fun () -> Jv.of_bool (is_open ()));
-    o
 end
 
 (* Links of the document (hyperref): web addresses open in a new tab, others

@@ -1,11 +1,4 @@
-(* The start of the main thread: the state of the document shown in the
-   header, the messages about what the user did, the settings of this
-   browser, the project opened (from the address, a link to a shared
-   project, or the one used last), its bundle and engine, crash reports.
-   And the end of the script: the welcome of a first visit, the start, an
-   installable app, the links of the project to GitHub and to a folder.
-
-   (A port of sections of the script of index.html.) *)
+(* (A port of sections of the script of index.html.) *)
 
 open Brr
 open App

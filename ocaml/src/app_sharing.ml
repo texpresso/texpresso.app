@@ -1,11 +1,4 @@
-(* Sharing (collab.ml): while this tab edits a shared project, it is
-   connected to the other peers, and the editor edits the shared texts. The
-   authors of the text, the Share dialog, the changes kept on the server;
-   and the example a new project starts with.
-
-   The Shared of the project is App.shared ().
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App

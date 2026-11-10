@@ -1,11 +1,4 @@
-(* Projects: switching opens the page again on the other one. The
-   projects, the last edited first: open one, rename, duplicate or delete
-   it (changing project is rare: a dialog, not the header). Another bundle
-   or engine for the project opens the page again too.
-
-   The records of the projects (Project.list) are JSON (Jv).
-
-   (A port of a section of the script of index.html.) *)
+(* (A port of a section of the script of index.html.) *)
 
 open Brr
 open App
