@@ -1,16 +1,4 @@
-(* Color stacks, persisting across pages like in dvipdfmx (see
-   texpresso/src/dvi/dvi_color.c).
-
-   - the main stack: "color push C", "color pop", "color C" (clears the stack),
-     "pdf:bcolor C [S]" (push), "pdf:scolor C [S]" (set), "pdf:ecolor" (pop);
-   - pdfcolorstacks: "pdfcolorstackinit N [page] [direct] (literal)", then
-     "pdfcolorstack N push (literal)", "pop", "set (literal)", "current".
-
-   A color is { fill; stroke }, each an [|r; g; b|] triple in [0, 1]; None
-   means the default (black). Parsing starts from the current color, so that
-   a literal setting only the fill color keeps the stroke color.
-
-   (A port of renderer/color.js.) *)
+(* (A port of renderer/color.js.) *)
 
 type rgb = float array
 type color = { fill : rgb; stroke : rgb }
@@ -123,6 +111,8 @@ type t = {
 }
 
 let create () = { main = new_stack (); stacks = []; current = None; code = None }
+let current c = c.current
+let code c = c.code
 
 let clone c =
   { main = clone_stack c.main; stacks = List.map (fun (i, s) -> (i, clone_stack s)) c.stacks;

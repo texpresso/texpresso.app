@@ -858,7 +858,7 @@ let rule it st r move =
 let background it st spec =
   let color = Color.create () in
   if Color.special color (Jstr.append (Jstr.v "color ") (Js.of_bytes spec)) then
-    match color.current with
+    match Color.current color with
     | None -> ()
     | Some current ->
       let saved = st.gs in
@@ -899,9 +899,9 @@ let background_re = Js.re ~flags:"s" {|^\s*background\s+(.*)$|}
 let rec special it st text start end_ =
   let dc = it.dc in
   if Color.special it.icolors (Js.of_bytes text) then
-    match it.icolors.code with
+    match Color.code it.icolors with
     | Some code -> run_pdf_code dc st (Js.to_bytes code)
-    | None -> set_stack_color st.gs it.icolors.current
+    | None -> set_stack_color st.gs (Color.current it.icolors)
   else
     let jt = Js.of_bytes text in
     let g m i = Js.to_bytes (Option.get (Js.group m i)) in

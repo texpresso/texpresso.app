@@ -1,15 +1,4 @@
-(* Pictures included with \XeTeXpicfile / \XeTeXpdffile (graphicx).
-
-   Each picture has an "image space" in bp, y up, that the renderer places
-   on the page (see place_image in render.ml). As in xdvipdfmx:
-   - a PDF page covers its crop box, in PDF user space;
-   - a raster image covers [0, w] × [0, h], its natural size given by its
-     resolution (72 dpi when unspecified).
-
-   Files are obtained with load_file name, a future of the bytes or None.
-   PDF pages are drawn by pdf.js (vendor/, loaded when first needed).
-
-   (A port of renderer/images.js.) *)
+(* (A port of renderer/images.js.) *)
 
 type bytes = Brr.Tarray.uint8
 
