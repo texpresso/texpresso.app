@@ -10,7 +10,7 @@
 # protects the API keys of the AI providers people bring. On the pages
 # only: a worker has the policy of its own script's response, and the
 # engine's worker, which never sees the keys, evaluates the highlight.js
-# files of minted (minted.js, synchronously during TeX's run). Connections: any
+# files of minted (minted.ml, synchronously during TeX's run). Connections: any
 # https host and the local machine, as the AI endpoint is the user's choice
 # (and the bundles, Dropbox and GitHub are https too); so the policy cannot
 # keep data in, only scripts out.

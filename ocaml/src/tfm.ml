@@ -40,18 +40,3 @@ let parse_tfm (bytes : Brr.Tarray.uint8) : (t, string) result =
          width = (fun code scale -> if code < 256 then char_width.(code) *. scale else 0.);
          space = (fun scale -> space *. scale) }
   end
-
-let exports =
-  Jv.obj [|
-    "parseTfm", Jv.callback ~arity:1 (fun bytes ->
-        match parse_tfm (Brr.Tarray.of_jv bytes) with
-        | Error msg -> Jv.throw (Jstr.v msg)
-        | Ok t ->
-          let unsigned x = Int32.to_float x +. (if Int32.compare x 0l < 0 then 4294967296. else 0.) in
-          Jv.obj [|
-            "checksum", Jv.of_float (unsigned t.checksum);
-            "designSize", Jv.of_float t.design_size;
-            "width", Jv.callback ~arity:2 (fun code scale -> Jv.of_float (t.width (Jv.to_int code) (Jv.to_float scale)));
-            "space", Jv.callback ~arity:1 (fun scale -> Jv.of_float (t.space (Jv.to_float scale)));
-          |]);
-  |]

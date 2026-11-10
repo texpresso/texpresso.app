@@ -320,25 +320,3 @@ let parse_type1 bytes : (t, string) result =
       Ok { encoding = parse_encoding clear; units_per_em;
            outline = (fun name ->
                if Hashtbl.mem char_strings name then Some (outline char_strings subrs name) else None) }
-
-let command_js = function
-  | M (x, y) -> Jv.of_array Fun.id [| Jv.of_string "M"; Jv.of_float x; Jv.of_float y |]
-  | L (x, y) -> Jv.of_array Fun.id [| Jv.of_string "L"; Jv.of_float x; Jv.of_float y |]
-  | C (a, b, c, d, e, f) -> Jv.of_array Fun.id (Array.append [| Jv.of_string "C" |] (Array.map Jv.of_float [| a; b; c; d; e; f |]))
-  | Q (a, b, c, d) -> Jv.of_array Fun.id (Array.append [| Jv.of_string "Q" |] (Array.map Jv.of_float [| a; b; c; d |]))
-  | Z -> Jv.of_array Fun.id [| Jv.of_string "Z" |]
-
-let exports =
-  Jv.obj [|
-    "parseType1", Jv.callback ~arity:1 (fun bytes ->
-        match parse_type1 (Brr.Tarray.of_jv bytes) with
-        | Error msg -> Jv.throw (Jstr.v msg)
-        | Ok t -> Jv.obj [|
-            "encoding", Jv.of_array Jv.of_string t.encoding;
-            "unitsPerEm", Jv.of_float t.units_per_em;
-            "outline", Jv.callback ~arity:1 (fun name ->
-                match t.outline (Jv.to_string name) with
-                | Some path -> Jv.of_array command_js path
-                | None -> Jv.null);
-          |]);
-  |]

@@ -36,7 +36,7 @@
     color-scheme: dark;
   }
   /* The page is an app: fingers scroll the panes, and do not zoom, move or
-     reload the page (pinch zooms the preview, see ui/preview.js) */
+     reload the page (pinch zooms the preview, see ocaml/src/preview.ml) */
   html { height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: pan-x pan-y; }
   body { overflow: hidden; overscroll-behavior: none; }
   .cm-scroller, #files, #problems, #stdout, #pages, #binary { overscroll-behavior: contain; }
@@ -186,7 +186,7 @@
   #files li .update { color: var(--warning); }
   #files li .kind { width: 1.8rem; color: var(--muted); font-size: .75rem; flex: none; }
   #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
-  /* Files or the outline of the document (ui/outline.js) */
+  /* Files or the outline of the document (ocaml/src/outline.ml) */
   #sidebar > .bar .side-tabs { display: flex; gap: .1rem; }
   #sidebar > .bar .side-tab { font: inherit; font-weight: 600; font-size: .85rem; background: none; border: none; padding: .1rem .3rem;
     border-radius: 4px; color: var(--muted); cursor: pointer; }
@@ -441,7 +441,7 @@
   /* Preview */
   #preview { display: flex; flex-direction: column; min-height: 0; }
   #preview .bar input { width: 2.5rem; text-align: right; }
-  /* positioned: the offsetTop of the pages is in its content (ui/preview.js) */
+  /* positioned: the offsetTop of the pages is in its content (ocaml/src/preview.ml) */
   #pages { position: relative; flex: 1; overflow: auto; background: var(--pages); padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
   #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); user-select: none; }
   #pages.dark-pages .page { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.6); }
@@ -630,7 +630,7 @@
                        padding-top: .8rem; border-top: 1px solid var(--border); }
   #lock .box .others select { flex: 1; min-width: 8rem; }
   #lock button.primary { background: var(--info); border-color: var(--info); color: white; }
-  /* The others left: keep the changes for them? (see ui/mailbox.js) */
+  /* The others left: keep the changes for them? (see ocaml/src/mailbox.ml) */
   #keep-offer { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 18;
                 width: min(30rem, calc(100vw - 2rem)); box-sizing: border-box; background: var(--bg);
                 border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: 6px;
