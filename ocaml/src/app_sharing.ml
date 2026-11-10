@@ -71,7 +71,7 @@ let render_share () =
   if Js.truthy (Dom.get_prop dialog "open") then begin
     El.set_class (v "on") on dialog;
     if on then begin
-      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (Jv.get (project ()) "share")));
+      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (project ()).share));
       let active = Jv.get (Jv.get Jv.global "document") "activeElement" in
       if not (Jv.strict_equal active (El.to_jv (el "share-name"))) then
         Dom.set_prop (el "share-name") "value" (Jv.get (Collab.get_user ()) "name");
@@ -103,10 +103,10 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   peers_before := 0;
   keep_declined := false;
   let project = project () in
-  let why what = Jstr.concat [ v "\""; str (Jv.get project "name"); v "\" is now compiled with "; what;
+  let why what = Jstr.concat [ v "\""; project.name; v "\" is now compiled with "; what;
                                v ", chosen by another person editing it." ] in
   let run f = ignore (Sync.guard f) in
-  let sh = Collab.create project (Jv.get project "share")
+  let sh = Collab.create project project.share
       ~is_open:(fun path ->
           let texts = get "stateTexts" and path = Jv.of_jstr path in
           let text = Jv.call texts "get" [| path |] in
@@ -127,12 +127,12 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
           refresh_authors ())
       ~on_name:(fun name ->
           run (fun () ->
-              let* _ = Sync.await_js (Jv.call project "setName" [| name |]) in
+              let* () = Project.set_name project name in
               App_projects.render_projects ();
               ok ()))
       ~on_bundle:(fun name -> run (fun () -> App_projects.use_bundle name (why (bundle_title name))))
       ~on_engine:(fun name ->
-          run (fun () -> App_projects.use_engine name (why (str (Jv.call (Config.get "ENGINES") "get" [| name |]))))) in
+          run (fun () -> App_projects.use_engine name (why (engine_title name)))) in
   set_shared (Some sh);
   ignore (Jv.call sh.sawareness "on" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun _ -> render_share (); Jv.undefined) |]);
   let* () = Sync.guard (fun () -> Collab.start sh ~seed) in
@@ -152,7 +152,7 @@ let start_sharing () : unit Fut.or_error =
   if is_shared () || not (App_lock.held ()) then ok ()
   else begin
     ignore (call "flushEdits" [||]);
-    let* _ = Sync.await_js (Jv.call (project ()) "setShare" [| Collab.new_share () |]) in
+    let* () = Project.set_share (project ()) (Collab.new_share ()) in
     let* () = start_shared ~seed:true () in
     rebind_states ();
     render_share ();
@@ -167,7 +167,7 @@ let stop_sharing () : unit Fut.or_error =
     let old = Option.get (shared ()) in
     set_shared None;
     let* () = Sync.guard (fun () -> Collab.clear old) in
-    let* _ = Sync.await_js (Jv.call (project ()) "setShare" [| Jv.null |]) in
+    let* () = Project.set_share (project ()) Jv.null in
     rebind_states ();
     render_share ();
     ok ()
@@ -198,7 +198,7 @@ let open_share_dialog () =
 
 (* A new project starts with the example document *)
 let example = ref Jv.null (* the text of the example, as seeded *)
-let size () = Jv.to_int (Jv.get (files ()) "size")
+let size () = Project.size (project ())
 let seed () : unit Fut.or_error =
   if size () > 0 then ok ()
   else
@@ -207,7 +207,7 @@ let seed () : unit Fut.or_error =
     if size () > 0 then ok ()
     else begin
       example := text;
-      ignore (Jv.call (project ()) "put" [| Jv.of_string "manual.tex"; text |]);
+      Project.put_text (project ()) (v "manual.tex") (Jv.to_jstr text);
       ignore (call "openFile" [| Jv.of_string "manual.tex" |]);
       ok ()
     end

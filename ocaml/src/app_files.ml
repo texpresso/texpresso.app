@@ -15,16 +15,15 @@ let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 let p () = project ()
-let meta () = Jv.get (p ()) "meta"
-let paths () = Jv.to_list Jv.to_jstr (Jv.call (p ()) "paths" [||])
-let main () = let m = Jv.get (p ()) "main" in if Jv.is_none m then None else Some (Jv.to_jstr m)
+let meta () = (p ()).meta
+let paths () = Project.paths (p ())
 let is_main path = match main () with Some m -> Jstr.equal m path | None -> false
-let has path = Jv.to_bool (Jv.call (files ()) "has" [| Jv.of_jstr path |])
-let data_of path = Jv.call (files ()) "get" [| Jv.of_jstr path |]
+let has path = has_file path
+let data_of path = match file path with Some d -> Tarray.to_jv d | None -> Jv.undefined
 let open_path () = let o = get "openPath" in if Jv.is_none o then None else Some (Jv.to_jstr o)
 let is_open path = match open_path () with Some o -> Jstr.equal o path | None -> false
-let folders () = Jv.to_list Jv.to_jstr (Jv.call (p ()) "folders" [||])
-let set_folders l = ignore (Jv.call (p ()) "setFolders" [| Jv.of_list Jv.of_jstr l |])
+let folders () = Project.folders (p ())
+let set_folders l = Project.set_folders (p ()) l
 let flush_edits () = ignore (call "flushEdits" [||])
 let open_ path = ignore (call "openFile" [| Jv.of_jstr path |])
 let open_nullable = function Some p -> open_ p | None -> ignore (call "openFile" [| Jv.null |])
@@ -43,8 +42,9 @@ let render_main_select () =
   let select = el "main" in
   let main = main () in
   ignore (Jv.call (El.to_jv select) "replaceChildren" (Array.of_list (List.map (fun path ->
-      Jv.new' (Jv.get Jv.global "Option") [| path; path; Jv.false'; Jv.of_bool (Jv.strict_equal path (Js.nullable Jv.of_jstr main)) |])
-      (Jv.to_list Fun.id (Jv.call (p ()) "texFiles" [||])))));
+      let selected = match main with Some m -> Jstr.equal m path | None -> false in
+      Jv.new' (Jv.get Jv.global "Option") [| Jv.of_jstr path; Jv.of_jstr path; Jv.false'; Jv.of_bool selected |])
+      (Project.tex_files (p ())))));
   if main = None then
     ignore (Jv.call (El.to_jv select) "append" [| Jv.new' (Jv.get Jv.global "Option") [| Jv.of_string "(none)"; Jv.of_string ""; Jv.true'; Jv.true' |] |])
 
@@ -52,7 +52,7 @@ let render_main_select () =
 let closed_key = v "texpresso.closed:"
 let closed_dirs = ref (Jv.new' (Jv.get Jv.global "Set") [||])
 let closed_of = ref Jv.null
-let id () = Jv.get (p ()) "id"
+let id () = Jv.of_jstr (p ()).id
 let new_set l = Jv.new' (Jv.get Jv.global "Set") [| l |]
 let closed () =
   if not (Jv.strict_equal !closed_of (id ())) then begin
@@ -135,7 +135,7 @@ let set_hidden paths hide =
   List.iter (fun path ->
       if hide_aux () && is_aux path = hide then Jv.delete' hidden path
       else Jv.set' hidden path (Jv.of_bool hide)) paths;
-  ignore (Jv.call (p ()) "setMeta" [| Jv.obj [| "hidden", hidden |] |]);
+  Project.set_meta (p ()) (Jv.obj [| "hidden", hidden |]);
   render_files ()
 
 let render_hidden () =
@@ -166,7 +166,7 @@ let new_file () =
   match ask_path (v "Name of the new file:") (v "chapter.tex") with
   | None -> ()
   | Some path ->
-    if not (has path) then ignore (Jv.call (p ()) "put" [| Jv.of_jstr path; Jv.of_string "" |]);
+    if not (has path) then Project.put_text (p ()) path Jstr.empty;
     open_ path
 
 let rename_file path =
@@ -174,7 +174,7 @@ let rename_file path =
   match ask_path (Jstr.concat [ v "Rename "; path; v " to:" ]) path with
   | Some to_ when not (Jstr.equal to_ path) ->
     if not (has to_) || confirm (Jstr.append to_ (v " exists, replace it?")) then begin
-      ignore (Jv.call (p ()) "rename" [| Jv.of_jstr path; Jv.of_jstr to_ |]);
+      Project.rename (p ()) path to_;
       if not (is_open to_) then open_ to_
     end
   | _ -> ()
@@ -189,7 +189,7 @@ let new_file_in dir =
   match ask_path (v "Name of the new file:") (in_folder dir (v "chapter.tex")) with
   | None -> ()
   | Some path ->
-    if not (has path) then ignore (Jv.call (p ()) "put" [| Jv.of_jstr path; Jv.of_string "" |]);
+    if not (has path) then Project.put_text (p ()) path Jstr.empty;
     open_ path;
     reveal "edit"
 
@@ -221,7 +221,7 @@ let move_dir from to_ =
       keep_dir from;
       set_folders (List.map (fun d -> if Jstr.equal d from || in_dir from d then moved d else d) (folders ()));
       let opened = List.find_opt (fun (p, _) -> is_open p) pairs in
-      ignore (Jv.call (p ()) "renameAll" [| Jv.of_list (fun (a, b) -> Jv.of_list Jv.of_jstr [ a; b ]) pairs |]);
+      Project.rename_all (p ()) pairs;
       Option.iter (fun (_, o) -> open_ o) opened;
       render_files ();
       true
@@ -238,7 +238,7 @@ let delete_dir dir =
   if ps = [] || confirm (Jstr.concat [ v "Delete "; dir; v (Printf.sprintf "/ and its %d file(s)?" (List.length ps)) ]) then begin
     keep_dir dir;
     set_folders (List.filter (fun d -> not (Jstr.equal d dir) && not (in_dir dir d)) (folders ()));
-    ignore (Jv.call (p ()) "removeAll" [| Jv.of_list Jv.of_jstr ps |]);
+    Project.remove_all (p ()) ps;
     render_files ()
   end
 
@@ -249,7 +249,7 @@ let move_file path dir =
     if not (has to_) || confirm (Jstr.append to_ (v " exists, replace it?")) then begin
       let was_open = is_open path in
       keep_dir path;
-      ignore (Jv.call (p ()) "rename" [| Jv.of_jstr path; Jv.of_jstr to_ |]);
+      Project.rename (p ()) path to_;
       if was_open then open_ to_
     end
   end
@@ -257,7 +257,7 @@ let move_file path dir =
 let delete_file path =
   if confirm (Jstr.concat [ v "Delete "; path; v "?" ]) then begin
     keep_dir path;
-    ignore (Jv.call (p ()) "remove" [| Jv.of_jstr path |])
+    Project.remove (p ()) path
   end
 
 let blob_url data = Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Fun.id [ data ] |] |]
@@ -392,7 +392,7 @@ let confirm_replace entries =
 
 let normalize_entries entries =
   List.filter_map (fun (path, d) -> Option.map (fun p -> p, d) (normalized path)) entries
-let entries_js l = Jv.of_list (fun (p, d) -> Jv.of_list Fun.id [ Jv.of_jstr p; d ]) l
+let put_all l = Project.put_all (p ()) (List.map (fun (path, d) -> path, Project.bytes_of d) l)
 
 (* Uploads, from the file input or drag and drop (with folders). For an
    archive at the top (zip, tar, gzip), the user chooses where its files
@@ -448,11 +448,11 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
                       && Jstr.equal (Jstr.concat ~sep:(v ",") (paths ())) (v "manual.tex")
                       && Jv.strict_equal (Jv.of_jstr (Project.decode_text (Tarray.of_jv (data_of (v "manual.tex"))))) example in
       replace_example := false;
-      if replacing then ignore (Jv.call (p ()) "remove" [| Jv.of_string "manual.tex" |]);
-      ignore (Jv.call (p ()) "putAll" [| entries_js entries |]);
+      if replacing then Project.remove (p ()) (v "manual.tex");
+      put_all entries;
       let first = fst (List.hd entries) in
       if replacing then begin
-        ignore (Jv.call (p ()) "setMain" [| Jv.call (p ()) "guessMain" [||] |]);
+        Project.set_main (p ()) (Project.guess_main (p ()));
         open_ (Option.value (main ()) ~default:first)
       end;
       if open_path () = None then open_ (Option.value (main ()) ~default:first);
@@ -475,7 +475,7 @@ let extract_zip path : unit Fut.t =
               | Some entries ->
                 let entries = normalize_entries entries in
                 if entries <> [] && confirm_replace entries then begin
-                  ignore (Jv.call (p ()) "putAll" [| entries_js entries |]);
+                  put_all entries;
                   notify (Jstr.concat [ v (Printf.sprintf "Extracted %d file(s) from " (List.length entries)); path ])
                 end)
           (ask_zip path files [ "root"; "folder" ]))
@@ -572,7 +572,7 @@ let render_files_now () =
               ignore (Jv.call e "stopPropagation" [||]); f (); Jv.undefined) |]);
           El.append_children actions [ b ] in
         if Jstr.equal ext (v "tex") && not is_main then
-          action "★" "Make it the main file" (fun () -> ignore (Jv.call (p ()) "setMain" [| Jv.of_jstr path |]));
+          action "★" "Make it the main file" (fun () -> Project.set_main (p ()) (Some path));
         if archive_kind path (data_of path) then action "⇲" "Extract…" (fun () -> ignore (extract_zip path));
         action "✎" "Rename" (fun () -> rename_file path);
         action "✕" "Delete" (fun () -> delete_file path);
@@ -635,11 +635,11 @@ let project_zip () : Blob.t Fut.or_error =
 
 let file_name_chars = Js.re ~flags:"g" {|[\\/:*?"<>|]+|}
 let download_project () : unit Fut.or_error =
-  if Jv.to_int (Jv.get (files ()) "size") = 0 then (notify (v "No files to download"); ok ())
+  if Project.size (p ()) = 0 then (notify (v "No files to download"); ok ())
   else
     let* blob = project_zip () in
     let main = Option.map (fun m -> let l = split m in Js.replace tex_ext ~by:"" (List.nth l (List.length l - 1))) (main ()) in
-    let name = Jstr.trim (Js.replace file_name_chars ~by:"-" (str (Jv.get (p ()) "name"))) in
+    let name = Jstr.trim (Js.replace file_name_chars ~by:"-" (p ()).name) in
     let name = if not (Jstr.is_empty name) then name
       else match main with Some m when not (Jstr.is_empty m) -> m | _ -> v "project" in
     download (Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| Blob.to_jv blob |]) (Jstr.append name (v ".zip"));
@@ -679,7 +679,7 @@ let setup () =
       (* (the choices made for auxiliary files are for the other setting) *)
       let hidden = Jv.obj [||] in
       List.iter (fun (p, h) -> if has p && not (is_aux p) then Jv.set' hidden p h) (entries (hidden_map ()));
-      ignore (Jv.call (p ()) "setMeta" [| Jv.obj [| "hideAux", Jv.get (Jv.get e "target") "checked"; "hidden", hidden |] |]);
+      Project.set_meta (p ()) (Jv.obj [| "hideAux", Jv.get (Jv.get e "target") "checked"; "hidden", hidden |]);
       render_files ());
   listen (El.to_jv (el "hidden")) "click" (fun e ->
       let li = closest e "#hidden li" in
@@ -738,7 +738,7 @@ let setup () =
             let dir = dir_of path in
             [ Some ("Open", fun () -> open_in_editor path) ]
             @ (if Jstr.equal (Project.extension path) (v "tex") && not (is_main path)
-               then [ Some ("Make it the main file", fun () -> ignore (Jv.call (p ()) "setMain" [| Jv.of_jstr path |])) ] else [])
+               then [ Some ("Make it the main file", fun () -> Project.set_main (p ()) (Some path)) ] else [])
             @ (if archive_kind path (data_of path) then [ Some ("Extract…", fun () -> ignore (extract_zip path)) ] else [])
             @ [ Some ("Rename…", fun () -> rename_file path);
                 Some ("Download", fun () -> download_file path);
@@ -862,7 +862,7 @@ let setup () =
       end);
   Dom.on' (el "reset") Ev.click (fun _ ->
       if confirm (v "Remove all the files of the project, and start again from the example?") then
-        ignore (let* () = Project.clear (project_ml ()) in App_sharing.seed ()))
+        ignore (let* () = Project.clear (project ()) in App_sharing.seed ()))
 
 let exports =
   let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) f in

@@ -9,7 +9,7 @@ open App
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
-let lock_name () = Jstr.append (v "texpresso-project-") (project_ml ()).id
+let lock_name () = Jstr.append (v "texpresso-project-") (project ()).id
 let channel = lazy (
   let c = Jv.get Jv.global "BroadcastChannel" in
   if Js.truthy c then Some (Jv.new' c [| Jv.of_string "texpresso-locks" |]) else None)
@@ -26,7 +26,7 @@ let destroy_shared () =
 (* Rather than taking this project from the other tab, another one *)
 let lock_others () : unit Fut.or_error =
   let* list = Project.list () in
-  let id = (project_ml ()).id in
+  let id = (project ()).id in
   let list = List.filter (fun p -> not (Jv.strict_equal (Jv.get p "id") (Jv.of_jstr id))) (Jv.to_list Fun.id list) in
   let list = List.stable_sort (fun a b ->
       let d = Jv.to_float (Jv.get b "modified") -. Jv.to_float (Jv.get a "modified") in
@@ -78,7 +78,7 @@ let hold_lock options : bool Fut.t =
   ignore (Jv.call request "catch" [| Jv.callback ~arity:1 (fun _ ->
       (* Stolen by a tab that could not wait: save nothing more *)
       release_lock := None;
-      Project.discard (project_ml ());
+      Project.discard (project ());
       ignore (destroy_shared ());
       locked_out taken;
       Jv.undefined) |]);
@@ -89,7 +89,7 @@ let give_way () : unit Fut.or_error =
   | None -> ok ()
   | Some release ->
     save_edits ();
-    let t = project_ml () in
+    let t = project () in
     let* () = Project.flush t in
     Project.discard t;
     let* () = match shared () with Some sh -> Sync.guard (fun () -> Collab.destroy sh) | None -> ok () in
@@ -130,7 +130,7 @@ let setup () : unit Fut.or_error =
       if not !leaving then begin
         leaving := true;
         save_edits ();
-        let t = project_ml () in
+        let t = project () in
         ignore (Project.flush ~retry:false t); (* its transaction starts now, before the database closes *)
         Project.discard t;
         ignore (destroy_shared ());
@@ -145,7 +145,7 @@ let setup () : unit Fut.or_error =
   if not !leaving && Js.truthy locks then
     Fut.map (fun held ->
         if not held then begin
-          Project.discard (project_ml ());
+          Project.discard (project ());
           locked_out (v "This project is open in another tab.")
         end;
         Ok ())

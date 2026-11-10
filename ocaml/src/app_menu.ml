@@ -83,7 +83,7 @@ let menus () =
     let theme = let t = s "theme" in if Jv.is_none t then Jv.of_string "auto" else t in
     let set_zoom z () =
       Preview.set_zoom (preview ()) (Preview.mode_of (Jv.of_string z));
-      ignore (Jv.call (project ()) "setMeta" [| Jv.obj [| "zoom", Jv.of_string z |] |]) in
+      Project.set_meta (project ()) (Jv.obj [| "zoom", Jv.of_string z |]) in
     [ item "Files" ~checked:(if wide then not (flag (Jv.get layout "filesHidden"))
                              else El.class' (v "drawer") (Document.body G.document))
         ~action:(fun () -> App_layout.toggle_files ());

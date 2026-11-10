@@ -16,7 +16,7 @@ let view_timer = ref Jv.null
 let open_path () = get "openPath"
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
-let meta () = Jv.get (project ()) "meta"
+let meta () = (project ()).meta
 let scroll_into_view pos o = Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj o |]
 let line_of doc n = Jv.call doc "line" [| Jv.of_int (max 1 (min n (Jv.to_int (Jv.get doc "lines")))) |]
 
@@ -40,10 +40,10 @@ let save_view () =
       if not (Jv.is_none views) then
         List.iter (fun e ->
             let p = Jv.Jarray.get e 0 in
-            if Jv.to_bool (Jv.call (files ()) "has" [| p |]) then Jv.set' fresh (Jv.to_jstr p) (Jv.Jarray.get e 1))
+            if has_file (Jv.to_jstr p) then Jv.set' fresh (Jv.to_jstr p) (Jv.Jarray.get e 1))
           (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| views |]));
       Jv.set' fresh (Jv.to_jstr path) (Jv.obj [| "top", Jv.of_int top; "head", Jv.of_int head |]);
-      ignore (Jv.call (project ()) "setMeta" [| Jv.obj [| "views", fresh |] |])
+      Project.set_meta (project ()) (Jv.obj [| "views", fresh |])
     end
   end
 
@@ -114,7 +114,7 @@ let show_binary path data =
 
 (* (column: in bytes from 1, as the engine has it) *)
 let open_file path line column =
-  let has p = Jv.to_bool (Jv.call (files ()) "has" [| p |]) in
+  let has p = has_file (Jv.to_jstr p) in
   let path = if Js.truthy path && not (has path) then Jv.null else path in
   let current = open_path () in
   if Js.truthy path && not (Jv.strict_equal path current) then App_files.open_dirs_of (Jv.to_jstr path);
@@ -124,9 +124,9 @@ let open_file path line column =
   if Js.truthy current && Jv.to_bool (Jv.call states "has" [| current |]) then
     ignore (Jv.call states "set" [| current; Jv.get ed "state" |]);
   Jv.set !js "openPath" path;
-  ignore (Jv.call (project ()) "setMeta" [| Jv.obj [| "open", path |] |]);
+  Project.set_meta (project ()) (Jv.obj [| "open", path |]);
   Dom.set_text (el "file-title") (if Jv.is_none path then v "No file" else str path);
-  let data = if Js.truthy path then Jv.call (files ()) "get" [| path |] else path in
+  let data = if Js.truthy path then file (Jv.to_jstr path) else None in
   let text = Js.truthy path && Project.is_text (Jv.to_jstr path) data in
   Dom.set_prop (el "source") "hidden" (Jv.of_bool (not text));
   Dom.set_prop (el "binary") "hidden" (Jv.of_bool text);
@@ -147,7 +147,7 @@ let open_file path line column =
     end else if switched || fresh then restore_view path fresh;
     ignore (Jv.call ed "focus" [||]);
     ignore (call "sendCursor" [||])
-  end else show_binary path data;
+  end else show_binary path (match data with Some d -> Tarray.to_jv d | None -> Jv.undefined);
   App_files.render_files ();
   App_slides.update_frames ();
   App_slides.follow ();

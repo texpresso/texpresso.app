@@ -105,7 +105,7 @@ let main () : unit Fut.or_error =
   set "settings" (Jv.call App_start.exports "settings" [||]);
   set "systemDark" (Jv.call App_start.exports "systemDark" [||]);
   let* opened = await_js (Jv.call App_start.exports "open" [||]) in
-  List.iter (fun k -> set k (Jv.get opened k)) [ "project"; "kept"; "bundle"; "engines"; "engine" ];
+  List.iter (fun k -> set k (Jv.get opened k)) [ "kept"; "bundle"; "engines"; "engine" ];
   (* Files written by TeX: those of the current run (path → contents) *)
   set "outputs" (Jv.new' (Jv.get Jv.global "Map") [||]);
   (* the Shared of the project while it is shared and this tab edits it *)
@@ -148,7 +148,7 @@ let main () : unit Fut.or_error =
     ignore (Jv.call App_outline.exports "showSide" [| Jv.of_string "outline" |]);
   setup App_compile.exports;
   (* Exposed for testing from the console *)
-  let project = get "project" in
+  let project = Project.to_js (App.project ()) in
   let fn m k = Jv.get m k in
   let thunk f = Jv.callback ~arity:1 (fun _ -> f ()) in
   Jv.set Jv.global "texpresso" (Jv.obj [|
@@ -160,7 +160,7 @@ let main () : unit Fut.or_error =
       "removeFile", Jv.callback ~arity:1 (fun path -> Jv.call project "remove" [| path |]);
       "addFiles", fn App_files.exports "addFiles"; "projectZip", fn App_files.exports "projectZip";
       "slides", thunk (fun () -> Jv.get App_slides.exports "on");
-      "Project", Jv.get Project.exports "Project"; "openProject", fn App_projects.exports "openProject";
+      "Project", Project.class_js; "openProject", fn App_projects.exports "openProject";
       "layout", thunk (fun () -> Jv.obj [| "mode", Jv.call App_layout.exports "mode" [||];
                                           "orient", Jv.call App_layout.exports "orient" [||];
                                           "view", Jv.call App_layout.exports "view" [||] |]);

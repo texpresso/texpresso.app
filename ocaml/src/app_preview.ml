@@ -25,7 +25,7 @@ let project_file_nocase name =
   else
     let lower = Js.Str.lower name in
     List.find_opt (fun p -> Jstr.equal (Js.Str.lower p) lower)
-      (Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (files ()) "keys" [||] |]))
+      (Project.keys (project ()))
 
 (* The list of the bundle (None: it could not be loaded, tried again at the
    next file) *)
@@ -84,11 +84,11 @@ let show_downloads () =
 let load name =
   let name = Jstr.to_string (Js.replace (Lazy.force leading_dots) ~by:"" (Jstr.v name)) in
   match project_file_nocase (Jstr.v name) with
-  | Some path -> let b = file path in Fut.return (if Js.truthy b then Some (Tarray.of_jv b) else None)
+  | Some path -> Fut.return (file path)
   | None -> Prefetch.get bundle_files name
 
 let current () = (preview ()).current
-let project_name () = (project_ml ()).name
+let project_name () = (project ()).name
 
 (* The slide window: the page shown in the preview, drawn to fit a window of
    its own (on a projector, while the editor stays here). Keys move between
@@ -294,8 +294,8 @@ let setup () =
           Dom.set_prop custom "hidden" (Jv.of_bool (known <> None));
           Dom.set_text custom (Jstr.append (str (Jv.call (Jv.get Jv.global "Math") "round" [| Jv.of_float (scale *. 100.) |])) (v "%"));
           Dom.set_prop zoom_select "value" (match known with Some o -> Dom.get_prop o "value" | None -> Jv.of_string "custom");
-          if not !App_slides.slides && not (Jv.strict_equal (Jv.get (Jv.get (project ()) "meta") "zoom") mode) then
-            ignore (Jv.call (project ()) "setMeta" [| Jv.obj [| "zoom", mode |] |]))
+          if not !App_slides.slides && not (Jv.strict_equal (Jv.get (project ()).meta "zoom") mode) then
+            Project.set_meta (project ()) (Jv.obj [| "zoom", mode |]))
       ~on_link:(fun a -> ignore (Sync.guard (fun () -> follow_link a))) in
   the_preview := Some preview;
   page_colors ();
@@ -314,7 +314,7 @@ let setup () =
           if Jv.is_none v then None else Some (Jv.to_int v))
       ~enabled:(fun () -> let p = Jv.get (settings ()) "predict" in Jv.is_none p || Js.truthy p) in
   the_overlay := Some overlay;
-  let zoom = Jv.get (Jv.get (project ()) "meta") "zoom" in
+  let zoom = Jv.get (project ()).meta "zoom" in
   if Js.truthy zoom then preview.mode <- Preview.mode_of zoom;
   Jv.obj [| "slideWindow", Slide_window.to_js () |]
 

@@ -55,7 +55,7 @@ let apply entries =
   let rest = List.filter (fun (path, data) ->
       let text =
         if Jv.strict_equal (Jv.of_jstr path) (get "openPath") && not (source_hidden ())
-           && Project.is_text path (Tarray.to_jv data)
+           && Project.is_text path (Some data)
         then Some (Project.decode_text data) else None in
       match text with
       | Some text when same_text text data ->
@@ -76,13 +76,12 @@ let apply entries =
       | _ -> true)
       entries in
   if rest <> [] then
-    ignore (Jv.call (project ()) "putAll"
-              [| Jv.of_list (fun (p, d) -> Jv.of_list Fun.id [ Jv.of_jstr p; Tarray.to_jv d ]) rest |])
+    Project.put_all (project ()) rest
 
 let hooks : Sync.hooks = {
   before = save_edits;
   apply;
-  remove_paths = (fun paths -> List.iter (fun p -> ignore (Jv.call (project ()) "remove" [| Jv.of_jstr p |])) paths);
+  remove_paths = (fun paths -> List.iter (Project.remove (project ())) paths);
   confirm = (fun text -> Js.truthy (Jv.call Jv.global "confirm" [| Jv.of_jstr text |]));
   status = (fun state text ->
       let box = el "folder-box" in
@@ -113,7 +112,7 @@ let start_folder link : unit Fut.or_error =
     ok ()
   | remote ->
     Sync.guard (fun () ->
-        let s = Sync.create (project_ml ()) (if dropbox then link else Folder.upgrade_folder_link link) remote hooks in
+        let s = Sync.create (project ()) (if dropbox then link else Folder.upgrade_folder_link link) remote hooks in
         folder_sync := Some s;
         linked link;
         ignore (Sync.start s);
@@ -127,7 +126,7 @@ let unlink ?(quiet = false) () : unit Fut.or_error =
     Sync.stop s;
     folder_sync := None;
     linked Jv.null;
-    let* () = Project.set_folder (project_ml ()).id Jv.null in
+    let* () = Project.set_folder (project ()).id Jv.null in
     if not quiet then notify (Jstr.concat [ v "No longer synced: the files stay in "; where; v " and in the project." ]);
     ok ()
 
@@ -168,7 +167,7 @@ let ask_folder ?(kind = "folder") name there here has_document : Jv.t Fut.t =
       Jv.undefined); Jv.obj [| "once", Jv.true' |] |]);
   fut
 
-let size () = Jv.to_int (Jv.get (files ()) "size")
+let size () = Project.size (project ())
 
 (* A first link: the folder's files (paths), and the project's, joined as
    asked; then synced *)
@@ -182,11 +181,11 @@ let link_to link name there : unit Fut.or_error =
   else
     let* prefer =
       if Jv.strict_equal prefer (Jv.of_string "replace") then
-        let* () = Project.clear (project_ml ()) in
+        let* () = Project.clear (project ()) in
         ok (Jv.of_string "folder")
       else ok prefer in
     let link = Js.merge link (Jv.obj [| "base", Jv.obj [||]; "prefer", prefer |]) in
-    let* () = Project.set_folder (project_ml ()).id link in
+    let* () = Project.set_folder (project ()).id link in
     ignore (start_folder link);
     ok ()
 
@@ -236,7 +235,7 @@ let choose_dropbox_folder () : Jv.t Fut.or_error =
       let p = !path in
       ignore (show (Jstr.slice ~stop:(Js.last_index_of p (v "/")) p)));
   set_onclick "dropbox-new" (fun () ->
-      let name = Jv.call Jv.global "prompt" [| Jv.of_string "Name of the new folder:"; Jv.of_jstr (project_ml ()).name |] in
+      let name = Jv.call Jv.global "prompt" [| Jv.of_string "Name of the new folder:"; Jv.of_jstr (project ()).name |] in
       if not (Jv.is_none name) then begin
         let name = Js.replace (Js.re ~flags:"g" "/") ~by:"-" (Jstr.trim (Jv.to_jstr name)) in
         if not (Jstr.is_empty name) then

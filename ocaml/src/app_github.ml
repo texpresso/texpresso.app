@@ -283,13 +283,13 @@ let commit () =
                    ok ())))
 
 let start link =
-  let repo = Github.make (project_ml ()) link hooks in
+  let repo = Github.make (project ()) link hooks in
   github := Some repo;
   behind := false;
   show "idle" (where repo);
   poll ()
 
-let state_key () = "github:" ^ Jstr.to_string (project_ml ()).id
+let state_key () = "github:" ^ Jstr.to_string (project ()).id
 
 let unlink () : unit Fut.or_error =
   let w = where (Option.get !github) in
@@ -300,7 +300,7 @@ let unlink () : unit Fut.or_error =
   notify (Jstr.concat [ v "No longer linked to "; w; v ": the files stay in the repository and in the project." ]);
   ok ()
 
-let size () = Jv.to_int (Jv.get (files ()) "size")
+let size () = Project.size (project ())
 
 let link_clicked () : unit Fut.or_error =
   match !github with
@@ -327,7 +327,7 @@ let link_clicked () : unit Fut.or_error =
                 (* The first time: what the repository's files replace or join *)
                 let there = Sync.guard (fun () ->
                     if Js.truthy (g "head") then
-                      let* _, files = Github.list (Github.make (project_ml ()) link hooks) (g "head") in
+                      let* _, files = Github.list (Github.make (project ()) link hooks) (g "head") in
                       ok (List.map fst files)
                     else ok []) in
                 Fut.bind there (function
@@ -341,7 +341,7 @@ let link_clicked () : unit Fut.or_error =
                           let* prefer = Fut.map (fun p -> Ok p) (App_folder.ask_folder ~kind:"github" name (List.length there) (size ()) has_document) in
                           if not (Js.truthy prefer) then ok false
                           else if Jv.strict_equal prefer (Jv.of_string "replace") then
-                            let* () = Project.clear (project_ml ()) in ok true
+                            let* () = Project.clear (project ()) in ok true
                           else (Jv.set link "prefer" prefer; ok true)
                         else ok true in
                       if not go then ok ()
@@ -352,10 +352,9 @@ let link_clicked () : unit Fut.or_error =
                         else Fut.map (fun () -> Ok ()) (refresh ()))))
 
 let setup () =
-  ignore (Jv.call (project ()) "onChange" [| Jv.callback ~arity:1 (fun _ ->
+  Project.on_change (project ()) (fun _ ->
       clear_timeout !local_timer;
-      if !github <> None then local_timer := set_timeout (fun () -> ignore (refresh ())) 1000;
-      Jv.undefined) |]);
+      if !github <> None then local_timer := set_timeout (fun () -> ignore (refresh ())) 1000);
   ignore (Jv.call Jv.global "addEventListener" [| Jv.of_string "focus"; Jv.callback ~arity:1 (fun _ ->
       if !github <> None then ignore (refresh ~remote:true ()); Jv.undefined) |]);
   Dom.on' (el "link-github") Ev.click (fun _ -> ignore (link_clicked ()));

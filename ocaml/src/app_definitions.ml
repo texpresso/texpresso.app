@@ -46,15 +46,15 @@ let label_re = Js.re ~flags:"g" {|\\label\{([^}\n]+)\}|}
 let tex_name = Js.re ~flags:"i" {|\.tex$|}
 let document_labels () =
   let labels = ref [] in
-  List.iter (fun entry ->
-      let path = Jv.Jarray.get entry 0 and data = Jv.Jarray.get entry 1 in
-      if Js.test tex_name (Jv.to_jstr path) then begin
+  List.iter (fun (p, data) ->
+      let path = Jv.of_jstr p in
+      if Js.test tex_name p then begin
         let text =
           if Jv.strict_equal path (open_path ()) then Jv.call (doc ()) "toString" [||]
           else
             let st = Jv.call (get "states") "get" [| path |] in
             if not (Jv.is_none st) then Jv.call (Jv.get st "doc") "toString" [||]
-            else if Project.is_text (Jv.to_jstr path) data then Jv.of_jstr (Project.decode_text (Tarray.of_jv data))
+            else if Project.is_text p (Some data) then Jv.of_jstr (Project.decode_text data)
             else Jv.of_string "" in
         List.iteri (fun i line ->
             Array.iter (fun m ->
@@ -62,7 +62,7 @@ let document_labels () =
               (Js.match_all label_re line))
           (Jv.to_list Jv.to_jstr (Jv.call text "split" [| Jv.of_string "\n" |]))
       end)
-    (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| files () |]));
+    (Project.entries (project ()));
   List.rev !labels
 
 (* The path of the file open *)
@@ -202,7 +202,7 @@ let go_to_definition pos : unit Fut.t =
           Fut.return ()
         | Some { name; defined = `At (def_path, line, column) } ->
           if Jstr.starts_with ~prefix:(v "bundle://") def_path then show_bundle_file ~name ~path:def_path ~line ~column
-          else if not (Jv.to_bool (Jv.call (files ()) "has" [| Jv.of_jstr def_path |])) then begin
+          else if not (has_file def_path) then begin
             notify (Jstr.concat [ name; v ": defined in "; def_path; v (Printf.sprintf ", line %d." line) ]);
             Fut.return ()
           end else begin
@@ -217,7 +217,7 @@ let go_back () =
   let back = Jv.call definition_stack "pop" [||] in
   if Jv.is_none back then false
   else begin
-    if Jv.to_bool (Jv.call (files ()) "has" [| Jv.get back "path" |]) then begin
+    if has_file (Jv.to_jstr (Jv.get back "path")) then begin
       ignore (call "openFile" [| Jv.get back "path" |]);
       scroll_to (editor ()) (min (Jv.to_int (Jv.get back "pos")) (Jv.to_int (Jv.get (doc ()) "length")))
     end;

@@ -15,7 +15,7 @@ let ok = Sync.ok
 let review : Review.t option ref = ref None
 let open_path () = get "openPath"
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
-let has_file p = Jv.to_bool (Jv.call (files ()) "has" [| p |])
+let has_file p = has_file (Jv.to_jstr p)
 let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
 let dispatch o = ignore (Jv.call (editor ()) "dispatch" [| Jv.obj o |])
 let error text = Jv.Error.v text
@@ -58,13 +58,13 @@ let ai_create path text : Jstr.t Fut.or_error =
   | Some made ->
     let exists () = Error (error (Jstr.append made (v " exists: change it with edit_file."))) in
     if has_file (Jv.of_jstr made) then Fut.return (exists ())
-    else if not (Project.is_text made (Jv.of_string "")) then Fut.return (Error (error (Jstr.append made (v ": not the name of a text file."))))
+    else if not (Project.is_text made None) then Fut.return (Error (error (Jstr.append made (v ": not the name of a text file."))))
     else
       let* () = wait_typing () in
       let* () = wait_idle () in
       if has_file (Jv.of_jstr made) then Fut.return (exists ())
       else begin
-        ignore (Jv.call (project ()) "put" [| Jv.of_jstr made; Jv.of_string "" |]);
+        Project.put_text (project ()) made Jstr.empty;
         App_files.open_dirs_of made;
         show_file_keeping_focus (Jv.of_jstr made);
         dispatch [| "changes", Jv.obj [| "from", Jv.of_int 0; "insert", Jv.of_jstr text |]; "userEvent", Jv.of_string "ai.edit" |];
@@ -232,19 +232,20 @@ let places_of path line =
 let tools_app : Assist_tools.app = {
   files = (fun () ->
       List.map (fun path ->
-          let data = Jv.call (files ()) "get" [| path |] in
-          { Assist_tools.path = str path; size = (if Jv.is_none data then 0 else Jv.to_int (Jv.get data "length"));
-            text = Project.is_text (Jv.to_jstr path) data })
-        (Jv.to_list Fun.id (Jv.call (project ()) "paths" [||])));
-  main = (fun () -> let m = Jv.get (project ()) "main" in if Jv.is_none m then None else Some (str m));
+          let data = file path in
+          { Assist_tools.path = path; size = (match data with Some d -> Tarray.length d | None -> 0);
+            text = Project.is_text path data })
+        (Project.paths (project ())));
+  main;
   text = (fun path ->
-      let data = Jv.call (files ()) "get" [| path |] in
-      if Jv.is_undefined data || not (Project.is_text (Jv.to_jstr path) data) then None
-      else if Jv.strict_equal path (open_path ()) then Some (Jv.to_jstr (Jv.call (doc ()) "toString" [||]))
-      else
-        let st = Jv.call (get "states") "get" [| path |] in
-        Some (if not (Jv.is_none st) then Jv.to_jstr (Jv.call (Jv.get st "doc") "toString" [||])
-              else Project.decode_text (Tarray.of_jv data)));
+      match file (str path) with
+      | Some data when Project.is_text (str path) (Some data) ->
+        if Jv.strict_equal path (open_path ()) then Some (Jv.to_jstr (Jv.call (doc ()) "toString" [||]))
+        else
+          let st = Jv.call (get "states") "get" [| path |] in
+          Some (if not (Jv.is_none st) then Jv.to_jstr (Jv.call (Jv.get st "doc") "toString" [||])
+                else Project.decode_text data)
+      | _ -> None);
   problems = (fun () ->
       List.map (fun (_, (p : Diagnostics.problem)) ->
           { Assist_tools.severity = v (Diagnostics.severity_name p.severity);
@@ -276,7 +277,7 @@ let tools_app : Assist_tools.app = {
 (* The conversation of AI assistance about the project, kept in this
    browser *)
 let conversation_store : Assist.store =
-  let key () = Jv.of_jstr (ai_conversation_key (str (Jv.get (project ()) "id"))) in
+  let key () = Jv.of_jstr (ai_conversation_key (project ()).id) in
   let storage () = Jv.get Jv.global "localStorage" in
   { load = (fun () ->
         try Jv.call (Jv.get Jv.global "JSON") "parse" [| Jv.call (storage ()) "getItem" [| key () |] |]
@@ -304,7 +305,7 @@ let setup () =
                       "userEvent", Jv.of_string "ai.undo" |];
           line_number (Jv.get (Jv.get (ed ()) "state") "doc") from, inserted)
       (* (its folder too, when left empty: the model made it) *)
-      ~remove:(fun path -> if has_file (Jv.of_jstr path) then ignore (Jv.call (project ()) "remove" [| Jv.of_jstr path |]))
+      ~remove:(fun path -> Project.remove (project ()) path)
       ~changed:(fun () ->
           if not (source_hidden ()) then ignore (Jv.call (ed ()) "dispatch" [| Jv.obj [||] |]);
           Option.iter (fun (a : Assist.t) -> a.reviewed ()) !the_assist) in
@@ -339,7 +340,7 @@ let setup () =
       ~tools:(Assist_tools.tools tools_app)
       ~where:(fun () -> Assist_tools.where_text (where_now ()))
       ~about:(fun () ->
-          Jstr.concat [ v "The project \""; str (Jv.get (project ()) "name"); v "\" is compiled with ";
+          Jstr.concat [ v "The project \""; (project ()).name; v "\" is compiled with ";
                         str (Jv.call (Config.get "ENGINES") "get" [| get "engine" |]); v " and "; str (Jv.get bundle "title"); v "." ])
       ~settings:(fun () -> App_settings.show_settings (Jv.of_string "ai"))
       ~changed:panel.refresh
