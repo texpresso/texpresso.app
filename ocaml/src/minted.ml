@@ -1,31 +1,4 @@
-(* latexminted, the Python executable of minted 3, in the worker
-
-   minted runs `latexminted COMMAND --timestamp TIME MD5` by \ShellEscape
-   (restricted: latexminted is in shell_escape_commands). Everything goes
-   through files: minted writes its request in _MD5.data.minted (a Python
-   literal: a dict, or a list of them for `batch`), and inputs what
-   latexminted writes:
-   - config: _MD5.config.minted, the version and the cache path;
-   - styledef: CACHE/STYLE.style.minted, the macros of a Pygments style;
-   - highlight: CACHE/HASH.highlight.minted, the code formatted as Pygments'
-     LatexFormatter does (\PYG{k+kt}{int}...);
-   - batch: the two, for a list of requests (and clean);
-   - errors and warnings: _MD5.message.minted.
-   The engine (lio_system, engine/src/lio.c) reads the data file, calls
-   run and writes the files returned, as outputs of TeX.
-
-   The styles are those of Pygments (minted/styles.json, deploy/
-   minted-data.py); the code is split into tokens by highlight.js
-   (vendor/highlight, loaded when first needed), whose scopes are given the
-   token types of Pygments. The result is cached by request.
-
-   config also writes the index of the cache (_MD5.index.minted), which
-   minted's default highlightmode (fastfirst) looks for: then each block is
-   highlighted when it is met, instead of all of them in a batch at the end
-   of the document, which would leave <MINTED> in their place until the next
-   pass.
-
-   Text is in strings of JavaScript (Jstr.t, offsets in UTF-16 units); the
+(* Text is in strings of JavaScript (Jstr.t, offsets in UTF-16 units); the
    token types of Pygments, ASCII, in strings of OCaml.
 
    Malformed data: a value of the wrong type (a list where a string is

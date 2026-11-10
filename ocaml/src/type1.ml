@@ -1,9 +1,4 @@
-(* Type 1 fonts (PFB or PFA): encoding and glyph outlines.
-   Reference: Adobe Type 1 Font Format.
-
-   Outlines are arrays of commands in glyph units (usually 1000/em), y up.
-
-   (A port of renderer/type1.js.) *)
+(* (A port of renderer/type1.js.) *)
 
 type command = M of float * float | L of float * float
              | C of float * float * float * float * float * float
