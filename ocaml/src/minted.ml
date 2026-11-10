@@ -1114,19 +1114,3 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
         messages.context <- None;
         done_ (if messages.errors <> [] then 1 else 0)
   end
-
-(* The function of minted.js: run(args, data, readFile) → { status, files:
-   [[name, text, places]] }, places { code: [[...]], text: [[...]] } *)
-let exports =
-  let run = Jv.callback ~arity:3 (fun args data read_file ->
-      let read name = Jv.to_option Jv.to_jstr (Jv.apply read_file [| Jv.of_jstr name |]) in
-      let status, files = run (Jv.to_jstr_array args) (Jv.to_option Jv.to_jstr data) read in
-      let ints l = Jv.of_list (Jv.of_list Jv.of_int) l in
-      let places = function
-        | None -> Jv.undefined
-        | Some p -> Jv.obj [|
-            "code", ints (List.map (fun (a, b, c) -> [ a; b; c ]) p.code);
-            "text", Jv.of_list (fun (a, b, c, e) -> Jv.of_array Fun.id [| Jv.of_int a; Jv.of_int b; Jv.of_int c; Jv.of_bool e |]) p.text |] in
-      Jv.obj [| "status", Jv.of_int status;
-                "files", Jv.of_list (fun (n, t, p) -> Jv.of_array Fun.id [| Jv.of_jstr n; Jv.of_jstr t; places p |]) files |]) in
-  Jv.obj [| "run", run |]

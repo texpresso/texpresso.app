@@ -1247,6 +1247,3 @@ let main bundles default_bundle =
                       "message", Jv.of_jstr (Jv.Error.message e) |])
       | _ -> Brr.Console.warn [ Jv.of_string "Worker: unknown command"; data ] in
   Jv.set global "onmessage" (Jv.callback ~arity:1 (fun e -> onmessage e; Jv.undefined))
-
-let exports =
-  Jv.obj [| "main", Jv.callback ~arity:2 (fun bundles default_bundle -> main bundles default_bundle; Jv.undefined) |]

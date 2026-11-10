@@ -678,8 +678,8 @@ site() {
 
 app() {
   build_engine
-  # The code of the app written in OCaml, app/ocaml.js (not in git)
-  say "building app/ocaml.js"
+  # The code of the app written in OCaml, app/ocaml*.js (not in git)
+  say "building app/ocaml.js, app/ocaml-worker.js, app/ocaml-spell.js"
   make -C "$REPO/ocaml"
   say "building $OUT/app${SPLIT:+ and $SITE_OUT}${NO_SITE:+ (no site)}"
   # The site, and the app in its folder (or on its own host)
@@ -693,9 +693,9 @@ app() {
     echo "warning: no dictionaries for the spell checker: run app/vendor/dictionaries/build.sh" >&2
   rsync -a --exclude '*.map' --exclude build.sh --exclude .gitignore \
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
-    "$APP/ocaml.js" "$APP/minted.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
+    "$APP/ocaml.js" "$APP/ocaml-worker.js" "$APP/ocaml-spell.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
-    "$APP/renderer" "$APP/ui" "$APP/vendor" "$dir/"
+    "$APP/vendor" "$dir/"
   for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
   done

@@ -405,7 +405,7 @@ can exchange their changes through it, without signalling.
 
 ## Dropbox
 
-Projects can sync with a folder of the user's Dropbox (`app/ui/dropbox.js`):
+Projects can sync with a folder of the user's Dropbox (`ocaml/src/dropbox.ml`):
 the browser talks to Dropbox's API itself, logged in with OAuth and PKCE,
 so there is no secret and nothing on our side but an app key in
 `config.js`. Without `DROPBOX_APP_KEY`, there is no ☁ button.
@@ -434,7 +434,7 @@ in `app/config.js` (not committed).
 ## GitHub
 
 Projects can be committed to a repository of GitHub and pulled from it
-(`app/ui/github.js`), with a personal access token each user makes and
+(`ocaml/src/github.ml`), with a personal access token each user makes and
 keeps in their browser: GitHub's OAuth needs a secret, and its token
 exchange has no CORS, so a login would need a server; a token needs
 nothing. There is nothing to set up: `github` in `config.js` is the
@@ -523,7 +523,7 @@ Reading them:
 
 **Crash reports.** When the engine fails (a wasm trap, an exception of
 its worker), fails to load, or a script of the app throws, the app sends
-a report to `APP_URL/crash` (`app/ui/crashes.js`,
+a report to `APP_URL/crash` (`ocaml/src/crashes.ml`,
 `app/cloudflare/crashes.js`): the error and its stack, the version, the
 bundle, the engine's backend, the browser's user agent, the country and
 the browser's `uid`, never the document. TeX's errors are the document's,
@@ -545,7 +545,7 @@ feedback panel says so. Reading them:
 Locally, `server.py` appends them to `build/crashes.jsonl`.
 
 The JavaScript is deployed minified (`deploy/minify.mjs`, names kept), so
-the stacks point into one-line files: `ui/collab.js:1:2345`. `app` keeps
+the stacks point into one-line files: `ocaml.js:1:2345`. `app` keeps
 the source maps of each version in `OUT/maps/VERSION` (`VERSION` is that
 of the report); a stack, pasted on stdin, with the places in the sources:
 

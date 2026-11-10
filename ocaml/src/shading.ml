@@ -253,29 +253,3 @@ let paint_shading ?(recolor = Fun.id) ctx store shading =
       Canvas.restore ctx
     end
   | _ -> ()
-
-(* For the tests: on the store made by specials, every named object as a
-   function, a color space and a shading (on contexts of new_ctx ()) *)
-let testing =
-  Jv.obj [| "run", Jv.callback ~arity:2 (fun specials new_ctx ->
-      let s = Pdfobj.create () in
-      Array.iter (fun sp ->
-          let args = Js.to_bytes (Jv.to_jstr (Jv.Jarray.get sp 1)) in
-          match Jv.to_string (Jv.Jarray.get sp 0) with
-          | "obj" -> Pdfobj.obj s args | "put" -> Pdfobj.put s args | "stream" -> Pdfobj.stream s args | _ -> ())
-        (Jv.to_array Fun.id specials);
-      let names = List.sort compare (Hashtbl.fold (fun k _ acc -> k :: acc) s.names []) in
-      let floats = Jv.of_array Jv.of_float in
-      let guard f = try f () with Jv.Error e -> Jv.of_string ("error " ^ Jstr.to_string (Jv.Error.name e)) in
-      Jv.of_list (fun name ->
-          let v = Pdfobj.lookup_name s name in
-          let at = [| 0.; 0.25; 0.5; 1.; -1.; 2.; nan |] in
-          let fn = guard (fun () -> Jv.of_array (fun t -> floats (eval_function s v [| t; t /. 2. |])) at) in
-          let cs = guard (fun () ->
-              let cs = load_color_space s ~resources:(Dict s.page_resources) v in
-              Jv.of_list Fun.id [Jv.of_float cs.n; Jv.of_bool cs.pattern; Jv.of_bool cs.subtractive;
-                                 Jv.of_array (fun t -> floats (cs.to_rgb [| t; 1. -. t; t; 0.5 |])) at]) in
-          let ctx = Jv.apply new_ctx [||] in
-          let sh = guard (fun () -> paint_shading ctx s v; Jv.get ctx "log") in
-          Jv.of_list Fun.id [Jv.of_jstr (Js.of_bytes name); fn; cs; sh])
-        names) |]
