@@ -1,25 +1,4 @@
-(* The outline of the document: its parts, chapters, sections... and the
-   frames of a beamer presentation, as TeX ran them, from the macro calls
-   of the input clock (tags.ml: the calls, (parent, tag)). Each call of a
-   sectioning command made in a file of the project is there, in the order
-   TeX made them: not those in comments, \iffalse... or files not read; the
-   files read with \input or \include where they are read.
-
-   A call made in the body of a macro of the project (\section in the
-   definition of \mysection) is shown at the call of that macro: its tag,
-   the place of its definition, is before that of the call, while a call
-   read in the text (of a file \input) comes after the call of its parent.
-   The commands of the distribution have no calls in the project: a
-   \section* of \tableofcontents is not there.
-
-     let outline = Outline.create ()
-     Outline.entries outline tags text_of  (* → [{ level; kind; file; line; column; title }] *)
-                                           (* (line from 1, column in code points from 0) *)
-   kind is the name of the sectioning command, or "frame"; level, its depth
-   (part 0, chapter 1... frame 7). text_of path: the bytes of a file of the
-   project as the engine read them, or None (see tags.ml).
-
-   (A port of ui/outline.js.) *)
+(* (A port of ui/outline.js.) *)
 
 let levels = [
   "part", 0; "addpart", 0; "chapter", 1; "addchap", 1; "section", 2; "addsec", 2; "subsection", 3;
