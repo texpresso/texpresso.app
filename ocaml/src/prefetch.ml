@@ -1,32 +1,4 @@
-(* Downloads of bundle files ahead of their use, shared by the engine worker
-   and the page (the renderer). TeX asks for files one at a time, each a
-   round trip: the lists made by make-prefetch.py say what else to download
-   at the same time.
-
-     let files = Prefetch.create download ~jobs
-     Prefetch.want files names    (* download in the background, in order *)
-     Prefetch.get files name      (* its contents (None: missing), now *)
-     Prefetch.ready files name    (* its contents if downloaded already *)
-     Prefetch.idle files          (* until no background download is left *)
-     files.on_change <- Some (fun ~name ~count -> ...)  (* downloads in progress:
-                                     count of them, name: the latest one asked for now *)
-
-   download name background: a future of the contents (None, or an error:
-   missing). Contents are kept for the lifetime of the prefetcher: later runs
-   use them again.
-
-     fetch_retrying url ~hashed   (* → { data; detail }: the contents (None when
-       missing), tried again after network failures; detail says why it failed.
-       hashed: the file starts with the sha256 of the rest, on a line, checked
-       and removed (see deploy.sh), so that a body cut short is not taken for
-       the file. *)
-     unhash bytes ~sha256         (* → the contents, or None when they do not match *)
-
-     load_list ~list ~files       (* the files of a bundle of config.js (its list
-       and the address of its files), from its list (see parse_list); file_url
-       list name is the address of one, list.hashed whether it has a hash line *)
-     parse_deps text              (* name → files: the lists, "*" for the startup set *)
-     preamble_files tex           (* files named by \documentclass and \usepackage *)
+(* Contents are kept for the lifetime of the prefetcher.
 
    (A port of ui/prefetch.js.) *)
 

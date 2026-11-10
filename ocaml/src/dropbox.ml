@@ -1,25 +1,10 @@
-(* A folder of Dropbox a project is synced with, both ways: a remote of
-   sync.ml, and the Dropbox account of this browser.
-
-     if available () then ...                    (* an app key in config.js *)
-     connect ()                                  (* from a click: a window to log in *)
+(*   connect ()                                  (* from a click: a window to log in *)
      Sync.create project link (Dropbox.remote link) hooks
-                                    (* link: { kind: 'dropbox', path, base, prefer } *)
 
-   Login is OAuth 2 with PKCE: no secret, nothing on our server. The window
-   logs in on dropbox.com, which sends it back to dropbox.html with a code;
-   it passes the code on through a BroadcastChannel (the page is
-   cross-origin isolated: the window loses its opener on the way). The
-   tokens (an access token for 4 hours, a refresh token for good) are kept
-   in this browser (the state store), for all its projects.
-
-   A file's stamp is its revision (rev). The folder is listed once, then
-   only its changes (a cursor); a long poll on the cursor says when it
-   changes. A write replaces the revision listed only (otherwise: None, the
-   next pass sees both changed), a deletion the revision synced.
-
-   The answers of the API, the account (stored) and the errors (DropboxError:
-   an Error with status, summary, retryAfter) are JavaScript values.
+   The window passes the code on through a BroadcastChannel because the page
+   is cross-origin isolated: the window loses its opener on the way. A write
+   replaces the revision listed only (otherwise: None, the next pass sees
+   both changed), a deletion the revision synced.
 
    (A port of ui/dropbox.js.) *)
 
@@ -45,7 +30,6 @@ let channel_name = "texpresso-dropbox"
 let poll_ms = 60000. (* the long poll says sooner *)
 let longpoll_s = 120
 
-let available () = let d = dropbox () in not (Jv.is_null d) && Js.truthy (Jv.get d "appKey")
 let app_key () = Jv.get (dropbox ()) "appKey"
 
 (* new DropboxError(status, summary, retryAfter) *)

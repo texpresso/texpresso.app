@@ -1,23 +1,5 @@
-(* A spell checker reading Hunspell dictionaries (.aff and .dic), as
-   LibreOffice and Firefox have them. The words are looked up, not
-   expanded: a word is in the dictionary, or a root of it is with the
-   affixes (prefix, suffix, both, or two suffixes) that make it, or it is a
-   compound of such words. Suggestions are the words one edit away (the
-   replacements of the dictionary, keys, characters to try), and splits in
-   two words.
-
-     let dict = Hunspell.create aff dic
-     Hunspell.check dict word     (* true when the word is spelled right *)
-     Hunspell.suggest dict word   (* words, best first *)
-
-   What is left out: COMPOUNDRULE (en_US's ordinals: the words with digits
-   are not checked), CHECKCOMPOUND* restrictions, morphology, n-gram
-   suggestions.
-
-   Text is in strings of JavaScript (offsets and lengths in UTF-16 units,
-   as the dictionaries are read); flags are numbered as they are met.
-   A line of the .aff missing a field (an affix without its text) takes it
-   empty.
+(* Flags are numbered as they are met. A line of the .aff missing a field
+   (an affix without its text) takes it empty.
 
    (A port of ui/hunspell.js.) *)
 
@@ -33,7 +15,6 @@ let lower = Js.Str.lower
 let upper = Js.Str.upper
 let ( ^^ ) = Js.Str.append
 let index_of ?(from = 0) s sub = Js.Str.index_of s sub from
-module Jstr = struct include Jstr let equal = Js.Str.equal end
 
 (* (constants: converted once) *)
 let s_space = v " "
@@ -46,7 +27,6 @@ let s_nul = v "\000"
 let s_bar = v "|"
 let s_caret = v "^"
 let s_close = v "]"
-let s_backslash = v "\\"
 let s_open_ = v "["
 let s_dash = v "-"
 let s_comma = v ","

@@ -1,34 +1,4 @@
-(* The mailbox of a shared project (deploy/MAILBOX.md): when its room is
-   kept, the changes are also stored on the server, encrypted, and those
-   made by others while this browser was away are read from there.
-
-   While others are online, they have the changes: nothing is stored. The
-   browser left alone stores what the room lacks, its own changes and
-   those of the others it got, as one entry: after a pause (idle), and when
-   the tab is hidden or closes, then whoever is online (everyone may be
-   leaving at once; storing twice is harmless).
-
-     let t = Mailbox.create urls share doc ~user ~author_of ~peers ~on_state ~on_away
-     start t            reads the room, then keeps up with it
-     keep t             makes the room: the changes are kept from now
-     stop t             deletes it, for everyone
-     t.state            the room ({ expires, size, limits, … }), or null
-     alone t            the others left: store after a pause
-     flush t            stores what the room lacks now
-     destroy t
-
-   urls: the mailboxes, the one of new rooms first, then those draining
-   (moved from: their rooms are still used until they expire). The room is
-   looked for in each, in order; only when none has it is it made in the
-   first.
-
-   user () → { name, color }, who stores; author_of client → the user of a
-   Yjs client, if known (sent for authorship); peers () → how many others
-   are online; on_state state when the room is made, read, full
-   (state.full) or gone (null); on_away users authors when changes of
-   others were read: their users, and the user of Yjs clients (Map).
-
-   Kept in this browser (localStorage, by room): seen, the number of the
+(* Kept in this browser (localStorage, by room): seen, the number of the
    last entry read; created, when the room was made (a room of the same
    name made again, after being stopped, is another); sv, the state vector
    of what the room has as far as this browser knows (client → clock); ds,
@@ -161,6 +131,8 @@ type t = {
   mutable on_online : Jv.t;
   mutable on_hide : Jv.t;
 }
+
+let state t = t.state
 
 let fresh_local () = Jv.obj [| "seen", Jv.of_int 0; "created", Jv.null; "sv", Jv.obj [||]; "ds", Jv.of_string "" |]
 let seen t = Jv.to_float (Jv.get t.local "seen")

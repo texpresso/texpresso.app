@@ -1,27 +1,18 @@
-(* CodeMirror 6, as the bundle of vendor/codemirror exports it: typed views
-   of its values, for the modules of the editor. The values of the bundle
-   are given by the callers (index.html imports it), or set once in [bundle]
-   by the shims of the modules that use it (texpresso_ocaml.codemirror(cm));
-   the views grow with the modules ported. *)
-
+(* (see cm.mli) The bundle, set once *)
 let bundle = ref Jv.undefined
 let get name = Jv.get !bundle name
 let set_bundle = Jv.callback ~arity:1 (fun cm -> bundle := cm; Jv.undefined)
 
-(* The text of a state (Text) *)
 module Text = struct
   type t = Jv.t
   let length (d : t) = Jv.to_int (Jv.get d "length")
 end
 
-(* view.state *)
 module State = struct
   type t = Jv.t
   let doc (s : t) : Text.t = Jv.get s "doc"
 end
 
-(* A StateEffect type: define () (StateEffect.define()), its effects of
-   values, is effect type *)
 module Effect = struct
   type t = Jv.t
   type type_ = Jv.t
@@ -37,11 +28,9 @@ module View = struct
     ignore (Jv.call v "dispatch" [| Jv.obj [| "effects", Jv.of_list Fun.id effects |] |])
 end
 
-(* The changes of a transaction (ChangeSet) *)
 module Changes = struct
   type t = Jv.t
   let map_pos (c : t) pos assoc = Jv.to_int (Jv.call c "mapPos" [| Jv.of_int pos; Jv.of_int assoc |])
-  (* f from_a to_a from_b to_b, for each range changed *)
   let iter_changed_ranges (c : t) f =
     ignore (Jv.call c "iterChangedRanges" [| Jv.callback ~arity:4 (fun a b c d ->
         f (Jv.to_int a) (Jv.to_int b) (Jv.to_int c) (Jv.to_int d); Jv.undefined) |])
@@ -53,7 +42,6 @@ module Transaction = struct
   let effects (t : t) : Effect.t list = Jv.to_list Fun.id (Jv.get t "effects")
 end
 
-(* A ViewUpdate *)
 module Update = struct
   type t = Jv.t
   let view (u : t) : View.t = Jv.get u "view"
@@ -62,9 +50,6 @@ module Update = struct
   let transactions (u : t) : Transaction.t list = Jv.to_list Fun.id (Jv.get u "transactions")
 end
 
-(* A widget: an object with the methods of WidgetType (which the bundle
-   does not export). Widgets made by [make] with the same [kind] compare with
-   [eq] of their values. *)
 module Widget = struct
   type t = Jv.t
   let make ~kind ~(eq : 'a -> 'a -> bool) ~(to_dom : unit -> Brr.El.t) (value : 'a) : t =
@@ -87,7 +72,6 @@ module Widget = struct
     w
 end
 
-(* Decorations, made with the Decoration of the bundle *)
 module Decoration = struct
   type api = Jv.t (* Decoration *)
   type t = Jv.t
@@ -108,9 +92,6 @@ module Decoration = struct
     Jv.call api "set" [| Jv.of_list Fun.id ranges; Jv.of_bool sort |]
 end
 
-(* A view plugin with decorations, made with the ViewPlugin of the bundle:
-   create view → its state; update state u at each update; decorations
-   state → those it shows now *)
 module View_plugin = struct
   type api = Jv.t (* ViewPlugin *)
   let with_decorations ?(destroy = ignore) (api : api) ~(create : View.t -> 'a) ~(update : 'a -> Update.t -> unit)

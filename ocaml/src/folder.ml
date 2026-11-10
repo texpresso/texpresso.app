@@ -1,15 +1,4 @@
-(* The folder on disk a project is synced with, both ways (the File System
-   Access API: Chrome, Edge and Opera on desktop): a remote of sync.ml.
-
-     if folder_supported () then ...
-     Sync.create project link (Folder.remote handle) hooks
-
-   A file's stamp is its modification time and size: there is no reliable
-   way yet to be told of changes on disk, the folder is read every poll_ms.
-
-   The handles are those of the browser (FileSystemDirectoryHandle...).
-
-   (A port of ui/folder.js.) *)
+(* (A port of ui/folder.js.) *)
 
 let poll_ms = 2000.
 
