@@ -238,7 +238,12 @@ let fetch_retrying ?(hashed = false) ?(delays = retry_delays) url : fetched Fut.
    SUFFIX', says how the files are stored: under their name and SUFFIX,
    '~h' for files starting with their sha256 (none: as they are). '~'
    needs no encoding in addresses. *)
-type list = { folders : (string, string) Hashtbl.t; suffix : string; hashed : bool }
+type list = {
+  folders : (string, string) Hashtbl.t;
+  names : string array; (* in the order of the list *)
+  suffix : string;
+  hashed : bool;
+}
 
 let suffixes = ["", false; "~h", true] (* suffix → hashed *)
 
@@ -252,14 +257,17 @@ let parse_list text files : (list, string) result =
   match List.assoc_opt suffix suffixes with
   | None -> Error (Printf.sprintf "files stored as NAME%s, which this app does not read" suffix)
   | Some hashed ->
-    let folders = Hashtbl.create 4096 in
+    let folders = Hashtbl.create 4096 and names = ref [] in
     let base = ref files in
     List.iter (fun line ->
         if line = "" || line.[0] = '#' then ()
         else if line.[0] = '@' then base := files ^ String.sub line 1 (String.length line - 1) ^ "/"
-        else Hashtbl.replace folders line !base)
+        else begin
+          if not (Hashtbl.mem folders line) then names := line :: !names;
+          Hashtbl.replace folders line !base
+        end)
       (String.split_on_char '\n' text);
-    Ok { folders; suffix; hashed }
+    Ok { folders; names = Array.of_list (List.rev !names); suffix; hashed }
 
 (* The address of a file of the list: its folder, its name, the suffix *)
 let file_url list name =
@@ -314,16 +322,16 @@ let str = Jv.to_string
 let delays_js v = if Jv.is_undefined v then None else Some (Jv.to_list Jv.to_int v)
 let promise f fut = Fut.to_promise' ~ok:f ~error:Fun.id (Fut.map (fun x -> Ok x) fut)
 
-(* A list as an object: has(name), get(name), hashed, suffix *)
+(* A list as a Map (name → folder), with hashed and suffix *)
 let list_js l =
-  Jv.obj [|
-    "_ml", Jv.repr l;
-    "has", Jv.callback ~arity:1 (fun name -> Jv.of_bool (Hashtbl.mem l.folders (str name)));
-    "get", Jv.callback ~arity:1 (fun name ->
-        match Hashtbl.find_opt l.folders (str name) with Some f -> Jv.of_string f | None -> Jv.undefined);
-    "hashed", Jv.of_bool l.hashed;
-    "suffix", Jv.of_string l.suffix;
-  |]
+  let map = Jv.new' (Jv.get Jv.global "Map") [||] in
+  Array.iter (fun name ->
+      ignore (Jv.call map "set" [| Jv.of_string name; Jv.of_string (Hashtbl.find l.folders name) |]))
+    l.names;
+  Jv.set map "_ml" (Jv.repr l);
+  Jv.set map "hashed" (Jv.of_bool l.hashed);
+  Jv.set map "suffix" (Jv.of_string l.suffix);
+  map
 let list_of_js v : list = Obj.magic (Jv.get v "_ml")
 
 let fetched_js { data; detail } =
@@ -373,7 +381,11 @@ let exports =
         match parse_list (str text) (str files) with
         | Ok l -> list_js l
         | Error msg -> Jv.throw (Jstr.v msg));
-    "fileUrl", Jv.callback ~arity:2 (fun l name -> Jv.of_string (file_url (list_of_js l) (str name)));
+    "fileUrl", Jv.callback ~arity:2 (fun l name ->
+        if not (Jv.is_undefined (Jv.get l "_ml")) then Jv.of_string (file_url (list_of_js l) (str name))
+        else (* (a Map of JavaScript: the empty list of worker.js before the list) *)
+          let part v = if Jv.is_undefined v then "undefined" else str v in
+          Jv.of_string (part (Jv.call l "get" [| name |]) ^ str name ^ part (Jv.get l "suffix")));
     "loadList", Jv.callback ~arity:2 (fun bundle delays ->
         Fut.to_promise' ~ok:list_js ~error:(fun msg -> Jv.repr (Jv.Error.v (Jstr.v msg)))
           (load_list ?delays:(delays_js delays) ~list:(str (Jv.get bundle "list"))
