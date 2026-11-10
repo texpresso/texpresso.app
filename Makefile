@@ -6,7 +6,7 @@ BUNDLE ?= tt2026
 .PHONY: help ocaml engine format serve bundle prefetch test-packages deploy check-deploy
 
 help:
-	@echo "make ocaml                   the modules of the app written in OCaml, app/ocaml.js (ocaml/)"
+	@echo "make ocaml                   the app written in OCaml: app/ocaml.js, ocaml-worker.js, ocaml-spell.js (ocaml/)"
 	@echo "make engine                  the engines (engine/)"
 	@echo "make format                  the format of the local app, build/txetex.fmt"
 	@echo "make serve                   the app on http://localhost:8000/beta/"

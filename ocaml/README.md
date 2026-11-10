@@ -1,105 +1,93 @@
 # The app in OCaml
 
-The JavaScript of the app (`app/`) is being ported to OCaml with
-js_of_ocaml and Brr, module by module; in the end, all of it is OCaml.
+The logic of the app is OCaml, compiled to JavaScript by js_of_ocaml, with
+Brr for the browser's APIs. What is still JavaScript is the glue that loads
+it: `index.html` imports the libraries (CodeMirror, `config.js`) and calls
+`texpresso_ocaml.app.main`; `worker.js` and `spell-worker.js` import their
+script; `import.html` uses `texpresso_ocaml.project`.
 
-    make -C ocaml        # → app/ocaml.js (also made by `make serve`)
+    make -C ocaml        # also made by `make serve` and deploy/deploy.sh
 
-Requires js_of_ocaml and brr (`opam install js_of_ocaml brr`).
+Requires js_of_ocaml and brr (`opam install js_of_ocaml brr`). Three
+scripts, each with only the modules it uses:
 
-## How a module is ported
+| script | entry point | what |
+|---|---|---|
+| `app/ocaml.js` | `texpresso.ml` | the page |
+| `app/ocaml-worker.js` | `engine_worker.ml` | the engine's worker (worker.ml) |
+| `app/ocaml-spell.js` | `spell_checker.ml` | the spell checker's worker (spell_worker.ml) |
 
-Each JavaScript module `app/X.js` becomes `ocaml/src/x.ml`:
+`bench.ml` is a fourth, for benchmarks only (`texpresso_bench`: the hot
+paths callable from a page). Each module has an `.mli`: what it is for,
+and only what other modules use, documented.
 
-- **A typed API first.** The module is written for OCaml callers: records
-  and variants, `Jstr.t` for text, `Brr.Tarray.uint8` for bytes, options
-  instead of null, optional arguments instead of defaults. The first port
-  stays close to the JavaScript (same functions, same order, same comments)
-  so that the two can be compared line by line; idioms come later.
-- **Brr, or small helpers of `js.ml`, for the builtins** (regular
-  expressions, TextDecoder, Infinity...), with the behaviour of JavaScript
-  where it differs from Brr's (a non-fatal decoder, truthiness, `s[i]`).
-  What OCaml cannot express (syntax: `import()`) is in `runtime.js`.
-- **Asynchronous functions** return futures of results (`Fut.or_error`);
-  their bridges give promises, rejected with the error of JavaScript.
-- **A temporary bridge**: `exports`, at the end of the module, gives the
-  JavaScript API of the original module, converting values both ways.
-  `texpresso.ml` registers it in `globalThis.texpresso_ocaml`, and `app/X.js`
-  becomes a shim:
+## The modules
 
-      import '../ocaml.js';
-      export const { a, b } = globalThis.texpresso_ocaml.x;
+- **Libraries without the DOM**: `js` (what Brr lacks: regular expressions,
+  `Js.Str` and `Js.Tbl` over JavaScript strings and Maps), `edits`, `tags`,
+  `outline`, `beamer`, `diagnostics`, `sha256`, `zip`, `hunspell`.
+- **The renderer**: `xdv` (scanning and interpreting XDV), `pdfobj`,
+  `pdfcode`, `shading`, `color`, `fonts`, `tfm`, `type1`, `images`,
+  `canvas`, `render` (the viewer: layout and drawing of pages), `minted`.
+- **The engine's worker**: `worker`, `prefetch` (the bundle's files).
+- **The interface**: `preview`, `overlay`, `spell`, `menubar`, `project`,
+  `sync`, `folder`, `dropbox`, `github`, `collab`, `authors`, `complete`,
+  `hints`, `review`, `feedback`, `crashes`, `ai`, `agent`, `assist`,
+  `assist_tools`, `mailbox`; `dom` and `cm` (the CodeMirror bundle, typed).
+- **The page** (once the script of `index.html`): one `app_<section>.ml`
+  per section, set up in order by `app_main.ml`. `app.ml` holds what they
+  share: the editor's state, the compilation's, the project, the settings,
+  and `App.hooks`, a record of functions that the sections owning them set
+  at load, for the calls that go up the order of the modules (a section
+  calling one set up later). Other calls are direct.
+  `window.texpresso`, the API of the console and of the tests, is made by
+  `App_main.console_api`.
 
-  A class is a constructor returning an object (it works with `new`); its
-  OCaml value is in the `_ml` field, for the other OCaml modules given the
-  JavaScript object (`Edits.of_js`).
-- **When the callers of a module are OCaml, its bridge goes**, and so does
-  its shim. Modules sharing values that JavaScript identifies or mutates
-  (the renderer's PDF objects) are ported together and switched at their
-  outer interface (render.ml's XdvViewer), without intermediate bridges.
-- **Malformed input.** A port gives the same results on well-formed input;
-  where JavaScript would carry a value of the wrong type along (a PDF name
-  where a number is expected), the port takes NaN or the default, and says
-  so in a comment.
+## Writing OCaml for js_of_ocaml
 
-Values of the app given to modules at load (config.js, the CodeMirror
-bundle) are set by their shims: `texpresso_ocaml.config(config)` (read
-with `Config.get`), `texpresso_ocaml.codemirror(cm)` (`Cm.get`).
+Text is `Jstr.t` (JavaScript strings), bytes are `Brr.Tarray.uint8`.
+JSON-like values that only pass through (settings, metadata, the bundle's
+list) stay `Jv.t`.
 
-The names of properties in `Jv.get o "k"` and `Jv.obj` are OCaml strings
-passed to JavaScript as bytes: fine for ASCII literals, wrong for text
-(a path, a message: `é` becomes `Ã©`). A name that is text is a `Jstr.t`,
-with `Jv.get'` and `Jv.set'`. A callback of no argument is
-`Jv.callback ~arity:1 (fun _ -> ...)`: with `~arity:0`, the OCaml function
-called without its unit is never run.
+- **Names of properties** in `Jv.get o "k"` and `Jv.obj` are OCaml strings
+  passed to JavaScript as bytes: fine for ASCII literals, wrong for text (a
+  path, a message: `é` becomes `Ã©`). A name that is text is a `Jstr.t`,
+  with `Jv.get'` and `Jv.set'`.
+- **Callbacks**: one of no argument is `Jv.callback ~arity:1 (fun _ -> ...)`;
+  with `~arity:0`, the OCaml function called without its unit never runs.
+- **Integers** are 32 bits: Infinity is `max_int` (`Edits.inf`). Integers
+  beyond 2^30 in OCaml arrays are boxed by V8: hashes and CRCs use
+  `Int32Array`s (`sha256.ml`, `zip.ml`).
 
-Integers are 32 bits: Infinity of JavaScript is `max_int` (`Edits.inf`),
-converted by the bridges (`Js.of_int_inf`, `Js.to_int_inf`).
+### Performance
 
-A literal `/re/` of JavaScript is compiled once; `Js.re` compiles at each
-call. A regular expression used in a loop or per input (a special, a line)
-is a top-level value (`let pdf_keyword_re = Js.re ...`, before its
-function), except with the flags g or y, whose state (lastIndex) a fresh
-one starts with. (Compiling per call made xdv.ml 3 times slower.)
+The hot paths (rendering, layout, the caret, scanning XDV, spelling, the
+log) are as fast as the JavaScript they replaced, or close, given these:
 
-Brr calls the methods of JavaScript by name (`Jv.call s "slice"`: the
-name converted at each call), and `Jstr.equal` is OCaml's structural
-equality. Code making many operations on strings (hunspell.ml) uses
-`Js.Str`, direct calls of `runtime.js`, and hashes strings of JavaScript
-with `Js.Str.hash`.
+- **Polymorphic hashing and comparison are slow** (`caml_hash`,
+  `caml_compare_val`): tables of ints are `Hashtbl.Make` with an int hash
+  (`Fonts.Ints`), tables of strings are `Js.Tbl` (a Map). `Jstr.equal` is
+  polymorphic: use `Js.Str.equal`.
+- **Brr calls methods by name**, converting the name at each call
+  (`Jv.call r "exec"`): calls made per item go through externals of
+  `runtime.js` (`Js.exec`, `Canvas.transform`, the DataView reads of
+  `xdv.ml`).
+- **A regular expression is compiled at each `Js.re`**: one used per input
+  is a top-level value; one with the flags g or y too, its `lastIndex`
+  reset before use.
+- **Mutable float fields** of a record that also has other fields allocate
+  at each write: registers changed per operation are in a record of floats
+  only (`Pdfcode.registers`), which is unboxed.
+- **Nothing is inlined** by js_of_ocaml: per-glyph loops avoid small
+  closures, options (return -1) and bounds checks (`Array.unsafe_get`
+  where the index is known good); `Printf` is slow.
+- **Calls from JavaScript** to OCaml (`Jv.callback`) cost a conversion of
+  the arguments: an API called per item takes the items in one call.
 
 ## Testing
 
-Each port is compared with the original JavaScript (`git show
-main:app/X.js`): in node, on recorded or random inputs, and in the app,
-with a temporary shim calling both and reporting any difference, while the
-browser tests run (`tests/cursor/run.sh`...). Modules not visible to
-JavaScript have a `testing` export (globalThis.texpresso_ocaml.testing)
-that dumps their results as plain values, for these comparisons.
-`tests/manual/shots.sh` run with the JavaScript and with the port gives the
-same screenshots (compare the two runs, not the committed images).
-
-## Order
-
-1. The logic without the DOM: diagnostics, edits, tags, beamer, outline,
-   sha256, zip, prefetch (done).
-2. The renderer: tfm, color, type1, pdfobj, shading, fonts, pdfcode, xdv,
-   images, render, minted, the worker (done).
-3. The modules of the interface: ai, review, menubar, hunspell,
-   assist-tools, feedback, crashes, preview, authors, project, sync,
-   folder, dropbox, github, hints, complete, spell, overlay, mailbox,
-   agent, assist, collab (done).
-4. The script of `index.html`, a section at a time (app_*.ml; app.ml has
-   the state they share, read through accessors of the script until the
-   sections that own it move): the engine, problems, projects, the lock of
-   the tab, TeX's outputs, the outputs of runs, the outline, the layout, the
-   slides, the preview, the menus, the folder sync, GitHub, the settings,
-   sharing, the files pane, the tags (the selection from the preview, the
-   place of the cursor), spelling, the questions to the engine (completion,
-   hints, definitions), the views of files, the compilation loop and the
-   worker (app_compile), the edits sent as patches (app_editor), the panel
-   of feedback and AI assistance (app_assistance), the start and the end
-   of the script (app_start), the editor's view and states
-   (app_editor_view), and the main that sets them up in order and holds
-   the state they share (app_main): the script of index.html only imports
-   the libraries and calls it (done).
+`tests/cursor/run.sh` (the caret and selection between the source and the
+preview) and `tests/manual/shots.sh` (screenshots) run the app in a
+headless browser. The port was checked against the JavaScript of the
+branch `main`, scenario by scenario (the same actions, the same states and
+outputs), and benchmarked against it with `bench.ml`.
