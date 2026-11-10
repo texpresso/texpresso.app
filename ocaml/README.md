@@ -42,6 +42,17 @@ Each JavaScript module `app/X.js` becomes `ocaml/src/x.ml`:
   where a number is expected), the port takes NaN or the default, and says
   so in a comment.
 
+Values of the app given to modules at load (config.js, the CodeMirror
+bundle) are set by their shims: `texpresso_ocaml.config(config)` (read
+with `Config.get`), `texpresso_ocaml.codemirror(cm)` (`Cm.get`).
+
+The names of properties in `Jv.get o "k"` and `Jv.obj` are OCaml strings
+passed to JavaScript as bytes: fine for ASCII literals, wrong for text
+(a path, a message: `é` becomes `Ã©`). A name that is text is a `Jstr.t`,
+with `Jv.get'` and `Jv.set'`. A callback of no argument is
+`Jv.callback ~arity:1 (fun _ -> ...)`: with `~arity:0`, the OCaml function
+called without its unit is never run.
+
 Integers are 32 bits: Infinity of JavaScript is `max_int` (`Edits.inf`),
 converted by the bridges (`Js.of_int_inf`, `Js.to_int_inf`).
 
@@ -74,5 +85,8 @@ same screenshots (compare the two runs, not the committed images).
    sha256, zip, prefetch (done).
 2. The renderer: tfm, color, type1, pdfobj, shading, fonts, pdfcode, xdv,
    images, render, minted, the worker (done).
-3. The modules of the interface (CodeMirror).
+3. The modules of the interface: ai, review, menubar, hunspell,
+   assist-tools, feedback, crashes, preview, authors, project, sync,
+   folder, dropbox (done); github, hints, complete, spell, overlay,
+   mailbox, agent, assist, collab.
 4. The script of `index.html`.
