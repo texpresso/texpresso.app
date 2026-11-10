@@ -1087,8 +1087,7 @@
 <script type="module">
     import { XdvViewer } from './renderer/render.js';
     import { darkPalette } from './renderer/color.js';
-    import { texCompletion, definitionAt, fromBytes, QUERY } from './ui/complete.js';
-    import { hintFor, hoverHints, hintTargetAt, providersOf } from './ui/hints.js';
+    import { hoverHints, providersOf } from './ui/hints.js';
     import { stripTags } from './renderer/xdv.js';
     import { Project, isText, decodeText, normalizePath, extension, onReplaced, onBlocked } from './ui/project.js';
     import { folderSupported } from './ui/folder.js';
@@ -1110,7 +1109,6 @@
     import { Edits } from './ui/edits.js';
     import { Outline } from './ui/outline.js';
     import { Overlay } from './ui/overlay.js';
-    import { archiveKind, readArchive } from './ui/zip.js';
     import { isBeamer, frames } from './ui/beamer.js';
     import { shareLink, parseJoin, forgetShare } from './ui/collab.js';
     import { BUNDLES, DEFAULT_BUNDLE, ENGINES, FEEDBACK_URL, CRASH_URL, VERSION }
@@ -1165,7 +1163,7 @@
         get tagIndex() { return tagIndex; },
         get debounce() { return debounce; },
         get dirty() { return dirty; },
-        get edited() { return edited; }, get editorState() { return editorState; },
+        get edited() { return edited; }, get stateOf() { return stateOf; }, get bundleFiles() { return bundleFiles; }, get worker() { return worker; }, get editorState() { return editorState; },
         get changesUntaken() { return ml.tags.changesUntaken; },
         set changesUntaken(value) { ml.tags.changesUntaken = value; },
         get clockOut() { return clockOut; }, get filesOut() { return filesOut; }, get callsOut() { return callsOut; },
@@ -1795,281 +1793,26 @@
     const setSpell = () => ml.spelling.setSpell();
     ml.spelling.setup();
 
-    // Questions to the engine (tex_query, see worker.js): a promise of the
-    // fields of its answer, null without an engine
-    const questions = new Map();
-    let questionId = 0;
-    function askEngine(question) {
-        if (!worker) return Promise.resolve(null);
-        const qid = ++questionId;
-        return new Promise(resolve => {
-            questions.set(qid, resolve);
-            worker.postMessage({ cmd: 'query', qid, ...question });
-            setTimeout(() => questions.delete(qid) && resolve(null), 3000);
-        });
-    }
-    function answered({ qid, fields }) {
-        questions.get(qid)?.(fields);
-        questions.delete(qid);
-    }
+    // Questions to the engine (tex_query, see worker.js), completion, the
+    // hints of control sequences, going to definitions:
+    // ocaml/src/app_definitions.ml
+    function askEngine(question) { return ml.definitions.askEngine(question); }
+    function answered(o) { ml.definitions.answered(o); }
+    const isTexFile = path => ml.definitions.isTexFile(path);
+    const texComplete = context => ml.definitions.texComplete(context);
+    function packageLoaded(name, line, path) { return ml.definitions.packageLoaded(name, line, path); }
+    function hintAt(state, cs) { return ml.definitions.hintAt(state, cs); }
+    function goToDefinition(pos) { return ml.definitions.goToDefinition(pos); }
+    function goBack() { return ml.definitions.goBack(); }
+    const definitionStack = ml.definitions.definitionStack;
+    function showBundleFile(def) { return ml.definitions.showBundleFile(def); }
+    ml.definitions.setup();
 
-    // Completion (ui/complete.js): the control sequences the engine has at
-    // the cursor, the arguments of \begin, \ref, \cite, \usepackage...
-    const isTexFile = path => /\.(tex|sty|cls|ltx|dtx|bbx|cbx|def)$/i.test(path ?? '');
-    const texComplete = texCompletion({
-        ask: askEngine,
-        path: () => openPath,
-        labels: documentLabels,
-        files: async () => (await listOfBundle())?.keys() ?? [],
-    });
-    // The \label{NAME} of the TeX files, as edited
-    function documentLabels() {
-        const labels = [];
-        for (const [path, data] of project.files) {
-            if (!/\.tex$/i.test(path)) continue;
-            const text = path === openPath ? editor.state.doc.toString()
-                : states.get(path)?.doc.toString() ?? (isText(path, data) ? decodeText(data) : '');
-            const lines = text.split('\n');
-            lines.forEach((line, i) => {
-                for (const m of line.matchAll(/\\label\{([^}\n]+)\}/g)) labels.push({ name: m[1], path, line: i + 1 });
-            });
-        }
-        return labels;
-    }
-
-    // Whether the document loads the package at that line of the file open
-    // (LaTeX defines \ver@NAME.sty)
-    async function packageLoaded(name, line, path = openPath) {
-        const fields = await askEngine({ kind: QUERY.prefix, path, line, column: 0, arg: `ver@${name}.sty`, flag: 0 });
-        return !!fields?.length && fields[0] === `ver@${name}.sty`;
-    }
-
-    // The hint of the control sequence or environment (ui/hints.js), from
-    // where the engine has it defined (without an engine, as LaTeX does)
-    async function hintAt(state, cs) {
-        if (!cs) return null;
-        if (cs.environment) {
-            const line = state.doc.lineAt(cs.from);
-            const fields = await askEngine({ kind: QUERY.environments, path: openPath, line: line.number,
-                                             column: cs.from - line.from, arg: cs.environment });
-            let where = fields ? { path: '?' } : null;
-            for (let i = 0; i + 5 <= (fields ?? []).length; i += 5)
-                if (fields[i] === cs.environment) where = { path: fields[i + 2] };
-            return hintFor(cs.environment, where, 'environments');
-        }
-        const def = await definitionAt(state, cs.from + 1, askEngine, openPath);
-        if (def && !def.name) return null;
-        const where = !def ? null : def.path ? { path: def.path }
-            : /primitive/.test(def.reason) ? { kind: 'primitive' } : /format/.test(def.reason) ? {}
-            : { path: '?', undefined: def.reason === 'undefined', loaded: name => packageLoaded(name, state.doc.lineAt(cs.from).number) };
-        return hintFor(def?.name ?? state.sliceDoc(cs.from, cs.to), where);
-    }
-
-    // Go to the definition of the control sequence at the cursor (F12,
-    // Alt+.), as the engine knows it: in a file of the project, or shown
-    // from the distribution; Alt+, comes back
-    const definitionStack = []; // { path, pos } before each jump
-    async function goToDefinition(pos = editor.state.selection.main.head) {
-        if (!openPath || $('source').hidden) return;
-        const from = { path: openPath, pos };
-        const def = await definitionAt(editor.state, pos, askEngine, openPath);
-        if (!def) return notify('The definitions are known once the engine has started.');
-        if (!def.path) return notify(def.name ? `${def.name}: ${def.reason}.` : 'No control sequence here.');
-        if (def.path.startsWith('bundle://')) return showBundleFile(def);
-        if (!project.files.has(def.path)) return notify(`${def.name}: defined in ${def.path}, line ${def.line}.`);
-        definitionStack.push(from);
-        if (definitionStack.length > 100) definitionStack.shift();
-        openFile(def.path, def.line);
-        const line = editor.state.doc.line(Math.max(1, Math.min(def.line, editor.state.doc.lines)));
-        const at = line.from + Math.min(fromBytes(line.text, def.column), line.length);
-        editor.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) });
-    }
-    function goBack() {
-        const back = definitionStack.pop();
-        if (!back) return false;
-        if (project.files.has(back.path)) {
-            openFile(back.path);
-            const at = Math.min(back.pos, editor.state.doc.length);
-            editor.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) });
-        }
-        return true;
-    }
-    // A definition in a file of the distribution: shown read only
-    let definitionView = null;
-    async function showBundleFile(def) {
-        const name = def.path.slice('bundle://'.length);
-        let data = null;
-        try { data = await bundleFiles.get(name); } catch {}
-        if (!data) return notify(`${def.name}: defined in ${name}, line ${def.line}.`);
-        const doc = decodeText(data);
-        definitionView?.destroy();
-        definitionView = new EditorView({ parent: $('definition-view'), state: EditorState.create({ doc, extensions: [
-            // (Escape closes, also with a selection; Alt+, as from a definition)
-            Prec.highest(keymap.of(['Escape', 'Alt-,'].map(key => ({ key, run: () => { $('definition-dialog').close(); return true; } })))),
-            basicSetup, StreamLanguage.define(stex), EditorState.readOnly.of(true), EditorView.lineWrapping,
-            isDark() ? oneDark : [],
-        ] }) });
-        $('definition-title').textContent = `${def.name ? `${def.name} in ` : ''}${name}, line ${def.line}`;
-        if (def.name) hintFor(def.name, def).then(hint => {
-            if (!hint?.package || !$('definition-dialog').open) return;
-            const a = Object.assign(document.createElement('a'), { href: hint.package.docs, target: '_blank', rel: 'noopener',
-                                                                  textContent: `documentation of ${hint.package.name}` });
-            $('definition-title').append(a);
-        });
-        $('definition-dialog').showModal();
-        const line = definitionView.state.doc.line(Math.max(1, Math.min(def.line, definitionView.state.doc.lines)));
-        const at = line.from + Math.min(fromBytes(line.text, def.column), line.length);
-        const end = Math.min(line.to, at + def.name.length);
-        definitionView.dispatch({ selection: { anchor: at, head: end }, effects: EditorView.scrollIntoView(at, { y: 'center' }) });
-        definitionView.focus();
-    }
-    $('definition-close').addEventListener('click', () => $('definition-dialog').close());
-    $('definition-dialog').addEventListener('close', () => {
-        definitionView?.destroy();
-        definitionView = null;
-        editor.focus();
-    });
-    // On a control sequence, the menu of the editor offers its definition
-    editor.contentDOM.addEventListener('contextmenu', async e => {
-        if (e.defaultPrevented || !isTexFile(openPath)) return;
-        const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
-        if (pos === null) return;
-        const line = editor.state.doc.lineAt(pos), col = pos - line.from;
-        const m = [...line.text.matchAll(/\\(?:[\p{L}@_:]+|[^\p{L}\s])/gu)]
-            .find(m => m.index <= col && col <= m.index + m[0].length);
-        if (!m) return;
-        e.preventDefault();
-        const text = !!selectedText(), readOnly = editor.state.readOnly;
-        const run = action => () => { editor.focus(); editing[action](); };
-        // (the menu does not wait for the engine)
-        const hint = await Promise.race([hintAt(editor.state, hintTargetAt(editor.state, line.from + m.index + 1)), new Promise(resolve => setTimeout(resolve, 300, null))]);
-        openFileMenu([
-            [`Go to the definition of ${m[0]}`, () => goToDefinition(line.from + m.index + 1)],
-            ...hint?.package ? [[`Documentation of ${hint.package.name}`, () => open(hint.package.docs, '_blank', 'noopener')]] : [],
-            null,
-            ...text && !readOnly ? [['Cut', run('cut')]] : [],
-            ...text ? [['Copy', run('copy')]] : [],
-            ...readOnly ? [] : [['Paste', run('paste')]],
-        ], e.clientX, e.clientY);
-    });
-
-    // The view of each text file, so that it opens where it was left: in
-    // this tab, the exact scroll position (while the text is the same); in
-    // the project (meta.views, kept across reloads), its first line on
-    // screen and its cursor
-    const scrolls = new Map(); // path → { effect, doc }
-    let viewTimer = null;
-    function saveView() {
-        clearTimeout(viewTimer);
-        viewTimer = null;
-        if (!openPath || $('source').hidden || !editor.scrollDOM.clientHeight) return;
-        const state = editor.state;
-        scrolls.set(openPath, { effect: editor.scrollSnapshot(), doc: state.doc });
-        const top = state.doc.lineAt(editor.lineBlockAtHeight(editor.scrollDOM.getBoundingClientRect().top - editor.documentTop + 1).from).number;
-        const head = state.selection.main.head;
-        const old = project.meta.views?.[openPath];
-        if (old && old.top === top && old.head === head) return;
-        const views = {};
-        for (const [p, v] of Object.entries(project.meta.views ?? {}))
-            if (project.files.has(p)) views[p] = v;
-        views[openPath] = { top, head };
-        project.setMeta({ views });
-    }
-    editor.scrollDOM.addEventListener('scroll', () => {
-        clearTimeout(viewTimer);
-        viewTimer = setTimeout(saveView, 500);
-    }, { passive: true });
-    addEventListener('pagehide', saveView);
-    document.addEventListener('visibilitychange', () => document.hidden && saveView());
-
-    // fresh: the state was just made (its cursor is the saved one)
-    function restoreView(path, fresh) {
-        const doc = editor.state.doc, scroll = scrolls.get(path);
-        if (scroll && scroll.doc === doc) {
-            editor.dispatch({ effects: scroll.effect });
-            return;
-        }
-        const view = project.meta.views?.[path];
-        if (!view) return editor.dispatch({ effects: EditorView.scrollIntoView(0, { y: 'start' }) });
-        const top = doc.line(Math.max(1, Math.min(view.top, doc.lines))).from;
-        editor.dispatch({
-            selection: fresh ? { anchor: Math.min(view.head, doc.length) } : undefined,
-            effects: EditorView.scrollIntoView(top, { y: 'start', yMargin: 0 }),
-        });
-    }
-
-    // (column: in bytes from 1, as the engine has it)
-    function openFile(path, line = null, column = null) {
-        if (path && !project.files.has(path)) path = null;
-        if (path && path !== openPath) openDirsOf(path);
-        const switched = path !== openPath;
-        if (openPath && switched) saveView();
-        if (openPath && states.has(openPath)) states.set(openPath, editor.state);
-        openPath = path;
-        project.setMeta({ open: path });
-        $('file-title').textContent = path ?? 'No file';
-        const data = path && project.files.get(path);
-        const text = !!path && isText(path, data);
-        $('source').hidden = !text;
-        $('binary').hidden = text;
-        if (text) {
-            const fresh = !states.has(path);
-            editor.setState(stateOf(path));
-            editor.dispatch({ effects: [editorTheme.reconfigure(isDark() ? oneDark : []),
-                                        editorKeys.reconfigure(ml.settings.keys()), editorSpell.reconfigure(spellFor(path))] });
-            if (line) {
-                const doc = editor.state.doc;
-                const at = doc.line(Math.max(1, Math.min(line, doc.lines)));
-                const pos = at.from + (column ? Math.min(fromBytes(at.text, column - 1), at.length) : 0);
-                editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
-            } else if (switched || fresh)
-                restoreView(path, fresh);
-            editor.focus();
-            sendCursor();
-        } else
-            showBinary(path, data);
-        renderFiles();
-        updateFrames();
-        follow();
-        ml.tags.cursorMoved = true;
-        markCursor();
-    }
-
-    // Preview of files that are not text
-    let binaryUrl = null;
-    async function showBinary(path, data) {
-        const box = $('binary');
-        if (binaryUrl) URL.revokeObjectURL(binaryUrl);
-        binaryUrl = null;
-        box.textContent = path ? `${path}: ${(data.length / 1024).toFixed(1)} KiB.` : 'No file selected.';
-        if (!path) return;
-        const ext = extension(path);
-        const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
-        if (types[ext]) {
-            const img = document.createElement('img');
-            img.src = binaryUrl = URL.createObjectURL(new Blob([data], { type: types[ext] }));
-            box.append(img);
-        } else if (ext === 'pdf') {
-            const drawable = await viewer.images.get(path, 1, 1.5);
-            if (drawable && openPath === path) box.append(drawable.source);
-        } else if (archiveKind(path, data)) {
-            let files;
-            try {
-                files = await readArchive(path, data);
-            } catch (err) {
-                box.append(` Cannot read the archive: ${err.message}.`);
-                return;
-            }
-            if (openPath !== path) return;
-            const button = document.createElement('button');
-            button.textContent = 'Extract…';
-            button.addEventListener('click', () => extractZip(path));
-            const list = document.createElement('ul');
-            list.className = 'zip-list';
-            for (const [name] of files) list.append(Object.assign(document.createElement('li'), { textContent: name }));
-            box.append(` ${files.length} file(s). `, button, list);
-        }
-    }
+    // The view of each text file (its scroll and cursor), opening a file,
+    // the preview of files that are not text: ocaml/src/app_views.ml
+    function saveView() { ml.views.saveView(); }
+    function openFile(path, line = null, column = null) { ml.views.openFile(path, line, column); }
+    ml.views.setup();
 
     const getText = () => editor.state.doc.toString();
     const setText = text =>
