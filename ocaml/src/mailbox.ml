@@ -582,6 +582,7 @@ let exports =
             "refresh", Jv.callback ~arity:1 (fun _ -> promise (fun () -> refresh t));
             "keep", Jv.callback ~arity:1 (fun _ -> promise (fun () -> keep t));
             "stop", Jv.callback ~arity:1 (fun _ -> promise (fun () -> stop t));
+            "forget", Jv.callback ~arity:1 (fun _ -> forget t; Jv.undefined);
             "flush", Jv.callback ~arity:1 (fun o ->
                 let opt k = Js.truthy (if Jv.is_none o then Jv.undefined else Jv.get o k) in
                 promise (fun () -> flush ~alone:(opt "alone") ~closing:(opt "closing") t));

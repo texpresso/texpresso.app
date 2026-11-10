@@ -45,3 +45,7 @@ function texpresso_str_append(a, b) { return a + b; }
 
 //Provides: texpresso_int32
 function texpresso_int32(x) { return x | 0; }
+
+// a < b, as JavaScript compares any two values (see Js.less)
+//Provides: texpresso_less
+function texpresso_less(a, b) { return +(a < b); }

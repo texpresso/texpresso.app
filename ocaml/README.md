@@ -87,6 +87,6 @@ same screenshots (compare the two runs, not the committed images).
    images, render, minted, the worker (done).
 3. The modules of the interface: ai, review, menubar, hunspell,
    assist-tools, feedback, crashes, preview, authors, project, sync,
-   folder, dropbox, github, hints, complete, spell, overlay, mailbox
-   (done); agent, assist, collab.
+   folder, dropbox, github, hints, complete, spell, overlay, mailbox,
+   agent, assist, collab (done).
 4. The script of `index.html`.

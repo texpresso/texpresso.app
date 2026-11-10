@@ -180,3 +180,6 @@ external to_int32 : Jv.t -> int = "texpresso_int32"
 
 (* [{ ...a, ...b }] *)
 let merge a b = Jv.call (Jv.get Jv.global "Object") "assign" [| Jv.obj [||]; a; b |]
+
+(* [a < b] of JavaScript, for any two values *)
+external less : Jv.t -> Jv.t -> bool = "texpresso_less"
