@@ -620,7 +620,9 @@ let range_rects t (glyphs : glyph array) file line0 column0 line1 column1 text_o
     List.rev !rects
   end
 
-(* The JavaScript class of ui/tags.js: new Tags(resolve, edits) *)
+(* The JavaScript class of ui/tags.js: new Tags(resolve, edits), its OCaml
+   value in _ml *)
+let of_js v : t = Obj.magic (Jv.get v "_ml")
 
 let int = Jv.to_int and num = Jv.to_float
 let inf_of v = Js.of_int_inf inf v
