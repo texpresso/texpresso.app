@@ -3,6 +3,6 @@
    (app/ui/diagnostics.js...) *)
 let () =
   Jv.set Jv.global "texpresso_ocaml" (Jv.obj [|
-      "diagnostics", Diagnostics.exports; "beamer", Beamer.exports; "outline", Outline.exports; "sha256", Sha256.exports; "zip", Zip.exports; "prefetch", Prefetch.exports; "tfm", Tfm.exports; "color", Color.exports; "type1", Type1.exports;
+      "diagnostics", Diagnostics.exports; "beamer", Beamer.exports; "outline", Outline.exports; "sha256", Sha256.exports; "zip", Zip.exports; "prefetch", Prefetch.exports; "tfm", Tfm.exports; "color", Color.exports; "type1", Type1.exports; "xdv", Xdv.exports; "render", Render.exports;
       "testing", Jv.obj [| "pdfobj", Pdfobj.testing; "fonts", Fonts.testing; "shading", Shading.testing; "pdfcode", Pdfcode.testing; "xdv", Xdv.testing |]; "edits", Edits.exports; "tags", Tags.exports;
     |])

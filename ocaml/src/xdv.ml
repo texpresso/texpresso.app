@@ -1203,3 +1203,12 @@ let testing =
         |]);
     "stripTags", callback ~arity:1 (fun b -> Brr.Tarray.to_jv (strip_tags (Brr.Tarray.of_jv b)));
   |]
+
+let exports =
+  Jv.obj [|
+    "stripTags", Jv.callback ~arity:1 (fun b -> Brr.Tarray.to_jv (strip_tags (Brr.Tarray.of_jv b)));
+    (* (of the documents of JavaScript, render.ml: doc_js) *)
+    "unitInBp", Jv.callback ~arity:1 (fun d ->
+        let f k = Jv.to_float (Jv.get d k) in
+        Jv.of_float (f "num" /. f "den" *. f "mag" /. 1000. *. 1e-7 /. 0.0254 *. 72.));
+  |]
