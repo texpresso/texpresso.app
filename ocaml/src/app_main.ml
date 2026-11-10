@@ -190,6 +190,11 @@ let main () : unit Fut.or_error =
       "problems", thunk (fun () -> Jv.call App_problems.exports "list" [||]);
       "worker", thunk (fun () -> get "worker");
       "written", thunk (fun () -> get "outputs"); "kept", thunk (fun () -> get "kept");
+      (* whether a folder is synced; the GitHub repository linked *)
+      "folderSync", thunk (fun () -> if !App.folder_sync <> None then Jv.obj [||] else Jv.null);
+      "github", thunk (fun () -> match !App_github.github with
+        | Some repo -> Jv.obj [| "where", Jv.of_jstr (Github.where repo) |]
+        | None -> Jv.null);
       "seeds", thunk (fun () -> Jv.call App_outputs.exports "outputSeeds" [||]);
       "exportPdf", fn App_compile.exports "exportPdf";
     |]);
