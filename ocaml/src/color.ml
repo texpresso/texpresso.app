@@ -29,9 +29,13 @@ let components_to_rgb n =
   else if len >= 1 then rgb n.(0) n.(0) n.(0)
   else [| 0.; 0.; 0. |]
 
+(* (the components 0 to 255 as text, made once) *)
+let channels = Array.init 256 string_of_int
 let css_color (c : rgb) =
-  let v x = Js.num_str (Js.round (x *. 255.)) in
-  Printf.sprintf "rgb(%s,%s,%s)" (v c.(0)) (v c.(1)) (v c.(2))
+  let v x =
+    let r = Js.round (x *. 255.) in
+    if r >= 0. && r <= 255. then channels.(int_of_float r) else Js.num_str r in
+  String.concat "" [ "rgb("; v c.(0); ","; v c.(1); ","; v c.(2); ")" ]
 
 let spaces = Js.re {|\s+|}
 

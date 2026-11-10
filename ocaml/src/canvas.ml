@@ -34,6 +34,10 @@ let clip ?path ?rule c =
   call c "clip" (Array.of_list (List.filter_map Fun.id [path; rule]))
 let fill_rect c x y w h = call c "fillRect" [| f x; f y; f w; f h |]
 let set_transform c a b cc d e ff = call c "setTransform" [| f a; f b; f cc; f d; f e; f ff |]
+(* The transform of a matrix [| a; b; c; d; e; f |] *)
+external transform : ctx -> float array -> unit = "texpresso_ctx_transform"
+(* The path filled with the non-zero rule *)
+external fill_path : ctx -> path -> unit = "texpresso_ctx_fill_path"
 let translate c x y = call c "translate" [| f x; f y |]
 let scale c x y = call c "scale" [| f x; f y |]
 let set_line_dash c dash = call c "setLineDash" [| Jv.of_array f dash |]
@@ -45,9 +49,16 @@ let add_color_stop g offset color = call g "addColorStop" [| f offset; Jv.of_jst
 
 (* Properties *)
 let set c name v = Jv.set c name v
-let set_fill_style c (style : Jv.t) = set c "fillStyle" style
-let set_global_alpha c a = set c "globalAlpha" (f a)
-let set_composite c op = set c "globalCompositeOperation" (Jv.of_string op)
+external set_fill_style : ctx -> Jv.t -> unit = "texpresso_ctx_set_fill_style"
+external set_global_alpha : ctx -> float -> unit = "texpresso_ctx_set_global_alpha"
+external set_composite' : ctx -> Jstr.t -> unit = "texpresso_ctx_set_composite"
+(* (the operations are few: their texts made once) *)
+let operations : (string, Jstr.t) Hashtbl.t = Hashtbl.create 16
+let set_composite c op =
+  let j = match Hashtbl.find_opt operations op with
+    | Some j -> j
+    | None -> let j = Jstr.v op in Hashtbl.replace operations op j; j in
+  set_composite' c j
 let set_line_width c w = set c "lineWidth" (f w)
 let set_miter_limit c m = set c "miterLimit" (f m)
 let set_line_dash_offset c o = set c "lineDashOffset" (f o)

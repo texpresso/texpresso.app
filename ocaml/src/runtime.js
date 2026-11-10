@@ -49,3 +49,17 @@ function texpresso_int32(x) { return x | 0; }
 // a < b, as JavaScript compares any two values (see Js.less)
 //Provides: texpresso_less
 function texpresso_less(a, b) { return +(a < b); }
+
+// The 2D context, for what the renderer does per glyph (Jv.call and
+// Jv.set convert the name of the method at each call): see canvas.ml
+
+//Provides: texpresso_ctx_transform
+function texpresso_ctx_transform(c, m) { c.setTransform(m[1], m[2], m[3], m[4], m[5], m[6]); return 0; }
+//Provides: texpresso_ctx_fill_path
+function texpresso_ctx_fill_path(c, p) { c.fill(p); return 0; }
+//Provides: texpresso_ctx_set_fill_style
+function texpresso_ctx_set_fill_style(c, s) { c.fillStyle = s; return 0; }
+//Provides: texpresso_ctx_set_global_alpha
+function texpresso_ctx_set_global_alpha(c, a) { c.globalAlpha = a; return 0; }
+//Provides: texpresso_ctx_set_composite
+function texpresso_ctx_set_composite(c, op) { c.globalCompositeOperation = op; return 0; }

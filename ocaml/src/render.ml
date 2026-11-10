@@ -219,15 +219,22 @@ type layer = { kind : layer_kind; lctx : Canvas.ctx; litem : item option; lalpha
 
 (* Draws display lists on a canvas. device maps the page (bp) to the pixels
    of the canvas. *)
-type painter = { canvas : Jv.t; mutable ctx : Canvas.ctx; device : matrix; env : env; mutable stack : layer list }
+type painter = {
+  canvas : Jv.t; mutable ctx : Canvas.ctx; device : matrix; env : env; mutable stack : layer list;
+  (* The style of the glyph drawn last, and its colors (the glyphs of a
+     run share them) *)
+  mutable glyph_rgb : float array; mutable glyph_face_color : string option; mutable glyph_style : Jv.t;
+}
 
-let new_painter canvas device env = { canvas; ctx = context canvas; device; env; stack = [] }
+let new_painter canvas device env =
+  { canvas; ctx = context canvas; device; env; stack = [];
+    glyph_rgb = [||]; glyph_face_color = None; glyph_style = Jv.undefined }
 
 let recolor p css = match p.env.recolor with Some f -> f css | None -> css
 
 let transform p ctm =
   let m = compose ctm p.device in
-  Canvas.set_transform p.ctx m.(0) m.(1) m.(2) m.(3) m.(4) m.(5);
+  Canvas.transform p.ctx m;
   m
 
 let new_layer p =
@@ -236,7 +243,16 @@ let new_layer p =
   Jv.set canvas "height" (Jv.get p.canvas "height");
   canvas
 
-let composite p alpha blend = Canvas.set_global_alpha p.ctx alpha; Canvas.set_composite p.ctx blend
+(* (the blend of the item drawn last, made a text of JavaScript once) *)
+let last_blend = ref ("", Jstr.empty)
+let composite p alpha blend =
+  Canvas.set_global_alpha p.ctx alpha;
+  let b, j = !last_blend in
+  if b == blend then Canvas.set_composite' p.ctx j else begin
+    let j = Jstr.v blend in
+    last_blend := (blend, j);
+    Canvas.set_composite' p.ctx j
+  end
 
 let rec draw p items =
   Dynarray.iter (fun item ->
@@ -394,9 +410,15 @@ and draw_item p item =
        let mt = gl.matrix in
        ignore (transform p (compose [| mt.(0); mt.(1); mt.(2); mt.(3); 0.; 0. |] g.ctm));
        composite p g.alpha g.blend;
-       let color = match gl.gcolor with Some c -> c | None -> Color.css_color g.color in
-       Canvas.set_fill_style ctx (Jv.of_jstr (recolor p (Jstr.v color)));
-       Canvas.fill ~path:gl.gpath ctx)
+       if not (p.glyph_rgb == g.color && p.glyph_face_color == gl.gcolor && not (Jv.is_undefined p.glyph_style))
+       then begin
+         let color = match gl.gcolor with Some c -> c | None -> Color.css_color g.color in
+         p.glyph_rgb <- g.color;
+         p.glyph_face_color <- gl.gcolor;
+         p.glyph_style <- Jv.of_jstr (recolor p (Jstr.v color))
+       end;
+       Canvas.set_fill_style ctx p.glyph_style;
+       Canvas.fill_path ctx gl.gpath)
   | Image i ->
     let placed = Jv.call p.env.images "get" [| Jv.repr item |] in
     if not (Jv.is_undefined placed) then begin

@@ -26,6 +26,19 @@ type def = Tfm of tfm_def | Native of native_def
 
 let def_name = function Tfm d -> d.name | Native d -> d.name
 
+(* Tables of fonts and of glyphs, hashed cheaply (a font is looked up for
+   each glyph drawn): definitions by their id and size, equal when equal *)
+module Defs = Hashtbl.Make (struct
+    type t = def
+    let equal (a : def) b = a == b || a = b
+    let hash = function Tfm d -> d.id * 65599 + d.scale | Native d -> d.id * 65599 + d.size
+  end)
+module Ints = Hashtbl.Make (struct
+    type t = int
+    let equal (a : int) b = a = b
+    let hash (x : int) = x land max_int
+  end)
+
 (* pdftex.map: tfm name → { file, encoding, slant, extend } *)
 type entry = { file : string option; encoding : string option; slant : float; extend : float }
 
@@ -151,8 +164,8 @@ type face = {
   units_per_em : float; size : float; extend : float; slant : float;
   color : string option;
   commands : int -> Type1.command array option;
-  paths : (int, outline option) Hashtbl.t;
-  boxes : (int, float array option) Hashtbl.t;
+  paths : outline option Ints.t;
+  boxes : float array option Ints.t;
 }
 
 (* The characters and glyphs of a native font *)
@@ -171,7 +184,8 @@ type t = {
   tfms : Tfm.t files; type1s : Type1.t files; encodings : string array files;
   maps : (string, entry) Hashtbl.t files; open_type_files : Jv.t files;
   metrics_by_name : (string, metrics option) Hashtbl.t;  (* tfm name → metrics *)
-  faces : (def, face option) Hashtbl.t;
+  faces : face option Defs.t;
+  mutable last_face : (def * face option) option; (* the face looked up last *)
   mutable font_map : (string, entry) Hashtbl.t Fut.t option;
   open_types : (string, Jv.t) Hashtbl.t;  (* native font name → OpenType font, once loaded *)
   cmaps : (string, cmap option) Hashtbl.t;
@@ -180,7 +194,7 @@ type t = {
 let create load_file =
   { load_file; tfms = Hashtbl.create 64; type1s = Hashtbl.create 64; encodings = Hashtbl.create 16;
     maps = Hashtbl.create 1; open_type_files = Hashtbl.create 16;
-    metrics_by_name = Hashtbl.create 64; faces = Hashtbl.create 64; font_map = None;
+    metrics_by_name = Hashtbl.create 64; faces = Defs.create 64; last_face = None; font_map = None;
     open_types = Hashtbl.create 16; cmaps = Hashtbl.create 16 }
 
 let warn parts = Brr.Console.warn parts
@@ -278,7 +292,7 @@ let type1_face t (d : tfm_def) =
                        color = None;
                        commands = (fun code ->
                            font.outline (if code >= 0 && code < Array.length names then names.(code) else ".notdef"));
-                       paths = Hashtbl.create 64; boxes = Hashtbl.create 64 })
+                       paths = Ints.create 64; boxes = Ints.create 64 })
               encoding))
 
 (* An XDV native font, or a LuaTeX OpenType font (a TFM font definition,
@@ -295,17 +309,17 @@ let native_face t def =
             Printf.sprintf "rgba(%d,%d,%d,%s)" (b 24) (b 16) (b 8) (Js.num_str (float (b 0) /. 255.)))
             rgba;
         commands = (fun id -> if id < num_glyphs font then Some (open_type_commands (glyph_of font id)) else None);
-        paths = Hashtbl.create 64; boxes = Hashtbl.create 64 }))
+        paths = Ints.create 64; boxes = Ints.create 64 }))
     (open_type t (def_name def))
 
 (* Load what is needed to draw the given fonts. *)
 let prepare_faces t (defs : def list) =
-  let todo = List.sort_uniq compare (List.filter (fun d -> not (Hashtbl.mem t.faces d)) defs) in
+  let todo = List.sort_uniq compare (List.filter (fun d -> not (Defs.mem t.faces d)) defs) in
   Fut.map ignore (Fut.of_list (List.map (fun def ->
       let face = match def with
         | Tfm d when not d.opentype -> type1_face t d
         | _ -> native_face t def in
-      Fut.map (fun face -> Hashtbl.replace t.faces def face) face)
+      Fut.map (fun face -> Defs.replace t.faces def face) face)
       todo))
 
 (* The characters and glyphs of a native font already loaded (by a page
@@ -342,16 +356,24 @@ let cmap t name =
    matrix [a, b, c, d] to DVI units (y down), and the color *)
 type glyph = { gpath : Canvas.path; gbox : float array option; matrix : float array; gcolor : string option }
 
+let face t def =
+  match t.last_face with
+  | Some (d, f) when d == def -> Some f
+  | _ ->
+    let f = Defs.find_opt t.faces def in
+    Option.iter (fun f -> t.last_face <- Some (def, f)) f;
+    f
+
 let glyph t def glyph =
-  match Hashtbl.find_opt t.faces def with
+  match face t def with
   | None | Some None -> None
   | Some (Some face) ->
-    let outline = match Hashtbl.find_opt face.paths glyph with
+    let outline = match Ints.find_opt face.paths glyph with
       | Some o -> o
       | None ->
         let o = Option.map (fun commands -> { path = path_from_commands commands; box = box_of_commands commands })
             (face.commands glyph) in
-        Hashtbl.replace face.paths glyph o;
+        Ints.replace face.paths glyph o;
         o in
     Option.map (fun o ->
         let s = face.size /. face.units_per_em in
@@ -361,15 +383,15 @@ let glyph t def glyph =
 (* The bounds of a glyph in DVI units (y down) [x0, y0, x1, y1]: None when
    its face is not loaded, Some None when it draws nothing *)
 let glyph_box t def g =
-  match Hashtbl.find_opt t.faces def with
+  match face t def with
   | None -> None
   | Some None -> Some None
   | Some (Some face) ->
-    match Hashtbl.find_opt face.boxes g with
+    match Ints.find_opt face.boxes g with
     | Some b -> Some b
     | None ->
       let box = match glyph t def g with
         | Some { gbox = Some b; matrix; _ } -> Some (transform_box b (Array.append matrix [| 0.; 0. |]))
         | _ -> None in
-      Hashtbl.replace face.boxes g box;
+      Ints.replace face.boxes g box;
       Some box

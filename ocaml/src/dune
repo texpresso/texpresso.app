@@ -1,9 +1,10 @@
 ; The app, in three scripts made by js_of_ocaml, each with only the
 ; modules it uses: the page (texpresso.ml, app/ocaml.js), the engine's
 ; worker (engine_worker.ml, app/ocaml-worker.js) and the spell checker's
-; (spell_checker.ml, app/ocaml-spell.js); see the Makefile.
+; (spell_checker.ml, app/ocaml-spell.js); see the Makefile. bench.ml: the
+; page for the benchmarks, not part of the app.
 (executables
- (names texpresso engine_worker spell_checker)
+ (names texpresso engine_worker spell_checker bench)
  (modes js)
  (libraries brr)
  (js_of_ocaml
