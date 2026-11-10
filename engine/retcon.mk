@@ -17,17 +17,14 @@ RETCON_wasm ?= $(ENGINES_LIB)/xetex-wasm
 LUATEX_native ?= $(ENGINES_LIB)/luatex-native
 LUATEX_wasm ?= $(ENGINES_LIB)/luatex-wasm
 
-# (the files of a library depend on its make, which updates them only when
-# they change: what is linked with them is linked again then)
+# (the files of the libraries depend on one make of them, which updates
+# them only when they change: what is linked with them is linked again then)
 ENGINES_LIBS_USED := $(filter $(ENGINES_LIB)/%,$(if $(NO_NATIVE),,$(RETCON_native) $(LUATEX_native)) \
   $(if $(NO_WASM),,$(RETCON_wasm) $(LUATEX_wasm)))
-define engines_lib
-$(1)/%: engines-$(notdir $(1)) ;
-.PHONY: engines-$(notdir $(1))
-engines-$(notdir $(1)):
-	$$(MAKE) -C $(ENGINES_DIR) build/lib/$(notdir $(1))/exports.txt
-endef
-$(foreach l,$(ENGINES_LIBS_USED),$(eval $(call engines_lib,$(l))))
+$(foreach l,$(ENGINES_LIBS_USED),$(eval $(l)/%: engines-lib ;))
+.PHONY: engines-lib
+engines-lib:
+	$(MAKE) -C $(ENGINES_DIR) $(patsubst $(ENGINES_LIB)/%,build/lib/%/exports.txt,$(ENGINES_LIBS_USED))
 
 CONFIG := retcon
 CONFIGS := $(CONFIGS) $(CONFIG)
