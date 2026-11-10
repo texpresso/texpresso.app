@@ -1,7 +1,7 @@
 (* A GitHub repository the project is committed to and pulled from, on
    demand (github.ml); independent of the sync of app_folder.
 
-   The repository is the object of JavaScript of GitHubRepo, its link JSON.
+   The repository is a Github.t, its link JSON (stored by Project).
 
    (A port of a section of the script of index.html.) *)
 
@@ -11,7 +11,7 @@ open App
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
-let github : Jv.t option ref = ref None (* the GitHubRepo, if linked *)
+let github : Github.t option ref = ref None (* if linked *)
 let behind = ref false
 let busy = ref false
 let timer = ref Jv.null
@@ -19,19 +19,15 @@ let local_timer = ref Jv.null
 let poll_ms = 60000 (* how often the branch is checked (free when unchanged) *)
 let title = "Commit the project to a GitHub repository, and pull from it"
 
-let hooks = lazy (
-  let folder = Lazy.force App_folder.hooks in
-  Jv.obj [| "before", Jv.callback ~arity:1 (fun _ -> save_edits (); Jv.undefined);
-            "apply", Jv.get folder "apply"; "remove", Jv.get folder "remove" |])
+let hooks = { App_folder.hooks with before = save_edits }
 
-let where repo = str (Jv.get repo "where")
+let where = Github.where
 let message err = str (Jv.get (Jv.repr err) "message")
 let status err = Jv.get (Jv.repr err) "status"
 let error text = Jv.Error.v (v text)
 let notify_error text = ignore (call "notify" [| Jv.of_jstr text; Jv.true' |])
 let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
-let load () = Sync.await_js (call "loadGitHub" [||])
 let set_text id text = Dom.set_prop (el id) "textContent" (Jv.of_jstr text)
 
 let show state text =
@@ -55,7 +51,7 @@ let refresh ?(remote = false) () : unit Fut.t =
   | None -> Fut.return ()
   | Some _ when !busy -> Fut.return ()
   | Some repo ->
-    let still () = match !github with Some r -> Jv.strict_equal r repo | None -> false in
+    let still () = match !github with Some r -> r == repo | None -> false in
     Fut.map (function
         | Ok n ->
           if still () && not !busy then begin
@@ -68,13 +64,13 @@ let refresh ?(remote = false) () : unit Fut.t =
           end
         | Error err -> if still () then show "error" (Jstr.concat [ where repo; v ": "; message err ]))
       (Sync.guard (fun () ->
-           let* changes = Sync.await_js (Jv.call repo "changes" [||]) in
+           let* changes = Github.changes repo in
            let* () =
              if remote then
-               let* b = Sync.await_js (Jv.call repo "behind" [||]) in
-               behind := Js.truthy b; ok ()
+               let* b = Github.behind repo in
+               behind := b; ok ()
              else ok () in
-           ok (Jv.to_int (Jv.get changes "length"))))
+           ok (List.length changes)))
 
 let rec poll () =
   clear_timeout !timer;
@@ -123,15 +119,13 @@ let value id = Jstr.trim (Jv.to_jstr (Dom.get_prop (el id) "value"))
 
 (* A token asked for, checked and kept: connected? *)
 let ask_token ?(why = "") () : bool Fut.or_error =
-  let* m = load () in
-  let gh = Jv.get m "GitHub" in
   let dialog = el "github-token-dialog" in
   let* r = Fut.map (fun r -> Ok r) (ask_dialog dialog (fun () ->
       let token = value "github-token" in
       Fut.map (function
           | Ok x -> Ok x
           | Error err -> Error (if Jv.strict_equal (status err) (Jv.of_int 401) then error "GitHub refused this token" else err))
-        (Sync.await_js (Jv.call gh "connect" [| Jv.of_jstr token |])))
+        (Sync.guard (fun () -> Github.connect (Jv.of_jstr token))))
       (fun () ->
          Dom.set_prop (el "github-token") "value" (Jv.of_string "");
          Dom.set_text (Option.get (Dom.query dialog ".dlg-error")) (v why))) in
@@ -146,8 +140,6 @@ let slashes = Js.re ~flags:"g" "^\\/+|\\/+$"
 (* The repository, branch and folder to link to, chosen in a dialog:
    { repo, branch, dir, head }, or null *)
 let choose_repo () : Jv.t Fut.or_error =
-  let* m = load () in
-  let gh = Jv.get m "GitHub" in
   let dialog = el "github-dialog" in
   let repo_in = el "github-repo" and branch_in = el "github-branch" and dir_in = el "github-dir" in
   let defaults = ref [] in
@@ -157,7 +149,7 @@ let choose_repo () : Jv.t Fut.or_error =
         defaults := List.rev_map (fun r -> Jv.to_jstr (Jv.get r "name"), Jv.get r "branch") repos;
         El.set_children (el "github-repos") (List.map (fun r -> option (Jv.get r "name")) repos)
       | Error _ -> ())
-      (Sync.await_js (Jv.call gh "repos" [||])));
+      (Sync.guard Github.repos));
   let branches () =
     let name = value "github-repo" in
     Dom.set_prop branch_in "placeholder"
@@ -167,18 +159,18 @@ let choose_repo () : Jv.t Fut.or_error =
       ignore (Fut.map (fun r ->
           let names = match r with Ok l -> Jv.to_list Fun.id l | Error _ -> [] in
           El.set_children (el "github-branches") (List.map option names))
-          (Sync.await_js (Jv.call gh "branches" [| Jv.of_jstr name |])))
+          (Sync.guard (fun () -> Github.branches name)))
     else El.set_children (el "github-branches") [] in
   Dom.set_prop repo_in "onchange" (Jv.callback ~arity:1 (fun _ -> branches (); Jv.undefined));
   Dom.set_prop (el "github-disconnect") "onclick" (Jv.callback ~arity:1 (fun _ ->
       ignore (Jv.call (El.to_jv dialog) "close" [||]);
       ignore (Fut.map (function Ok _ -> notify (v "Disconnected from GitHub") | Error _ -> ())
-                (Sync.await_js (Jv.call gh "disconnect" [||])));
+                (Sync.guard Github.disconnect));
       Jv.undefined));
   ignore (Fut.map (function
       | Ok login -> set_text "github-account" (if Js.truthy login then Jstr.append (v "GitHub: ") (str login) else v "GitHub")
       | Error _ -> ())
-      (Sync.await_js (Jv.call gh "login" [||])));
+      (Sync.guard Github.login));
   Fut.map (fun r -> Ok r) (ask_dialog dialog (fun () ->
       let name = Js.replace git_suffix ~by:"" (Js.replace github_url ~by:"" (value "github-repo")) in
       if not (Js.test repo_name name) then Fut.return (Error (error "The repository: owner/name"))
@@ -189,21 +181,21 @@ let choose_repo () : Jv.t Fut.or_error =
                                   then Jv.Error.v (Jstr.concat [ v "No repository "; name;
                                                                  v " that the token reaches (its Repository access, on GitHub)" ])
                                   else err))
-            (Sync.await_js (Jv.call gh "repo" [| Jv.of_jstr name |])) in
+            (Sync.guard (fun () -> Github.repo_info name)) in
         let branch = let b = value "github-branch" in if Jstr.is_empty b then Jv.get repo "branch" else Jv.of_jstr b in
         let dir = Js.replace slashes ~by:"" (value "github-dir") in
         let rname = Jv.get repo "name" in
-        let* head = Sync.await_js (Jv.call gh "head" [| rname; branch |]) in
+        let* head = Github.head (Github.text rname) (Github.text branch) in
         (* No such branch: made from the default one (none there: the
            repository is empty, the first commit makes it) *)
-        let* from = if Js.truthy head then ok Jv.false' else Sync.await_js (Jv.call gh "head" [| rname; Jv.get repo "branch" |]) in
+        let* from = if Js.truthy head then ok Jv.false' else Github.head (Github.text rname) (Github.text (Jv.get repo "branch")) in
         let* head =
           if Js.truthy from then
             if not (Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr (Jstr.concat [
                 v "Make the branch "; str branch; v " in "; str rname; v ", from "; str (Jv.get repo "branch"); v "?" ]) |]))
             then Fut.return (Error (error ""))
             else
-              let* _ = Sync.await_js (Jv.call gh "createBranch" [| rname; branch; from |]) in
+              let* () = Github.create_branch (Github.text rname) (Github.text branch) from in
               ok from
           else ok head in
         if not (Js.truthy (Jv.get repo "push")) then
@@ -237,9 +229,7 @@ let run what (f : unit -> unit Fut.or_error) : unit Fut.t =
         refresh ~remote:true ())
   end
 
-let pulled_text where p =
-  let n k = Jv.to_int (Jv.get p k) in
-  let applied = n "applied" and removed = n "removed" and conflicts = n "conflicts" in
+let pulled_text where { Github.applied; removed; conflicts } =
   if conflicts <> 0 then
     Jstr.concat [ v "Pulled from "; where; v (Printf.sprintf ": %d file(s) changed on both sides: the repository's version is kept, " conflicts);
                   v "the project's saved as NAME.conflict.EXT. Merge them, then commit." ]
@@ -251,17 +241,16 @@ let pulled_text where p =
 let pull () =
   let repo = Option.get !github in
   run "Pulling" (fun () ->
-      let* pulled = Sync.await_js (Jv.call repo "pull" [||]) in
+      let* pulled = Github.pull repo in
       behind := false;
       ignore (call "notify" [| Jv.of_jstr (pulled_text (where repo) pulled); Jv.false' |]);
       ok ())
 
 let commit () =
   let repo = Option.get !github in
-  Fut.bind (Sync.await_js (Jv.call repo "changes" [||])) (function
+  Fut.bind (Sync.guard (fun () -> Github.changes repo)) (function
       | Error err -> notify_error (message err); Fut.return ()
       | Ok changes ->
-        let changes = Jv.to_list Fun.id changes in
         if changes = [] then (notify (v "Nothing to commit"); Fut.return ())
         else
           let dialog = el "github-commit-dialog" in
@@ -270,35 +259,35 @@ let commit () =
               if Jstr.is_empty text then Fut.return (Error (error "")) else ok (Jv.of_jstr text))
               (fun () ->
                  Dom.set_text (Option.get (Dom.query dialog ".dlg-title")) (Jstr.append (v "Commit to ") (where repo));
-                 El.set_children (el "github-changes") (List.map (fun c ->
+                 El.set_children (el "github-changes") (List.map (fun (c : Github.change) ->
                      let li = Dom.el "li" in
-                     Dom.set_prop li "className" (Jv.get c "kind");
-                     Dom.set_prop li "textContent" (Jv.get c "path");
-                     Dom.set_prop li "title" (Jv.of_jstr (Jstr.concat [ str (Jv.get c "path"); v ": "; str (Jv.get c "kind") ]));
+                     Dom.set_prop li "className" (Jv.of_string c.kind);
+                     Dom.set_prop li "textContent" (Jv.of_jstr c.path);
+                     Dom.set_prop li "title" (Jv.of_jstr (Jstr.concat [ c.path; v ": "; v c.kind ]));
                      li) changes);
                  Dom.set_prop (el "github-message") "value" (Jv.of_string "")))
             (fun message ->
                if not (Js.truthy message) then Fut.return ()
                else run "Committing" (fun () ->
-                   let* r = Sync.await_js (Jv.call repo "commit" [| message |]) in
-                   let pulled = Jv.get r "pulled" in
-                   if Js.truthy pulled && Js.truthy (Jv.get pulled "conflicts") then
-                     notify_error (Jstr.append (pulled_text (where repo) pulled) (v " Nothing committed yet."))
-                   else if not (Js.truthy (Jv.get r "sha")) then
-                     notify (if Js.truthy pulled then Jstr.append (pulled_text (where repo) pulled) (v ": nothing left to commit")
-                             else v "Nothing to commit")
-                   else
-                     notify (Jstr.concat [ v "Committed "; str (Jv.get r "files"); v " file(s) to "; where repo;
-                                           (if Js.truthy pulled then v ", after pulling its changes" else Jstr.empty) ]);
+                   let* sha, files, pulled = Github.commit repo message in
+                   (match pulled with
+                    | Some p when p.conflicts <> 0 ->
+                      notify_error (Jstr.append (pulled_text (where repo) p) (v " Nothing committed yet."))
+                    | _ when not (Js.truthy sha) ->
+                      notify (match pulled with
+                          | Some p -> Jstr.append (pulled_text (where repo) p) (v ": nothing left to commit")
+                          | None -> v "Nothing to commit")
+                    | _ ->
+                      notify (Jstr.concat [ v "Committed "; v (string_of_int files); v " file(s) to "; where repo;
+                                            (if pulled <> None then v ", after pulling its changes" else Jstr.empty) ]));
                    ok ())))
 
-let start link : unit Fut.or_error =
-  let* m = load () in
-  github := Some (Jv.new' (Jv.get m "GitHubRepo") [| project (); link; Lazy.force hooks |]);
+let start link =
+  let repo = Github.make (project_ml ()) link hooks in
+  github := Some repo;
   behind := false;
-  show "idle" (where (Option.get !github));
-  poll ();
-  ok ()
+  show "idle" (where repo);
+  poll ()
 
 let state_key () = "github:" ^ Jstr.to_string (project_ml ()).id
 
@@ -321,14 +310,12 @@ let link_clicked () : unit Fut.or_error =
     then unlink () else ok ()
   | None ->
     let connected = Sync.guard (fun () ->
-        let* m = load () in
-        let* c = Sync.await_js (Jv.call (Jv.get m "GitHub") "connected" [||]) in
-        if Js.truthy c then ok (Some m)
-        else let* asked = ask_token () in ok (if asked then Some m else None)) in
+        let* c = Github.connected () in
+        if c then ok true else ask_token ()) in
     Fut.bind connected (function
         | Error err -> notify_error (Jstr.append (v "Not connected to GitHub: ") (message err)); ok ()
-        | Ok None -> ok ()
-        | Ok (Some m) ->
+        | Ok false -> ok ()
+        | Ok true ->
           Fut.bind (Sync.guard choose_repo) (function
               | Error err -> notify_error (message err); ok ()
               | Ok chosen when not (Js.truthy chosen) -> ok ()
@@ -340,9 +327,8 @@ let link_clicked () : unit Fut.or_error =
                 (* The first time: what the repository's files replace or join *)
                 let there = Sync.guard (fun () ->
                     if Js.truthy (g "head") then
-                      let repo = Jv.new' (Jv.get m "GitHubRepo") [| project (); link; Lazy.force hooks |] in
-                      let* l = Sync.await_js (Jv.call repo "list" [| g "head" |]) in
-                      ok (Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (Jv.get l "files") "keys" [||] |]))
+                      let* _, files = Github.list (Github.make (project_ml ()) link hooks) (g "head") in
+                      ok (List.map fst files)
                     else ok []) in
                 Fut.bind there (function
                     | Error err -> notify_error (message err); ok ()
@@ -361,7 +347,7 @@ let link_clicked () : unit Fut.or_error =
                       if not go then ok ()
                       else
                         let* () = Project.set_state (state_key ()) link in
-                        let* () = start link in
+                        start link;
                         if Js.truthy (g "head") then Fut.map (fun () -> Ok ()) (pull ())
                         else Fut.map (fun () -> Ok ()) (refresh ()))))
 
@@ -375,13 +361,3 @@ let setup () =
   Dom.on' (el "link-github") Ev.click (fun _ -> ignore (link_clicked ()));
   Dom.on' (el "github-pull") Ev.click (fun _ -> if !github <> None then ignore (pull ()));
   Dom.on' (el "github-commit") Ev.click (fun _ -> if !github <> None then ignore (commit ()))
-
-let exports =
-  let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) f in
-  Jv.obj [|
-    "setup", Jv.callback ~arity:1 (fun _ -> setup (); Jv.undefined);
-    "repo", Jv.callback ~arity:1 (fun _ -> match !github with Some r -> r | None -> Jv.null);
-    "start", Jv.callback ~arity:1 (fun link -> promise (Sync.guard (fun () -> start link)));
-    "refresh", Jv.callback ~arity:1 (fun o ->
-        promise (Fut.map (fun () -> Ok ()) (refresh ~remote:(not (Jv.is_none o) && Js.truthy (Jv.get o "remote")) ())));
-  |]

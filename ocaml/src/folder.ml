@@ -119,44 +119,4 @@ let remote handle : Sync.remote =
         | Some "NotFoundError" -> Some "gone"
         | _ -> None);
     watch = None;
-    unwatch = None;
-    js = Jv.undefined }
-
-(* The remote as the class FolderRemote of folder.js *)
-let remote_js handle =
-  let r = remote handle in
-  let promise ok f = Fut.to_promise ~ok (guard f) in
-  let o = Jv.obj [|
-      "handle", handle;
-      "pollMs", Jv.of_float poll_ms;
-      "permitted", Jv.callback ~arity:1 (fun prompt -> promise Jv.of_bool (fun () -> r.permitted (Js.truthy prompt)));
-      "list", Jv.callback ~arity:1 (fun _ ->
-          promise (fun files ->
-              let map = Jv.new' (Jv.get Jv.global "Map") [||] in
-              List.iter (fun (path, (f : Sync.file)) ->
-                  ignore (Jv.call map "set" [| Jv.of_jstr path; Jv.obj [|
-                      "stamp", f.stamp; "size", Jv.of_float f.size;
-                      "read", Jv.callback ~arity:1 (fun _ -> promise Brr.Tarray.to_jv f.read) |] |]))
-                files;
-              map)
-            r.list);
-      "write", Jv.callback ~arity:3 (fun path data _ ->
-          promise (fun s -> Option.value s ~default:Jv.null)
-            (fun () -> r.write (Jv.to_jstr path) (Brr.Tarray.of_jv data) None));
-      "remove", Jv.callback ~arity:2 (fun path known -> promise (fun () -> Jv.undefined) (fun () -> r.remove (Jv.to_jstr path) known));
-      "failure", Jv.callback ~arity:1 (fun err -> match r.failure err with Some f -> Jv.of_string f | None -> Jv.null);
-    |] in
-  let r = { r with js = o } in
-  Jv.set o "_ml" (Jv.repr r);
-  Js.getter o "name" (fun () -> Jv.of_jstr (r.name ()));
-  Js.getter o "where" (fun () -> Jv.of_jstr (r.where ()));
-  o
-
-let exports =
-  Jv.obj [|
-    "folderSupported", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (folder_supported ()));
-    "folderPaths", Jv.callback ~arity:1 (fun handle ->
-        Fut.to_promise ~ok:(Jv.of_list Jv.of_jstr) (guard (fun () -> folder_paths handle)));
-    "upgradeFolderLink", Jv.callback ~arity:1 upgrade_folder_link;
-    "FolderRemote", Jv.callback ~arity:1 remote_js;
-  |]
+    unwatch = None }

@@ -1,5 +1,5 @@
 (* A project synced with a remote copy, both ways: a folder on disk
-   (ui/folder.js) or a folder of Dropbox (ui/dropbox.js).
+   (folder.ml) or a folder of Dropbox (dropbox.ml).
 
      let t = Sync.create project link remote hooks  (* link: see Project.folder *)
      start t, stop t, request t                     (* request: a pass soon *)
@@ -18,16 +18,16 @@
    A pass removing more than a few files, and most of those synced, asks
    first (a project reset, a folder emptied or moved away).
 
-   The remote ([remote], or an object of JavaScript with these methods):
+   The remote ([remote]):
      name, where              its name ('proj'); 'the folder proj', in sentences
-     pollMs                   between passes
-     permitted(prompt) → bool access granted (prompt: may ask, from a click)
-     list() → Map             path → { stamp, size, read() → bytes } (all files)
-     write(path, bytes, listed) → stamp, or null if it changed there meanwhile
+     poll_ms                  between passes
+     permitted prompt → bool  access granted (prompt: may ask, from a click)
+     list () → files          path → { stamp, size, read () → bytes } (all files)
+     write path bytes listed → stamp, or None if it changed there meanwhile
                               (listed: { stamp } of the version it replaces, if any)
-     remove(path, known)      (known: its base entry; gone already: fine)
-     failure(err)             'permission', 'gone', or null (other errors)
-     watch(f) / unwatch()     optional: f() when the remote changes
+     remove path known        (known: its base entry; gone already: fine)
+     failure err              'permission', 'gone', or None (other errors)
+     watch f / unwatch ()     optional: f () when the remote changes
 
    Hooks, from the page:
      before ()                the edits of the editor into the project
@@ -130,7 +130,6 @@ type remote = {
   failure : Jv.t -> string option;
   watch : ((unit -> unit) -> unit) option;
   unwatch : (unit -> unit) option;
-  js : Jv.t; (* the remote, in JavaScript *)
 }
 
 type hooks = {
@@ -140,44 +139,6 @@ type hooks = {
   confirm : Jstr.t -> bool;
   status : string -> Jstr.t -> unit;
 }
-
-(* A remote of JavaScript (its methods called as such), or one made in
-   OCaml (its _ml) *)
-let remote_of_js (r : Jv.t) : remote =
-  let ml = Jv.get r "_ml" in
-  if not (Jv.is_undefined ml) then Obj.magic ml
-  else
-    let meth k = let f = Jv.get r k in if Jv.is_none f then None else Some f in
-    { name = (fun () -> Jv.to_jstr (Jv.get r "name"));
-      where = (fun () -> Jv.to_jstr (Jv.get r "where"));
-      poll_ms = (fun () -> Jv.to_float (Jv.get r "pollMs"));
-      permitted = (fun prompt -> Fut.map (Result.map Js.truthy) (await_js (Jv.call r "permitted" [| Jv.of_bool prompt |])));
-      list = (fun () ->
-          let* map = await_js (Jv.call r "list" [||]) in
-          let entries = Jv.call (Jv.get Jv.global "Array") "from" [| map |] in
-          ok (List.map (fun e ->
-              let f = Jv.Jarray.get e 1 in
-              Jv.to_jstr (Jv.Jarray.get e 0),
-              { stamp = Jv.get f "stamp"; size = Jv.to_float (Jv.get f "size");
-                read = (fun () -> Fut.map (Result.map Tarray.of_jv) (await_js (Jv.call f "read" [||]))) })
-              (Jv.to_list Fun.id entries)));
-      write = (fun path data listed ->
-          let* stamp = await_js (Jv.call r "write" [| Jv.of_jstr path; Tarray.to_jv data;
-                                                      Option.value listed ~default:Jv.undefined |]) in
-          ok (if Jv.is_null stamp then None else Some stamp));
-      remove = (fun path known -> Fut.map (Result.map ignore) (await_js (Jv.call r "remove" [| Jv.of_jstr path; known |])));
-      failure = (fun err -> Jv.to_option Jv.to_string (Jv.call r "failure" [| err |]));
-      watch = Option.map (fun _ f -> ignore (Jv.call r "watch" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |])) (meth "watch");
-      unwatch = Option.map (fun _ () -> ignore (Jv.call r "unwatch" [||])) (meth "unwatch");
-      js = r }
-
-let hooks_of_js (h : Jv.t) : hooks =
-  let pairs entries = Jv.of_list (fun (p, d) -> Jv.of_list Fun.id [ Jv.of_jstr p; Tarray.to_jv d ]) entries in
-  { before = (fun () -> ignore (Jv.call h "before" [||]));
-    apply = (fun entries -> ignore (Jv.call h "apply" [| pairs entries |]));
-    remove_paths = (fun paths -> ignore (Jv.call h "remove" [| Jv.of_list Jv.of_jstr paths |]));
-    confirm = (fun text -> Js.truthy (Jv.call h "confirm" [| Jv.of_jstr text |]));
-    status = (fun state text -> ignore (Jv.call h "status" [| Jv.of_string state; Jv.of_jstr text |])) }
 
 type t = {
   project : Project.t;
@@ -437,24 +398,3 @@ let create project link remote hooks =
             stopped = true; on_focus = Jv.undefined; subscribed = false } in
   t.on_focus <- Jv.callback ~arity:1 (fun _ -> request ~ms:0. t; Jv.undefined);
   t
-
-(* new Sync(project, link, remote, hooks), ignoredDir(name), syncedPaths(paths) *)
-let exports =
-  let promise ok f = Fut.to_promise ~ok (guard f) in
-  Jv.obj [|
-    "Sync", Jv.callback ~arity:4 (fun project link remote hooks ->
-        let t = create (Project.of_js project) link (remote_of_js remote) (hooks_of_js hooks) in
-        let o = Jv.obj [|
-            "_ml", Jv.repr t; "project", project; "link", link; "remote", remote; "hooks", hooks;
-            "permitted", Jv.callback ~arity:1 (fun prompt ->
-                promise Jv.of_bool (fun () -> permitted ~prompt:(Js.truthy prompt) t));
-            "start", Jv.callback ~arity:1 (fun _ -> promise Jv.of_bool (fun () -> start t));
-            "stop", Jv.callback ~arity:1 (fun _ -> stop t; Jv.undefined);
-            "request", Jv.callback ~arity:1 (fun ms ->
-                (if Jv.is_undefined ms then request t else request ~ms:(Jv.to_float ms) t); Jv.undefined);
-          |] in
-        Js.getter o "name" (fun () -> Jv.of_jstr (name t));
-        o);
-    "ignoredDir", Jv.callback ~arity:1 (fun name -> Jv.of_bool (ignored_dir (Jv.to_jstr name)));
-    "syncedPaths", Jv.callback ~arity:1 (fun paths -> Jv.of_list Jv.of_jstr (synced_paths (Jv.to_list Jv.to_jstr paths)));
-  |]

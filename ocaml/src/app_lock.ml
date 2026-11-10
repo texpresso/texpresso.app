@@ -55,8 +55,7 @@ let locked_out ?(reload = false) message =
   let header = Jv.call document "querySelector" [| Jv.of_string "header" |] in
   Dom.style (el "lock") "top" (Dom.px (Jv.to_float (Jv.get header "offsetHeight")));
   Dom.set_prop (el "lock") "hidden" Jv.false';
-  let folder = folder_sync () in
-  if not (Jv.is_none folder) then ignore (Jv.call folder "stop" [||]);
+  Option.iter Sync.stop !folder_sync;
   Dom.set_prop (el "share") "disabled" Jv.true';
   Jv.set (Jv.call document "querySelector" [| Jv.of_string "main" |]) "inert" Jv.true';
   let active = Jv.get document "activeElement" in

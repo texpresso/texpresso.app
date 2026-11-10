@@ -15,8 +15,6 @@ let exports =
       "slides", App_slides.exports;
       "preview", App_preview.exports;
       "menu", App_menu.exports;
-      "folder", App_folder.exports;
-      "github", App_github.exports;
       "settings", App_settings.exports;
       "sharing", App_sharing.exports;
       "files", App_files.exports;
