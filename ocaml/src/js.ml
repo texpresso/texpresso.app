@@ -28,3 +28,24 @@ let decode (bytes : Brr.Tarray.uint8) =
 
 (* [!!v], the truthiness of JavaScript *)
 let truthy v = Jv.to_bool (Jv.apply (Jv.get Jv.global "Boolean") [| v |])
+
+(* [new TextEncoder().encode(s)] *)
+let encoder = lazy (Jv.new' (Jv.get Jv.global "TextEncoder") [||])
+let encode (s : Jstr.t) : Brr.Tarray.uint8 =
+  Brr.Tarray.of_jv (Jv.call (Lazy.force encoder) "encode" [| Jv.of_jstr s |])
+
+(* [Array.from(s)]: the characters (code points) of a string *)
+let chars (s : Jstr.t) : Jstr.t array =
+  Jv.to_array Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.of_jstr s |])
+
+(* Infinity of JavaScript for the integer [inf] (max_int), and back *)
+let of_int_inf inf n = if n = inf then Jv.get Jv.global "Infinity" else Jv.of_int n
+let to_int_inf inf v = let f = Jv.to_float v in if f = Float.infinity then inf else int_of_float f
+
+(* [Object.defineProperty(o, name, { get })] *)
+let getter o name get =
+  ignore (Jv.call (Jv.get Jv.global "Object") "defineProperty"
+            [| o; Jv.of_string name; Jv.obj [| "get", Jv.callback ~arity:1 (fun _ -> get ()) |] |])
+
+(* [a[i]] of a Uint8Array (undefined out of it, as in JavaScript) *)
+let byte (a : Brr.Tarray.uint8) i : int = Jv.to_int (Jv.Jarray.get (Brr.Tarray.to_jv a) i)
