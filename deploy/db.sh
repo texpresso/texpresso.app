@@ -8,7 +8,9 @@
 #   subscribers     the addresses of the waitlist, oldest first
 #   feedback [-a | -s STATUS] [-1] [N]
 #                   the last N messages (default 50), newest first: those
-#                   still open, all (-a), or those of a status (-s); a line
+#                   still open, all (-a), or those of a status (-s); of the
+#                   treated ones, only those with a message, a name or an
+#                   e-mail; a line
 #                   for each (its number, date, sender, version, status),
 #                   then a line of the message (-1: one line each)
 #   conversations [-a]
@@ -135,6 +137,9 @@ migrate() {
     fi
   done
 }
+# The entries listed: open ones with a message; treated ones with a
+# message, a name or an e-mail
+SHOWN="(message <> '' OR (status IS NOT NULL AND (COALESCE(name, '') <> '' OR COALESCE(email, '') <> '')))"
 number() { case ${1:-x} in *[!0-9]*) echo "$0: $QUERY: not a number: $1" >&2; exit 2 ;; esac; }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 
@@ -160,13 +165,13 @@ case $QUERY in
     shift $((OPTIND - 1))
     n=${1:-50}; number "$n"
     rows "SELECT id, created_at, name, email, message, version, bundle, country, status, status_at, note
-          FROM feedback WHERE message <> '' AND $which ORDER BY created_at DESC LIMIT $n" | show "$mode" ;;
+          FROM feedback WHERE $SHOWN AND $which ORDER BY created_at DESC LIMIT $n" | show "$mode" ;;
   conversations)
     which="uid IN (SELECT uid FROM feedback WHERE message <> '' AND status IS NULL)"
     [ "${1:-}" != -a ] || which=1
     rows "SELECT id, uid, created_at, message, version, bundle, country, status, status_at, note,
             (SELECT email FROM feedback c WHERE c.uid = f.uid AND email IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS contact
-          FROM feedback f WHERE message <> '' AND $which ORDER BY uid, created_at" | show conversations ;;
+          FROM feedback f WHERE $SHOWN AND $which ORDER BY uid, created_at" | show conversations ;;
   treat)
     status=done note= OPTIND=1
     while getopts s:n: opt; do
