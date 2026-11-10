@@ -95,6 +95,7 @@ same screenshots (compare the two runs, not the committed images).
    the tab, TeX's outputs, the outputs of runs, the outline, the layout, the
    slides, the preview, the menus, the folder sync, GitHub, the settings,
    sharing, the files pane, the tags (the selection from the preview, the
-   place of the cursor), spelling (done); the rest, from the sections the
-   others use least to the core (the editor, the compilation loop, the
-   messages of the worker).
+   place of the cursor), spelling, the questions to the engine (completion,
+   hints, definitions), the views of files (done); the rest, from the
+   sections the others use least to the core (the editor, the compilation
+   loop, the messages of the worker).

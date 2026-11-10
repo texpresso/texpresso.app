@@ -22,6 +22,8 @@ let exports =
       "files", App_files.exports;
       "tags", App_tags.exports;
       "spelling", App_spelling.exports;
+      "definitions", App_definitions.exports;
+      "views", App_views.exports;
     |] in
   Js.property o "leaving" ~get:(fun () -> Jv.of_bool !App.leaving)
     ~set:(fun x -> App.leaving := Js.truthy x; Jv.undefined);
