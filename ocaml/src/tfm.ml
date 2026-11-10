@@ -1,7 +1,4 @@
-(* TeX font metrics: only what positioning needs, the character widths.
-   Reference: tftopl.web.
-
-   (A port of renderer/tfm.js.) *)
+(* Reference: tftopl.web. (A port of renderer/tfm.js.) *)
 
 type t = {
   checksum : int32;
