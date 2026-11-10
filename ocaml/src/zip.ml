@@ -158,7 +158,8 @@ let read_zip (bytes : bytes) : entries Fut.or_error =
   if !end_ < 0 then Fut.return (fail "not a zip archive")
   else begin
     let count = u16 (!end_ + 10) in
-    let unsigned x = Int32.to_int x land 0xffffffff in
+    (* (ints are 32 bits: offsets and sizes from 2 GiB on are not read) *)
+    let large x = Int32.compare x 0l < 0 in
     let rec loop k at acc =
       if k = count then Fut.return (Ok (List.rev acc))
       else if u32 at <> 0x02014b50l then Fut.return (fail "invalid zip archive")
@@ -174,8 +175,9 @@ let read_zip (bytes : bytes) : entries Fut.or_error =
         if Jstr.ends_with ~suffix:(Jstr.v "/") name then loop (k + 1) at acc (* a directory *)
         else if flags land 1 <> 0 then msg ": encrypted"
         else if size = 0xffffffffl || offset = 0xffffffffl then msg ": zip64 is not supported"
+        else if large size || large offset then msg ": 2 GiB or more is not supported"
         else begin
-          let size = unsigned size and offset = unsigned offset in
+          let size = Int32.to_int size and offset = Int32.to_int offset in
           let start = offset + 30 + u16 (offset + 26) + u16 (offset + 28) in
           let data = Tarray.sub ~start ~stop:(start + size) bytes in
           let next f = Fut.bind f (function Ok d -> loop (k + 1) at ((name, d) :: acc) | Error e -> Fut.return (Error e)) in
@@ -185,7 +187,8 @@ let read_zip (bytes : bytes) : entries Fut.or_error =
           else msg (Printf.sprintf ": unsupported compression method %d" meth)
         end
       end in
-    loop 0 (unsigned (u32 (!end_ + 16))) []
+    let at = u32 (!end_ + 16) in
+    if large at then Fut.return (fail "2 GiB or more is not supported") else loop 0 (Int32.to_int at) []
   end
 
 (* ----------------------------------------------------------------- *)
