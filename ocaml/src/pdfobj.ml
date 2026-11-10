@@ -499,6 +499,54 @@ let end_form s args end_ =
     Hashtbl.replace s.objects form.num (Dict form.dict);
     true
 
+(* The values as JavaScript sees them in arithmetic and tests. A value of
+   the wrong type where a number is expected is NaN, or the default given
+   (JavaScript would carry the object along: a deliberate difference, for
+   malformed PDF only). *)
+
+(* !!v *)
+let truthy = function
+  | Num f -> not (f = 0. || Float.is_nan f)
+  | Bool b -> b
+  | Null -> false
+  | _ -> true
+
+(* typeof v === 'number' ? v : d, of a value or undefined *)
+let num ?(d = 0.) = function Some (Num f) -> f | _ -> d
+
+(* Number(v) *)
+let rec to_number = function
+  | Num f -> f
+  | Bool b -> if b then 1. else 0.
+  | Null -> 0.
+  | Array a when Dynarray.length a = 0 -> 0.
+  | Array a when Dynarray.length a = 1 -> to_number (Dynarray.get a 0)
+  | _ -> nan
+
+(* v[i] of an array, undefined (None) out of it or for other values *)
+let nth v i = match v with
+  | Array a when i >= 0 && i < Dynarray.length a -> Some (Dynarray.get a i)
+  | _ -> None
+
+(* v.length of an array (other values: undefined, as NaN) *)
+let length = function Array a -> float (Dynarray.length a) | _ -> nan
+
+let is_array = function Array _ -> true | _ -> false
+
+(* The numbers of an array (others NaN) *)
+let to_floats = function
+  | Array a -> Array.map to_number (Dynarray.to_array a)
+  | _ -> [||]
+
+(* `${v}`: as a template prints a value *)
+let rec text ?(in_array = false) v = match v with
+  | Num f -> Js.num_str f
+  | Bool b -> string_of_bool b
+  | Null -> if in_array then "" else "null"
+  | Name _ | Str _ | Dict _ | Ref _ | Op _ -> "[object Object]"
+  | Array a -> String.concat "," (List.map (text ~in_array:true) (Dynarray.to_list a))
+  | Dict_end | Array_end -> Jv.throw ~name:(Jstr.v "TypeError") (Jstr.v "Cannot convert a Symbol value to a string")
+
 (* For the tests (comparisons with the JavaScript): values as plain
    objects, specials run on a store *)
 let rec dump ?(depth = 0) v =
