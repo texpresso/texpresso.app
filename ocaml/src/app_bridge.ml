@@ -17,6 +17,8 @@ let exports =
       "menu", App_menu.exports;
       "folder", App_folder.exports;
       "github", App_github.exports;
+      "settings", App_settings.exports;
+      "sharing", App_sharing.exports;
     |] in
   Js.property o "leaving" ~get:(fun () -> Jv.of_bool !App.leaving)
     ~set:(fun x -> App.leaving := Js.truthy x; Jv.undefined);
