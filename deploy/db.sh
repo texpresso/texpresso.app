@@ -20,8 +20,9 @@
 #   treat [-s STATUS] [-n NOTE] ID...
 #                   mark messages (numbers, or ranges 12-15) as treated:
 #                   status done, or another (later, wontfix, spam...),
-#                   with a note
-#   reopen ID...    mark messages open again
+#                   with a note; the contacts their browsers gave alone
+#                   (a name or an e-mail) too
+#   reopen ID...    mark messages open again, and those contacts
 #   crashes [N]     the N crashes seen by the most browsers (default 30)
 #   crash TEXT      the reports of the crashes whose message has TEXT:
 #                   stack, version, bundle, backend, browser
@@ -148,6 +149,8 @@ SHOWN="(message <> '' OR ((COALESCE(name, '') <> '' OR COALESCE(email, '') <> ''
         AND NOT EXISTS (SELECT 1 FROM feedback m WHERE m.uid = f.uid AND m.message <> '')))"
 # The name and e-mail of an entry: its own, or the last its uid gave
 contact() { echo "COALESCE(NULLIF(f.$1, ''), (SELECT c.$1 FROM feedback c WHERE c.uid = f.uid AND COALESCE(c.$1, '') <> '' ORDER BY c.created_at DESC LIMIT 1)) AS $1"; }
+# The entries ID... (see ids) and the contacts given alone by their uids
+with_contacts() { echo "($1 OR (message = '' AND uid IN (SELECT uid FROM feedback WHERE $1)))"; }
 ENTRY="f.id, f.created_at, $(contact name), $(contact email), f.message, f.version, f.bundle, f.country, f.status, f.status_at, f.note"
 number() { case ${1:-x} in *[!0-9]*) echo "$0: $QUERY: not a number: $1" >&2; exit 2 ;; esac; }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
@@ -187,11 +190,11 @@ case $QUERY in
     [ -n "$status" ] || usage
     where=$(ids "$@")
     run "UPDATE feedback SET status = $(quote "$status"), status_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-           note = $( [ -n "$note" ] && quote "$note" || echo NULL ) WHERE $where" > /dev/null
+           note = $( [ -n "$note" ] && quote "$note" || echo NULL ) WHERE $(with_contacts "$where")" > /dev/null
     rows "SELECT $ENTRY FROM feedback f WHERE $where ORDER BY f.created_at DESC" | show lines ;;
   reopen)
     where=$(ids "$@")
-    run "UPDATE feedback SET status = NULL, status_at = NULL, note = NULL WHERE $where" > /dev/null
+    run "UPDATE feedback SET status = NULL, status_at = NULL, note = NULL WHERE $(with_contacts "$where")" > /dev/null
     rows "SELECT $ENTRY FROM feedback f WHERE $where ORDER BY f.created_at DESC" | show lines ;;
   migrate)
     migrate ;;
