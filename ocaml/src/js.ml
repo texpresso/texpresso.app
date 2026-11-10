@@ -129,3 +129,23 @@ let uint8_of_bytes (s : string) =
 (* The address of path, relative to the root of the app *)
 external url' : Jv.t -> Jv.t = "texpresso_url"
 let url path = Jv.to_string (url' (Jv.of_string path))
+
+(* [s.indexOf(sub, from)], [s.lastIndexOf(sub, from)]: -1 if none *)
+let index_of ?(from = 0) (s : Jstr.t) (sub : Jstr.t) =
+  Jv.to_int (Jv.call (Jv.of_jstr s) "indexOf" [| Jv.of_jstr sub; Jv.of_int from |])
+let last_index_of ?from (s : Jstr.t) (sub : Jstr.t) =
+  let from = match from with Some f -> [| Jv.of_int f |] | None -> [||] in
+  Jv.to_int (Jv.call (Jv.of_jstr s) "lastIndexOf" (Array.append [| Jv.of_jstr sub |] from))
+
+(* [s.startsWith(prefix, at)] *)
+let starts_with_at (s : Jstr.t) (prefix : Jstr.t) at =
+  Jv.to_bool (Jv.call (Jv.of_jstr s) "startsWith" [| Jv.of_jstr prefix; Jv.of_int at |])
+
+(* [[...s.matchAll(re)]] (re with the flag g) *)
+let match_all (re : Brr.Regexp.t) (s : Jstr.t) : Brr.Regexp.Result.t array =
+  Jv.to_array Obj.magic
+    (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (Jv.of_jstr s) "matchAll" [| Brr.Regexp.to_jv re |] |])
+
+(* [parseInt(s, radix)]: NaN if none *)
+let parse_int ?(radix = 10) (s : Jstr.t) =
+  Jv.to_float (Jv.apply (Jv.get Jv.global "parseInt") [| Jv.of_jstr s; Jv.of_int radix |])
