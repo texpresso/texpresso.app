@@ -1,5 +1,5 @@
 #!/bin/sh
-# Write the tables of the hints of the editor (ui/hints.js):
+# Write the tables of the hints of the editor (ocaml/src/hints.ml):
 #
 # - packages.json, the TeX Live package of the files of a bundle that are
 #   not named after it ({ "pgf": ["tikz.code.tex", ...] }), from

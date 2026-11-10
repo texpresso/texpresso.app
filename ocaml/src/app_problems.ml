@@ -171,7 +171,6 @@ let suggest_packages li (p : Diagnostics.problem) =
         if (match at with Some a -> index <> a | None -> false) then each rest
         else
           let* names = Fut.map (fun n -> Ok n) (Hints.providers_of command) in
-          let names = Jv.to_list Jv.to_jstr names in
           if names = [] || List.exists (Jstr.equal command) !seen then each rest
           else begin
             seen := command :: !seen;

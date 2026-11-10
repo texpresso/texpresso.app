@@ -353,26 +353,3 @@ let read_archive name bytes : entries Fut.or_error =
               then Jstr.append inner (Jstr.v ".tex") else inner in
             Fut.return (Ok [inner, data])
           end)
-
-let exports =
-  let entries_js = Jv.of_list (fun (name, data) -> Jv.of_array Fun.id [| Jv.of_jstr name; Tarray.to_jv data |]) in
-  (* (an exception of JavaScript rejects the promise, as in an async function) *)
-  let promise f fut = Fut.to_promise ~ok:f (try fut () with Jv.Error e -> Fut.return (Error e)) in
-  let or_throw = function Ok v -> v | Error e -> Jv.throw (Jv.Error.message e) in
-  Jv.obj [|
-    "makeZip", Jv.callback ~arity:2 (fun entries date ->
-        let entries = Jv.to_list (fun e ->
-            (Jv.to_jstr (Jv.Jarray.get e 0), Tarray.of_jv (Jv.Jarray.get e 1))) entries in
-        let date = if Jv.is_undefined date then None else Some date in
-        promise Blob.to_jv (fun () -> make_zip ?date entries));
-    "readZip", Jv.callback ~arity:1 (fun bytes -> promise entries_js (fun () -> read_zip (Tarray.of_jv bytes)));
-    "isZip", Jv.callback ~arity:1 (fun bytes -> Jv.of_bool (is_zip (Tarray.of_jv bytes)));
-    "readTar", Jv.callback ~arity:1 (fun bytes -> entries_js (or_throw (read_tar (Tarray.of_jv bytes))));
-    "archiveBase", Jv.callback ~arity:1 (fun name -> Jv.of_jstr (archive_base (Jv.to_jstr name)));
-    "archiveKind", Jv.callback ~arity:2 (fun name bytes ->
-        match archive_kind (Jv.to_jstr name) (Tarray.of_jv bytes) with
-        | Some Zip -> Jv.of_string "zip" | Some Tar -> Jv.of_string "tar"
-        | Some Gzip -> Jv.of_string "gzip" | None -> Jv.null);
-    "readArchive", Jv.callback ~arity:2 (fun name bytes ->
-        promise entries_js (fun () -> read_archive (Jv.to_jstr name) (Tarray.of_jv bytes)));
-  |]

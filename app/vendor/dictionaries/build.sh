@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fetch the Hunspell dictionaries of TeXpresso's spell checker (see
-# ui/hunspell.js and spell-worker.js) from nixpkgs' hunspellDicts, as
+# ocaml/src/hunspell.ml and spell_worker.ml) from nixpkgs' hunspellDicts, as
 # CODE.aff and CODE.dic with their licenses (CODE.license.txt), and write
 # index.json, the list the settings show (with the license, the home page
 # and the sources of each). They are not in git: run this before deploying. Requires nix. A dictionary that
