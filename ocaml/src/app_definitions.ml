@@ -160,7 +160,7 @@ let show_bundle_file ~name ~path ~line:def_line ~column =
                 Jv.call (Cm.get "Prec") "highest" [| Jv.call (Cm.get "keymap") "of" [| close_keys |] |];
                 Cm.get "basicSetup"; Jv.call (Cm.get "StreamLanguage") "define" [| Cm.get "stex" |];
                 Jv.call (Jv.get state_ "readOnly") "of" [| Jv.true' |]; Jv.get view_ "lineWrapping";
-                (if Js.truthy (call "isDark" [||]) then Cm.get "oneDark" else Jv.of_list Fun.id []) ] |] |] |] |];
+                (if is_dark () then Cm.get "oneDark" else Jv.of_list Fun.id []) ] |] |] |] |];
         let named = not (Jstr.is_empty name) in
         Dom.set_text (el "definition-title")
           (Jstr.concat [ (if named then Jstr.append name (v " in ") else Jstr.empty); file; v (Printf.sprintf ", line %d" def_line) ]);

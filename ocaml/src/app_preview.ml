@@ -34,7 +34,7 @@ let list_of_bundle () =
   match !bundle_list with
   | Some f -> f
   | None ->
-    let bundle = get "bundle" in
+    let bundle = (bundle ()) in
     let f = Fut.map (function
         | Ok list -> Some list
         | Error msg -> Console.error [ Jv.of_string msg ]; bundle_list := None; None)
@@ -248,7 +248,7 @@ let follow_link (action : Xdv.action option) : unit Fut.or_error =
 (* (the theme's colors, as rgb(): those of the body) *)
 let page_colors () =
   let body = Jv.call Jv.global "getComputedStyle" [| El.to_jv (Document.body G.document) |] in
-  let dark = Js.truthy (call "isDark" [||]) && Js.truthy (Jv.get (settings ()) "darkPages") in
+  let dark = is_dark () && Js.truthy (Jv.get (settings ()) "darkPages") in
   ignore (Preview.set_colors (preview ())
             (if dark then Color.dark_palette (Jv.to_jstr (Jv.get body "backgroundColor")) (Jv.to_jstr (Jv.get body "color"))
              else None))

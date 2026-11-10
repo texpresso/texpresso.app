@@ -13,8 +13,6 @@ let ok = Sync.ok
 
 let s () = settings ()
 let setting k = Jv.get (s ()) k
-let save_settings () = ignore (call "saveSettings" [||])
-let is_dark () = Js.truthy (call "isDark" [||])
 let form () = Option.get (Dom.query (el "settings-dialog") "form")
 let field name = Jv.get (El.to_jv (form ())) name
 let checked f = Js.truthy (Jv.get f "checked")
@@ -77,7 +75,7 @@ let set_keys () : unit Fut.t =
             true
           | Error err ->
             Console.warn [ Jv.repr err ];
-            ignore (call "notify" [| Jv.of_string "Vim keys could not be loaded: check the connection."; Jv.true' |]);
+            notify ~is_error:true ((v "Vim keys could not be loaded: check the connection."));
             false)
         (Sync.await_js (Js.import' (Jv.of_string "vendor/codemirror/vim.js")))
     else Fut.return true in
@@ -184,7 +182,7 @@ let engine_title name = Jv.call (Config.get "ENGINES") "get" [| name |]
 let render_bundles () =
   let bundles = Config.get "BUNDLES" in
   let size = Jv.to_int (Jv.get bundles "size") in
-  let bundle = get "bundle" and project = project () and shared = Option.is_some (shared ()) in
+  let bundle = (bundle ()) and project = project () and shared = Option.is_some (shared ()) in
   let select = field "bundle" in
   ignore (Jv.call select "replaceChildren" (Array.of_list (List.map (fun b -> option (Jv.get b "title") ~value:(Jv.get b "name"))
       (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call bundles "values" [||] |])))));
@@ -196,7 +194,7 @@ let render_bundles () =
        Jstr.concat [ v "This project used "; project.bundle; v ", which this version of the app does not have." ]
      else if size < 2 then v "The only version of TeX Live of this version of the app."
      else Jstr.append (v "Another version of TeX Live may typeset the document differently.") everyone);
-  let engines = get "engines" and engine = get "engine" in
+  let engines = (Jv.of_list Jv.of_jstr (engines ())) and engine = (Jv.of_jstr (engine ())) in
   let n = Jv.to_int (Jv.get engines "length") in
   let select = field "engine" in
   ignore (Jv.call select "replaceChildren" (Array.of_list (List.map (fun name -> option (engine_title name) ~value:name)
@@ -308,7 +306,7 @@ let project_name () = (project ()).name
 
 let change_engine name : unit Fut.or_error =
   if not (confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; str (engine_title name);
-                                 v "? The document may change; you can come back to "; str (engine_title (get "engine")); v " here." ]))
+                                 v "? The document may change; you can come back to "; str (engine_title ((Jv.of_jstr (engine ())))); v " here." ]))
   then (render_bundles (); ok ())
   else begin
     Option.iter (fun sh -> Collab.set_engine sh (str name)) (shared ());
@@ -318,7 +316,7 @@ let change_engine name : unit Fut.or_error =
 let change_bundle name : unit Fut.or_error =
   let title = bundle_title (str name) in
   if not (confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; title;
-                                 v "? The document may change; you can come back to "; str (Jv.get (get "bundle") "title"); v " here." ]))
+                                 v "? The document may change; you can come back to "; str (Jv.get ((bundle ())) "title"); v " here." ]))
   then (render_bundles (); ok ())
   else begin
     Option.iter (fun sh -> Collab.set_bundle sh (str name)) (shared ());
@@ -368,7 +366,7 @@ let changed e =
     end
 
 let setup () =
-  ignore (Jv.call (get "systemDark") "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun _ ->
+  ignore (Jv.call ((Lazy.force system_dark)) "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun _ ->
       if strict (setting "theme") (Jv.of_string "auto") then set_theme (); Jv.undefined) |]);
   if Js.truthy (setting "vim") then ignore (set_keys ());
   (* The topics open stay open *)

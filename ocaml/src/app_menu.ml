@@ -110,7 +110,7 @@ let menus () =
   let document_menu () =
     let main = el "main" in
     let options = Jv.to_list El.of_jv (Jv.call (Jv.get Jv.global "Array") "from" [| Dom.get_prop main "options" |]) in
-    let bundle = get "bundle" in
+    let bundle = (bundle ()) in
     let bundles = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (Config.get "BUNDLES") "values" [||] |]) in
     [ item "Main file" ~disabled:(options = []) ~submenu:(List.map (fun o ->
           item' (Jv.to_jstr (Dom.get_prop o "textContent"))

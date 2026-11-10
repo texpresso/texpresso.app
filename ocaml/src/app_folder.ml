@@ -91,7 +91,7 @@ let hooks : Sync.hooks = {
       Dom.set_prop (el "folder-status") "title" (Jv.of_jstr text);
       Dom.set_prop (el "folder-reconnect") "hidden" (Jv.of_bool (state <> "permission"));
       match state with
-      | "error" -> ignore (call "notify" [| Jv.of_jstr text; Jv.true' |])
+      | "error" -> notify ~is_error:true (text)
       | "conflict" -> notify text
       | "stopped" ->
         folder_sync := None;
@@ -108,7 +108,7 @@ let start_folder link : unit Fut.or_error =
   match if dropbox then Dropbox.remote link else Folder.remote (Jv.get link "handle") with
   | exception Jv.Error err ->
     Console.warn [ Jv.of_string "sync:"; Jv.of_error err ];
-    ignore (call "notify" [| Jv.of_jstr (Jstr.append (v "Cannot sync: ") (message (Jv.repr err))); Jv.true' |]);
+    notify ~is_error:true ((Jstr.append (v "Cannot sync: ") (message (Jv.repr err))));
     ok ()
   | remote ->
     Sync.guard (fun () ->
@@ -202,7 +202,7 @@ let switching_from kind : bool Fut.or_error =
     then ok false
     else let* () = unlink ~quiet:true () in ok true
 
-let notify_error text = ignore (call "notify" [| Jv.of_jstr text; Jv.true' |])
+let notify_error text = notify ~is_error:true (text)
 let li ~text = let l = Dom.el "li" in Dom.set_prop l "className" (Jv.of_string "muted"); Dom.set_text l text; l
 
 (* The Dropbox folder to sync with, chosen in a dialog: its path, or null *)

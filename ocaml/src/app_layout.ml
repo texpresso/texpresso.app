@@ -266,7 +266,7 @@ let setup () =
   (* The details of the status, without a pointer to hover it *)
   let status = el "status" in
   Dom.on' status Ev.click (fun _ ->
-      ignore (call "notify" [| Dom.get_prop status "title"; Jv.of_bool (has_class "error" status) |]));
+      notify ~is_error:(has_class "error" status) (Jv.to_jstr (Dom.get_prop status "title")));
   let sidebar = el "sidebar" and editor_el = el "editor" and bottom = el "bottom" in
   splitter (el "split-sidebar") (fun () -> "cols") (fun () -> num sidebar "offsetWidth")
     (fun w -> lset "sidebar" (Jv.of_float (limit_sidebar w)));

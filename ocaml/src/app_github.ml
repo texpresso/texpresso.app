@@ -25,7 +25,7 @@ let where = Github.where
 let message err = str (Jv.get (Jv.repr err) "message")
 let status err = Jv.get (Jv.repr err) "status"
 let error text = Jv.Error.v (v text)
-let notify_error text = ignore (call "notify" [| Jv.of_jstr text; Jv.true' |])
+let notify_error text = notify ~is_error:true (text)
 let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let set_text id text = Dom.set_prop (el id) "textContent" (Jv.of_jstr text)
@@ -243,7 +243,7 @@ let pull () =
   run "Pulling" (fun () ->
       let* pulled = Github.pull repo in
       behind := false;
-      ignore (call "notify" [| Jv.of_jstr (pulled_text (where repo) pulled); Jv.false' |]);
+      notify ((pulled_text (where repo) pulled));
       ok ())
 
 let commit () =

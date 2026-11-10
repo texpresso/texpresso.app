@@ -136,7 +136,7 @@ let open_file path line column =
     let fresh = not (Jv.to_bool (Jv.call states "has" [| path |])) in
     ignore (Jv.call ed "setState" [| state_of (Jv.to_jstr path) |]);
     ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", Jv.of_list Fun.id [
-        Jv.call ((Lazy.force editor_theme)) "reconfigure" [| if Js.truthy (call "isDark" [||]) then Cm.get "oneDark" else Jv.of_list Fun.id [] |];
+        Jv.call ((Lazy.force editor_theme)) "reconfigure" [| if is_dark () then Cm.get "oneDark" else Jv.of_list Fun.id [] |];
         Jv.call ((Lazy.force editor_keys)) "reconfigure" [| !App_settings.keys |];
         Jv.call ((Lazy.force editor_spell)) "reconfigure" [| App_spelling.spell_for path |] ] |] |]);
     if Js.truthy line then begin

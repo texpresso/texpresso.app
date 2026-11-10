@@ -26,8 +26,6 @@ let await_js p = Sync.await_js p
    index.html: name, section *)
 let functions = [
   "changeEngine", App_settings.exports; "changeSetting", App_settings.exports; "changeBundle", App_settings.exports;
-  "notify", App_start.exports; "setStatus", App_start.exports;
-  "isDark", App_start.exports; "saveSettings", App_start.exports;
   "reveal", App_layout.exports; "saveLayout", App_layout.exports;
   "askEngine", App_definitions.exports; "showBundleFile", App_definitions.exports;
   "packageLoaded", App_definitions.exports; "isTexFile", App_definitions.exports;
@@ -49,7 +47,6 @@ let variables = [
   "fatalMessage", App_compile.exports; "needRestart", App_compile.exports; "lastEdit", App_compile.exports;
   "busy", App_compile.exports; "debounce", App_compile.exports; "dirty", App_compile.exports;
   "worker", App_compile.exports; "waitingDraw", App_compile.exports;
-  "markState", App_start.exports; "firstVisit", App_start.exports;
   "changesUntaken", App_tags.exports;
 ]
 
@@ -100,12 +97,8 @@ let main () : unit Fut.or_error =
   set "decoder" (Jv.new' (Jv.get Jv.global "TextDecoder") [||]);
   (* The state of the document, the notices, the settings of this
      browser, the project opened, its bundle and engine: app_start.ml *)
-  set "settings" (Jv.call App_start.exports "settings" [||]);
-  set "systemDark" (Jv.call App_start.exports "systemDark" [||]);
-  let* opened = await_js (Jv.call App_start.exports "open" [||]) in
-  List.iter (fun k -> set k (Jv.get opened k)) [ "kept"; "bundle"; "engines"; "engine" ];
-  (* Files written by TeX: those of the current run (path → contents) *)
-  set "outputs" (Jv.new' (Jv.get Jv.global "Map") [||]);
+  App_start.apply_settings ();
+  let* () = App_start.open_project () in
   (* the Shared of the project while it is shared and this tab edits it *)
   (* The panel in a corner: feedback, AI assistance: app_assistance.ml *)
   App_assistance.setup ();
@@ -161,7 +154,7 @@ let main () : unit Fut.or_error =
                                           "orient", Jv.call App_layout.exports "orient" [||];
                                           "view", Jv.call App_layout.exports "view" [||] |]);
       "setView", fn App_layout.exports "setView"; "setKeyboard", fn App_layout.exports "setKeyboard";
-      "settings", get "settings";
+      "settings", App.settings ();
       "shared", thunk (fun () -> match App.shared () with
         | Some sh -> Jv.obj [| "peers", Jv.of_int (Collab.peers sh); "users", Jv.of_list Fun.id (Collab.users sh);
                                "kept", Collab.kept sh |]
@@ -185,7 +178,7 @@ let main () : unit Fut.or_error =
           Jv.undefined);
       "problems", thunk (fun () -> Jv.call App_problems.exports "list" [||]);
       "worker", thunk (fun () -> get "worker");
-      "written", thunk (fun () -> get "outputs"); "kept", thunk (fun () -> get "kept");
+      "written", thunk App.outputs; "kept", thunk App.kept;
       (* whether a folder is synced; the GitHub repository linked *)
       "folderSync", thunk (fun () -> if !App.folder_sync <> None then Jv.obj [||] else Jv.null);
       "github", thunk (fun () -> match !App_github.github with
@@ -195,14 +188,14 @@ let main () : unit Fut.or_error =
       "exportPdf", fn App_compile.exports "exportPdf";
     |]);
   (* The welcome of a first visit, the start, an installable app *)
-  let* _ = await_js (Jv.call App_start.exports "start" [||]) in
+  let* () = App_start.start () in
   (* The main menu *)
   setup App_menu.exports;
   (* A folder on disk, Dropbox; a GitHub repository *)
   App_folder.setup ();
   App_github.setup ();
   (* The links of the project restored; the main file, the run button *)
-  let* _ = await_js (Jv.call App_start.exports "links" [||]) in
+  let* () = App_start.links () in
   ok ()
 
 let exports = Jv.callback ~arity:1 (fun _ ->
