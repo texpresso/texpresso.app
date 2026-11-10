@@ -3,5 +3,5 @@
    (app/ui/diagnostics.js...) *)
 let () =
   Jv.set Jv.global "texpresso_ocaml" (Jv.obj [|
-      "diagnostics", Diagnostics.exports; "beamer", Beamer.exports; "outline", Outline.exports; "edits", Edits.exports; "tags", Tags.exports;
+      "diagnostics", Diagnostics.exports; "beamer", Beamer.exports; "outline", Outline.exports; "sha256", Sha256.exports; "edits", Edits.exports; "tags", Tags.exports;
     |])
