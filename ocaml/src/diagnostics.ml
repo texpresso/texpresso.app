@@ -1,17 +1,4 @@
-(* Problems of a compilation: { severity: 'error' | 'warning' | 'info', file,
-   line, column, message, error }, file, line and column being null when
-   unknown (column: in bytes from 1, where the engine places an error), error
-   the index of an error in the clock of the engine (its trace: QUERY.trace),
-   or null.
-
-   - errors and some warnings come from the diagnostics channel of the engine
-     (CHAN_DIAG in rmain.c): records 'E' or 'W', "#N#" (an error the clock
-     recorded), "file:line:column: message", '\0';
-   - LaTeX, package and class warnings, and bad boxes, are found in the log.
-     Their file is the innermost one open at that point: TeX prints "(name"
-     when it opens a file and ")" when it closes it.
-
-   (A port of ui/diagnostics.js.) *)
+(* (A port of ui/diagnostics.js.) *)
 
 type severity = Error | Warning | Info
 

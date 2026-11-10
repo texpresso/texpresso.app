@@ -1,43 +1,6 @@
-(* Tags: the places in the sources of the glyphs of the preview, exactly,
-   from the input clock of the engine (engine/src/rmain.c).
-
-   Each character the engine reads gets a position of its clock, a tag; the
-   XDV carries the tags of the glyphs (renderer/xdv.js: page.tagged). The
-   engine posts the log of the clock on three channels (CHAN_CLOCK,
-   CHAN_FILES, CHAN_CALLS in rmain.c), which grow and roll back like the
-   XDV:
-   - the log: an entry (clock, file, offset, parent, version) wherever the
-     positions stop following the bytes of a file: a line of a file takes as
-     many positions as its bytes, and a character of a line is the position
-     of the line plus its index in the line (in code points); version: that
-     of the texts it was read in, its offsets moved with the edits since
-     (edits.ml);
-   - the names of the files, by serial;
-   - the contexts of the macro calls, (parent, tag): a glyph made by a
-     macro of the distribution is placed at the call made in the sources.
-
-     let tags = Tags.create ~resolve ~edits   (* resolve name: the path of a file of the clock *)
-     Tags.update tags clock files calls      (* the bytes of the channels *)
-     Tags.source_at tags glyphs x y text_of  (* → { file; line; column } or None *)
-     Tags.source_at ~caret:true ...          (* between characters *)
-     Tags.caret tags pages file line column text_of ~hint  (* → { page; rects } or None *)
-                                             (* hint: { page; x; y }, of the glyphs
-                                                as good, the one nearest it *)
-     Tags.range_rects tags glyphs file ... text_of  (* → rects *)
-     Tags.pages_of tags pages file line0 line1 text_of  (* → indices of the pages *)
-
-   Positions are lines from 1 and columns in code points from 0. Files are
-   named by their paths (resolve: the name TeX was given, \input{chapter},
-   to that of the project, chapter.tex). text_of path gives the bytes
-   (UTF-8) of a file of the project as last sent to the engine, or None;
-   glyphs are those of a page, pages [{ index; glyphs }] (caret) or the
-   pages of the scanner (pages_of, renderer/xdv.js: page.tags).
-
-   (A port of ui/tags.js.) *)
+(* (A port of ui/tags.js.) *)
 
 let inf = Edits.inf
-
-type bytes = Brr.Tarray.uint8
 
 (* A glyph of a page, in bp (y down): its tag, and the context of the macro
    call that made it (0: none) *)

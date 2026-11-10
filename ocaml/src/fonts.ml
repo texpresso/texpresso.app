@@ -1,14 +1,4 @@
-(* Font loading for the XDV renderer.
-
-   - TFM fonts (fnt_def): widths from <name>.tfm, outlines from the Type 1
-     font given by pdftex.map (with optional re-encoding, slant and extend),
-     or <name>.pfb when there is no map entry.
-   - Native fonts (XeTeX): OpenType/TrueType files, parsed with opentype.js
-     (vendor/, loaded when first needed).
-
-   Files are obtained with load_file name, a future of the bytes or None.
-
-   (A port of renderer/fonts.js.) *)
+(* (A port of renderer/fonts.js.) *)
 
 type bytes = Brr.Tarray.uint8
 
