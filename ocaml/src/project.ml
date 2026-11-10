@@ -738,6 +738,7 @@ let to_js t =
         "putAll", Jv.callback ~arity:1 (fun entries -> put_all t (pairs entries (fun p d -> str p, bytes_of d)); Jv.undefined);
         "remove", Jv.callback ~arity:1 (fun path -> remove t (str path); Jv.undefined);
         "paths", Jv.callback ~arity:1 (fun _ -> paths_js (paths t));
+        "folders", Jv.callback ~arity:1 (fun _ -> paths_js (folders t));
         "setMain", Jv.callback ~arity:2 (fun path o ->
             set_main ~silent:(silent o) t (if Jv.is_none path then None else Some (str path)); Jv.undefined);
         "setEngine", Jv.callback ~arity:1 (fun engine -> promise undefined (fun () -> set_engine t (str engine)));
