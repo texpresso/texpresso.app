@@ -213,25 +213,3 @@ let prune t version =
 
 (* The JavaScript class of ui/edits.js: new Edits(), its OCaml value in
    _ml (tags.ml uses it) *)
-let of_js v : t = Obj.magic (Jv.get v "_ml")
-
-let exports =
-  let int = Jv.to_int and path v = Jv.to_string v in
-  let target v = if Jv.is_undefined v then inf else Js.to_int_inf inf v in
-  let constructor = Jv.callback ~arity:1 (fun _ ->
-      let t = create () in
-      let ranges v = Jv.to_list (fun r ->
-          (int (Jv.Jarray.get r 0), int (Jv.Jarray.get r 1), Brr.Tarray.of_jv (Jv.Jarray.get r 2))) v in
-      Jv.obj [|
-        "_ml", Jv.repr t;
-        "patch", Jv.callback ~arity:3 (fun p version r ->
-            patch t (path p) (int version) (ranges r); Jv.undefined);
-        "whole", Jv.callback ~arity:3 (fun p version bytes ->
-            whole t (path p) (int version) (Brr.Tarray.of_jv bytes); Jv.undefined);
-        "forward", Jv.callback ~arity:4 (fun p version offset tg ->
-            Js.of_int_inf inf (forward ~target:(target tg) t (path p) (int version) (int offset)));
-        "backward", Jv.callback ~arity:4 (fun p version offset tg ->
-            Js.of_int_inf inf (backward ~target:(target tg) t (path p) (int version) (int offset)));
-        "prune", Jv.callback ~arity:1 (fun version -> prune t (Js.to_int_inf inf version); Jv.undefined);
-      |]) in
-  Jv.obj [| "Edits", constructor |]
