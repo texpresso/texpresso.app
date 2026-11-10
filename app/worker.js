@@ -239,7 +239,7 @@ function fetchBundleFileAsync(name) {
 }
 
 // -----------------------------------------------------------------
-// Host interface used by the engine (see fs_lookup/fs_fetch in dmain.c)
+// Host interface used by the engine (see fs_lookup/fs_fetch in engine/src/rmain.c)
 //
 // lookup returns the index of the first matching candidate, user files
 // first ([0, n)), then bundle ([n, 2n)), or -1. The contents are kept until
@@ -489,13 +489,14 @@ async function exportPdf(xdv) {
 // -----------------------------------------------------------------
 // Running the engine
 
-// enum poll_reason in dmain.c
+// enum poll_reason in engine/src/rmain.c
 const POLL_STEP = 0, POLL_EXPANSION = 1, POLL_DONE = 2, POLL_FAILED = 3, POLL_PAGE = 4;
-// enum unwind_reason in dmain.c
+// enum unwind_reason of dmain.c, the former driver (rmain.c never unwinds:
+// its steps return)
 const UNWIND_FATAL = 3;
 
 // Thrown through the wasm frames when the engine abandons the current
-// cycle (see unwind in dmain.c); the run continues with tex_resume.
+// cycle (dmain.c, the former driver); the run continues with tex_resume.
 class Unwind {
     constructor(reason, message) {
         this.reason = reason;

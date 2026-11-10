@@ -1,15 +1,16 @@
-# The retcon profile
+# The engines of the app
 
-`PROFILE=retcon` builds the engine from the XeTeX of
-[TeXpresso](https://github.com/let-def/texpresso) rewritten by commode's
-retcon tool (the engine is its *compartment*: see commode's
-`doc/annotations.md`),
-instead of the hand-instrumented engine of `src/xetex` and `src/instrument`
-(INSTRUMENT.md). The driver is `src/rmain.c`, adapted from `src/dmain.c`:
-the same protocol with the host (`app/worker.js`), the same virtual file
-system, invalidation, marks and convergence.
+The engines are those of
+[texpresso-engines](https://github.com/texpresso/texpresso-engines) (the
+submodule `engines`): TeXpresso's XeTeX and LuaTeX rewritten by
+[commode](https://github.com/texpresso/commode)'s retcon tool (each engine
+is its *compartment*: see commode's `doc/annotations.md`). Here is their
+driver in the app, `src/rmain.c`: the protocol with the host
+(`app/worker.js`), the virtual file system, invalidation, marks and
+convergence. (It replaced `dmain.c`, the driver of the engine instrumented
+by hand the app had first.)
 
-What changes:
+What it does:
 
 - **Backtracking.** The compartment logs its mutations on a trail: the snapshots
   are its checkpoints (`retcon_trail_checkpoint`, `retcon_trail_backtrack`),
@@ -20,8 +21,7 @@ What changes:
 - **Steps.** The compartment yields at the `big_switch` of `main_control` every
   few thousand passes (adapted to about 10 ms), or at the next pass when
   asked (a page shipped out, the `.aux` file opened, a mark reached). The
-  cycles of `dmain.c` are these steps: the trackers record the step of each
-  read. Nothing unwinds: `tex_resume` is never needed.
+  trackers record the step of each read. Nothing unwinds: `tex_resume` is never needed.
 - **Tags.** Each character read gets a position of the input clock; the
   XDV carries the tags of the glyphs (operation 250, see
   `app/renderer/xdv.js`), and the driver posts the log of the clock on three
@@ -34,8 +34,7 @@ What changes:
   from the tags of each page (the XDV scanner, `app/renderer/xdv.js`). The
   errors are placed by the tags too. There is no SyncTeX: the compartment does
   not write it (`compartment_set_synctex_enabled(false)`), and the app does not
-  read it; the other profiles, which have no tags, have no navigation
-  between the source and the preview.
+  read it.
 - **Shadows.** A file the run writes keeps, beside its bytes, where they
   were copied from: the printer of `\write` names the tag of each
   character (`input_clock_print_tag`), and each byte written alone
@@ -66,16 +65,16 @@ What changes:
   the clock (the lines of a pseudo file are logged where their text was
   read). A lone character between spaces (the `x` of `int x = 42;`) is
   accepted only when its neighbours confirm it, so some stay unplaced.
-- **BibTeX.** As in `dmain.c`, the driver runs Tectonic's BibTeX before
+- **BibTeX.** The driver runs Tectonic's BibTeX before
   each pass of the convergence, on the `.aux` files the pass wrote, and
   invalidates the run from the first read of a `.bbl` that changed. The
   bridge names of Tectonic (`ttstub_*`) are the compartment's own, so
   `src/bibtex` is built with them renamed to `bibtex_*` (`RETCON_BIB_FLAGS`
   in `retcon.mk`), implemented in `rmain.c` on the virtual file system.
 - **Outputs.** The files the run writes are seeds of the next session
-  (`tex_seed_output`, `tex_outputs`), as with `dmain.c`.
-- **PDF export.** The xdvipdfmx of the release profile, copied next to the
-  engine. It reads operation 250 as `BEGIN_REFLECT`, so the app strips the
+  (`tex_seed_output`, `tex_outputs`).
+- **PDF export.** xdvipdfmx (`src/xdvipdfmx`), a program of its own built
+  next to the engines. It reads operation 250 as `BEGIN_REFLECT`, so the app strips the
   tags first (`stripTags` in `app/renderer/xdv.js`, recomputing the page
   pointers).
 
@@ -85,21 +84,21 @@ The engines come as libraries made by the submodule `engines`
 (texpresso-engines) with an installed commode, `make lib` there:
 `build/lib/xetex-native` (the format, the tests) and `build/lib/xetex-wasm`
 (the app), from its `xetex/build-retcon` (`TRAIL=1 TAGS=1 LIB=DIR`, with
-`WASM=DIR` for wasm); the profile makes them when they are missing or
+`WASM=DIR` for wasm); the build makes them when they are missing or
 changed (`RETCON_native=DIR`, `RETCON_wasm=DIR`: others, used as they are).
 Then, here:
 
-    make PROFILE=retcon
-    make format            # build/txetex.fmt, made by the native retcon engine
+    make
+    make format            # build/txetex.fmt, made by the native XeTeX engine
 
-The format is the retcon engine's own: the other profiles cannot read it, nor
-the retcon engine theirs. The wasm builds use wasm exceptions for setjmp/longjmp
+The wasm builds use wasm exceptions for setjmp/longjmp
 (`-sSUPPORT_LONGJMP=wasm`): JSPI cannot suspend the lookups of files through
 the JS calls of the default.
 
 ## Testing
 
-The native binary runs as the one of `dmain.c`:
+The native binary runs a document with a format (`READ_TRACE=1`: it prints
+each file it reads, as `bundles/make-prefetch.py` needs):
 
     cd build/format/work
     RANDOM_WALK=6 ../../engine/retcon/dxetex-bin.exe txetex.fmt doc.tex [doc2.tex...]

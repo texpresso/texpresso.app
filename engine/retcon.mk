@@ -26,9 +26,7 @@ $(foreach l,$(ENGINES_LIBS_USED),$(eval $(l)/%: engines-lib ;))
 engines-lib:
 	$(MAKE) -C $(ENGINES_DIR) $(patsubst $(ENGINES_LIB)/%,build/lib/%/exports.txt,$(ENGINES_LIBS_USED))
 
-CONFIG := retcon
-CONFIGS := $(CONFIGS) $(CONFIG)
-RETCON_DIR := $(BUILD_DIRECTORY)/$(CONFIG)
+RETCON_DIR := $(BUILD_DIRECTORY)/retcon
 RETCON_SRCS := src/rmain.c src/util.c
 # BibTeX (run by rmain.c between passes): its bridge has the names of the
 # compartment's (Tectonic's), renamed bibtex_*, implemented in rmain.c
@@ -86,14 +84,6 @@ $(RETCON_DIR)/dxetex-bin-jspi.js: $(RETCON_WASM_OBJS) $(RETCON_wasm)/texpresso-r
 
 profile-retcon: $(RETCON_DIR)/dxetex-bin.js $(RETCON_DIR)/dxetex-bin-jspi.js
 
-# The PDF export (xdvipdfmx, a program of its own: the release's, which
-# reads the XDV once the page has stripped its tags)
-$(RETCON_DIR)/xdvipdfmx.js: $(BUILD_DIRECTORY)/release/xdvipdfmx.js
-	@mkdir -p $(dir $@)
-	cp $< $@
-	cp $(<:.js=.wasm) $(@:.js=.wasm)
-
-profile-retcon: $(RETCON_DIR)/xdvipdfmx.js
 endif
 endif
 
@@ -108,8 +98,9 @@ LUATEX_SYS := stat stat64 lstat lstat64 access opendir readdir readdir64 closedi
   mkstemp mkstemp64 mkdtemp getenv popen pclose system execv execve fork
 LUATEX_PRIMS_FLAGS := -w -Dexit=retcon_trail_exit $(foreach f,$(LUATEX_SYS),'-D$(f)(...)=lio_$(f)(__VA_ARGS__)')
 # (src/bridge: the headers of the bridge of the retcon engine, from TeXpresso
-# and commode, for the types of rmain.c)
-LUATEX_FLAGS := -DRETCON_LUATEX -Isrc -Isrc/bridge
+# and commode, for the types of rmain.c; pplib's headers, for extractbb.c:
+# the engines', whose library is LuaTeX's)
+LUATEX_FLAGS := -DRETCON_LUATEX -Isrc -Isrc/bridge -I$(ENGINES_DIR)/luatex
 
 ifeq ($(NO_NATIVE),)
 ifneq ($(LUATEX_native),)
@@ -181,7 +172,7 @@ endif
 .PHONY: profile-retcon clean-retcon
 profile-retcon:
 	@test -n "$(RETCON_native)$(RETCON_wasm)$(LUATEX_native)$(LUATEX_wasm)" || \
-	  { echo "The retcon profile needs RETCON_native=DIR and/or RETCON_wasm=DIR"; exit 2; }
+	  { echo "The engines need RETCON_native=DIR and/or RETCON_wasm=DIR"; exit 2; }
 
 clean-retcon:
 	rm -rf $(RETCON_DIR)

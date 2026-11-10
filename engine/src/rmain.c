@@ -1,19 +1,19 @@
-/* The driver of the retcon engine: dmain.c for the XeTeX of TeXpresso
-   rewritten by commode's retcon, as a compartment (RETCON_native=DIR and
-   RETCON_wasm=DIR in the Makefile, see doc/RETCON.md).
+/* The driver of the engines of the app: the XeTeX and the LuaTeX of
+   texpresso-engines (../engines), rewritten by commode's retcon, as
+   compartments (retcon.mk, see doc/RETCON.md). It took over from dmain.c,
+   the driver of the engine instrumented by hand the app had first, whose
+   protocol with the host it keeps.
 
    The compartment logs its mutations on a trail: it takes checkpoints and
-   backtracks to them in place of the snapshots of dmain.c (memsnapshot,
-   snapshot_var and the revertible structures), and it yields at the
-   big_switch of main_control every few thousand passes, or at the next one
-   when asked (retcon_trail_request_yield): the driver gets control back
-   there, between two commands, instead of at the end of a cycle of the
-   engine. The "cycles" of dmain.c are these steps: the driver counts them,
-   and the trackers of the inputs record the step of their reads, so that
-   the invalidation, the marks and the convergence work as in dmain.c.
+   backtracks to them, and it yields at the big_switch of main_control
+   every few thousand passes, or at the next one when asked
+   (retcon_trail_request_yield): the driver gets control back there,
+   between two commands. These are its steps: the driver counts them, and
+   the trackers of the inputs record the step of their reads, for the
+   invalidation, the marks and the convergence.
 
    The engine calls the tectonic bridge (ttstub_*), implemented here on the
-   VFS and the output channels of dmain.c. The state of the driver that
+   VFS and the output channels. The state of the driver that
    depends on the run (the handles, the positions of the outputs, the log
    of the entries) is saved with each checkpoint and restored by the
    backtracks (retcon_trail_attach).
@@ -95,8 +95,8 @@ enum output_channel
 {
   CHAN_DVI,
   CHAN_LOG,
-  // SyncTeX for the other profiles (dmain.c): not written, the tags of the
-  // input clock replace it
+  // SyncTeX, of the former driver: not written, the tags of the input clock
+  // replace it
   CHAN_UNUSED,
   CHAN_OUT,
   // Diagnostics: 'E' (error) or 'W' (warning), "file:line: message", '\0'
@@ -763,9 +763,15 @@ void fs_fetch(const char *path, const char *cexts, int ext_index, void *data, si
     abort();
   }
 
+  // (READ_TRACE set: each read on stdout, for bundles/make-prefetch.py)
+  static int read_trace = -1;
+  if (read_trace < 0)
+    read_trace = getenv("READ_TRACE") != NULL;
   while (sz > 0)
   {
     ssize_t n = fread(data, 1, sz, f);
+    if (read_trace)
+      printf("read %d bytes of %s\n", (int)n, path);
     if (n <= 0)
     {
       fprintf(stderr, "failed to read %s (expecting %d bytes, got %d)\n", path, (int)sz, (int)n);
@@ -4110,7 +4116,7 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
   return drive();
 }
 
-// Kept for the protocol of dmain.c: the compartment does not unwind
+// Kept for the protocol of the former driver: the compartment does not unwind
 EMSCRIPTEN_KEEPALIVE
 int tex_resume(void)
 {

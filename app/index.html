@@ -3866,8 +3866,8 @@
             return changed;
         }
     }
-    // enum output_channel in dmain.c and rmain.c (2, SyncTeX in dmain.c, is
-    // not read: the tags replace it)
+    // enum output_channel in engine/src/rmain.c (2, SyncTeX in the former
+    // driver, is not read: the tags replace it)
     const CHAN_DVI = 0, CHAN_LOG = 1, CHAN_OUT = 3, CHAN_DIAG = 4;
     const NEWLINE = 10, RECORD_END = 0; // records of the diagnostics, see ui/diagnostics.js
     const dvi = new Output(), log = new Output(NEWLINE), terminal = new Output(NEWLINE), diag = new Output(RECORD_END);
@@ -3901,7 +3901,7 @@
         renderOutputs();
     }
     // The input clock of the retcon engine (enum output_channel in
-    // engine/src/rmain.c), for the tags (ui/tags.js); none with dmain.c
+    // engine/src/rmain.c), for the tags (ui/tags.js)
     const CHAN_CLOCK = 5, CHAN_FILES = 6, CHAN_CALLS = 7;
     const clockOut = new Output(), filesOut = new Output(), callsOut = new Output();
     const channels = { [CHAN_DVI]: dvi, [CHAN_LOG]: log, [CHAN_OUT]: terminal, [CHAN_DIAG]: diag,
@@ -4561,7 +4561,7 @@
     // Preview
     // -----------------------------------------------------------
     // The project file with this name, or one whose name differs only by
-    // case (the engine falls back to it, see open_reader in dmain.c)
+    // case (the engine falls back to it, see open_reader in engine/src/rmain.c)
     function projectFileNocase(name) {
         if (project.files.has(name)) return name;
         const lower = name.toLowerCase();
@@ -5389,7 +5389,7 @@
     pageInput.addEventListener('focus', () => pageInput.select());
 
     // The engine computes the page shown first, and waits for it to be drawn
-    // before going on (see POLL_PAGE in dmain.c); while the user types, it
+    // before going on (see POLL_PAGE in engine/src/rmain.c); while the user types, it
     // stops after the last page in the viewport (see TYPING_IDLE_MS in
     // worker.js)
     let viewSent = -1, lastSent = -1, waitingDraw = -1;

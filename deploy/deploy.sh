@@ -76,8 +76,7 @@
 #   CORS_REPLACE    set: setup allows only these, removing the others
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
 #   ENGINE_BUILD    the engine build to deploy (default: build/engine/retcon,
-#                   the engine with the tags, which the app needs for its
-#                   caret and clicks; build/engine/release has none)
+#                   engine/Makefile)
 #   OUT             working directory (default: build/deploy)
 #   NO_MINIFY       set: app deploys the JavaScript as it is, not minified
 #                   (deploy/minify.mjs: the source maps of each version are
@@ -237,12 +236,9 @@ CACHE=$OUT/bucket-$(printf '%s' "$BUCKET" | tr -c 'A-Za-z0-9._-' _)
 mkdir -p "$CACHE" "$OUT/formats"
 say() { printf '\n== %s\n' "$*"; }
 
-# The engine profile built for ENGINE_BUILD (build/engine/PROFILE), and the
-# native engine making the formats: retcon's for the retcon engine, which reads
-# only its own formats, the release's otherwise (engine/Makefile)
-PROFILE=$(basename "$ENGINE_BUILD")
-case $PROFILE in retcon) FORMAT_ENGINE=$ENGINE_BUILD/dxetex-bin.exe ;;
-  *) FORMAT_ENGINE=$REPO/build/engine/release/dxetex-bin.exe ;; esac
+# The engines built for ENGINE_BUILD (engine/Makefile), and the native engine
+# making the formats, the deployed engine's own
+FORMAT_ENGINE=$ENGINE_BUILD/dxetex-bin.exe
 
 # The files of the bundle $1:
 #   B     its name          R     its revision (bundles.toml)
@@ -528,18 +524,14 @@ $name"
   fi
 }
 
-# Making the formats needs the native engine (release builds it)
-# The engine deployed (ENGINE_BUILD) and the one making the formats, built
-# from the sources as they are, once per run: make does nothing when they
-# are up to date
+# The engines deployed (ENGINE_BUILD) and the native one making the formats,
+# built from the sources as they are (the libraries of the engines included,
+# by the submodule engines, with commode), once per run: make does nothing
+# when they are up to date
 build_engine() {
   [ -z "$BUILT" ] || return 0
-  say "building the engine ($PROFILE), if the sources changed"
-  make -C "$ENGINE" -j"$(nproc)" "profile-$PROFILE" NO_NATIVE= NO_WASM= NATIVE_DCE=
-  # The engine making the formats (a target of the engine's Makefile), which
-  # the retcon engine's build has made
-  [ "$PROFILE" = retcon ] ||
-    make -C "$ENGINE" -j"$(nproc)" ../build/engine/release/dxetex-bin.exe NO_NATIVE= NO_WASM=y NATIVE_DCE=
+  say "building the engines, if the sources changed"
+  make -C "$ENGINE" -j"$(nproc)" profile-retcon NO_NATIVE= NO_WASM=
   BUILT=1
 }
 
@@ -1147,10 +1139,10 @@ release() {
   WORKER_NAME     $WORKER_NAME (zone $ZONE)
   ZONE_ID         ${ZONE_ID:-(not set)}
   EXTRA_ORIGINS   ${EXTRA_ORIGINS:-(none)}
-  ENGINE_BUILD    $ENGINE_BUILD (profile $PROFILE)
+  ENGINE_BUILD    $ENGINE_BUILD
   OUT             $OUT
   WRANGLER        $WRANGLER
-  build           make -C engine profile-$PROFILE NO_NATIVE= NO_WASM= NATIVE_DCE=
+  build           make -C engine profile-retcon NO_NATIVE= NO_WASM=
 EOF
 
   say "source"

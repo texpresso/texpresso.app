@@ -7,6 +7,14 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **One engine**: `engine/` is now the driver of the engines of the
+  submodule `engines` and xdvipdfmx; the engine instrumented by hand
+  (`src/xetex`, `dmain.c`, the debug, release and sanitize profiles) is
+  gone. The bundles' prefetch lists, the format and the tests
+  (`tests/regressions`, `tests/packages`) use the native retcon engine
+  (`READ_TRACE=1`: it prints the files it reads). Its XeTeX no longer
+  doubles the message of an error after one left open ("message!
+  message", texpresso-engines f883754).
 - **Free software**: the app is under the GNU AGPLv3 (LICENSE), its
   engines in the submodule `engines` (texpresso-engines, made with
   commode); the landing page and the welcome document link to

@@ -30,7 +30,7 @@ Structure of the repository:
   a document per package; `tests/regressions`, documents that crashed
   the engine (`tests/regressions/run.sh`).
 - `build/` (not in git)
-  Everything made: the engine builds (`build/engine/PROFILE`), the format
+  Everything made: the engine builds (`build/engine`), the format
   of the local app (`build/txetex.fmt`), the working directories of the
   scripts (`build/deploy`, `build/prefetch`...). Removing it loses no
   source, only time.
@@ -54,25 +54,23 @@ The top-level `Makefile` runs the usual tasks (`make help`): `make engine`,
    the wasm targets need `emcc`/`em++` in the `PATH`. The native engine
    needs `freetype2`, `harfbuzz`, `graphite2`, `fontconfig`, `icu-uc` and
    `libpng`.
-4. Build the engine:
+4. Build the engines:
    ``` sh
-   make -C engine                    # show the build options
-   make -C engine -j8 PROFILE=retcon # build (the profile is remembered)
+   make engine        # or: make -C engine -j8
    ```
-   The retcon profile is the app's engine (`engine/doc/RETCON.md`): its
-   libraries are made by `engines` (`make lib` there, in
-   `engines/build/lib`; the first time takes a while: LuaTeX is fetched
-   and built, and both engines for wasm). The release profile is the
-   former engine, which the bundles and the tests still use
-   (`build/engine/release/dxetex-bin.exe`). The output is in
-   `build/engine/PROFILE`; `build/engine/default` links to the last
-   profile built, and the app links to its wasm files there. Then
-   `make engine` builds the remembered profile again.
+   `engine/` is the driver of the app (`engine/doc/RETCON.md`), linked
+   with the libraries of the engines that `engines` makes (`make lib`
+   there, in `engines/build/lib`; the first time takes a while: LuaTeX is
+   fetched and built, and both engines for wasm), and xdvipdfmx, the PDF
+   export. The output is in `build/engine/retcon`
+   (`build/engine/default` links to it, and the app to its wasm files
+   there): the wasm engines of the app, and the native ones, which make
+   the formats and run the tests.
 5. Make the format (LaTeX preloaded), `build/txetex.fmt`:
    ``` sh
    make format
    ```
-   It is made by the native release engine from the bundle (`BUNDLE`,
+   It is made by the native XeTeX engine from the bundle (`BUNDLE`,
    default `bundles/tt2026`). Make it again after a change of the bundle or
    of the engine's memory layout.
 
