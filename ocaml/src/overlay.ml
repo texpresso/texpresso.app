@@ -63,24 +63,6 @@ type file = {
   mutable log : (Jv.t * Jv.t) list; (* (changes, doc) *)
 }
 
-(* Fonts by their definition: equal when equal (looked up for each glyph,
-   the same definition most of the time) *)
-let equal_def (a : Fonts.def) (b : Fonts.def) =
-  a == b ||
-  match a, b with
-  | Tfm a, Tfm b ->
-    a.id = b.id && Int32.equal a.checksum b.checksum && a.scale = b.scale && a.design_size = b.design_size
-    && String.equal a.name b.name && Bool.equal a.opentype b.opentype
-  | Native a, Native b ->
-    a.id = b.id && a.size = b.size && a.flags = b.flags && String.equal a.name b.name && a.index = b.index
-    && Option.equal Int32.equal a.rgba b.rgba && a.extend = b.extend && a.slant = b.slant && a.embolden = b.embolden
-  | _ -> false
-module Defs = Hashtbl.Make (struct
-    type t = Fonts.def
-    let equal = equal_def
-    let hash = function Fonts.Tfm d -> d.id * 65599 + d.scale | Native d -> d.id * 65599 + d.size
-  end)
-
 (* The override shown, the layout drawn of it, and the caret placed in a
    layout of it *)
 type shown = { override : Preview.override; mutable layout : Xdv.result option; place_caret : Xdv.result -> unit }
@@ -97,13 +79,13 @@ type t = {
   files : file Js.Tbl.t;
   records : record Js.Ints.t; (* page index → *)
   texts : Jv.t; (* WeakMap: Text → text *)
-  fonts : font option Defs.t;
+  fonts : font option Fonts.Defs.t;
   mutable shown : shown option; (* the override shown, as drawn *)
 }
 
 let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled =
   { preview; viewer; tags; path; doc; head; version_of; enabled; files = Js.Tbl.create 16; records = Js.Ints.create 16;
-    texts = Jv.new' (Jv.get Jv.global "WeakMap") [||]; fonts = Defs.create 16; shown = None }
+    texts = Jv.new' (Jv.get Jv.global "WeakMap") [||]; fonts = Fonts.Defs.create 16; shown = None }
 
 let file t path doc =
   match Js.Tbl.find_opt t.files path with
@@ -160,7 +142,7 @@ let font t (def : Fonts.def option) : font option =
   match def with
   | None -> None
   | Some def ->
-    match Defs.find_opt t.fonts def with
+    match Fonts.Defs.find_opt t.fonts def with
     | Some (Some f) -> Some f
     | _ ->
       let fonts = t.viewer.fonts in
@@ -185,7 +167,7 @@ let font t (def : Fonts.def option) : font option =
             let advance id = cmap.advance id *. size in
             let space = let s = advance (cmap.glyph 32) in if s <> 0. && not (Float.is_nan s) then s else 0.25 *. size *. units in
             Some { code = cmap.glyph; char = cmap.char; advance; space } in
-      if Option.is_some info then Defs.replace t.fonts def info;
+      if Option.is_some info then Fonts.Defs.replace t.fonts def info;
       info
 
 let text t doc : text =
@@ -298,7 +280,7 @@ module Floats = Hashtbl.Make (struct
 let literal_spaces record base g0 at =
   let lines = Floats.create 16 and keys = ref [] in
   Array.iter (fun g ->
-      if g.off >= 0 && Option.equal equal_def g.dfont g0.dfont then begin
+      if g.off >= 0 && Option.equal Fonts.equal_def g.dfont g0.dfont then begin
         let key = round (g.baseline *. 2.) in
         if not (Floats.mem lines key) then begin Floats.replace lines key []; keys := key :: !keys end;
         Floats.replace lines key (Floats.find lines key @ [ g ])
@@ -441,7 +423,7 @@ and edit t index record base_doc changes now =
             raise Cannot_edit;
           let word = g0.dvi.word in
           let font = match font t g0.dfont with Some f -> f | None -> raise Cannot_edit in
-          if Array.exists (fun x -> not (Option.equal equal_def x.dfont g0.dfont) || x.dvi.word <> word) g then
+          if Array.exists (fun x -> not (Option.equal Fonts.equal_def x.dfont g0.dfont) || x.dvi.word <> word) g then
             raise Cannot_edit;
           (* the characters: their codes and advances, spaces as advances *)
           let chars = Array.of_list (List.map (fun c ->

@@ -27,6 +27,9 @@ type def = Tfm of tfm_def | Native of native_def
 val def_name : def -> string
 val equal_def : def -> def -> bool
 
+(** Tables by definition (a font is looked up for each glyph). *)
+module Defs : Hashtbl.S with type key = def
+
 (** {1 Loading} *)
 
 (** The fonts loaded. *)

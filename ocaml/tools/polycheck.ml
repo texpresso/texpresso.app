@@ -4,7 +4,8 @@
    - the comparisons (=, <>, <, compare...) at a type the compiler does not
      specialize (not an int, a float, a string, a constant constructor...),
    - the functions of the stdlib that compare or hash any value (min, max,
-     List.mem, List.assoc, Hashtbl.create...), and Jstr.equal and compare.
+     List.mem, List.assoc, those of the generic Hashtbl...), and Jstr.equal
+     and compare.
    One meant is marked [@poly]: (a = b) [@poly], or compare [@poly].
 
      polycheck [-I dir]... file.cmt... *)
@@ -43,7 +44,9 @@ let check (e : expression) =
   match e.exp_desc with
   | Texp_ident (path, _, _) ->
     let name = Path.name path in
-    if List.mem name polymorphic then report e.exp_loc name
+    if List.mem name polymorphic
+    || String.starts_with ~prefix:"Stdlib.Hashtbl." name && not (String.equal name "Stdlib.Hashtbl.hash_param")
+    then report e.exp_loc name
     else if List.mem name comparisons then begin
       let env = try Envaux.env_of_only_summary e.exp_env with _ -> e.exp_env in
       match Types.get_desc (try Ctype.expand_head env e.exp_type with _ -> e.exp_type) with
