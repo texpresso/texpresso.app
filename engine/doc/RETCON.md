@@ -22,6 +22,19 @@ What it does:
   few thousand passes (adapted to about 10 ms), or at the next pass when
   asked (a page shipped out, the `.aux` file opened, a mark reached). The
   trackers record the step of each read. Nothing unwinds: `tex_resume` is never needed.
+- **Snapshots.** One at each page, at the marks (the cursor,
+  `\begin{document}`), and when a file of the project is read after 150 ms of
+  work since the last one (`SNAPSHOT_WORK_MS`): in a preamble, between the
+  packages, an edit of the text restarts just before it (luatexja's beamer
+  document, an edit of its preamble: page 17 in 1.95 s instead of 3.4 s;
+  XeTeX with xeCJK, 0.73 s instead of 1.4 s). They cost: between two of
+  them, Lua and TeX rewrite the data of the format and of the packages, and
+  the trail logs it again (60 to 110 MB for LuaTeX's documents of
+  luatexja and ctex). Over 32, or over the memory limit, snapshots are
+  merged: the one leaving the smallest gap for the history it frees
+  (`retcon_trail_history`), the expensive ones of a preamble before those of
+  the pages (the same beamer document, with its caches: 733 MB, 693 MB so,
+  648 MB without the snapshots of the preamble).
 - **Tags.** Each character read gets a position of the input clock; the
   XDV carries the tags of the glyphs (operation 250, see
   `app/renderer/xdv.js`), and the driver posts the log of the clock on three
