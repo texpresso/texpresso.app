@@ -40,7 +40,7 @@ type page = {
     id), the PDF objects of the specials; complete: up to the postamble. *)
 type doc = {
   version : int; num : float; den : float; mag : float;
-  pages : page array; fonts : (int, Fonts.def) Hashtbl.t; store : Pdfobj.store; complete : bool;
+  pages : page array; fonts : Fonts.def Js.Ints.t; store : Pdfobj.store; complete : bool;
 }
 
 (** Incremental scan of a growing (and sometimes rolled back) XDV file,

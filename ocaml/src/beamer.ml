@@ -19,7 +19,7 @@ let group text i open_ close =
   else begin
     let n = Jstr.length text in
     let depth = ref 0 and j = ref i and found = ref None in
-    while !found = None && !j < n do
+    while Option.is_none !found && !j < n do
       let c = ch text !j in
       if is c "\\" then incr j
       else if is c open_ then incr depth

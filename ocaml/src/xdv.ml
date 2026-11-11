@@ -141,7 +141,7 @@ let parse_float s = Jv.to_float (Jv.apply (Jv.get Jv.global "parseFloat") [| Jv.
 let true_re = Js.re "^true"
 let to_bp value unit =
   let unit = Jstr.to_string (Js.replace true_re ~by:"" unit) in
-  parse_float value *. Option.value (List.assoc_opt unit bp_per) ~default:1.
+  parse_float value *. Option.value (List.find_map (fun (u, k) -> if String.equal u unit then Some k else None) bp_per) ~default:1.
 
 let float_re = {|([-+]?(?:\d+(?:\.\d*)?|\.\d+))|}
 let dim_re = float_re ^ {|\s*((?:true)?(?:pt|mm|cm|in|bp|pc|dd|cc|sp))|}
@@ -343,7 +343,7 @@ let letter = { width = 612.; height = 792. }
 
 (* Length of the common prefix of two byte arrays *)
 let common_prefix (a : bytes) (b : bytes) =
-  let n = min (Brr.Tarray.length a) (Brr.Tarray.length b) in
+  let n = Int.min (Brr.Tarray.length a) (Brr.Tarray.length b) in
   let i = ref 0 in
   (* Compare 4 bytes at a time when the arrays allow it *)
   if Brr.Tarray.byte_offset a mod 4 = 0 && Brr.Tarray.byte_offset b mod 4 = 0 then begin
@@ -373,7 +373,7 @@ type page = {
 
 type doc = {
   version : int; num : float; den : float; mag : float;
-  pages : page array; fonts : (int, Fonts.def) Hashtbl.t; store : Pdfobj.store; complete : bool;
+  pages : page array; fonts : Fonts.def Js.Ints.t; store : Pdfobj.store; complete : bool;
 }
 
 type header = { hversion : int; hnum : float; hden : float; hmag : float; hend : int }
@@ -398,7 +398,7 @@ type scanner = {
   mutable states : scan_state Dynarray.t;
   mutable font_log : (int * Fonts.def) Dynarray.t;
   mutable store_log : logged_special Dynarray.t;
-  mutable fonts : (int, Fonts.def) Hashtbl.t;
+  mutable fonts : Fonts.def Js.Ints.t;
   mutable store : Pdfobj.store;
   mutable complete : bool;
 }
@@ -407,12 +407,12 @@ let reset s =
   s.bytes <- Brr.Tarray.create Brr.Tarray.Uint8 0; s.header <- None;
   s.pages <- Dynarray.create (); s.states <- Dynarray.create ();
   s.font_log <- Dynarray.create (); s.store_log <- Dynarray.create ();
-  s.fonts <- Hashtbl.create 64; s.store <- Pdfobj.create (); s.complete <- false
+  s.fonts <- Js.Ints.create 64; s.store <- Pdfobj.create (); s.complete <- false
 
 let create_scanner () =
   let s = { bytes = Brr.Tarray.create Brr.Tarray.Uint8 0; header = None; pages = Dynarray.create ();
             states = Dynarray.create (); font_log = Dynarray.create (); store_log = Dynarray.create ();
-            fonts = Hashtbl.create 64; store = Pdfobj.create (); complete = false } in
+            fonts = Js.Ints.create 64; store = Pdfobj.create (); complete = false } in
   s
 
 (* Forget the definitions made at or after offset pos *)
@@ -422,9 +422,9 @@ let rewind s pos =
     while !n > 0 && key (Dynarray.get log (!n - 1)) >= pos do decr n done;
     if !n = Dynarray.length log then false else (Dynarray.truncate log !n; true) in
   if drop s.font_log fst then begin
-    s.fonts <- Hashtbl.create 64;
+    s.fonts <- Js.Ints.create 64;
     Dynarray.iter (fun (_, (def : Fonts.def)) ->
-        Hashtbl.replace s.fonts (match def with Tfm d -> d.id | Native d -> d.id) def) s.font_log
+        Js.Ints.replace s.fonts (match def with Tfm d -> d.id | Native d -> d.id) def) s.font_log
   end;
   if drop s.store_log (fun e -> e.lpos) then begin
     s.store <- Pdfobj.create ();
@@ -441,7 +441,7 @@ let scan s pos state =
   let r = reader bytes in
   let on_font_def def =
     Dynarray.add_last s.font_log (r.pos, def);
-    Hashtbl.replace s.fonts (def_id def) def in
+    Js.Ints.replace s.fonts (def_id def) def in
   (match s.header with
    | None ->
      if u8 r <> pre then raise (Error "not a DVI file");
@@ -520,7 +520,7 @@ let scan s pos state =
                 match parse_page_size text with
                 | Some ps -> page_size := ps; size := ps
                 | None ->
-                  if pdf_keyword text <> None then
+                  if Option.is_some (pdf_keyword text) then
                     Dynarray.add_last specials { lpos = pos; text; lstart = pos; lend = r.pos; lfont = !font }
             end else skip r len;
             body ()
@@ -553,7 +553,7 @@ let scan s pos state =
 
 let update ?changed_from s bytes =
   let changed_from = match changed_from with Some c -> c | None -> common_prefix s.bytes bytes in
-  let changed_from = min changed_from (min (Brr.Tarray.length bytes) (Brr.Tarray.length s.bytes)) in
+  let changed_from = Int.min changed_from (Int.min (Brr.Tarray.length bytes) (Brr.Tarray.length s.bytes)) in
   s.bytes <- bytes;
   (match s.header with
    | Some h when changed_from >= h.hend -> ()
@@ -603,7 +603,7 @@ let strip_tags bytes =
     let n = ref 0 and from = ref 0 and stripped = ref false in
     (* The bytes before at, since the last operation 250, go to out[n...] *)
     let copy at = Brr.Tarray.set_tarray out ~dst:!n (Brr.Tarray.sub ~start:!from ~stop:at bytes); n := !n + at - !from in
-    let moved = Hashtbl.create 64 in (* old offset of a bop or of post → new *)
+    let moved = Js.Ints.create 64 in (* old offset of a bop or of post → new *)
     let pointers = ref [] in        (* new offset of a pointer, its old target *)
     let unknown = ref false in
     (try
@@ -618,11 +618,11 @@ let strip_tags bytes =
            from := r.pos;
            stripped := true
          end else if op = bop then begin
-           Hashtbl.replace moved at here;
+           Js.Ints.replace moved at here;
            skip r 40;
            pointers := (here + 41, s32 r) :: !pointers
          end else if op = post then begin
-           Hashtbl.replace moved at here;
+           Js.Ints.replace moved at here;
            pointers := (here + 1, s32 r) :: !pointers;
            skip r 24
          end else if op = post_post then begin
@@ -638,7 +638,7 @@ let strip_tags bytes =
       copy len;
       let view = Brr.Tarray.Data_view.of_buffer (Brr.Tarray.buffer out) in
       List.iter (fun (at, old) ->
-          match Hashtbl.find_opt moved old with
+          match Js.Ints.find_opt moved old with
           | Some target when at + 4 <= !n -> Brr.Tarray.Data_view.set_int32_be view at (Int32.of_int target)
           | _ -> ())
         (List.rev !pointers);
@@ -679,7 +679,7 @@ type interp = {
   mutable bscale : (float * float) list;
   mutable forms : form list;   (* forms being recorded on the page: nothing is drawn *)
   links : link Dynarray.t; mutable link : link option;
-  dests : (string, Jstr.t * dest) Hashtbl.t; dest_order : string Dynarray.t;
+  dests : (Jstr.t * dest) Js.Strings.t; dest_order : string Dynarray.t;
   tagged : tagged Dynarray.t; tags : tags;
   mutable replaying : int;
 }
@@ -700,7 +700,7 @@ let text_box it st h0 h1 dy size =
    max4 (bx0 +. dy0 +. f) (bx1 +. dy0 +. f) (bx0 +. dy1 +. f) (bx1 +. dy1 +. f),
    b *. xa +. d *. base +. f)
 
-let recording_tags it = it.forms = [] && it.replaying = 0
+let recording_tags it = List.is_empty it.forms && it.replaying = 0
 
 (* The operation 250 at r *)
 let read_tags it r =
@@ -779,7 +779,7 @@ let current_point it st = ((st.regs.h -. st.origin.h) *. it.s, -. (st.regs.v -. 
    link: extend its rectangle on this line, or start one *)
 let extend_link it st x0 y0 x1 y1 =
   match it.link with
-  | Some link when it.forms = [] ->
+  | Some link when List.is_empty it.forms ->
     let corners = [to_page st x0 y0; to_page st x1 y0; to_page st x0 y1; to_page st x1 y1] in
     let fold f g = List.fold_left (fun acc p -> f acc (g p)) (g (List.hd corners)) (List.tl corners) in
     let box = { x0 = fold Float.min fst; x1 = fold Float.max fst; y0 = fold Float.min snd; y1 = fold Float.max snd } in
@@ -823,7 +823,7 @@ let char_width it font code =
 
 let glyph it st glyph dx dy =
   match st.font with
-  | Some font when it.dc.out <> None ->
+  | Some font when Option.is_some it.dc.out ->
     let s = it.s and gs = st.gs in
     let gx = (st.regs.h -. st.origin.h) *. s +. dx *. s and gy = -. (st.regs.v -. st.origin.v) *. s -. dy *. s in
     (* Glyph matrices (fonts.ml) are in DVI units, y down: their CTM is
@@ -834,14 +834,14 @@ let glyph it st glyph dx dy =
                         ctm = [| a *. s +. c *. 0.; b *. s +. d *. 0.; a *. 0. +. c *. -. s; b *. 0. +. d *. -. s;
                                  a *. gx +. c *. gy +. e; b *. gx +. d *. gy +. f |];
                         color = gs.fill; alpha = gs.fill_alpha; blend = gs.blend });
-    if it.link <> None then
+    if Option.is_some it.link then
       extend_link_text it st dx dy (match font with Tfm _ -> char_width it st.font glyph | Native _ -> 0.)
   | _ -> ()
 
 let rule it st r move =
   let height = s32 r in
   let width = s32 r in
-  if height > 0 && width > 0 && it.dc.out <> None then begin
+  if height > 0 && width > 0 && Option.is_some it.dc.out then begin
     let s = it.s in
     let x, y = current_point it st in
     fill_path it.dc st (rect_path x y (x +. float width *. s) (y +. float height *. s));
@@ -942,7 +942,7 @@ and pdf it st op args _start _end =
     let re = direction_re in
     let rec loop () = match Js.exec re (Js.of_bytes !args) with
       | Some m ->
-        if Js.group m 1 = Some (Jstr.v "direct") then direct := true;
+        if Option.equal Js.Str.equal (Js.group m 1) (Some (Jstr.v "direct")) then direct := true;
         let k = Brr.Regexp.Result.stop_index m in
         args := String.sub !args k (String.length !args - k);
         loop ()
@@ -968,7 +968,7 @@ and pdf it st op args _start _end =
   | "bxobj" | "beginxobj" | "bform" ->
     (* Defined by the scanner. The content of the form is not drawn on the
        page, and changes to the graphic state are local to it. *)
-    if Pdfobj.parse_name dc.store args <> None then begin
+    if Option.is_some (Pdfobj.parse_name dc.store args) then begin
       it.forms <- { fst = st; fout = dc.out; fgs = copy_gs st.gs; fgs_stack = st.gs_stack;
                     forigin = st.origin; forigin_stack = st.origin_stack } :: it.forms;
       dc.out <- None
@@ -984,7 +984,7 @@ and pdf it st op args _start _end =
     (match Pdfobj.parse_name dc.store args with
      | None -> raise (Error "pdf:uxobj: expecting a name")
      | Some (num, rest) ->
-       match Hashtbl.find_opt dc.store.objects num with
+       match Pdfobj.Objects.find_opt dc.store.objects num with
        | v when (match v with None -> true | Some v -> not (Pdfobj.truthy v)) ->
          let first = (Js.split space_re (Jstr.trim (Js.of_bytes args))).(0) in
          warn_once (Printf.sprintf "pdf:uxobj: undefined object %s" (Jstr.to_string first))
@@ -1016,12 +1016,12 @@ and pdf it st op args _start _end =
   | "xannot" | "extendann" | "xann" -> ()
   | "destination" | "dest" ->
     (match dest_name args with
-     | Some name when it.forms = [] ->
+     | Some name when List.is_empty it.forms ->
        let x, y = current_point it st in
        let x, y = to_page st x y in
        let key = Jstr.to_string name in
-       if not (Hashtbl.mem it.dests key) then Dynarray.add_last it.dest_order key;
-       Hashtbl.replace it.dests key (name, { dx = x; dy = y })
+       if not (Js.Strings.mem it.dests key) then Dynarray.add_last it.dest_order key;
+       Js.Strings.replace it.dests key (name, { dx = x; dy = y })
      | _ -> ())
   (* Defined by the scanner; already interpreted: colors and page size;
      interactive features & metadata: nothing to render *)
@@ -1045,7 +1045,7 @@ let rec run it st start end_ =
     let width = char_width it st.font code in
     tag_char it st width code pos r.pos;
     if move then g.h <- g.h +. width in
-  let font id = Hashtbl.find_opt fonts id in
+  let font id = Js.Ints.find_opt fonts id in
   let stop = ref false in
   while not !stop && r.pos < end_ do
     let pos = r.pos in
@@ -1103,7 +1103,7 @@ let rec run it st start end_ =
         glyph it st ids.(i) (float dx.(i)) (float dy.(i))
       done;
       tag_glyphs it st width dx dy ids pos r.pos;
-      if it.link <> None && n > 0 then extend_link_text it st 0. 0. (float width);
+      if Option.is_some it.link && n > 0 then extend_link_text it st 0. 0. (float width);
       g.h <- g.h +. float width
     end
     else if op = begin_reflect then (if has_tags it.doc.version then read_tags it r)
@@ -1113,7 +1113,7 @@ let rec run it st start end_ =
 
 and replay it sub (form : Pdfobj.dvi) =
   if form.end_ <= Brr.Tarray.length it.ibytes then begin
-    ignore (dvi_state ?font:(Hashtbl.find_opt it.doc.fonts form.font) sub);
+    ignore (dvi_state ?font:(Js.Ints.find_opt it.doc.fonts form.font) sub);
     it.replaying <- it.replaying + 1;
     Fun.protect (fun () -> run it sub form.start form.end_) ~finally:(fun () -> it.replaying <- it.replaying - 1)
   end
@@ -1123,7 +1123,7 @@ let create_interp bytes doc metrics colors =
     ibytes = bytes; doc; metrics; icolors = colors; s = unit_in_bp doc;
     dc = new_context doc.store (fun _ _ -> ());
     bscale = []; forms = []; links = Dynarray.create (); link = None;
-    dests = Hashtbl.create 8; dest_order = Dynarray.create ();
+    dests = Js.Strings.create 8; dest_order = Dynarray.create ();
     tagged = Dynarray.create ();
     tags = { tcontext = 0; truns = None; words = 0; tfm_next = -1; tfm_index = 0 };
     replaying = 0 } in
@@ -1176,7 +1176,7 @@ let interpret_page bytes (doc : doc) page_index metrics =
      done
    | None -> ());
   { pwidth = width; pheight = height; items = Option.get it.dc.out; plinks = Dynarray.to_array it.links;
-    pdests = List.map (fun k -> Hashtbl.find it.dests k) (Dynarray.to_list it.dest_order);
+    pdests = List.map (fun k -> Js.Strings.find it.dests k) (Dynarray.to_list it.dest_order);
     ptagged = Dynarray.to_array it.tagged }
 
 (* The message of an error of the interpretation, if it is one *)

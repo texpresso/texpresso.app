@@ -57,7 +57,7 @@ let round x = let f = Float.floor x in if x -. f >= 0.5 then f +. 1. else f
 
 let slice ?start ?stop a =
   let n = Array.length a in
-  let index d = function None -> d | Some i -> if i < 0 then max 0 (n + i) else min n i in
+  let index d = function None -> d | Some i -> if i < 0 then Int.max 0 (n + i) else Int.min n i in
   let start = index 0 start and stop = index n stop in
   if stop <= start then [||] else Array.sub a start (stop - start)
 
@@ -68,7 +68,7 @@ let latin1 (bytes : Brr.Tarray.uint8) : Jstr.t =
   let n = Brr.Tarray.length bytes and parts = ref [] and i = ref 0 in
   if n <= 8192 then Jv.to_jstr (Jv.call from "apply" [| Jv.null; Brr.Tarray.to_jv bytes |]) else begin
   while !i < n do
-    let chunk = Brr.Tarray.sub ~start:!i ~stop:(min n (!i + 8192)) bytes in
+    let chunk = Brr.Tarray.sub ~start:!i ~stop:(Int.min n (!i + 8192)) bytes in
     parts := Jv.to_jstr (Jv.call from "apply" [| Jv.null; Brr.Tarray.to_jv chunk |]) :: !parts;
     i := !i + 8192
   done;

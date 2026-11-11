@@ -5,6 +5,15 @@ type command = M of float * float | L of float * float
              | Q of float * float * float * float  (* (of OpenType outlines, fonts.ml) *)
              | Z
 
+(* (as ( = ): NaN not equal to itself) *)
+let equal_command a b = match a, b with
+  | M (x, y), M (x', y') | L (x, y), L (x', y') -> x = x' && y = y'
+  | C (a, b, c, d, e, f), C (a', b', c', d', e', f') ->
+    a = a' && b = b' && c = c' && d = d' && e = e' && f = f'
+  | Q (a, b, c, d), Q (a', b', c', d') -> a = a' && b = b' && c = c' && d = d'
+  | Z, Z -> true
+  | _ -> false
+
 type t = {
   encoding : string array;
   units_per_em : float;   (* glyph units per em (from FontMatrix, normally 1000) *)
@@ -43,7 +52,7 @@ let length = Brr.Tarray.length
 
 let decrypt bytes key skip =
   let n = length bytes in
-  let out = Brr.Tarray.create Brr.Tarray.Uint8 (max 0 (n - skip)) in
+  let out = Brr.Tarray.create Brr.Tarray.Uint8 (Int.max 0 (n - skip)) in
   let r = ref key in
   for i = 0 to n - 1 do
     let c = get bytes i in
@@ -73,7 +82,7 @@ let split_font bytes : (Jstr.t * bytes, string) result =
                                                         lor (get bytes (!pos + 4) lsl 16)))
                                 (Int32.shift_left (Int32.of_int (get bytes (!pos + 5))) 24)) in
       let seg = Brr.Tarray.sub ~start:(!pos + 6) ~stop:(!pos + 6 + len) bytes in
-      if type_ = 1 && !binary = [] then clear := seg :: !clear else binary := seg :: !binary;
+      if type_ = 1 && List.is_empty !binary then clear := seg :: !clear else binary := seg :: !binary;
       pos := !pos + 6 + len
     done;
     Ok (Js.latin1 (concat (List.rev !clear)), concat (List.rev !binary))
@@ -131,11 +140,19 @@ let read_binary_entries text bytes pos count prefix =
   done;
   List.rev !entries, !pos
 
+(* Tables keyed by numbers (Subrs: as the indices of an array of
+   JavaScript), equal as by compare *)
+module Floats = Hashtbl.Make (struct
+    type t = float
+    let equal = Float.equal
+    let hash = int_of_float
+  end)
+
 (* The outline of a glyph *)
 let outline char_strings subrs name =
   let path = ref [||] and np = ref 0 in
   let push c =
-    if !np = Array.length !path then path := Array.append !path (Array.make (max 16 !np) Z);
+    if !np = Array.length !path then path := Array.append !path (Array.make (Int.max 16 !np) Z);
     !path.(!np) <- c; incr np in
   let x = ref 0. and y = ref 0. and sbx = ref 0. in
   let flex = ref None in (* points collected during a flex sequence, the last first *)
@@ -152,7 +169,7 @@ let outline char_strings subrs name =
     | Some points -> flex := Some ((!x, !y) :: points)
     | None -> push (M (!x, !y)) in
   let std = Lazy.force standard_encoding in
-  let subr n = Hashtbl.find_opt subrs (n +. 0.) (* (-0 is 0) *) in
+  let subr n = Floats.find_opt subrs (n +. 0.) (* (-0 is 0) *) in
   let rec run ?(dx = 0.) ?(dy = 0.) cs =
     let n = length cs in
     let byte i = if i < n then float (get cs i) else nan in
@@ -196,7 +213,7 @@ let outline char_strings subrs name =
             | 6 -> (* seac *)
               let asb = s 0 and adx = s 1 and ady = s 2 and bchar = s 3 and achar = s 4 in
               let glyph c = if Float.is_integer c && c >= 0. && c < 256. then
-                  Hashtbl.find_opt char_strings std.(int_of_float c) else None in
+                  Js.Strings.find_opt char_strings std.(int_of_float c) else None in
               let base = glyph bchar and accent = glyph achar in
               let accent_dx = adx +. !sbx -. asb in
               sn := 0;
@@ -235,7 +252,7 @@ let outline char_strings subrs name =
               sn := len - del;
               let arg k = if k < Array.length args then Some args.(k) else None in
               if other = 1. then flex := Some []
-              else if other = 0. && !flex <> None then begin
+              else if other = 0. && Option.is_some !flex then begin
                 (* reference point, then two curves *)
                 let p = Array.of_list (List.rev (Option.get !flex)) in
                 flex := None;
@@ -276,7 +293,7 @@ let outline char_strings subrs name =
         if !clear then sn := 0
       end
     done in
-  (match Hashtbl.find_opt char_strings name with Some cs -> run cs | None -> ());
+  (match Js.Strings.find_opt char_strings name with Some cs -> run cs | None -> ());
   Array.sub !path 0 !np
 
 let parse_type1 bytes : (t, string) result =
@@ -288,16 +305,16 @@ let parse_type1 bytes : (t, string) result =
     let len_iv = match Js.exec (Js.re {|\/lenIV\s+(\d+)|}) text with
       | Some m -> int_of_float (Js.number (Option.get (Js.group m 1))) | None -> 4 in
     let decode cs = decrypt cs 4330 len_iv in
-    let subrs = Hashtbl.create 256 and pos = ref 0 in
+    let subrs = Floats.create 256 and pos = ref 0 in
     (match Js.exec (Js.re {|\/Subrs\s+(\d+)|}) text with
      | Some at ->
        let entries, p = read_binary_entries text priv (Brr.Regexp.Result.start_index at)
            (Js.number (Option.get (Js.group at 1))) {|dup\s+(\d+)|} in
        (* (by number, as the indices of an array of JavaScript) *)
-       List.iter (fun (i, cs) -> Hashtbl.replace subrs (Js.number i) (decode cs)) entries;
+       List.iter (fun (i, cs) -> Floats.replace subrs (Js.number i) (decode cs)) entries;
        pos := p
      | None -> ());
-    let char_strings = Hashtbl.create 256 in
+    let char_strings = Js.Strings.create 256 in
     let cs_re = Js.re ~flags:"g" {|\/CharStrings\s+(\d+)[^]*?begin|} in
     Brr.Regexp.set_last_index cs_re !pos;
     match Js.exec cs_re text with
@@ -305,7 +322,7 @@ let parse_type1 bytes : (t, string) result =
     | Some cs_at ->
       let entries, _ = read_binary_entries text priv (Brr.Regexp.Result.stop_index cs_at)
           (Js.number (Option.get (Js.group cs_at 1))) {|\/([^\s/]+)|} in
-      List.iter (fun (name, cs) -> Hashtbl.replace char_strings (Jstr.to_string name) (decode cs)) entries;
+      List.iter (fun (name, cs) -> Js.Strings.replace char_strings (Jstr.to_string name) (decode cs)) entries;
       let font_matrix = Option.map (fun m ->
           Array.map Js.number (Js.split (Js.re {|\s+|}) (Jstr.trim (Option.get (Js.group m 1)))))
           (Js.exec (Js.re {|\/FontMatrix\s*\[\s*([^\]]+)\]|}) clear) in
@@ -314,4 +331,4 @@ let parse_type1 bytes : (t, string) result =
         | _ -> 1000. in
       Ok { encoding = parse_encoding clear; units_per_em;
            outline = (fun name ->
-               if Hashtbl.mem char_strings name then Some (outline char_strings subrs name) else None) }
+               if Js.Strings.mem char_strings name then Some (outline char_strings subrs name) else None) }

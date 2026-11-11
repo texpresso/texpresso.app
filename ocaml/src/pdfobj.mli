@@ -14,6 +14,12 @@
 (** The references: "@name" of dvipdfmx (an object number), or "N G R". *)
 type ref_key = Num_ref of int | Text_ref of string
 
+val equal_ref_key : ref_key -> ref_key -> bool
+
+(** Tables of references, and of object numbers. *)
+module Refs : Hashtbl.S with type key = ref_key
+module Objects : Hashtbl.S with type key = int option
+
 type value =
   | Num of float
   | Bool of bool
@@ -29,7 +35,7 @@ type value =
 (** A dictionary: entries in the order they were made (a Map of
     JavaScript), and for streams, images and forms what else they have. *)
 and dict = {
-  entries : (string, value * int) Hashtbl.t;  (** key → value, rank in order *)
+  entries : (value * int) Js.Strings.t;        (** key → value, rank in order *)
   order : string Dynarray.t;                   (** keys by rank (stale ranks skipped) *)
   mutable stream : string option;
   mutable file : string option;     (** pdf:image: the file (UTF-8) *)
@@ -46,6 +52,8 @@ and xform = {
 
 (** A form recorded from DVI: the offsets of its contents, and the font then. *)
 and dvi = { start : int; end_ : int; font : int }
+
+val equal_dvi : dvi -> dvi -> bool
 
 (** {1 Dictionaries} *)
 
@@ -83,11 +91,11 @@ type form = { num : int option; dict : dict; start : int; font : int }
     numbers: None for the undefined of JavaScript (@resources named as an
     object). *)
 type store = {
-  names : (string, int) Hashtbl.t;           (** @name → object number *)
-  objects : (int option, value) Hashtbl.t;   (** object number → value *)
+  names : int Js.Strings.t;                  (** @name → object number *)
+  objects : value Objects.t;                 (** object number → value *)
   mutable count : int;
   page_resources : dict;
-  mutable missing : (ref_key, unit) Hashtbl.t option;
+  mutable missing : unit Refs.t option;
     (** the objects referred to but not defined yet, while a page is drawn
         (to draw it again once they are) *)
   mutable forms : form list;  (** being recorded, the last first *)

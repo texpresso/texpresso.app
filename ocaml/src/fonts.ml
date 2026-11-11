@@ -16,11 +16,36 @@ type def = Tfm of tfm_def | Native of native_def
 
 let def_name = function Tfm d -> d.name | Native d -> d.name
 
+(* Definitions in the order of the polymorphic compare: by constructor,
+   then fields *)
+let compare_def a b = match a, b with
+  | Tfm a, Tfm b ->
+    let c = Int.compare a.id b.id in if c <> 0 then c else
+    let c = Int32.compare a.checksum b.checksum in if c <> 0 then c else
+    let c = Int.compare a.scale b.scale in if c <> 0 then c else
+    let c = Int.compare a.design_size b.design_size in if c <> 0 then c else
+    let c = String.compare a.name b.name in if c <> 0 then c else
+    Bool.compare a.opentype b.opentype
+  | Native a, Native b ->
+    let c = Int.compare a.id b.id in if c <> 0 then c else
+    let c = Int.compare a.size b.size in if c <> 0 then c else
+    let c = Int.compare a.flags b.flags in if c <> 0 then c else
+    let c = String.compare a.name b.name in if c <> 0 then c else
+    let c = Int.compare a.index b.index in if c <> 0 then c else
+    let c = Option.compare Int32.compare a.rgba b.rgba in if c <> 0 then c else
+    let c = Int.compare a.extend b.extend in if c <> 0 then c else
+    let c = Int.compare a.slant b.slant in if c <> 0 then c else
+    Int.compare a.embolden b.embolden
+  | Tfm _, Native _ -> -1
+  | Native _, Tfm _ -> 1
+
 (* Tables of fonts and of glyphs, hashed cheaply (a font is looked up for
    each glyph drawn): definitions by their id and size, equal when equal *)
+let equal_def a b = a == b || compare_def a b = 0
+
 module Defs = Hashtbl.Make (struct
     type t = def
-    let equal (a : def) b = a == b || a = b
+    let equal = equal_def
     let hash = function Tfm d -> d.id * 65599 + d.scale | Native d -> d.id * 65599 + d.size
   end)
 
@@ -28,7 +53,7 @@ module Defs = Hashtbl.Make (struct
 type entry = { file : string option; encoding : string option; slant : float; extend : float }
 
 let parse_font_map text =
-  let map = Hashtbl.create 1024 in
+  let map = Js.Strings.create 1024 in
   List.iter (fun line ->
       if line <> "" && not (String.contains "%#*;" line.[0]) then begin
         (* Fields: tfm name, PostScript name, "<instructions>", <files *)
@@ -53,7 +78,7 @@ let parse_font_map text =
                 else { e with file = Some file }
               else e)
               { file = None; encoding = None; slant = 0.; extend = 1. } rest in
-          if not (Hashtbl.mem map name) then Hashtbl.replace map name entry
+          if not (Js.Strings.mem map name) then Js.Strings.replace map name entry
       end)
     (String.split_on_char '\n' text);
   map
@@ -62,7 +87,7 @@ let parse_font_map text =
 let parse_enc text =
   let body = Js.replace (Js.re ~flags:"gm" "%.*$") ~by:"" (Jstr.v text) in
   let open_ = Option.value (Jstr.find_sub ~sub:(Jstr.v "[") body) ~default:(-1) in
-  let close = Option.value (Jstr.find_sub ~start:(max 0 open_) ~sub:(Jstr.v "]") body) ~default:(-1) in
+  let close = Option.value (Jstr.find_sub ~start:(Int.max 0 open_) ~sub:(Jstr.v "]") body) ~default:(-1) in
   (* (slice(open + 1, close): close -1 counts from the end) *)
   let n = Jstr.length body in
   let stop = if close < 0 then n + close else close in
@@ -162,32 +187,32 @@ type cmap = {
 }
 
 (* A file parsed once, by the parser of its kind *)
-type 'a files = (string, 'a option Fut.t) Hashtbl.t
+type 'a files = 'a option Fut.t Js.Strings.t
 
 type t = {
   load_file : string -> bytes option Fut.t;
   tfms : Tfm.t files; type1s : Type1.t files; encodings : string array files;
-  maps : (string, entry) Hashtbl.t files; open_type_files : Jv.t files;
-  metrics_by_name : (string, metrics option) Hashtbl.t;  (* tfm name → metrics *)
+  maps : entry Js.Strings.t files; open_type_files : Jv.t files;
+  metrics_by_name : metrics option Js.Strings.t;  (* tfm name → metrics *)
   faces : face option Defs.t;
   mutable last_face : (def * face option) option; (* the face looked up last *)
-  mutable font_map : (string, entry) Hashtbl.t Fut.t option;
-  open_types : (string, Jv.t) Hashtbl.t;  (* native font name → OpenType font, once loaded *)
-  cmaps : (string, cmap option) Hashtbl.t;
+  mutable font_map : entry Js.Strings.t Fut.t option;
+  open_types : Jv.t Js.Strings.t;  (* native font name → OpenType font, once loaded *)
+  cmaps : cmap option Js.Strings.t;
 }
 
 let create load_file =
-  { load_file; tfms = Hashtbl.create 64; type1s = Hashtbl.create 64; encodings = Hashtbl.create 16;
-    maps = Hashtbl.create 1; open_type_files = Hashtbl.create 16;
-    metrics_by_name = Hashtbl.create 64; faces = Defs.create 64; last_face = None; font_map = None;
-    open_types = Hashtbl.create 16; cmaps = Hashtbl.create 16 }
+  { load_file; tfms = Js.Strings.create 64; type1s = Js.Strings.create 64; encodings = Js.Strings.create 16;
+    maps = Js.Strings.create 1; open_type_files = Js.Strings.create 16;
+    metrics_by_name = Js.Strings.create 64; faces = Defs.create 64; last_face = None; font_map = None;
+    open_types = Js.Strings.create 16; cmaps = Js.Strings.create 16 }
 
 let warn parts = Brr.Console.warn parts
 
 (* The parse of a file: parse gives Error (a message, or the error of
    JavaScript) when it fails *)
 let load ?(quiet = false) t (files : 'a files) name (parse : bytes -> ('a, Jv.t) result Fut.t) : 'a option Fut.t =
-  match Hashtbl.find_opt files name with
+  match Js.Strings.find_opt files name with
   | Some f -> f
   | None ->
     let f = Fut.bind (t.load_file name) (function
@@ -199,7 +224,7 @@ let load ?(quiet = false) t (files : 'a files) name (parse : bytes -> ('a, Jv.t)
               | Ok v -> Some v
               | Error err -> warn [Jv.of_string ("renderer: cannot parse " ^ name ^ ":"); err]; None)
             (try parse bytes with Jv.Error e -> Fut.return (Error (Jv.repr e)))) in
-    Hashtbl.replace files name f;
+    Js.Strings.replace files name f;
     f
 
 let sync f bytes = Fut.return (match f bytes with
@@ -212,7 +237,7 @@ let load_font_map t =
   match t.font_map with
   | Some m -> m
   | None ->
-    let m = Fut.map (function Some m -> m | None -> Hashtbl.create 1)
+    let m = Fut.map (function Some m -> m | None -> Js.Strings.create 1)
         (load t t.maps "pdftex.map" (sync (fun b -> Ok (parse_font_map (latin1 b))))) in
     t.font_map <- Some m;
     m
@@ -232,7 +257,7 @@ let open_type t name =
     | [] -> warn [Jstr.v ("renderer: missing native font " ^ name)]; Fut.return None
     | file :: rest ->
       Fut.bind (load ~quiet:true t t.open_type_files file parse) (function
-          | Some font -> Hashtbl.replace t.open_types name font; Fut.return (Some font)
+          | Some font -> Js.Strings.replace t.open_types name font; Fut.return (Some font)
           | None -> try_files rest) in
   try_files (native_file_names name)
 
@@ -249,19 +274,19 @@ let open_type_metrics t name =
    LuaTeX's OpenType fonts, the advances of their glyphs). *)
 let prepare_metrics t (defs : def list) =
   let todo = List.filter_map (function
-      | Tfm d when not (Hashtbl.mem t.metrics_by_name d.name) -> Some d | _ -> None) defs in
+      | Tfm d when not (Js.Strings.mem t.metrics_by_name d.name) -> Some d | _ -> None) defs in
   Fut.map ignore (Fut.of_list (List.map (fun (d : tfm_def) ->
       let m = if d.opentype then open_type_metrics t d.name
         else Fut.map (Option.map (fun (tfm : Tfm.t) -> { width = tfm.width }))
             (load t t.tfms (d.name ^ ".tfm") (sync Tfm.parse_tfm)) in
-      Fut.map (fun m -> Hashtbl.replace t.metrics_by_name d.name m) m)
+      Fut.map (fun m -> Js.Strings.replace t.metrics_by_name d.name m) m)
       todo))
 
-let metrics t def = Option.join (Hashtbl.find_opt t.metrics_by_name (def_name def))
+let metrics t def = Option.join (Js.Strings.find_opt t.metrics_by_name (def_name def))
 
 let type1_face t (d : tfm_def) =
   Fut.bind (load_font_map t) (fun map ->
-      let entry = Hashtbl.find_opt map d.name in
+      let entry = Js.Strings.find_opt map d.name in
       let file = match entry with Some { file = Some f; _ } -> f | _ -> d.name ^ ".pfb" in
       Fut.bind (load t t.type1s file (sync Type1.parse_type1)) (function
           | None -> Fut.return None
@@ -299,7 +324,7 @@ let native_face t def =
 
 (* Load what is needed to draw the given fonts. *)
 let prepare_faces t (defs : def list) =
-  let todo = List.sort_uniq compare (List.filter (fun d -> not (Defs.mem t.faces d)) defs) in
+  let todo = List.sort_uniq compare_def (List.filter (fun d -> not (Defs.mem t.faces d)) defs) in
   Fut.map ignore (Fut.of_list (List.map (fun def ->
       let face = match def with
         | Tfm d when not d.opentype -> type1_face t d
@@ -310,31 +335,31 @@ let prepare_faces t (defs : def list) =
 (* The characters and glyphs of a native font already loaded (by a page
    drawn), or None *)
 let cmap t name =
-  match Hashtbl.find_opt t.cmaps name with
+  match Js.Strings.find_opt t.cmaps name with
   | Some c -> c
   | None ->
-    match Hashtbl.find_opt t.open_types name with
+    match Js.Strings.find_opt t.open_types name with
     | None -> None
     | Some font ->
       let tables = Jv.get font "tables" in
       let cm = Jv.get tables "cmap" in
       let map = if Jv.is_none cm || Jv.is_none (Jv.get cm "glyphIndexMap") then Jv.obj [||] else Jv.get cm "glyphIndexMap" in
-      let chars = Hashtbl.create 256 in
+      let chars = Js.Ints.create 256 in
       Array.iter (fun e ->
           let c = Js.number (Jv.to_jstr (Jv.Jarray.get e 0)) and id = Jv.to_int (Jv.Jarray.get e 1) in
-          match Hashtbl.find_opt chars id with
+          match Js.Ints.find_opt chars id with
           | Some c' when not (c < c') -> ()
-          | _ -> Hashtbl.replace chars id c)
+          | _ -> Js.Ints.replace chars id c)
         (Jv.to_array Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| map |]));
       let c = Some {
           cmap_units_per_em = units_per_em font;
           glyph = (fun c -> let v = Jv.get map (string_of_int c) in if Jv.is_none v then 0 else Jv.to_int v);
-          char = (fun id -> match Hashtbl.find_opt chars id with Some c -> int_of_float c | None -> -1);
+          char = (fun id -> match Js.Ints.find_opt chars id with Some c -> int_of_float c | None -> -1);
           advance = (fun id ->
               if id < num_glyphs font then
                 let a = Jv.get (glyph_of font id) "advanceWidth" in if Jv.is_none a then 0. else Jv.to_float a
               else 0.) } in
-      Hashtbl.replace t.cmaps name c;
+      Js.Strings.replace t.cmaps name c;
       c
 
 (* A glyph: its path in glyph units (y up), the bounds (None: empty), the

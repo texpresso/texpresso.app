@@ -3,6 +3,23 @@
 (* The references: "@name" of dvipdfmx (an object number), or "N G R" *)
 type ref_key = Num_ref of int | Text_ref of string
 
+let equal_ref_key a b = match a, b with
+  | Num_ref a, Num_ref b -> Int.equal a b
+  | Text_ref a, Text_ref b -> String.equal a b
+  | _ -> false
+
+(* Tables of references, and of object numbers *)
+module Refs = Hashtbl.Make (struct
+    type t = ref_key
+    let equal = equal_ref_key
+    let hash = function Num_ref n -> n | Text_ref s -> String.hash s
+  end)
+module Objects = Hashtbl.Make (struct
+    type t = int option
+    let equal = Option.equal Int.equal
+    let hash = function Some n -> n | None -> -1
+  end)
+
 type value =
   | Num of float
   | Bool of bool
@@ -18,7 +35,7 @@ type value =
 (* A dictionary: entries in the order they were made (a Map of JavaScript),
    and for streams, images and forms what else they have *)
 and dict = {
-  entries : (string, value * int) Hashtbl.t;  (* key → value, rank in order *)
+  entries : (value * int) Js.Strings.t;        (* key → value, rank in order *)
   order : string Dynarray.t;                   (* keys by rank (stale ranks skipped) *)
   mutable stream : string option;
   mutable file : string option;     (* pdf:image: the file (UTF-8) *)
@@ -36,23 +53,25 @@ and xform = {
 (* A form recorded from DVI: the offsets of its contents, and the font then *)
 and dvi = { start : int; end_ : int; font : int }
 
-let new_dict () =
-  { entries = Hashtbl.create 8; order = Dynarray.create (); stream = None; file = None; xf = None; dvi = None }
+let equal_dvi a b = Int.equal a.start b.start && Int.equal a.end_ b.end_ && Int.equal a.font b.font
 
-let get (d : dict) key = Option.map fst (Hashtbl.find_opt d.entries key)
+let new_dict () =
+  { entries = Js.Strings.create 8; order = Dynarray.create (); stream = None; file = None; xf = None; dvi = None }
+
+let get (d : dict) key = Option.map fst (Js.Strings.find_opt d.entries key)
 let set (d : dict) key v =
-  match Hashtbl.find_opt d.entries key with
-  | Some (_, rank) -> Hashtbl.replace d.entries key (v, rank)
+  match Js.Strings.find_opt d.entries key with
+  | Some (_, rank) -> Js.Strings.replace d.entries key (v, rank)
   | None ->
-    Hashtbl.replace d.entries key (v, Dynarray.length d.order);
+    Js.Strings.replace d.entries key (v, Dynarray.length d.order);
     Dynarray.add_last d.order key
-let delete (d : dict) key = Hashtbl.remove d.entries key
+let delete (d : dict) key = Js.Strings.remove d.entries key
 let iter f (d : dict) =
   (* (as a Map's iterator: entries set during the iteration come too) *)
   let i = ref 0 in
   while !i < Dynarray.length d.order do
     let key = Dynarray.get d.order !i in
-    (match Hashtbl.find_opt d.entries key with
+    (match Js.Strings.find_opt d.entries key with
      | Some (v, rank) when rank = !i -> f key v
      | _ -> ());
     incr i
@@ -116,7 +135,7 @@ let literal_string l =
           v := !v * 8 + Char.code t.[l.pos] - 48; l.pos <- l.pos + 1; incr k
         done;
         Buffer.add_char out (Char.chr (!v land 255))
-      | Some '\r' -> if ch l.pos = Some '\n' then l.pos <- l.pos + 1
+      | Some '\r' -> if (match ch l.pos with Some '\n' -> true | _ -> false) then l.pos <- l.pos + 1
       | Some '\n' | None -> ()
       | Some e -> Buffer.add_char out e
     end
@@ -131,7 +150,7 @@ let hex_string l =
   let close = match String.index_from_opt t l.pos '>' with Some i -> i | None -> -1 in
   let end_ = if close < 0 || close > l.end_ then l.end_ else close in
   let hex = Buffer.create 16 in
-  for i = l.pos + 1 to min end_ (String.length t) - 1 do if hex_value t.[i] >= 0 then Buffer.add_char hex t.[i] done;
+  for i = l.pos + 1 to Int.min end_ (String.length t) - 1 do if hex_value t.[i] >= 0 then Buffer.add_char hex t.[i] done;
   if Buffer.length hex mod 2 = 1 then Buffer.add_char hex '0';
   l.pos <- end_ + 1;
   let hex = Buffer.contents hex in
@@ -201,7 +220,7 @@ let at_ text sub p =
 let index_sub text sub from =
   let n = String.length text in
   let rec go p = if p + String.length sub > n then -1 else if at_ text sub p then p else go (p + 1) in
-  go (max 0 from)
+  go (Int.max 0 from)
 let last_index_sub text sub =
   let rec go p = if p < 0 then -1 else if at_ text sub p then p else go (p - 1) in
   go (String.length text - String.length sub)
@@ -312,19 +331,19 @@ type form = { num : int option; dict : dict; start : int; font : int }
    numbers: None for the undefined of JavaScript (@resources named as an
    object). *)
 type store = {
-  names : (string, int) Hashtbl.t;           (* @name → object number *)
-  objects : (int option, value) Hashtbl.t;   (* object number → value *)
+  names : int Js.Strings.t;                  (* @name → object number *)
+  objects : value Objects.t;                 (* object number → value *)
   mutable count : int;
   page_resources : dict;
   (* The objects referred to but not defined yet, while a page is drawn
      (render.ml): LuaTeX's XDV defines pgf's resources at the end *)
-  mutable missing : (ref_key, unit) Hashtbl.t option;
+  mutable missing : unit Refs.t option;
   (* Forms being recorded (pdf:bxobj ... pdf:exobj), the last first *)
   mutable forms : form list;
 }
 
 let create () =
-  { names = Hashtbl.create 64; objects = Hashtbl.create 64; count = 0;
+  { names = Js.Strings.create 64; objects = Objects.create 64; count = 0;
     page_resources = new_dict (); missing = None; forms = [] }
 
 let current_resources s =
@@ -339,9 +358,9 @@ let current_resources s =
 let ref_ s name =
   if name = "resources" then Dict (current_resources s)
   else
-    let num = match Hashtbl.find_opt s.names name with
+    let num = match Js.Strings.find_opt s.names name with
       | Some n -> n
-      | None -> s.count <- s.count + 1; Hashtbl.replace s.names name s.count; s.count in
+      | None -> s.count <- s.count + 1; Js.Strings.replace s.names name s.count; s.count in
     Ref (Num_ref num)
 
 let resolver s = Some { ref = ref_ s }
@@ -350,9 +369,9 @@ let resolve s value =
   let rec go i value =
     match value with
     | Some (Ref key) when i < 8 ->
-      let v = match key with Num_ref n -> Hashtbl.find_opt s.objects (Some n) | Text_ref _ -> None in
+      let v = match key with Num_ref n -> Objects.find_opt s.objects (Some n) | Text_ref _ -> None in
       let v = match v with Some Null | None ->
-        (match s.missing with Some m -> Hashtbl.replace m key () | None -> ()); Null
+        (match s.missing with Some m -> Refs.replace m key () | None -> ()); Null
         | Some v -> v in
       go (i + 1) (Some v)
     | Some v -> v
@@ -390,8 +409,8 @@ let obj s args =
        | Dict d when kw >= 0 ->
          let data = ref (kw + 6) in
          let at i = if i >= 0 && i < String.length rest then Some rest.[i] else None in
-         if at !data = Some '\r' then incr data;
-         if at !data = Some '\n' then incr data;
+         if (match at !data with Some '\r' -> true | _ -> false) then incr data;
+         if (match at !data with Some '\n' -> true | _ -> false) then incr data;
          let end_ = ref (last_index_sub rest "endstream") in
          let data = !data in
          if !end_ < data then end_ := String.length rest;
@@ -400,7 +419,7 @@ let obj s args =
          if !end_ > data && crlf (!end_ - 1) then decr end_;
          d.stream <- Some (if !end_ > data then String.sub rest data (!end_ - data) else "")
        | _ -> ());
-      Hashtbl.replace s.objects num value
+      Objects.replace s.objects num value
 
 let resources_re = Js.re {|^\s*@resources(?=[\s<]|$)|}
 
@@ -411,7 +430,7 @@ let put s args =
     | None ->
       match parse_name s args with
       | None -> None
-      | Some (num, rest) -> Some (Hashtbl.find_opt s.objects num, num, false, rest) in
+      | Some (num, rest) -> Some (Objects.find_opt s.objects num, num, false, rest) in
   match start with
   | None -> ()
   | Some (target, num, resources, rest) ->
@@ -422,7 +441,7 @@ let put s args =
       | None -> ()
       | Some value ->
         (match !target, value with
-         | None, _ when num <> None -> Hashtbl.replace s.objects num value; target := Some value
+         | None, _ when Option.is_some num -> Objects.replace s.objects num value; target := Some value
          | Some (Dict t), Dict v -> merge_dict t v resources
          | Some (Array t), Array v -> Dynarray.append_array t (Dynarray.to_array v)
          | Some (Array t), v -> Dynarray.add_last t v
@@ -442,7 +461,7 @@ let stream s args =
       delete dict "Filter";
       delete dict "DecodeParms";
       dict.stream <- Some data;
-      Hashtbl.replace s.objects num (Dict dict)
+      Objects.replace s.objects num (Dict dict)
     | _ -> ()
 
 (* pdf:image @name ...: a named image, for pdf:uxobj *)
@@ -452,7 +471,7 @@ let image s num xf file =
   set dict "Subtype" (Name "Image");
   dict.file <- Some file;
   dict.xf <- Some xf;
-  Hashtbl.replace s.objects num (Dict dict)
+  Objects.replace s.objects num (Dict dict)
 
 let floats a = Array (Dynarray.of_list (List.map (fun f -> Num f) (Array.to_list a)))
 
@@ -484,7 +503,7 @@ let end_form s args end_ =
      | Some (Dict attr) -> merge_dict form.dict attr false
      | _ -> ());
     form.dict.dvi <- Some { start = form.start; end_; font = form.font };
-    Hashtbl.replace s.objects form.num (Dict form.dict);
+    Objects.replace s.objects form.num (Dict form.dict);
     true
 
 (* The values as JavaScript sees them in arithmetic and tests. A value of
