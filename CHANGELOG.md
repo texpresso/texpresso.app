@@ -5,6 +5,19 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **An edit of a preamble restarts close to it.** The engine takes a
+  snapshot when it reads the project after 150 ms of work since the last
+  one: between the packages of a preamble, not only at the pages. A
+  beamer talk with luatexja, an edit of its preamble: page 17 again in
+  1.95 s instead of 3.4 s (XeTeX with xeCJK: 0.73 s instead of 1.4 s).
+  These snapshots cost memory (60 to 110 MB for luatexja and ctex
+  documents), so the snapshots merged are now those freeing the most
+  memory for the gap they leave (commode's `retcon_trail_history`): the
+  talk with its caches takes 693 MB (733 MB with the merges by gaps
+  alone, 648 MB without these snapshots).
+
 ## 2026-11-12: public-beta7
 
 - **A label in the header says which version this is**: BETA on

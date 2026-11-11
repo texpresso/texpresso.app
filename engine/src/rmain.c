@@ -48,6 +48,7 @@ int luatex_main(int argc, char **argv);
 #include <sys/stat.h>
 #include <unistd.h>
 #include <limits.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stddef.h>
 #include <strings.h>
@@ -200,6 +201,10 @@ typedef struct {
   // Step at which the checkpoint was taken
   unsigned int cycle;
 
+  // The history of the trail then (retcon_trail_history, less what merges
+  // freed since: see snapshot_merge_one)
+  size_t history;
+
   // The mark it was taken for (kept until the mark is taken again), or -1
   int mark;
 
@@ -276,6 +281,8 @@ struct
   bool want_snapshot;
   // The mark that requested it, or -1; the mark of the one being taken
   int snapshot_mark, taking_mark;
+  // The time the steps took since the last snapshot (see observe)
+  int work_ms;
 
   // Earliest step that read input changed by tex_set_file (NO_CYCLE if none)
   unsigned int invalid_cycle;
@@ -1050,6 +1057,21 @@ static void entry_copy(struct vfs_entry *e, size_t from, void *data, size_t n)
   }
 }
 
+// The work after which reading the project takes a snapshot, in ms
+// (SNAPSHOT_WORK_MS, 0: never)
+static int snapshot_work_ms(void)
+{
+  static int ms = -1;
+  if (ms < 0)
+  {
+    const char *v = getenv("SNAPSHOT_WORK_MS");
+    ms = v ? atoi(v) : 150;
+    if (ms == 0)
+      ms = INT_MAX;
+  }
+  return ms;
+}
+
 // The engine reads the text of [h] from its position: the read is tracked
 // for the invalidation, and the marks are checked
 static void observe(handle_t *h, size_t n)
@@ -1075,6 +1097,13 @@ static void observe(handle_t *h, size_t n)
       request_snapshot();
     }
   }
+  // A snapshot when a file of the project is read after a long stretch of
+  // work (the packages of a preamble, a long page): an edit of the text
+  // after it restarts from there. Edits are only in the files of the
+  // project, not in those of the bundle, nor in those TeX writes.
+  if (h->text && strncmp(e->path, "bundle://", 9) != 0 &&
+      state.work_ms >= snapshot_work_ms() && !state.want_snapshot)
+    request_snapshot();
 }
 
 // A file of the VFS opened for reading, whose reads are tracked if [text]
@@ -3036,11 +3065,13 @@ static const struct retcon_trail_outside outside = {
   outside_save, outside_restore, outside_release, NULL
 };
 
-// Snapshots are taken at every page, so they have to be thinned out. When
-// all slots are used, the snapshot whose removal leaves the smallest gap goes
-// (the one being taken counts): they stay spread over the run, and an edit
-// anywhere restarts close to it. The first one, and the latest ones taken for
-// marks (the cursor, \begin{document}), are kept.
+// Snapshots are taken at every page, and when the project is read after a
+// long stretch of work (see observe), so they have to be thinned out. When
+// all slots are used, the snapshot whose removal leaves the smallest gap
+// for the memory it frees goes (the one being taken counts, see
+// snapshot_merge_one): they stay spread over the run, and an edit anywhere
+// restarts close to it. The first one, and the latest ones taken for marks
+// (the cursor, \begin{document}), are kept.
 // Over [memory_limit] bytes (0: none), at a snapshot, the history of the run
 // (the trail and the blocks kept for backtracks) shrinks: snapshots are
 // merged, chosen as above, until it is under the limit again (merging two
@@ -3068,27 +3099,47 @@ size_t tex_memory(void)
   return retcon_trail_footprint() >> 20;
 }
 
-// Merge the snapshot whose removal leaves the smallest gap into the one
-// before it (not the first, nor those of marks): false if there is none
+// What the history grew by from snapshot [i] to the next one (or now)
+static size_t snapshot_growth(int i)
+{
+  size_t next = i + 1 < state.snapshot_count ? state.snapshots[i + 1]->history
+                                             : retcon_trail_history();
+  size_t at = state.snapshots[i]->history;
+  return next > at ? next - at : 0;
+}
+
+// Merge a snapshot into the one before it (not the first, nor those of
+// marks): false if there is none. The one merged leaves the smallest gap
+// for the memory it frees: at most the smaller of the two histories
+// merged, the words logged in both (plus 1 MB: between snapshots costing
+// little, the smallest gap). The snapshots of a preamble, between which Lua
+// and TeX rewrite the data of the format and of the packages, cost much more
+// than those of the pages.
 static bool snapshot_merge_one(void)
 {
   int victim = -1;
-  unsigned int best = UINT_MAX;
+  double best = INFINITY;
   for (int i = 1; i < state.snapshot_count; i++)
   {
     if (state.snapshots[i]->mark >= 0)
       continue;
     unsigned int next = i + 1 < state.snapshot_count ? state.snapshots[i + 1]->cycle : state.cycle;
-    unsigned int gap = next - state.snapshots[i - 1]->cycle;
-    if (gap < best)
+    size_t a = snapshot_growth(i - 1), b = snapshot_growth(i);
+    double score = (next - state.snapshots[i - 1]->cycle) / ((double)(a < b ? a : b) + (1 << 20));
+    if (score < best)
     {
-      best = gap;
+      best = score;
       victim = i;
     }
   }
   if (victim < 0)
     return false;
+  size_t before = retcon_trail_history();
   retcon_trail_drop(victim);
+  // (what the merge freed is no longer in the histories of those after)
+  size_t freed = before > retcon_trail_history() ? before - retcon_trail_history() : 0;
+  for (int i = victim; i < state.snapshot_count; i++)
+    state.snapshots[i]->history -= freed < state.snapshots[i]->history ? freed : state.snapshots[i]->history;
   return true;
 }
 
@@ -3151,6 +3202,8 @@ static void snapshot_push(void)
   state.taking_mark = mark;
   retcon_trail_checkpoint();
   state.taking_mark = -1;
+  state.snapshots[state.snapshot_count - 1]->history = retcon_trail_history();
+  state.work_ms = 0;
 }
 
 static int elapsed_ms(void)
@@ -3479,6 +3532,7 @@ static bool rollback(void)
   truncate_clock();
   state.want_snapshot = false;
   state.snapshot_mark = -1;
+  state.work_ms = 0;
   state.page_done = false;
   free(state.fatal);
   state.fatal = NULL;
@@ -4166,6 +4220,7 @@ static int drive(void)
     elapsed_ms();
     int r = run_engine();
     int elapsed = elapsed_ms();
+    state.work_ms += elapsed;
     post_pending_error();
 #ifdef RETCON_LUATEX
     post_errors();
@@ -4537,6 +4592,9 @@ int main(int argc, char **argv)
     script.input = input_file;
     script.versions = argv + 3;
     script.count = argc - 3;
+    const char *limit = getenv("MEMORY_LIMIT_MB");
+    if (limit)
+      tex_set_memory_limit(atoi(limit));
     const char *cursor = getenv("CURSOR");
     if (cursor)
       tex_set_cursor(input_file, atoi(cursor));
