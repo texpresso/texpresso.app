@@ -408,6 +408,12 @@ int retcon_io_fileno(FILE *f)
   return h == &lio_terminal ? 1 : LIO_FD_BASE + (int)(h - handles);
 }
 
+// The modification time of a file (see BUNDLE_TIME)
+static time_t lio_mtime(struct vfs_entry *e)
+{
+  return e && strncmp(e->path, "bundle://", 9) == 0 ? BUNDLE_TIME : state.document_time;
+}
+
 static handle_t *lio_fd(int fd)
 {
   return fd >= LIO_FD_BASE && fd < LIO_FD_BASE + MAX_HANDLES ? &handles[fd - LIO_FD_BASE] : NULL;
@@ -422,7 +428,7 @@ int retcon_io_fstat(int fd, struct stat *st)
   memset(st, 0, sizeof *st);
   st->st_mode = S_IFREG | 0644;
   st->st_size = lio_reading(h) ? handle_length(h) : retcon_io_ftello((FILE *)h);
-  st->st_mtime = state.document_time;
+  st->st_mtime = lio_mtime(h->entry);
   return 0;
 }
 
@@ -729,6 +735,7 @@ static bool lio_dir(const char *path)
     }                                                           \
     st->st_mode = S_IFREG | 0644;                               \
     st->st_size = entry_length(e);                              \
+    st->st_mtime = lio_mtime(e);                                \
     return 0;                                                   \
   }
 

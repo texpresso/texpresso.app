@@ -17,6 +17,14 @@ wrong or new, and its consequences. Known problems are in
   memory for the gap they leave (commode's `retcon_trail_history`): the
   talk with its caches takes 693 MB (733 MB with the merges by gaps
   alone, 648 MB without these snapshots).
+- **LuaLaTeX's font caches are used in the app.** The engine gave every
+  file the time of the compile as its modification time, so luaotfload
+  found each font newer than its cache and made it again at every compile:
+  the caches of luatex-cache.tar (Harano Aji, Fandol, Latin Modern) were
+  never used in the browser, only by the native and node drivers, whose
+  time is fixed. The files of the bundle have a fixed time now, the one
+  the caches are made with (`BUNDLE_TIME`); those of the project keep the
+  compile's.
 
 ## 2026-11-12: public-beta7
 

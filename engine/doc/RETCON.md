@@ -188,7 +188,9 @@ the bundle has luatexja, `deploy/luatex-format.sh` makes them with
 `deploy/luatex-ja.tex`, and those of ctex's Fandol fonts with
 `deploy/luatex-zh.tex` (a ctex document: 500 MB, 345 MB with them). The
 worker gives the caches a run writes to the next runs of the session
-(`engineFiles`).
+(`engineFiles`). luaotfload uses a cache if the font's size and modification
+time are those in it: the files of the bundle have a fixed time
+(`BUNDLE_TIME`, `lio_mtime`), the one the deployed caches are made with.
 
 Garbage and snapshots. Lua's garbage alive when a snapshot is taken is part
 of it: the snapshot keeps it, and the collector's stores to free it later
