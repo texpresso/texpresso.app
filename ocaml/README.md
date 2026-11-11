@@ -64,10 +64,14 @@ list) stay `Jv.t`.
 The hot paths (rendering, layout, the caret, scanning XDV, spelling, the
 log) are as fast as the JavaScript they replaced, or close, given these:
 
-- **Polymorphic hashing and comparison are slow** (`caml_hash`,
-  `caml_compare_val`): tables of ints are `Hashtbl.Make` with an int hash
-  (`Fonts.Ints`), tables of strings are `Js.Tbl` (a Map). `Jstr.equal` is
-  polymorphic: use `Js.Str.equal`.
+- **No polymorphic comparison or hashing** (`caml_compare_val`,
+  `caml_hash`: slow, and they allocate): `=`, `<`, `compare` only at the
+  types the compiler specializes (ints, floats, strings, constant
+  constructors); otherwise `Js.Str.equal` (`Jstr.equal` is polymorphic),
+  `Option.is_none`, a `match`, an equality of the type; `Int.min`, not
+  `min`; tables are `Js.Ints`, `Js.Strings`, `Js.Tbl` (a Map) or a
+  `Hashtbl.Make`. `make polycheck` lists what is left; one meant is
+  marked `[@poly]`, with why.
 - **Brr calls methods by name**, converting the name at each call
   (`Jv.call r "exec"`): calls made per item go through externals of
   `runtime.js` (`Js.exec`, `Canvas.transform`, the DataView reads of
