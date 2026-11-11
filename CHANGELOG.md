@@ -5,7 +5,7 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased
+## 2026-11-12: public-beta7
 
 - **A label in the header says which version this is**: BETA on
   edit.texpresso.app, TEST on test.texpresso.app (and PREPROD), by the
