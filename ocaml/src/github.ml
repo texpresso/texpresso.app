@@ -44,7 +44,7 @@ let to_base64 (bytes : Tarray.uint8) =
   else begin
     let n = Tarray.length bytes and parts = ref [] and i = ref 0 in
     while !i < n do
-      parts := Js.latin1 (Tarray.sub ~start:!i ~stop:(min n (!i + 0x8000)) bytes) :: !parts;
+      parts := Js.latin1 (Tarray.sub ~start:!i ~stop:(Int.min n (!i + 0x8000)) bytes) :: !parts;
       i := !i + 0x8000
     done;
     Jv.to_jstr (Jv.apply (Jv.get Jv.global "btoa") [| Jv.of_jstr (Jstr.concat (List.rev !parts)) |])
@@ -98,7 +98,7 @@ let call ?(meth = "GET") ?body ?(raw = false) ?token path : Jv.t Fut.or_error =
   else begin
     let headers = Jv.obj [| "Authorization", Jv.of_jstr (Jstr.append (v "Bearer ") (text token));
                             "Accept", Jv.of_string (if raw then "application/vnd.github.raw+json" else "application/vnd.github+json") |] in
-    if body <> None then Jv.set headers "Content-Type" (Jv.of_string "application/json");
+    if Option.is_some body then Jv.set headers "Content-Type" (Jv.of_string "application/json");
     let* response = await_js (Jv.apply (Jv.get Jv.global "fetch") [|
         Jv.of_jstr (Jstr.append (api ()) path);
         Jv.obj [| "method", Jv.of_string meth; "headers", headers; "cache", Jv.of_string "no-cache";
@@ -208,7 +208,7 @@ let list t commit =
     let all = List.filter_map (fun e ->
         let path = str_field e "path" and size = Jv.get e "size" in
         if Jv.strict_equal (Jv.get e "type") (Jv.of_string "blob") && not (Jv.strict_equal (Jv.get e "mode") (Jv.of_string "120000"))
-           && Jstr.starts_with ~prefix path && not (Jv.typeof size = v "number" && Jv.to_float size > max_size)
+           && Jstr.starts_with ~prefix path && not (Js.Str.equal (Jv.typeof size) (v "number") && Jv.to_float size > max_size)
         then Some (Jstr.slice ~start:(Jstr.length prefix) path, { sha = Jv.get e "sha"; mode = Jv.get e "mode" })
         else None)
         (Jv.to_list Fun.id (Jv.get tree "tree")) in
@@ -313,7 +313,7 @@ let pull t : pulled Fut.or_error =
             (match file with Some f -> Jv.set' next path (entry_of f) | None -> delete next path);
             each acc rest
           end else begin
-            let app_changed = if Js.truthy known then not (Jv.strict_equal app_sha (Jv.get known "sha")) else app <> None in
+            let app_changed = if Js.truthy known then not (Jv.strict_equal app_sha (Jv.get known "sha")) else Option.is_some app in
             let acc = match file, app with
               | _ when not app_changed -> (path, file, app, false) :: acc (* changed there only *)
               | None, _ -> delete next path; acc (* deleted there, edited here: kept *)
@@ -349,12 +349,12 @@ let pull t : pulled Fut.or_error =
             Jv.set' next path (entry_of f);
             if copy then entries := (Sync.conflict_name path, Option.get app) :: !entries
           | None ->
-            if app <> None then removed := path :: !removed;
+            if Option.is_some app then removed := path :: !removed;
             delete next path)
       ops fetched;
     let entries = List.rev !entries and removed = List.rev !removed in
-    if entries <> [] then t.hooks.apply entries;
-    if removed <> [] then t.hooks.remove_paths removed;
+    if not (List.is_empty entries) then t.hooks.apply entries;
+    if not (List.is_empty removed) then t.hooks.remove_paths removed;
     (* The files written before the base that says so (a reload in between:
        they would look changed here, and a commit undo the pull) *)
     let* () = Project.flush t.project in
@@ -379,7 +379,7 @@ let commit t message : (Jv.t * int * pulled option) Fut.or_error =
       if stop then ok (Jv.null, 0, pulled)
       else
         let* changes = changes t in
-        if changes = [] then ok (Jv.null, 0, pulled)
+        if List.is_empty changes then ok (Jv.null, 0, pulled)
         else begin
           let base = Js.merge (base t) (Jv.obj [||]) in
           (* An empty repository: the API makes no commit there but through
@@ -397,7 +397,7 @@ let commit t message : (Jv.t * int * pulled option) Fut.or_error =
               ok (Jv.get c "sha", Jv.get (Jv.get c "tree") "sha", [], true, List.tl changes)
             end in
           let* result =
-            if rest = [] then ok (`Done head)
+            if List.is_empty rest then ok (`Done head)
             else begin
               let rec entries acc = function
                 | [] -> ok (List.rev acc)

@@ -90,7 +90,7 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
 
   and day_mark at =
     let d = day at in
-    if Some d <> !last_day then
+    if not (Option.equal Js.Str.equal (Some d) !last_day) then
       El.append_children log [ Dom.el ~cls:"day" ~text:(if Js.Str.equal d (day (now ())) then v "Today" else d) "div" ];
     last_day := Some d
 
@@ -231,9 +231,9 @@ let setup_panel dialog ~closed =
       (Dom.query_all dialog ".pane") in
   (* (a Map: the first pane of a tab's name kept in its place, the last one) *)
   let panes = List.fold_left (fun acc (n, p) ->
-      if List.mem_assoc n acc then List.map (fun (m, q) -> m, if m = n then p else q) acc else acc @ [ (n, p) ]) [] panes in
+      if List.exists (fun (m, _) -> String.equal m n) acc then List.map (fun (m, q) -> m, if m = n then p else q) acc else acc @ [ (n, p) ]) [] panes in
   let enabled = ref [] in (* in the order enabled *)
-  let is_enabled n = List.mem n !enabled in
+  let is_enabled n = List.exists (String.equal n) !enabled in
   (* (wanted: the tab chosen last, shown once enabled) *)
   let tab = ref None and wanted = ref (Option.map Jstr.to_string (Dom.get_item tab_key)) in
   let geometry = ref (Dom.load geometry_key (Jv.obj [||])) in
@@ -246,7 +246,7 @@ let setup_panel dialog ~closed =
       El.append_children dialog [ grip ];
       grip, corner)
       [ "top-left"; "top-right"; "bottom-left"; "bottom-right" ] in
-  let pane () = Option.bind !tab (fun t -> List.assoc_opt t panes) in
+  let pane () = Option.bind !tab (fun t -> List.find_map (fun (n, p) -> if String.equal n t then Some p else None) panes) in
   let focus_input () = Option.iter (fun p -> Option.iter (El.set_has_focus true) (Dom.query p "textarea")) (pane ()) in
   let scroll () = Option.iter (fun p -> Option.iter (fun log ->
       Dom.set_prop log "scrollTop" (Dom.get_prop log "scrollHeight")) (Dom.query p ".log")) (pane ()) in
@@ -286,7 +286,7 @@ let setup_panel dialog ~closed =
       | Some n when is_enabled n -> Some n
       | _ -> List.find_map (fun (n, _) -> if is_enabled n then Some n else None) panes in
     tab := name;
-    List.iter (fun (n, p) -> Dom.set_prop p "hidden" (Jv.of_bool (Some n <> name))) panes;
+    List.iter (fun (n, p) -> Dom.set_prop p "hidden" (Jv.of_bool (not (Option.equal String.equal (Some n) name)))) panes;
     (* (String(b.dataset.tab === name)) *)
     List.iter (fun b ->
         let selected = match name, Dom.data b "tab" with Some n, Some t -> Js.Str.equal t (v n) | _ -> false in
@@ -311,7 +311,7 @@ let setup_panel dialog ~closed =
   let pointer e = Ev.Pointer.as_mouse (Ev.as_type e) in
   let client e = Ev.Mouse.client_x (pointer e), Ev.Mouse.client_y (pointer e) in
   let pointer_id e = Jv.get (Ev.to_jv e) "pointerId" in
-  let on_button e sel = match Dom.target e with Some t -> Dom.closest t sel <> None | None -> false in
+  let on_button e sel = match Dom.target e with Some t -> Option.is_some (Dom.closest t sel) | None -> false in
   (* Dragged by the header: a click without moving still folds it *)
   let dragged = ref false in
   Dom.on' header Ev.pointerdown (fun e ->
@@ -394,7 +394,7 @@ let setup_panel dialog ~closed =
         | Some w, _ when is_enabled w -> Some w
         | _, Some t when is_enabled t -> Some t
         | _ -> Some name);
-    if !enabled = [] && opened () then ignore (Jv.call (Dom.jv dialog) "close" [||]) in
+    if List.is_empty !enabled && opened () then ignore (Jv.call (Dom.jv dialog) "close" [||]) in
   (* A panel, not a modal dialog: Esc and × close it, the header collapses
      and expands it; kept for the next visits *)
   let remember state = Dom.set_item panel_key (v state) in
@@ -404,7 +404,7 @@ let setup_panel dialog ~closed =
     Option.iter (fun f -> f ()) closed in
   let open_ name =
     select ~chosen:true (match name with Some n -> Some n | None -> !tab);
-    if !tab <> None then begin
+    if Option.is_some !tab then begin
       El.set_class (v "collapsed") false dialog;
       remember "open";
       if not (opened ()) then ignore (Jv.call (Dom.jv dialog) "show" [||]);
@@ -430,9 +430,9 @@ let setup_panel dialog ~closed =
   (* At start, without taking the focus from the editor *)
   let restore open_ =
     let state = Option.map Jstr.to_string (Dom.get_item panel_key) in
-    if !tab = None || state = Some "closed" || (state = None && not open_) then ()
+    if Option.is_none !tab || (match state with Some "closed" -> true | None -> not open_ | Some _ -> false) then ()
     else begin
-      El.set_class (v "collapsed") (state = Some "collapsed") dialog;
+      El.set_class (v "collapsed") (match state with Some "collapsed" -> true | _ -> false) dialog;
       let focused = Document.active_el G.document in
       ignore (Jv.call (Dom.jv dialog) "show" [||]);
       place ();

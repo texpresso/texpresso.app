@@ -159,7 +159,7 @@ let request ?(path = "") ?body ?(query = Jstr.empty) ?(keepalive = false) ?url t
     (guard (fun () ->
          let length = match body with Some b -> Tarray.length b | None -> 0 in
          let headers = Jv.obj (Array.append [| "Authorization", Jv.of_jstr (Jstr.append (v "Bearer ") token) |]
-                                 (if body <> None then [| "Content-Type", Jv.of_string "application/octet-stream" |] else [||])) in
+                                 (if Option.is_some body then [| "Content-Type", Jv.of_string "application/octet-stream" |] else [||])) in
          let* resp = await_js (Jv.apply (Jv.get Jv.global "fetch") [|
              Jv.of_jstr (Jstr.concat [ url; v path; query ]);
              Jv.obj [| "method", Jv.of_string meth; "body", (match body with Some b -> Tarray.to_jv b | None -> Jv.undefined);
@@ -266,7 +266,7 @@ let find t : reply Fut.or_error =
     | url :: rest ->
       let* reply = request ~url t "GET" in
       if reply.status = 200 then begin t.url <- url; ok reply end
-      else go (if reply.status <> 404 && reply.status <> 403 && unsure = None then Some reply else unsure) rest
+      else go (if reply.status <> 404 && reply.status <> 403 && Option.is_none unsure then Some reply else unsure) rest
     | [] ->
       match unsure with
       | Some r -> ok r (* where it was, as far as known *)
@@ -365,7 +365,7 @@ let pull t : Jv.t Fut.or_error =
       if at + 8 > n || t.destroyed then ok ()
       else begin
         let seq = u32 at and length = int_of_float (u32 (at + 4)) in
-        let entry = Tarray.sub ~start:(at + 8) ~stop:(min n (at + 8 + length)) data in
+        let entry = Tarray.sub ~start:(at + 8) ~stop:(Int.min n (at + 8 + length)) data in
         let at = at + 8 + length in
         Fut.bind (guard (fun () -> open_entry t entry)) (fun r ->
             guard (fun () ->

@@ -89,7 +89,7 @@ let rec panel t items level =
   set_attr "role" "menu" panel;
   let last_is_hr () = match El.children panel with [] -> false | l -> tag_name (List.nth l (List.length l - 1)) = "HR" in
   List.iter (function
-      | Separator -> if El.children panel <> [] && not (last_is_hr ()) then El.append_children panel [ El.hr () ]
+      | Separator -> if not (List.is_empty (El.children panel)) && not (last_is_hr ()) then El.append_children panel [ El.hr () ]
       | Heading h ->
         let d = El.div [ El.txt h ] in
         El.set_class (Jstr.v "menu-heading") true d;
@@ -97,11 +97,11 @@ let rec panel t items level =
       | Item { hidden = true; _ } -> ()
       | Item item ->
         let b = El.button [] in
-        set_attr "role" (if item.checked <> None then "menuitemcheckbox" else "menuitem") b;
+        set_attr "role" (if Option.is_some item.checked then "menuitemcheckbox" else "menuitem") b;
         Option.iter (fun c -> set_attr "aria-checked" (string_of_bool c) b) item.checked;
         Jv.set (El.to_jv b) "disabled" (Jv.of_bool item.disabled);
         let span cls text = let s = El.span [ El.txt text ] in El.set_class (Jstr.v cls) true s; s in
-        let mark = span "menu-check" (Jstr.v (if item.checked = Some true then "✓" else "")) in
+        let mark = span "menu-check" (Jstr.v (if Option.value item.checked ~default:false then "✓" else "")) in
         let label = span "menu-label" item.label in
         let right = El.kbd [ El.txt (match item.submenu with
             | Some _ -> Jstr.v "▸" | None -> Option.value item.shortcut ~default:Jstr.empty) ] in
@@ -162,7 +162,7 @@ and show ?(focus = false) t i =
 and panel_key t e panel level =
   let items = select ~root:panel "[role^=menuitem]:not(:disabled)" in
   let active = Document.active_el G.document in
-  let i = let rec go k = function [] -> -1 | x :: rest -> if Some x = active then k else go (k + 1) rest in go 0 items in
+  let i = let rec go k = function [] -> -1 | x :: rest -> if (match active with Some a -> Jv.strict_equal (El.to_jv x) (El.to_jv a) | None -> false) then k else go (k + 1) rest in go 0 items in
   let n = List.length items in
   let key = Jstr.to_string (Ev.Keyboard.key (Ev.as_type e)) in
   let handled = match key with
@@ -191,7 +191,7 @@ and move t d =
 
 let trigger_key t e i =
   let n = Array.length t.triggers in
-  let go j = focus t.triggers.((j + n) mod n); if t.opened <> None then show t ((j + n) mod n) in
+  let go j = focus t.triggers.((j + n) mod n); if Option.is_some t.opened then show t ((j + n) mod n) in
   let handled = match Jstr.to_string (Ev.Keyboard.key (Ev.as_type e)) with
     | "ArrowRight" -> go (i + 1); true
     | "ArrowLeft" -> go (i - 1); true
@@ -227,7 +227,7 @@ let create ?(compact = fun () -> false) ?(f10 = true) nav menus =
   ignore (Ev.listen ~opts:(Ev.listen_opts ~capture:true ()) Ev.pointerdown (fun e ->
       let target = Jv.repr (Ev.target e) in
       let closest = Jv.get target "closest" in
-      if t.opened <> None
+      if Option.is_some t.opened
       && not (Jv.to_bool (Jv.call (El.to_jv t.nav) "contains" [| target |]))
       && not (not (Jv.is_none closest) && Js.truthy (Jv.call target "closest" [| Jv.of_string ".menu-panel" |]))
       then close t) doc);

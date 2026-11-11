@@ -34,8 +34,8 @@ let set t path hunks =
   let items = Dynarray.to_list t.hunks in
   let items =
     if List.exists (fun (p, _) -> Js.Str.equal p path) items then
-      List.filter_map (fun (p, h) -> if Js.Str.equal p path then (if hunks = [] then None else Some (p, hunks)) else Some (p, h)) items
-    else if hunks = [] then items
+      List.filter_map (fun (p, h) -> if Js.Str.equal p path then (if List.is_empty hunks then None else Some (p, hunks)) else Some (p, h)) items
+    else if List.is_empty hunks then items
     else items @ [ (path, hunks) ] in
   Dynarray.clear t.hunks;
   List.iter (Dynarray.add_last t.hunks) items;
@@ -106,8 +106,8 @@ let create ~decoration ~view_plugin ~path ~restore ~remove ~changed =
   let build view =
     let path = t.path () and length = Cm.Text.length (Cm.State.doc (Cm.View.state view)) in
     let ranges = List.concat_map (fun (h : hunk) ->
-        let from = min h.from length in
-        let to_ = min (max h.to_ from) length in
+        let from = Int.min h.from length in
+        let to_ = Int.min (Int.max h.to_ from) length in
         (if to_ > from then [ Cm.Decoration.range ~to_ (Cm.Decoration.mark decoration ~class_:"cm-ai-inserted") from ] else [])
         @ (if not (Jstr.is_empty h.deleted)
            then [ Cm.Decoration.range (Cm.Decoration.widget decoration ~widget:(deleted_widget h) ~side:(-1)) from ] else [])
@@ -119,7 +119,7 @@ let create ~decoration ~view_plugin ~path ~restore ~remove ~changed =
       ~update:(fun decorations u ->
           let path = t.path () in
           let current = hunks t path in
-          if Cm.Update.doc_changed u && current <> [] then begin
+          if Cm.Update.doc_changed u && not (List.is_empty current) then begin
             let changes = Cm.Update.changes u in
             let undone = List.exists (fun tr -> Cm.Transaction.is_user_event tr "undo" || Cm.Transaction.is_user_event tr "redo")
                 (Cm.Update.transactions u) in
@@ -131,7 +131,7 @@ let create ~decoration ~view_plugin ~path ~restore ~remove ~changed =
                 if !touched then false
                 else begin
                   let from = Cm.Changes.map_pos changes h.from (if h.to_ > h.from then 1 else -1) in
-                  h.to_ <- max from (Cm.Changes.map_pos changes h.to_ (-1));
+                  h.to_ <- Int.max from (Cm.Changes.map_pos changes h.to_ (-1));
                   h.from <- from;
                   true
                 end)

@@ -29,12 +29,12 @@ let extension path =
 
 (* Text files are edited, others are only previewed *)
 let is_text path (data : Tarray.uint8 option) =
-  List.mem (Jstr.to_string (extension path)) text_extensions
+  List.exists (String.equal (Jstr.to_string (extension path))) text_extensions
   || (match data with
       | Some data ->
         Tarray.length data <= 1 lsl 20
         && not (Jv.to_bool (Jv.call (Tarray.to_jv data) "includes" [| Jv.of_int 0 |]))
-        && Js.decode_fatal data <> None
+        && Option.is_some (Js.decode_fatal data)
       | None -> false)
 
 let decode_text (data : Tarray.uint8) =
@@ -46,7 +46,7 @@ let decode_text (data : Tarray.uint8) =
 let normalize_path path =
   let parts = Jstr.cuts ~sep:(v "/") (Jstr.concat ~sep:(v "/") (Jstr.cuts ~sep:(v "\\") path)) in
   let rec go acc = function
-    | [] -> if acc = [] then None else Some (Jstr.concat ~sep:(v "/") (List.rev acc))
+    | [] -> if List.is_empty acc then None else Some (Jstr.concat ~sep:(v "/") (List.rev acc))
     | part :: rest ->
       if Jstr.is_empty part || Js.Str.equal part (v ".") then go acc rest
       else if Js.Str.equal part (v "..") then None
@@ -165,7 +165,7 @@ let open_db () =
       if not (Js.truthy idb) then set None
       else begin
         let failed err =
-          if name_of err = Some "VersionError" then begin
+          if Option.equal String.equal (name_of err) (Some "VersionError") then begin
             Console.warn [ v "project: the database is of a newer version of the app" ];
             replace ()
           end else Console.warn [ v "project: cannot open IndexedDB, files will not be saved:"; err ];
@@ -188,7 +188,7 @@ let open_db () =
       end;
       promise
 
-let closing err = name_of (Jv.of_error err) = Some "InvalidStateError"
+let closing err = Option.equal String.equal (name_of (Jv.of_error err)) (Some "InvalidStateError")
 
 let stores names = match names with [ s ] -> Jv.of_string s | _ -> Jv.of_list Jv.of_string names
 
@@ -561,7 +561,7 @@ let rename t from to_ =
 (* Several renames at once (a folder moved): (from, to) pairs *)
 let rename_all t pairs =
   let pairs = List.filter (fun (from, to_) -> not (Js.Str.equal from to_) && has t from) pairs in
-  if pairs <> [] then begin
+  if not (List.is_empty pairs) then begin
     let moved = List.map (fun (from, to_) -> from, to_, Option.get (file t from)) pairs in
     List.iter (fun (from, _, _) -> ignore (delete_file t from); save t from None) moved;
     List.iter (fun (from, to_, data) ->
@@ -579,7 +579,7 @@ let rename_all t pairs =
 (* Several files deleted at once (a folder) *)
 let remove_all t paths =
   let paths = List.filter (delete_file t) paths in
-  if paths <> [] then begin
+  if not (List.is_empty paths) then begin
     List.iter (fun path -> save t path None) paths;
     if List.exists (is_meta t "main") paths then set_main ~silent:true t (guess_main t);
     if List.exists (is_meta t "open") paths then set_meta t (Jv.obj [| "open", Jv.null |]);
@@ -704,7 +704,7 @@ let promise ok f = Fut.to_promise ~ok (guard f)
 let undefined () = Jv.undefined
 let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 let pairs v f = List.map (fun p -> f (Jv.Jarray.get p 0) (Jv.Jarray.get p 1)) (Jv.to_list Fun.id v)
-let bytes_of data = Tarray.of_jv (if Jv.typeof data = v "string" then Jv.call (Lazy.force encoder) "encode" [| data |] else data)
+let bytes_of data = Tarray.of_jv (if Js.Str.equal (Jv.typeof data) (v "string") then Jv.call (Lazy.force encoder) "encode" [| data |] else data)
 let paths_js names = Jv.of_list Jv.of_jstr names
 
 let to_js t =

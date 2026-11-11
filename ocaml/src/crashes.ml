@@ -73,14 +73,14 @@ let setup ~url ~version ~bundle ~backend ~enabled =
   (* String(x ?? '') *)
   let text x = if Jv.is_none x then Jstr.empty else Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |]) in
   let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k in
-  let starts_with_base s = Jv.typeof s = v "string" && Jstr.starts_with ~prefix:(Lazy.force base) (Jv.to_jstr s) in
+  let starts_with_base s = Js.Str.equal (Jv.typeof s) (v "string") && Jstr.starts_with ~prefix:(Lazy.force base) (Jv.to_jstr s) in
   (* Uncaught errors of the page, from the app's scripts only (not those of
      extensions) (but the browser's notice of a ResizeObserver loop: not an
      error) *)
   let listen ev f = ignore (Jv.call Jv.global "addEventListener" [| Jv.of_string ev; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |]) in
   listen "error" (fun e ->
       let message = Jv.get e "message" in
-      if not (Jv.typeof message = v "string" && Jstr.starts_with ~prefix:(v "ResizeObserver loop") (Jv.to_jstr message)) then begin
+      if not (Js.Str.equal (Jv.typeof message) (v "string") && Jstr.starts_with ~prefix:(v "ResizeObserver loop") (Jv.to_jstr message)) then begin
         let filename = Jv.get e "filename" in
         if starts_with_base filename then begin
           let error = Jv.get e "error" in
