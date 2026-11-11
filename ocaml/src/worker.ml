@@ -295,15 +295,103 @@ let same (a : bytes) (b : bytes) =
   let n = Brr.Tarray.length a in
   n = Brr.Tarray.length b && (let rec go i = i = n || (Js.byte a i = Js.byte b i && go (i + 1)) in go 0)
 
+(* The caches LuaTeX made, kept across sessions in a database of the worker
+   (those of the fonts the archive does not have, luaotfload's names when it
+   made them again): a session starts with them. By archive ([key], the
+   luatex_cache of the bundle), whose name has the hash of its deployment,
+   as LuaTeX's bytecode is that of its build: the others are deleted. Only
+   the .luc of a cache that has one, as in the archive (luaotfload and
+   luatexja read it instead). *)
+module Made_caches = struct
+  let key : string option ref = ref None
+
+  let request req : (Jv.t, Jv.t) result Fut.t =
+    let fut, set = Fut.create () and settled = ref false in
+    let set x = if not !settled then begin settled := true; set x end in
+    Jv.set req "onsuccess" (Jv.callback ~arity:1 (fun _ -> set (Ok (Jv.get req "result")); Jv.undefined));
+    Jv.set req "onerror" (Jv.callback ~arity:1 (fun _ -> set (Error (Jv.get req "error")); Jv.undefined));
+    fut
+
+  let db = lazy (
+    match Jv.call (Jv.get global "indexedDB") "open" [| Jv.of_string "texpresso-luatex-caches"; Jv.of_int 1 |] with
+    | exception Jv.Error e -> Fut.return (Error (Jv.of_error e))
+    | req ->
+      Jv.set req "onupgradeneeded" (Jv.callback ~arity:1 (fun _ ->
+          ignore (Jv.call (Jv.get req "result") "createObjectStore" [| Jv.of_string "files" |]);
+          Jv.undefined));
+      request req)
+
+  (* The store of the files, in a transaction of its own *)
+  let store mode =
+    Fut.map (fun db -> Result.bind db (fun db ->
+        try Ok (Jv.call (Jv.call db "transaction" [| Jv.of_string "files"; Jv.of_string mode |])
+                  "objectStore" [| Jv.of_string "files" |])
+        with Jv.Error e -> Error (Jv.of_error e)))
+      (Lazy.force db)
+
+  let warn what e = Brr.Console.warn [ Jstr.v ("Worker: " ^ what ^ ":"); e ]
+  let range f args = Jv.call (Jv.get global "IDBKeyRange") f args
+  let file_key key path = Jv.of_jv_array [| Jv.of_string key; path |]
+
+  (* [key, path] → contents, into [files] (not over theirs) *)
+  let load files =
+    match !key with
+    | None -> Fut.return ()
+    | Some key ->
+      Fut.bind (store "readwrite") (function
+          | Error e -> warn "the caches of LuaTeX of earlier sessions" e; Fut.return ()
+          | Ok st ->
+            try
+              (* ([key, []]: after the keys [key, path]) *)
+              let after = file_key key (Jv.Jarray.create 0) in
+              ignore (Jv.call st "delete" [| range "upperBound" [| Jv.of_jv_array [| Jv.of_string key |]; Jv.true' |] |]);
+              ignore (Jv.call st "delete" [| range "lowerBound" [| after; Jv.true' |] |]);
+              let r = range "bound" [| file_key key (Jv.of_string ""); after; Jv.false'; Jv.true' |] in
+              let keys = request (Jv.call st "getAllKeys" [| r |]) and values = request (Jv.call st "getAll" [| r |]) in
+              Fut.bind keys (fun keys -> Fut.map (fun values ->
+                  match keys, values with
+                  | Ok keys, Ok values ->
+                    let n = Jv.Jarray.length keys in
+                    for i = 0 to n - 1 do
+                      let path = Jv.to_string (Jv.Jarray.get (Jv.Jarray.get keys i) 1) in
+                      if not (Js.Strings.mem files path) then
+                        Js.Strings.replace files path (Brr.Tarray.of_jv (Jv.Jarray.get values i))
+                    done;
+                    if n > 0 then console_log (Printf.sprintf "Worker: %d caches of LuaTeX from earlier sessions" n)
+                  | Error e, _ | _, Error e -> warn "the caches of LuaTeX of earlier sessions" e) values)
+            with Jv.Error e -> warn "the caches of LuaTeX of earlier sessions" (Jv.of_error e); Fut.return ())
+
+  (* The caches a run made, already in [files] *)
+  let save files made =
+    let kept (path, _) =
+      (* (not the files lualibs writes to see if it can) *)
+      not (Filename.check_suffix path ".tmp") &&
+      let stem = if Filename.check_suffix path ".lua" then Some (Filename.chop_suffix path ".lua")
+        else if Filename.check_suffix path ".lua.gz" then Some (Filename.chop_suffix path ".lua.gz")
+        else None in
+      match stem with
+      | Some stem -> List.mem "names" (String.split_on_char '/' path) || not (Js.Strings.mem files (stem ^ ".luc"))
+      | None -> true in
+    match !key, List.filter kept made with
+    | None, _ | _, [] -> ()
+    | Some key, made ->
+      Fut.await (store "readwrite") (function
+          | Error e -> warn "the caches of LuaTeX not kept" e
+          | Ok st ->
+            try List.iter (fun (path, data) ->
+                ignore (Jv.call st "put" [| Brr.Tarray.to_jv data; file_key key (Jv.of_string path) |])) made
+            with Jv.Error e -> warn "the caches of LuaTeX not kept" (Jv.of_error e))
+end
+
 (* The files TeX wrote (.aux, .toc...), to the page each time the document
    is finished: those that changed, all of them the first time. The caches
-   luaotfload and luatexja made go to [engine_files], for the next runs of
-   the session, which would make them again. *)
+   luaotfload and luatexja made go to [engine_files], for the next runs,
+   which would make them again (see Made_caches). *)
 let post_outputs engine_files s =
-  let first = Option.is_none s.outputs and outputs = Ordered.create () and put = ref [] in
+  let first = Option.is_none s.outputs and outputs = Ordered.create () and put = ref [] and made = ref [] in
   read_outputs s (fun path data ->
       if String.starts_with ~prefix:"luatex-cache/" path && not (Js.Strings.mem engine_files path) then
-        Js.Strings.replace engine_files path (Brr.Tarray.slice data);
+        made := (path, Brr.Tarray.slice data) :: !made;
       match Option.bind s.outputs (fun o -> Ordered.find o path) with
       | Some old when same old data -> Ordered.set outputs path old
       | _ ->
@@ -313,6 +401,8 @@ let post_outputs engine_files s =
   let remove = match s.outputs with
     | Some o -> List.filter (fun path -> not (Ordered.mem outputs path)) (Ordered.keys o)
     | None -> [] in
+  List.iter (fun (path, data) -> Js.Strings.replace engine_files path data) !made;
+  Made_caches.save engine_files !made;
   s.outputs <- Some outputs;
   post [| "cmd", Jv.of_string "outputs"; "id", s.id; "put", Jv.obj (Array.of_list (List.rev !put));
           "remove", Jv.of_list Jv.of_string remove; "all", Jv.of_bool first |]
@@ -685,7 +775,8 @@ let main bundles default_bundle =
   (* name → contents: the files given to the engine before those of the
      bundle, the caches of luaotfload and luatexja made with the LuaTeX
      format (luatex_cache, an ustar archive: see deploy/luatex-format.sh),
-     and those the runs of the session made (see post_outputs) *)
+     and those the runs of this session and of the earlier ones made (see
+     post_outputs, Made_caches) *)
   let engine_files : bytes Js.Strings.t = Js.Strings.create 16 in
 
   (* -------------------------------------------------------------
@@ -908,7 +999,11 @@ let main bundles default_bundle =
     done in
   let engine_cache : (unit, Jv.Error.t) result Fut.t =
     match luatex, bundle.luatex_cache with
-    | true, Some url -> Fut.map (Result.map (fun data -> untar data engine_files)) (fetch_required url)
+    | true, Some url ->
+      Made_caches.key := Some url;
+      Fut.bind (fetch_required url) (function
+          | Ok data -> untar data engine_files; Fut.map (fun () -> Ok ()) (Made_caches.load engine_files)
+          | Error e -> Fut.return (Error e))
     | _ -> Fut.return (Ok ()) in
 
   let compile_retrying url : (Jv.t, Jv.Error.t) result Fut.t =
