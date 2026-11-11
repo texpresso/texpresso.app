@@ -77,18 +77,17 @@ type link = { action : action option; rects : rect Dynarray.t }
 (** A destination: its point on the page, in bp. *)
 type dest = { dx : float; dy : float }
 
-(** Where a tagged glyph comes from: the operation at [pos, dend) of the
-    bytes; code (the character, or the glyph id), font; width for TFM
-    characters (nan for native words), index in the word for native words
-    (0 for TFM characters); word: of a native word (XDV glyphs). *)
-type dvi_ref = { pos : int; dend : int; code : int; dfont : Fonts.def option; dwidth : float;
-                 index : int; word : bool }
-
 (** A glyph of the page with the tag of its character, in bp, y down: its
     context (of macro call), its word and glyph in it, the character of the
-    word (of its tags) it shows, its box and baseline. *)
+    word (of its tags) it shows, its box and baseline; and where it comes
+    from: the operation at [pos, dend) of the bytes; code (the character,
+    or the glyph id), font; width for TFM characters (nan for native
+    words), index in the word for native words (0 for TFM characters);
+    word: of a native word (XDV glyphs). *)
 type tagged = { tag : int; context : int; tword : int; tglyph : int; character : int;
-                tx0 : float; ty0 : float; tx1 : float; ty1 : float; baseline : float; dvi : dvi_ref }
+                tx0 : float; ty0 : float; tx1 : float; ty1 : float; baseline : float;
+                pos : int; dend : int; code : int; dfont : Fonts.def option; dwidth : float;
+                index : int; word : bool }
 
 (** A page interpreted: its size in bp, the display list (pdfcode.ml), in
     bp, y down, origin at the top-left corner; links, destinations (in the

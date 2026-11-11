@@ -113,7 +113,8 @@ and same_item ?(depth = 0) a b =
   a == b ||
   match a, b with
   | Glyph g, Glyph h ->
-    g.glyph = h.glyph && same_floats g.ctm h.ctm && same_float g.alpha h.alpha && g.blend = h.blend
+    g.glyph = h.glyph && (g.lin == h.lin || same_floats g.lin h.lin) && same_float g.x h.x && same_float g.y h.y
+    && same_float g.alpha h.alpha && g.blend = h.blend
     && Fonts.equal_def g.font h.font && same_floats g.color h.color
   | Fill f, Fill g ->
     equal_path f.path g.path && f.even_odd = g.even_odd && same_floats f.ctm g.ctm && same_paint (depth + 1) f.paint g.paint
@@ -160,7 +161,7 @@ let item_box item fonts =
     (match Fonts.glyph_box fonts g.font g.glyph with
      | None -> Unknown
      | Some None -> Known None
-     | Some (Some box) -> Known (Some (Fonts.transform_box box g.ctm)))
+     | Some (Some box) -> Known (Some (Fonts.transform_box box g.lin g.x g.y)))
   | Fill f -> Known (path_box f.path f.ctm)
   | Stroke s ->
     (match path_box s.path s.ctm with
@@ -234,10 +235,11 @@ let transform p ctm =
   Canvas.transform p.ctx m;
   m
 
-(* The transform of [| a; b; c; d; 0; 0 |] in ctm, as transform p (compose
-   ... ctm), allocating nothing (for each glyph) *)
-let transform_linear p a b c d (ctm : matrix) =
-  let a2 = ctm.(0) and b2 = ctm.(1) and c2 = ctm.(2) and d2 = ctm.(3) and e2 = ctm.(4) and f2 = ctm.(5) in
+(* The transform of [| a; b; c; d; 0; 0 |] in [| lin.(0); lin.(1); lin.(2);
+   lin.(3); e2; f2 |], as transform p (compose ... ctm), allocating nothing
+   (for each glyph) *)
+let transform_linear p a b c d (lin : float array) e2 f2 =
+  let a2 = lin.(0) and b2 = lin.(1) and c2 = lin.(2) and d2 = lin.(3) in
   let a1 = a2 *. a +. c2 *. b and b1 = b2 *. a +. d2 *. b
   and c1 = a2 *. c +. c2 *. d and d1 = b2 *. c +. d2 *. d in
   let m = p.device in
@@ -416,7 +418,7 @@ and draw_item p item =
      | None -> ()
      | Some gl ->
        let mt = gl.matrix in
-       transform_linear p mt.(0) mt.(1) mt.(2) mt.(3) g.ctm;
+       transform_linear p mt.(0) mt.(1) mt.(2) mt.(3) g.lin g.x g.y;
        composite p g.alpha g.blend;
        if not (p.glyph_rgb == g.color && p.glyph_face_color == gl.gcolor && not (Jv.is_undefined p.glyph_style))
        then begin

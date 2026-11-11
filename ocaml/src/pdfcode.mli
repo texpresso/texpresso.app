@@ -107,9 +107,11 @@ and item =
       blend : string; width : float; cap : float; join : float;
       miter : float; dash : float array; phase : float;
     }
-  | Glyph of { font : Fonts.def; glyph : int; ctm : matrix;
+  | Glyph of { font : Fonts.def; glyph : int; lin : float array; x : float; y : float;
       color : rgb; alpha : float; blend : string;
     }
+  (** its ctm: [[| lin.(0); lin.(1); lin.(2); lin.(3); x; y |]], lin shared by
+      the glyphs drawn in the same graphic state (not to be changed) *)
   | Image of { ctm : matrix; file : string; xf : Pdfobj.xform;
       alpha : float;
     }
