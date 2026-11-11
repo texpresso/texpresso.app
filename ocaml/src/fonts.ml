@@ -177,13 +177,13 @@ let native_file_names name =
 
 type metrics = { width : int -> float -> float }
 
-type outline = { path : Canvas.path; box : float array option }
+type glyph = { gpath : Canvas.path; gbox : float array option; matrix : float array; gcolor : string option }
 
 type face = {
   units_per_em : float; size : float; extend : float; slant : float;
   color : string option;
   commands : int -> Type1.command array option;
-  paths : outline option Js.Ints.t;
+  glyphs : glyph option Js.Ints.t;  (* (made once: drawn for each glyph) *)
   boxes : float array option Js.Ints.t;
 }
 
@@ -204,7 +204,7 @@ type t = {
   maps : entry Js.Strings.t files; open_type_files : Jv.t files;
   metrics_by_name : metrics option Js.Strings.t;  (* tfm name → metrics *)
   faces : face option Defs.t;
-  mutable last_face : (def * face option) option; (* the face looked up last *)
+  mutable last_face : (def * face option option) option; (* the face looked up last, found *)
   mutable font_map : entry Js.Strings.t Fut.t option;
   open_types : Jv.t Js.Strings.t;  (* native font name → OpenType font, once loaded *)
   cmaps : cmap option Js.Strings.t;
@@ -311,7 +311,7 @@ let type1_face t (d : tfm_def) =
                        color = None;
                        commands = (fun code ->
                            font.outline (if code >= 0 && code < Array.length names then names.(code) else ".notdef"));
-                       paths = Js.Ints.create 64; boxes = Js.Ints.create 64 })
+                       glyphs = Js.Ints.create 64; boxes = Js.Ints.create 64 })
               encoding))
 
 (* An XDV native font, or a LuaTeX OpenType font (a TFM font definition,
@@ -328,7 +328,7 @@ let native_face t def =
             Printf.sprintf "rgba(%d,%d,%d,%s)" (b 24) (b 16) (b 8) (Js.num_str (float (b 0) /. 255.)))
             rgba;
         commands = (fun id -> if id < num_glyphs font then Some (open_type_commands (glyph_of font id)) else None);
-        paths = Js.Ints.create 64; boxes = Js.Ints.create 64 }))
+        glyphs = Js.Ints.create 64; boxes = Js.Ints.create 64 }))
     (open_type t (def_name def))
 
 (* Load what is needed to draw the given fonts. *)
@@ -373,31 +373,28 @@ let cmap t name =
 
 (* A glyph: its path in glyph units (y up), the bounds (None: empty), the
    matrix [a, b, c, d] to DVI units (y down), and the color *)
-type glyph = { gpath : Canvas.path; gbox : float array option; matrix : float array; gcolor : string option }
-
 let face t def =
   match t.last_face with
-  | Some (d, f) when d == def -> Some f
+  | Some (d, found) when d == def -> found
   | _ ->
-    let f = Defs.find_opt t.faces def in
-    Option.iter (fun f -> t.last_face <- Some (def, f)) f;
-    f
+    let found = Defs.find_opt t.faces def in
+    if Option.is_some found then t.last_face <- Some (def, found);
+    found
 
 let glyph t def glyph =
   match face t def with
   | None | Some None -> None
   | Some (Some face) ->
-    let outline = match Js.Ints.find_opt face.paths glyph with
-      | Some o -> o
-      | None ->
-        let o = Option.map (fun commands -> { path = path_from_commands commands; box = box_of_commands commands })
-            (face.commands glyph) in
-        Js.Ints.replace face.paths glyph o;
-        o in
-    Option.map (fun o ->
-        let s = face.size /. face.units_per_em in
-        { gpath = o.path; gbox = o.box; matrix = [| s *. face.extend; 0.; s *. face.slant; -. s |]; gcolor = face.color })
-      outline
+    match Js.Ints.find face.glyphs glyph with
+    | g -> g
+    | exception Not_found ->
+      let g = Option.map (fun commands ->
+          let s = face.size /. face.units_per_em in
+          { gpath = path_from_commands commands; gbox = box_of_commands commands;
+            matrix = [| s *. face.extend; 0.; s *. face.slant; -. s |]; gcolor = face.color })
+          (face.commands glyph) in
+      Js.Ints.replace face.glyphs glyph g;
+      g
 
 (* The bounds of a glyph in DVI units (y down) [x0, y0, x1, y1]: None when
    its face is not loaded, Some None when it draws nothing *)

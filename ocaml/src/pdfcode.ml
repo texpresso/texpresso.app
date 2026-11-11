@@ -62,6 +62,16 @@ let new_graphic_state ctm = {
 
 let copy_gs gs = { gs with ctm = gs.ctm }
 
+(* src copied into dst (the records of the stack are reused) *)
+let blit_gs src dst =
+  dst.ctm <- src.ctm; dst.line_width <- src.line_width; dst.line_cap <- src.line_cap;
+  dst.line_join <- src.line_join; dst.miter_limit <- src.miter_limit; dst.dash <- src.dash;
+  dst.dash_phase <- src.dash_phase; dst.fill <- src.fill; dst.stroke <- src.stroke;
+  dst.fill_cs <- src.fill_cs; dst.stroke_cs <- src.stroke_cs; dst.fill_pattern <- src.fill_pattern;
+  dst.stroke_pattern <- src.stroke_pattern; dst.fill_alpha <- src.fill_alpha;
+  dst.stroke_alpha <- src.stroke_alpha; dst.blend <- src.blend; dst.clip_depth <- src.clip_depth;
+  dst.color_locked <- src.color_locked
+
 (* Set the colors from the color stacks *)
 let set_stack_color gs (color : Color.color option) =
   if not gs.color_locked then begin
@@ -75,25 +85,44 @@ let set_stack_color gs (color : Color.color option) =
 type point = { h : float; v : float }
 
 (* The interpretation state of a content (page, form or pattern cell):
-   - gs, gs_stack: graphic state and its stack (q/Q, pdf:btrans/etrans...);
+   - gs, gs_stack: graphic state and its stack (q/Q, pdf:btrans/etrans...),
+     the records of the stack reused: those below gs_depth are saved;
    - base: the default coordinate space, for patterns;
    - resources: the resource dictionary of the content (Null for pages);
-   DVI contents have the registers, the font and the origin (see xdv.ml). *)
+   DVI contents have the registers and their stack (as gs_stack), the
+   font and the origin (see xdv.ml). *)
 (* (floats only: unboxed, changed in place without allocating) *)
 type registers = { mutable h : float; mutable v : float; mutable w : float; mutable x : float; mutable y : float; mutable z : float }
 type state = {
-  mutable gs : gs; mutable gs_stack : gs list; base : matrix; resources : value;
-  regs : registers;
+  mutable gs : gs; gs_stack : gs Dynarray.t; mutable gs_depth : int; base : matrix; resources : value;
+  regs : registers; reg_stack : registers Dynarray.t; mutable reg_depth : int;
   mutable font : Fonts.def option;
   mutable origin : point;
   mutable origin_stack : point list;
-  mutable reg_stack : (float * float * float * float * float * float) list;
 }
 
 let new_state ctm base resources =
-  { gs = new_graphic_state ctm; gs_stack = []; base; resources;
-    regs = { h = 0.; v = 0.; w = 0.; x = 0.; y = 0.; z = 0. }; font = None;
-    origin = { h = 0.; v = 0. }; origin_stack = []; reg_stack = [] }
+  { gs = new_graphic_state ctm; gs_stack = Dynarray.create (); gs_depth = 0; base; resources;
+    regs = { h = 0.; v = 0.; w = 0.; x = 0.; y = 0.; z = 0. }; reg_stack = Dynarray.create (); reg_depth = 0;
+    font = None; origin = { h = 0.; v = 0. }; origin_stack = [] }
+
+(* DVI push and pop: the registers saved in the records of the stack,
+   allocated once per depth *)
+let push_registers st =
+  let g = st.regs in
+  if st.reg_depth = Dynarray.length st.reg_stack then Dynarray.add_last st.reg_stack { g with h = g.h }
+  else begin
+    let s = Dynarray.get st.reg_stack st.reg_depth in
+    s.h <- g.h; s.v <- g.v; s.w <- g.w; s.x <- g.x; s.y <- g.y; s.z <- g.z
+  end;
+  st.reg_depth <- st.reg_depth + 1
+
+let pop_registers st =
+  if st.reg_depth > 0 then begin
+    st.reg_depth <- st.reg_depth - 1;
+    let g = st.regs and s = Dynarray.get st.reg_stack st.reg_depth in
+    g.h <- s.h; g.v <- s.v; g.w <- s.w; g.x <- s.x; g.y <- s.y; g.z <- s.z
+  end
 
 (* A state for a sub-content (form XObject or pattern cell) *)
 let enter_substate st ctm resources =
@@ -143,19 +172,36 @@ let new_context store replay_dvi =
 let emit dc item = match dc.out with Some out -> Dynarray.add_last out item | None -> ()
 
 let gs_push st =
-  if List.length st.gs_stack >= 256 then (warn_once "graphic state stack overflow"; false)
-  else (st.gs_stack <- copy_gs st.gs :: st.gs_stack; true)
+  if st.gs_depth >= 256 then (warn_once "graphic state stack overflow"; false)
+  else begin
+    if st.gs_depth = Dynarray.length st.gs_stack then Dynarray.add_last st.gs_stack (copy_gs st.gs)
+    else blit_gs st.gs (Dynarray.get st.gs_stack st.gs_depth);
+    st.gs_depth <- st.gs_depth + 1;
+    true
+  end
 
 let pop_clips dc from to_ = for _ = to_ to from - 1 do emit dc Pop done
 
+(* (the state saved copied into the current one, in place) *)
 let gs_pop dc st =
-  match st.gs_stack with
-  | [] -> warn_once "graphic state stack underflow"; false
-  | gs :: rest ->
+  if st.gs_depth = 0 then (warn_once "graphic state stack underflow"; false)
+  else begin
     let depth = st.gs.clip_depth in
-    st.gs <- gs; st.gs_stack <- rest;
+    st.gs_depth <- st.gs_depth - 1;
+    blit_gs (Dynarray.get st.gs_stack st.gs_depth) st.gs;
     pop_clips dc depth st.gs.clip_depth;
     true
+  end
+
+(* The stack, copied (a form recorded may change it) *)
+let save_gs_stack st = Array.init st.gs_depth (fun i -> copy_gs (Dynarray.get st.gs_stack i))
+
+let restore_gs_stack st saved =
+  Array.iteri (fun i gs ->
+      if i = Dynarray.length st.gs_stack then Dynarray.add_last st.gs_stack (copy_gs gs)
+      else blit_gs gs (Dynarray.get st.gs_stack i))
+    saved;
+  st.gs_depth <- Array.length saved
 
 let lookup_resource dc st category name =
   let store = dc.store in

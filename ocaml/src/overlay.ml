@@ -461,7 +461,7 @@ and edit t index record base_doc changes now =
           (* the moves between the glyphs replaced (glue, kerns): undone *)
           let extent = (g.(Array.length g - 1).x1 -. g0.x0) /. s in
           if not word then begin
-            let widths = Array.fold_left (fun w x -> w +. Option.value x.dvi.dwidth ~default:Float.nan) 0. g in
+            let widths = Array.fold_left (fun w x -> w +. x.dvi.dwidth) 0. g in
             let rest = round (extent -. widths) in
             let ops = ref [] and count = ref 0 in
             p.starts <- Array.map (fun ch ->
@@ -556,7 +556,7 @@ and edit t index record base_doc changes now =
           let h = byte_offset base (Cm.Changes.map_pos inverse head 1) in
           let at off = Array.find_opt (fun g -> g.off = off && not (removed g)) record.glyphs in
           List.find_map (fun (g, after) ->
-              Option.map (fun g -> (moved cuts g.pos, Option.value g.dvi.index ~default:0, after)) g)
+              Option.map (fun g -> (moved cuts g.pos, g.dvi.index, after)) g)
             [ at h, false; at (h - 1), true; at (h + 1), false ] in
       let override = { Preview.index; obytes = bytes; odoc = doc; page_bytes;
                        base = Some (Brr.Tarray.sub ~start ~stop:end_ record.bytes); on_drawn = None; rebase = None } in
@@ -565,7 +565,7 @@ and edit t index record base_doc changes now =
         | None -> ()
         | Some (pos, index_, after) ->
           let found = Array.find_opt (fun (x : Xdv.tagged) ->
-              x.dvi.pos = pos && Option.value x.dvi.index ~default:0 = index_) layout.ptagged in
+              x.dvi.pos = pos && x.dvi.index = index_) layout.ptagged in
           Option.iter (fun (g : Xdv.tagged) ->
               let x = if after then g.tx1 else g.tx0 in
               Preview.mark ~kind:"caret" t.preview (Some index) [ { Xdv.x0 = x; x1 = x; y0 = g.ty0; y1 = g.ty1 } ])

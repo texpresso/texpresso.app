@@ -53,6 +53,8 @@ function texpresso_less(a, b) { return +(a < b); }
 // The 2D context, for what the renderer does per glyph (Jv.call and
 // Jv.set convert the name of the method at each call): see canvas.ml
 
+//Provides: texpresso_ctx_set_transform
+function texpresso_ctx_set_transform(c, a, b, cc, d, e, f) { c.setTransform(a, b, cc, d, e, f); return 0; }
 //Provides: texpresso_ctx_transform
 function texpresso_ctx_transform(c, m) { c.setTransform(m[1], m[2], m[3], m[4], m[5], m[6]); return 0; }
 //Provides: texpresso_ctx_fill_path

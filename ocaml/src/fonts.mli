@@ -70,7 +70,8 @@ val cmap : t -> string -> cmap option
     matrix [a, b, c, d] to DVI units (y down), and the color. *)
 type glyph = { gpath : Canvas.path; gbox : float array option; matrix : float array; gcolor : string option }
 
-(** [glyph t def id]: of a font loaded by prepare_faces, or None. *)
+(** [glyph t def id]: of a font loaded by prepare_faces, or None. Made
+    once per face: shared, not to be changed. *)
 val glyph : t -> def -> int -> glyph option
 
 (** [glyph_box t def id]: the bounds of a glyph in DVI units (y down)

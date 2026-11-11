@@ -234,6 +234,17 @@ let transform p ctm =
   Canvas.transform p.ctx m;
   m
 
+(* The transform of [| a; b; c; d; 0; 0 |] in ctm, as transform p (compose
+   ... ctm), allocating nothing (for each glyph) *)
+let transform_linear p a b c d (ctm : matrix) =
+  let a2 = ctm.(0) and b2 = ctm.(1) and c2 = ctm.(2) and d2 = ctm.(3) and e2 = ctm.(4) and f2 = ctm.(5) in
+  let a1 = a2 *. a +. c2 *. b and b1 = b2 *. a +. d2 *. b
+  and c1 = a2 *. c +. c2 *. d and d1 = b2 *. c +. d2 *. d in
+  let m = p.device in
+  let a3 = m.(0) and b3 = m.(1) and c3 = m.(2) and d3 = m.(3) and e3 = m.(4) and f3 = m.(5) in
+  Canvas.set_transform p.ctx (a3 *. a1 +. c3 *. b1) (b3 *. a1 +. d3 *. b1) (a3 *. c1 +. c3 *. d1) (b3 *. c1 +. d3 *. d1)
+    (a3 *. e2 +. c3 *. f2 +. e3) (b3 *. e2 +. d3 *. f2 +. f3)
+
 let new_layer p =
   let canvas = create_canvas () in
   Jv.set canvas "width" (Jv.get p.canvas "width");
@@ -405,7 +416,7 @@ and draw_item p item =
      | None -> ()
      | Some gl ->
        let mt = gl.matrix in
-       ignore (transform p (compose [| mt.(0); mt.(1); mt.(2); mt.(3); 0.; 0. |] g.ctm));
+       transform_linear p mt.(0) mt.(1) mt.(2) mt.(3) g.ctm;
        composite p g.alpha g.blend;
        if not (p.glyph_rgb == g.color && p.glyph_face_color == gl.gcolor && not (Jv.is_undefined p.glyph_style))
        then begin

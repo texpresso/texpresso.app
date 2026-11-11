@@ -659,9 +659,10 @@ type dest = { dx : float; dy : float }
 
 (* Where a tagged glyph comes from: the operation at [pos, end_) of the
    bytes; code (the character, or the glyph id), font; width for TFM
-   characters, index (in the word) for native words *)
-type dvi_ref = { pos : int; dend : int; code : int; dfont : Fonts.def option; dwidth : float option;
-                 index : int option; word : bool }
+   characters (nan for native words), index in the word for native words
+   (0 for TFM characters) *)
+type dvi_ref = { pos : int; dend : int; code : int; dfont : Fonts.def option; dwidth : float;
+                 index : int; word : bool }
 
 (* A glyph of the page with the tag of its character, in bp, y down *)
 type tagged = { tag : int; context : int; tword : int; tglyph : int; character : int;
@@ -670,7 +671,11 @@ type tagged = { tag : int; context : int; tword : int; tglyph : int; character :
 type tags = { mutable tcontext : int; mutable truns : (int * int) array option; mutable words : int;
               mutable tfm_next : int; mutable tfm_index : int }
 
-type form = { fst : state; fout : item Dynarray.t option; fgs : gs; fgs_stack : gs list;
+(* (floats only: unboxed, changed in place) *)
+type text_box = { mutable bx0 : float; mutable bx1 : float; mutable by0 : float; mutable by1 : float;
+                  mutable bbase : float }
+
+type form = { fst : state; fout : item Dynarray.t option; fgs : gs; fgs_stack : gs array;
               forigin : point; forigin_stack : point list }
 
 type interp = {
@@ -682,8 +687,14 @@ type interp = {
   dests : (Jstr.t * dest) Js.Strings.t; dest_order : string Dynarray.t;
   tagged : tagged Dynarray.t; tags : tags;
   mutable replaying : int;
+  box : text_box;  (* the last of text_box *)
 }
 
+let min4 p q r t = Float.min (Float.min p q) (Float.min r t)
+let max4 p q r t = Float.max (Float.max p q) (Float.max r t)
+
+(* The box of text at the current point, from h0 to h1 (DVI units), dy
+   below it, of a font size: in it.box *)
 let text_box it st h0 h1 dy size =
   let s = it.s in
   let x = (st.regs.h -. st.origin.h) *. s and y = -. (st.regs.v -. st.origin.v) *. s in
@@ -693,12 +704,12 @@ let text_box it st h0 h1 dy size =
   let xa = x +. h0 *. s and xb = x +. h1 *. s and ya = base -. 0.25 *. size and yb = base +. 0.8 *. size in
   let ax0 = a *. xa and ax1 = a *. xb and cy0 = c *. ya and cy1 = c *. yb in
   let bx0 = b *. xa and bx1 = b *. xb and dy0 = d *. ya and dy1 = d *. yb in
-  let min4 p q r t = Float.min (Float.min p q) (Float.min r t) and max4 p q r t = Float.max (Float.max p q) (Float.max r t) in
-  (min4 (ax0 +. cy0 +. e) (ax1 +. cy0 +. e) (ax0 +. cy1 +. e) (ax1 +. cy1 +. e),
-   max4 (ax0 +. cy0 +. e) (ax1 +. cy0 +. e) (ax0 +. cy1 +. e) (ax1 +. cy1 +. e),
-   min4 (bx0 +. dy0 +. f) (bx1 +. dy0 +. f) (bx0 +. dy1 +. f) (bx1 +. dy1 +. f),
-   max4 (bx0 +. dy0 +. f) (bx1 +. dy0 +. f) (bx0 +. dy1 +. f) (bx1 +. dy1 +. f),
-   b *. xa +. d *. base +. f)
+  let box = it.box in
+  box.bx0 <- min4 (ax0 +. cy0 +. e) (ax1 +. cy0 +. e) (ax0 +. cy1 +. e) (ax1 +. cy1 +. e);
+  box.bx1 <- max4 (ax0 +. cy0 +. e) (ax1 +. cy0 +. e) (ax0 +. cy1 +. e) (ax1 +. cy1 +. e);
+  box.by0 <- min4 (bx0 +. dy0 +. f) (bx1 +. dy0 +. f) (bx0 +. dy1 +. f) (bx1 +. dy1 +. f);
+  box.by1 <- max4 (bx0 +. dy0 +. f) (bx1 +. dy0 +. f) (bx0 +. dy1 +. f) (bx1 +. dy1 +. f);
+  box.bbase <- b *. xa +. d *. base +. f
 
 let recording_tags it = List.is_empty it.forms && it.replaying = 0
 
@@ -727,11 +738,12 @@ let tag_char it st width code pos end_ =
   let t = it.tags in
   if t.tfm_next >= 0 && recording_tags it then begin
     let size = font_scale st.font *. it.s in
-    let tx0, tx1, ty0, ty1, baseline = text_box it st 0. width 0. size in
+    text_box it st 0. width 0. size;
+    let b = it.box in
     Dynarray.add_last it.tagged
       { tag = t.tfm_next; context = 0; tword = t.words - 1; tglyph = 0; character = t.tfm_index;
-        tx0; ty0; tx1; ty1; baseline;
-        dvi = { pos; dend = end_; code; dfont = st.font; dwidth = Some width; index = None; word = false } };
+        tx0 = b.bx0; ty0 = b.by0; tx1 = b.bx1; ty1 = b.by1; baseline = b.bbase;
+        dvi = { pos; dend = end_; code; dfont = st.font; dwidth = width; index = 0; word = false } };
     t.tfm_next <- t.tfm_next + 1;
     t.tfm_index <- t.tfm_index + 1
   end
@@ -758,11 +770,12 @@ let tag_glyphs it st width (dx : int array) (dy : int array) (ids : int array) p
           else (base := !base + len; incr r)
         done;
         let h1 = if i + 1 < n then dx.(i + 1) else width in
-        let tx0, tx1, ty0, ty1, baseline = text_box it st (float dx.(i)) (float h1) (float dy.(i)) size in
+        text_box it st (float dx.(i)) (float h1) (float dy.(i)) size;
+        let b = it.box in
         Dynarray.add_last it.tagged
           { tag = !tag; context = t.tcontext; tword = word; tglyph = i; character = k;
-            tx0; ty0; tx1; ty1; baseline;
-            dvi = { pos; dend = end_; code = ids.(i); dfont = st.font; dwidth = None; index = Some i; word = true } }
+            tx0 = b.bx0; ty0 = b.by0; tx1 = b.bx1; ty1 = b.by1; baseline = b.bbase;
+            dvi = { pos; dend = end_; code = ids.(i); dfont = st.font; dwidth = Float.nan; index = i; word = true } }
       done
     end
   | _ -> ()
@@ -805,7 +818,7 @@ let extend_link_text it st dx dy width =
 
 (* A DVI content state, see new_state in pdfcode.ml *)
 let dvi_state ?font st =
-  st.regs.h <- 0.; st.regs.v <- 0.; st.regs.w <- 0.; st.regs.x <- 0.; st.regs.y <- 0.; st.regs.z <- 0.; st.reg_stack <- [];
+  st.regs.h <- 0.; st.regs.v <- 0.; st.regs.w <- 0.; st.regs.x <- 0.; st.regs.y <- 0.; st.regs.z <- 0.; st.reg_depth <- 0;
   st.font <- font; st.origin <- { h = 0.; v = 0. }; st.origin_stack <- [];
   st
 
@@ -969,7 +982,7 @@ and pdf it st op args _start _end =
     (* Defined by the scanner. The content of the form is not drawn on the
        page, and changes to the graphic state are local to it. *)
     if Option.is_some (Pdfobj.parse_name dc.store args) then begin
-      it.forms <- { fst = st; fout = dc.out; fgs = copy_gs st.gs; fgs_stack = st.gs_stack;
+      it.forms <- { fst = st; fout = dc.out; fgs = copy_gs st.gs; fgs_stack = save_gs_stack st;
                     forigin = st.origin; forigin_stack = st.origin_stack } :: it.forms;
       dc.out <- None
     end
@@ -978,7 +991,7 @@ and pdf it st op args _start _end =
      | f :: rest ->
        it.forms <- rest;
        dc.out <- f.fout;
-       f.fst.gs <- f.fgs; f.fst.gs_stack <- f.fgs_stack; f.fst.origin <- f.forigin; f.fst.origin_stack <- f.forigin_stack
+       f.fst.gs <- f.fgs; restore_gs_stack f.fst f.fgs_stack; f.fst.origin <- f.forigin; f.fst.origin_stack <- f.forigin_stack
      | [] -> ())
   | "uxobj" | "usexobj" ->
     (match Pdfobj.parse_name dc.store args with
@@ -1058,11 +1071,8 @@ let rec run it st start end_ =
     else if op = put_rule then rule it st r false
     else if op = nop then ()
     else if op = eop then stop := true
-    else if op = push then st.reg_stack <- (g.h, g.v, g.w, g.x, g.y, g.z) :: st.reg_stack
-    else if op = pop then
-      (match st.reg_stack with
-       | (h, v, w, x, y, z) :: rest -> g.h <- h; g.v <- v; g.w <- w; g.x <- x; g.y <- y; g.z <- z; st.reg_stack <- rest
-       | [] -> ())
+    else if op = push then push_registers st
+    else if op = pop then pop_registers st
     else if op >= right1 && op < right1 + 4 then g.h <- g.h +. float (sN r (op - right1 + 1))
     else if op = w0 then g.h <- g.h +. g.w
     else if op > w0 && op <= w0 + 4 then (g.w <- float (sN r (op - w0)); g.h <- g.h +. g.w)
@@ -1126,7 +1136,7 @@ let create_interp bytes doc metrics colors =
     dests = Js.Strings.create 8; dest_order = Dynarray.create ();
     tagged = Dynarray.create ();
     tags = { tcontext = 0; truns = None; words = 0; tfm_next = -1; tfm_index = 0 };
-    replaying = 0 } in
+    replaying = 0; box = { bx0 = 0.; bx1 = 0.; by0 = 0.; by1 = 0.; bbase = 0. } } in
   it.dc.replay_dvi <- replay it;
   it
 
