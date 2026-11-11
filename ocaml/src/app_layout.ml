@@ -241,6 +241,19 @@ let type_key key =
 let setup () =
   ignore (l ());
   ignore (Lazy.force drawer_home);
+  (* The label of the deployment, by the first name of its host *)
+  (let host = Jstr.to_string (Jv.to_jstr (Jv.get (Jv.get Jv.global "location") "hostname")) in
+   let first = match String.index_opt host '.' with Some i -> String.sub host 0 i | None -> host in
+   let channel = match first with
+     | "edit" -> Some ("beta", "TeXpresso is in beta: keep a copy of your projects (sync with a folder, Dropbox or GitHub, or download them)")
+     | "test" -> Some ("test", "A test version of TeXpresso, where changes are tried before they reach edit.texpresso.app: its projects are not those of edit.texpresso.app")
+     | "preprod" -> Some ("preprod", "The version of TeXpresso about to be released")
+     | _ -> None in
+   Option.iter (fun (label, title) ->
+       let c = el "channel" in
+       Dom.set_text c (v label);
+       El.set_at (v "title") (Some (v title)) c;
+       Dom.set_prop c "hidden" Jv.false') channel);
   let body = body () in
   List.iter (fun b -> Dom.on' b Ev.click (fun _ -> set_panes (Jstr.to_string (Option.get (Dom.data b "panes")))))
     (Dom.query_all body "#panes button");
