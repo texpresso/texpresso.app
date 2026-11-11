@@ -674,7 +674,7 @@ type tags = { mutable tcontext : int; mutable truns : (int * int) array option; 
 type text_box = { mutable bx0 : float; mutable bx1 : float; mutable by0 : float; mutable by1 : float;
                   mutable bbase : float }
 
-type form = { fst : state; fout : item Dynarray.t option; fgs : gs; fgs_stack : gs array;
+type form = { fst : state; fout : sink option; fgs : gs; fgs_stack : gs array;
               forigin : point; forigin_stack : point list }
 
 type interp = {
@@ -848,8 +848,9 @@ let glyph it st glyph dx dy =
       it.lin_of <- m;
       it.lin <- [| a *. s; b *. s; c *. -. s; d *. -. s |]
     end;
-    emit it.dc (Glyph { font; glyph; lin = it.lin; x = a *. gx +. c *. gy +. e; y = b *. gx +. d *. gy +. f;
-                        color = gs.fill; alpha = gs.fill_alpha; blend = gs.blend });
+    (match it.dc.out with
+     | Some out -> out.glyph font glyph it.lin (a *. gx +. c *. gy +. e) (b *. gx +. d *. gy +. f) gs.fill gs.fill_alpha gs.blend
+     | None -> ());
     if Option.is_some it.link then
       extend_link_text it st dx dy (match font with Tfm _ -> char_width it st.font glyph | Native _ -> 0.)
   | _ -> ()
@@ -1153,12 +1154,15 @@ type result = {
 }
 
 (* Interpret one page. metrics def: the metrics of a TFM font, or None if
-   unknown (characters then have zero width). *)
-let interpret_page bytes (doc : doc) page_index metrics =
+   unknown (characters then have zero width). Not draw: no items (a
+   layout). *)
+let interpret_page ?(draw = true) bytes (doc : doc) page_index metrics =
   let page = doc.pages.(page_index) in
   let width = page.size.width and height = page.size.height in
   let colors = Color.clone page.colors in
   let it = create_interp bytes doc metrics colors in
+  let items = Dynarray.create () in
+  it.dc.out <- Some (if draw then into items else nowhere);
   (* A link started on a previous page continues on this one *)
   let continued = match page.link with
     | Some args -> let l = { action = link_action args; rects = Dynarray.create () } in it.link <- Some l; Some l
@@ -1189,7 +1193,7 @@ let interpret_page bytes (doc : doc) page_index metrics =
        Dynarray.clear r; List.iter (Dynarray.add_last r) (List.tl rest)
      done
    | None -> ());
-  { pwidth = width; pheight = height; items = Option.get it.dc.out; plinks = Dynarray.to_array it.links;
+  { pwidth = width; pheight = height; items; plinks = Dynarray.to_array it.links;
     pdests = List.map (fun k -> Js.Strings.find it.dests k) (Dynarray.to_list it.dest_order);
     ptagged = Dynarray.to_array it.tagged }
 

@@ -158,9 +158,24 @@ and item =
    - path, path_clip: the current path, and pending clipping (W / W* );
    - replay_depth: nesting of forms and patterns;
    - replay_dvi st form: interpret a form recorded from DVI. *)
+(* Where the items drawn go: a display list, or nowhere (a layout: the
+   glyphs' tags, the links...); glyph: a Glyph, its fields given (none
+   made when going nowhere) *)
+type sink = {
+  emit : item -> unit;
+  glyph : Fonts.def -> int -> float array -> float -> float -> rgb -> float -> string -> unit;
+}
+
+let into items =
+  { emit = (fun item -> Dynarray.add_last items item);
+    glyph = (fun font glyph lin x y color alpha blend ->
+        Dynarray.add_last items (Glyph { font; glyph; lin; x; y; color; alpha; blend })) }
+
+let nowhere = { emit = ignore; glyph = (fun _ _ _ _ _ _ _ _ -> ()) }
+
 type context = {
   store : store;
-  mutable out : item Dynarray.t option;
+  mutable out : sink option;  (* None: not drawing (a form being recorded) *)
   mutable path : cmd Dynarray.t;
   mutable path_clip : int;
   mutable replay_depth : int;
@@ -169,10 +184,10 @@ type context = {
 }
 
 let new_context store replay_dvi =
-  { store; out = Some (Dynarray.create ()); path = Dynarray.create (); path_clip = 0; replay_depth = 0;
+  { store; out = Some nowhere; path = Dynarray.create (); path_clip = 0; replay_depth = 0;
     replay_dvi; patterns = [] }
 
-let emit dc item = match dc.out with Some out -> Dynarray.add_last out item | None -> ()
+let emit dc item = match dc.out with Some out -> out.emit item | None -> ()
 
 let gs_push st =
   if st.gs_depth >= 256 then (warn_once "graphic state stack overflow"; false)
@@ -277,7 +292,7 @@ and load_pattern dc st pat color =
           sub.gs.color_locked <- true
         end;
         let items = Dynarray.create () in
-        ignore (with_output dc (Some items) (fun () -> run_pdf_code dc sub (Option.value pat.stream ~default:"")));
+        ignore (with_output dc (Some (into items)) (fun () -> run_pdf_code dc sub (Option.value pat.stream ~default:"")));
         Js.Strings.replace cells key items
       end;
       Some (Tiling { items = Js.Strings.find cells key; bbox; xstep; ystep; ptm })
@@ -328,7 +343,7 @@ and apply_soft_mask dc st smask =
        let bc = numbers (get_entry store smask "BC") None in
        let sub = { st with gs = { (new_graphic_state st.gs.ctm) with clip_depth = st.gs.clip_depth }; regs = { st.regs with h = st.regs.h } } in
        let items = Dynarray.create () in
-       ignore (with_output dc (Some items) (fun () -> draw_form ~mask:true dc sub form st.gs.ctm));
+       ignore (with_output dc (Some (into items)) (fun () -> draw_form ~mask:true dc sub form st.gs.ctm));
        emit dc (Mask { items; luminosity;
                        backdrop = (match bc with Some bc -> Color.components_to_rgb bc | None -> [| 0.; 0.; 0. |]) });
        (* The mask applies until the graphic state is restored *)
