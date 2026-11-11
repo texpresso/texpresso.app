@@ -82,7 +82,11 @@ log) are as fast as the JavaScript they replaced, or close, given these:
 - **Mutable float fields** of a record that also has other fields allocate
   at each write: registers changed per operation are in a record of floats
   only (`Pdfcode.registers`), which is unboxed.
-- **Nothing is inlined** by js_of_ocaml: per-glyph loops avoid small
+- **A function called from one place is inlined**, closures and all: in
+  JavaScript, the closures of a function are made when it is called, even
+  if it returns before using them. A cache's slow path with closures is
+  called from two places, or has none (`Hunspell.find`, `find_mode`).
+- **Little else is inlined** by js_of_ocaml: per-glyph loops avoid small
   closures, options (return -1) and bounds checks (`Array.unsafe_get`
   where the index is known good); `Printf` is slow.
 - **Calls from JavaScript** to OCaml (`Jv.callback`) cost a conversion of
