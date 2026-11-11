@@ -22,17 +22,17 @@ let runs ytext =
     end in
   go (Jv.get ytext "_start") 0 []
 
-let marks = Hashtbl.create 16 (* name and color → Decoration *)
+let marks = Js.Tbl.create 16 (* name and color → Decoration *)
 let mark user =
   let str k = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| Jv.get user k |]) in
   let name = str "name" and color = str "color" in
-  let key = Jstr.to_string (Jstr.concat ~sep:(Jstr.v " ") [ color; name ]) in
-  match Hashtbl.find_opt marks key with
+  let key = Jstr.concat ~sep:(Jstr.v " ") [ color; name ] in
+  match Js.Tbl.find_opt marks key with
   | Some m -> m
   | None ->
     let m = Cm.Decoration.mark (Cm.get "Decoration") ~class_:"cm-author"
         ~attributes:[ "style", Jstr.append (Jstr.v "--author: ") color; "title", name ] in
-    Hashtbl.replace marks key m;
+    Js.Tbl.replace marks key m;
     m
 
 type plugin = {

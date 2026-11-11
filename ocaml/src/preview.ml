@@ -94,7 +94,7 @@ let offset_height e = num e "offsetHeight"
 let set_hidden e h = Jv.set (jv e) "hidden" (Jv.of_bool h)
 let page t i = if i >= 0 && i < Dynarray.length t.pages then Some (Dynarray.get t.pages i) else None
 let count t = Dynarray.length t.pages
-let add_visible t i = if not (List.mem i t.visible) then t.visible <- t.visible @ [ i ]
+let add_visible t i = if not (List.exists (Int.equal i) t.visible) then t.visible <- t.visible @ [ i ]
 let remove_visible t i = t.visible <- List.filter (( <> ) i) t.visible
 let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 let list v = if Jv.is_none v then [] else Jv.to_list Fun.id v
@@ -109,7 +109,7 @@ let mode_js = function
   | Scale s -> Jv.of_float s
 
 let mode_of v =
-  if Jv.typeof v = Jstr.v "number" then Scale (Jv.to_float v)
+  if Js.Str.equal (Jv.typeof v) (Jstr.v "number") then Scale (Jv.to_float v)
   else match Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| v |]) |> Jstr.to_string with
     | "fit-width" -> Fit_width
     | "fit-page" -> Fit_page
@@ -127,7 +127,7 @@ let show_page t index =
 let track_page t =
   let n = count t in
   if t.single then begin
-    t.current <- min (max 0 t.current) (n - 1);
+    t.current <- Int.min (Int.max 0 t.current) (n - 1);
     t.last <- float t.current;
     t.on_page t.current n
   end else begin
@@ -159,7 +159,7 @@ let track_page t =
 
 let resolve_scale t =
   let sizes = List.filter_map (fun p -> p.size) (Dynarray.to_list t.pages) in
-  if sizes = [] then t.scale
+  if List.is_empty sizes then t.scale
   else begin
     let width = List.fold_left (fun m (w, _) -> Float.max m w) Float.neg_infinity sizes *. css_px_per_bp in
     let avail_w = num t.container "clientWidth" -. 2. *. gap in
@@ -214,7 +214,7 @@ and draw_visible t : unit Fut.or_error =
   (* Nearest pages first *)
   let over_index = Option.map (fun o -> o.index) t.override in
   let order =
-    List.filter (fun i -> i < n_doc || Some i = over_index) t.visible
+    List.filter (fun i -> i < n_doc || (match over_index with Some j -> j = i | None -> false)) t.visible
     |> List.stable_sort (fun a b -> Int.compare (abs (a - t.current)) (abs (b - t.current))) in
   let rec go = function
     | [] -> finish (); Fut.return (Ok ())
@@ -248,7 +248,7 @@ and draw_visible t : unit Fut.or_error =
         let up_to_date = match page.drawn with
           | Some d ->
             same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes
-            && d.colors = key t.recolor && not (List.exists defined d.missing)
+            && Option.equal String.equal d.colors (key t.recolor) && not (List.exists defined d.missing)
           | None -> false in
         if up_to_date then go rest
         else begin
@@ -272,7 +272,7 @@ and draw_visible t : unit Fut.or_error =
                       Console.error [ Jstr.v (Printf.sprintf "renderer: page %d:" (i + 1)); Render.error_value e ];
                       None, [] in
                   page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels; missing; colors = key t.recolor };
-                  if t.pending = Some i then show_page t i;
+                  if (match t.pending with Some p -> p = i | None -> false) then show_page t i;
                   match o with
                   | Some o ->
                     (match layout, o.on_drawn with Some l, Some f -> f l | _ -> ());
@@ -294,7 +294,7 @@ and draw_visible t : unit Fut.or_error =
     (* Release the canvases of pages far from the viewport *)
     Dynarray.iteri (fun i page ->
         match page.canvas with
-        | Some c when not (List.mem i t.visible) ->
+        | Some c when not (List.exists (Int.equal i) t.visible) ->
           El.remove c;
           page.canvas <- None;
           page.drawn <- None
@@ -308,7 +308,7 @@ and draw_visible t : unit Fut.or_error =
 and relayout ?anchor t =
   let c = t.container in
   let client k = Jv.to_float (Jv.get (Option.get anchor) k) in
-  let y = if anchor = None then 0. else client "clientY" -. (Dom.rect c).top in
+  let y = if Option.is_none anchor then 0. else client "clientY" -. (Dom.rect c).top in
   let rec find = function
     | [] -> None
     | page :: rest ->
@@ -316,7 +316,7 @@ and relayout ?anchor t =
       if top +. h > y then Some (page, if h <> 0. then (y -. top) /. h else 0.) else find rest in
   let anchored = find (Dynarray.to_list t.pages) in
   let x =
-    if anchor = None then None
+    if Option.is_none anchor then None
     else
       let w = num c "scrollWidth" in
       Some ((num c "scrollLeft" +. client "clientX" -. (Dom.rect c).left) /. (if w = 0. then 1. else w)) in
@@ -358,7 +358,7 @@ let show_only t index =
   (* From one slide to another: the one shown stays until the next one is
      drawn (hidden, its canvas was released), not a blank page *)
   (match shown, page with
-   | [ s ], Some p when s != p && p.drawn = None ->
+   | [ s ], Some p when s != p && Option.is_none p.drawn ->
      t.pending <- Some index;
      add_visible t index
    | _ -> show_page t index);
@@ -366,7 +366,7 @@ let show_only t index =
   ignore (schedule t)
 
 let goto t index =
-  let index = max 0 (min index (count t - 1)) in
+  let index = Int.max 0 (Int.min index (count t - 1)) in
   match page t index with
   | None -> ()
   | Some page ->
@@ -380,7 +380,7 @@ let set_single t single =
   if single <> t.single then begin
     t.single <- single;
     El.set_class (Jstr.v "single") single t.container;
-    if single then show_only t (max 0 t.current)
+    if single then show_only t (Int.max 0 t.current)
     else begin
       Dynarray.iter (fun page -> set_hidden page.el false) t.pages;
       goto t t.current
@@ -414,7 +414,7 @@ let update ?changed_from t (bytes : Tarray.uint8) =
             Dynarray.add_last t.pages page;
             page in
         let size = doc_page.size.width, doc_page.size.height in
-        if page.size <> Some size then begin
+        if not (match page.size with Some (w, h) -> w = fst size && h = snd size | None -> false) then begin
           page.size <- Some size;
           resized := true
         end)
@@ -453,7 +453,7 @@ let link_at t client_x client_y =
   | None -> None
   | Some (index, x, y) ->
     let page = Dynarray.get t.pages index in
-    if page.drawn = None then None
+    if Option.is_none page.drawn then None
     else
       Array.find_opt (fun (link : Xdv.link) ->
           Dynarray.exists (fun (r : Xdv.rect) ->
@@ -463,7 +463,7 @@ let link_at t client_x client_y =
 
 (* Scroll to a point of a page (a destination), near the top *)
 let goto_point t index y =
-  let index = max 0 (min index (count t - 1)) in
+  let index = Int.max 0 (Int.min index (count t - 1)) in
   match page t index with
   | None -> ()
   | Some page ->
@@ -494,7 +494,7 @@ let place ?(pad_x = 1.5) t page rects class_name =
 (* Scroll when rectangles of a page are less than margin inside the
    viewport: they come at a third of its height *)
 let reveal t page rects margin =
-  if rects <> [] then begin
+  if not (List.is_empty rects) then begin
     let c = t.container in
     let k = offset_height page.el /. snd (Option.get page.size) in
     let top = offset_top page.el +. List.fold_left (fun m (r : Xdv.rect) -> Float.min m r.y0) Float.infinity rects *. k in
@@ -525,14 +525,14 @@ let mark ?(scroll = false) ?kind ?focus t index rects =
   | Some ({ size = Some _; _ } as page) ->
     t.mark_index <- index;
     List.iter (fun div -> Option.iter (fun k -> El.set_class (Jstr.v k) true div) kind)
-      (place ~pad_x:(if kind = Some "caret" then 0. else 1.5) t (Some page) rects "cursor-mark");
+      (place ~pad_x:(match kind with Some "caret" -> 0. | _ -> 1.5) t (Some page) rects "cursor-mark");
     if scroll && not t.single then reveal t page (Option.value focus ~default:rects) 0.
   | _ ->
     t.mark_index <- None;
     ignore (place t None [] "cursor-mark")
 
 let set_override t override =
-  if override = None && t.override = None then None
+  if Option.is_none override && Option.is_none t.override then None
   else begin
     t.override <- override;
     Some (schedule t)
@@ -540,10 +540,10 @@ let set_override t override =
 
 (* The colors of the pages (see color.ml dark_palette), drawn again with them *)
 let set_colors t recolor =
-  if key recolor = key t.recolor then None
+  if Option.equal String.equal (key recolor) (key t.recolor) then None
   else begin
     t.recolor <- recolor;
-    El.set_class (Jstr.v "dark-pages") (recolor <> None) t.container;
+    El.set_class (Jstr.v "dark-pages") (Option.is_some recolor) t.container;
     Some (schedule t)
   end
 
@@ -624,7 +624,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
                 width := num container "clientWidth";
                 height := num container "clientHeight";
                 if !height <> 0. then begin
-                  if t.mode = Fit_width || t.mode = Fit_page then relayout t;
+                  (match t.mode with Fit_width | Fit_page -> relayout t | Scale _ -> ());
                   if t.hidden then begin
                     t.hidden <- false;
                     Option.iter (fun (index, fraction) ->
@@ -647,7 +647,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
   Dom.on' container Ev.mousemove (fun e ->
       let x, y = client e in
       let link = link_at t x y in
-      Dom.style container "cursor" (if link = None then "" else "pointer");
+      Dom.style container "cursor" (if Option.is_none link then "" else "pointer");
       Jv.set (jv container) "title" (match link with
           | None -> Jv.of_string ""
           | Some { action = Some (Uri uri); _ } when not (Jstr.is_empty uri) ->

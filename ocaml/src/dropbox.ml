@@ -403,8 +403,9 @@ let remote_of s : Sync.remote =
         incr watch_count;
         let token = !watch_count in
         s.watching <- Some token;
+        let watched () = match s.watching with Some t -> t = token | None -> false in
         let rec loop () =
-          if s.watching = Some token then begin
+          if watched () then begin
             if not (Js.truthy s.cursor) then Fut.await (sleep 1000) loop
             else begin
               let poll =
@@ -415,7 +416,7 @@ let remote_of s : Sync.remote =
                     if not (Js.truthy (Jv.get response "ok")) then fail (Jv.get response "status") Jv.undefined
                     else
                       let* r = await_js (Jv.call response "json" [||]) in
-                      if s.watching <> Some token then ok `Stop
+                      if not (watched ()) then ok `Stop
                       else begin
                         if Js.truthy (Jv.get r "changes") then f ();
                         let backoff = Jv.get r "backoff" in

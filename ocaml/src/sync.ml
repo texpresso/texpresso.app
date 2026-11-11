@@ -16,7 +16,7 @@ let outputs = [ "aux"; "log"; "out"; "toc"; "lof"; "lot"; "fls"; "fdb_latexmk"; 
 let v = Jstr.v
 let starts_with prefix s = Jstr.starts_with ~prefix:(v prefix) s
 
-let ignored_dir name = starts_with "." name || List.mem (Jstr.to_string name) ignored_dirs
+let ignored_dir name = starts_with "." name || List.exists (String.equal (Jstr.to_string name)) ignored_dirs
 
 let stem path = Jstr.slice ~stop:(-4) path
 
@@ -25,11 +25,11 @@ let ignored path tex_stems =
   let dirs = List.filteri (fun i _ -> i < List.length parts - 1) parts in
   let name = List.nth parts (List.length parts - 1) in
   List.exists (starts_with ".") parts
-  || List.exists (fun p -> List.mem (Jstr.to_string p) ignored_dirs || starts_with "_minted" p) dirs
+  || List.exists (fun p -> List.exists (String.equal (Jstr.to_string p)) ignored_dirs || starts_with "_minted" p) dirs
   || (let lower = Js.Str.lower name in
       Jstr.ends_with ~suffix:(v ".synctex.gz") lower || Jstr.ends_with ~suffix:(v ".run.xml") lower)
   || (let ext = Project.extension name in
-      List.mem (Jstr.to_string ext) outputs
+      List.exists (String.equal (Jstr.to_string ext)) outputs
       (* The PDF of a document, next to its source *)
       || (Js.Str.equal ext (v "pdf") && Js.Tbl.mem tex_stems (stem path)))
 
@@ -146,7 +146,7 @@ let rec request ?ms t =
   let ms = Option.value ms ~default:poll in
   if not t.stopped then
     if t.running then (if ms < poll then t.again <- true)
-    else if t.timer <> None && t.due <= performance_now () +. ms then ()
+    else if Option.is_some t.timer && t.due <= performance_now () +. ms then ()
     else begin
       Option.iter G.stop_timer t.timer;
       t.due <- performance_now () +. ms;
@@ -199,7 +199,7 @@ and pass t : unit Fut.or_error =
     let seen = Js.Tbl.create 64 in
     List.filter (fun p -> if Js.Tbl.mem seen p then false else (Js.Tbl.replace seen p (); true))
       (List.map fst there @ file_paths @ known_keys base) in
-  let first = known_keys base = [] in
+  let first = List.is_empty (known_keys base) in
   let to_project = ref [] and remove_here = ref [] and to_remote = ref [] and remove_there = ref [] in
   let add r x = r := x :: !r in
   let conflicts = ref 0 and changed = ref false in
@@ -282,7 +282,7 @@ and pass t : unit Fut.or_error =
     t.hooks.status "stopped" (Jstr.concat [ v "No longer synced with "; name t; v ": nothing was deleted" ]);
     ok ()
   end else begin
-    if to_remote <> [] || remove_there <> [] || to_project <> [] || remove_here <> [] then
+    if not (List.is_empty to_remote && List.is_empty remove_there && List.is_empty to_project && List.is_empty remove_here) then
       t.hooks.status "syncing" (Jstr.concat [ v "Syncing with "; name t; v "…" ]);
     let rec write = function
       | [] -> ok ()
@@ -316,8 +316,8 @@ and pass t : unit Fut.or_error =
           Some (path, got.data)
         end)
         to_project in
-    if entries <> [] then begin t.hooks.apply entries; changed := true end;
-    if remove_here <> [] then begin
+    if not (List.is_empty entries) then begin t.hooks.apply entries; changed := true end;
+    if not (List.is_empty remove_here) then begin
       t.hooks.remove_paths remove_here;
       List.iter (delete_entry base) remove_here;
       changed := true

@@ -8,7 +8,7 @@ let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 let await_js = Sync.await_js
 
-let folder_supported () = Jv.typeof (Jv.get Jv.global "showDirectoryPicker") = v "function"
+let folder_supported () = Js.Str.equal (Jv.typeof (Jv.get Jv.global "showDirectoryPicker")) (v "function")
 
 (* path → FileSystemFileHandle of the files under dir, in the order listed *)
 let rec walk ?(prefix = Jstr.empty) dir : (Jstr.t * Jv.t) list Fut.or_error =
@@ -96,7 +96,7 @@ let remote handle : Sync.remote =
         ok (Some (stamp_of file)));
     remove = (fun path _ ->
         Fut.map (function
-            | Error err when name_of (Jv.of_error err) = Some "NotFoundError" -> Ok ()
+            | Error err when Option.equal String.equal (name_of (Jv.of_error err)) (Some "NotFoundError") -> Ok ()
             | r -> r)
           (guard (fun () ->
                let* dir, name = parent_of handle path false in

@@ -132,7 +132,7 @@ let rec connect_signaling s =
         Jv.undefined));
     Jv.set ws "onmessage" (callback (fun e ->
         let data = Jv.get e "data" in
-        if Jv.typeof data = v "string" then Jv.undefined (* pong *)
+        if Js.Str.equal (Jv.typeof data) (v "string") then Jv.undefined (* pong *)
         else begin
           let received = guard (fun () ->
               let data = uint8 data in
@@ -153,7 +153,7 @@ let rec connect_signaling s =
         if Jv.strict_equal s.ws ws && not s.closed then begin
           (* Again later, waiting longer each time *)
           ignore (set_timeout s.delay (fun () -> connect_signaling s));
-          s.delay <- min (s.delay * 2) 30000
+          s.delay <- Int.min (s.delay * 2) 30000
         end;
         Jv.undefined))
   end
@@ -279,12 +279,12 @@ and close_peer (p : peer) =
   end
 
 and on_peer_close t (p : peer) =
-  (match List.assoc_opt p.id t.peers with
+  (match List.find_map (fun (k, q) -> if Jv.strict_equal k p.id then Some q else None) t.peers with
    | Some q when q == p -> t.peers <- List.filter (fun (_, q) -> q != p) t.peers
    | _ -> ());
   let own = Jv.get t.doc "clientID" in
   let gone = List.filter (fun c -> not (Jv.strict_equal c own)) p.clients in
-  if gone <> [] then
+  if not (List.is_empty gone) then
     ignore (Jv.call (awareness_protocol ()) "removeAwarenessStates" [| t.awareness; Jv.of_list Fun.id gone; p.origin |]);
   t.on_peers (count t);
   (* The connection failed, or the peer left: tell the others we are here,
@@ -300,7 +300,7 @@ let send_peer (p : peer) message =
     let len = Jv.to_int (Jv.get message "length") in
     let at = ref 0 in
     while !at < len || !at = 0 do
-      let end_ = min (!at + chunk_size) len in
+      let end_ = Int.min (!at + chunk_size) len in
       let chunk = uint8 (Jv.of_int (1 + end_ - !at)) in
       Jv.Jarray.set chunk 0 (Jv.of_int (if end_ = len then 1 else 0));
       ignore (Jv.call chunk "set" [| Jv.call message "subarray" [| Jv.of_int !at; Jv.of_int end_ |]; Jv.of_int 1 |]);
@@ -419,7 +419,7 @@ let on_peer_signal (p : peer) data =
 let connect_to t id initiator =
   let p = new_peer t id initiator in
   (* (Map.set: in place when there) *)
-  if List.mem_assoc id t.peers then t.peers <- List.map (fun (k, q) -> if Jv.strict_equal k id then k, p else k, q) t.peers
+  if List.exists (fun (k, _) -> Jv.strict_equal k id) t.peers then t.peers <- List.map (fun (k, q) -> if Jv.strict_equal k id then k, p else k, q) t.peers
   else t.peers <- t.peers @ [ id, p ];
   p
 
@@ -553,7 +553,7 @@ let meta_get t k = Jv.call t.meta "get" [| Jv.of_string k |]
 let meta_set t k x = ignore (Jv.call t.meta "set" [| Jv.of_string k; x |])
 let states t = entries (Jv.call t.sawareness "getStates" [||])
 
-let can_keep t = t.mailbox <> None
+let can_keep t = Option.is_some t.mailbox
 let kept t = match t.mailbox with Some m -> let s = Mailbox.state m in if Jv.is_none s then Jv.null else s | None -> Jv.null
 let no_mailbox k = Jv.throw ~name:(v "TypeError") (Jstr.concat [ v "Cannot read properties of null (reading '"; v k; v "')" ])
 let keep t = match t.mailbox with Some m -> Mailbox.keep m | None -> no_mailbox "keep"
@@ -608,7 +608,7 @@ let on_remote_meta t =
       if named && same_bundle && not (Js.Str.equal engine project.engine) then t.on_engine engine)
 
 let apply t paths =
-  if paths <> [] then begin
+  if not (List.is_empty paths) then begin
     let put = ref [] in
     t.applying <- true;
     Fun.protect ~finally:(fun () -> t.applying <- false) (fun () ->
@@ -621,7 +621,7 @@ let apply t paths =
               Project.put_file ~silent:true t.project path data;
               put := path :: !put
             end) paths;
-        if !put <> [] then Project.notify t.project (Project.change ~put:(List.rev !put) ()));
+        if not (List.is_empty !put) then Project.notify t.project (Project.change ~put:(List.rev !put) ()));
     (* The main file may have come before its file *)
     on_remote_meta t
   end
@@ -640,7 +640,7 @@ let pull t =
       if same t (str path) (Jv.Jarray.get e 1) then None else Some path) (entries t.files) in
   apply t changed;
   let extra = List.filter (fun p -> not (Jv.to_bool (Jv.call t.files "has" [| Jv.of_jstr p |]))) (Project.keys t.project) in
-  if extra <> [] then transact t (fun () -> List.iter (put_file t) extra);
+  if not (List.is_empty extra) then transact t (fun () -> List.iter (put_file t) extra);
   on_remote_meta t
 
 let on_remote t events =
@@ -652,7 +652,7 @@ let on_remote t events =
           (entries (Jv.call (Jv.get (Jv.get event "changes") "keys") "keys" [||]))
       else begin
         let first = Jv.Jarray.get (Jv.get event "path") 0 in
-        if Jv.typeof first = v "string" then add paths first
+        if Js.Str.equal (Jv.typeof first) (v "string") then add paths first
       end) (entries events);
   (* The open file gets the edits of its text in the editor *)
   apply t (List.filter (fun p -> List.exists (Jv.strict_equal p) !replaced || not (t.is_open (str p))) (List.rev !paths))
@@ -681,7 +681,7 @@ let start t ~seed : unit Fut.or_error =
   ok ()
 
 let connect t =
-  if t.provider = None then begin
+  if Option.is_none t.provider then begin
     Option.iter (fun m -> ignore (Mailbox.start m)) t.mailbox;
     t.provider <- Some (create_provider t.sdoc t.sawareness ~room:(Jv.get t.share "room") ~key:(Jv.get t.share "key")
                           ~signaling:t.signaling_url ~ice_servers:t.ice_servers
@@ -768,7 +768,7 @@ let create project share ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on
   let user = get_user () in
   ignore (Jv.call awareness "setLocalStateField"
             [| Jv.of_string "user"; user_state (Jv.get user "name") (Jv.get user "color") |]);
-  if mailbox <> [] then
+  if not (List.is_empty mailbox) then
     t.mailbox <- Some (Mailbox.create mailbox share doc
                          ~user:(fun () -> let u = get_user () in
                                  Jv.obj [| "name", Jv.get u "name"; "color", Jv.get u "color" |])
