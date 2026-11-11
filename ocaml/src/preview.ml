@@ -101,6 +101,8 @@ let list v = if Jv.is_none v then [] else Jv.to_list Fun.id v
 let key (recolor : recolor option) = Option.map snd recolor
 let device_pixel_ratio () = let d = Jv.get Jv.global "devicePixelRatio" in if Jv.is_none d then 1. else Jv.to_float d
 
+let set_mode t mode = t.mode <- mode
+
 let mode_js = function
   | Fit_width -> Jv.of_string "fit-width"
   | Fit_page -> Jv.of_string "fit-page"

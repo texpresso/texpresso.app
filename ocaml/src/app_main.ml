@@ -31,7 +31,7 @@ let preview_js () =
   Js.getter o "current" (fun () -> Jv.of_int (App.preview ()).current);
   Js.getter o "last" (fun () -> Jv.of_float (App.preview ()).last);
   Js.property o "mode" ~get:(fun () -> Preview.mode_js (App.preview ()).mode)
-    ~set:(fun m -> (App.preview ()).mode <- Preview.mode_of m; Jv.undefined);
+    ~set:(fun m -> Preview.set_mode (App.preview ()) (Preview.mode_of m); Jv.undefined);
   Js.getter o "scale" (fun () -> Jv.of_float (App.preview ()).scale);
   o
 

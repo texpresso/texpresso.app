@@ -296,5 +296,5 @@ let setup () =
       ~enabled:(fun () -> let p = Jv.get (settings ()) "predict" in Jv.is_none p || Js.truthy p) in
   the_overlay := Some overlay;
   let zoom = Jv.get (project ()).meta "zoom" in
-  if Js.truthy zoom then preview.mode <- Preview.mode_of zoom;
+  if Js.truthy zoom then Preview.set_mode preview (Preview.mode_of zoom);
   slide_window_open := Slide_window.is_open

@@ -271,15 +271,6 @@ let changes t =
       (known_keys base) in
   ok (List.stable_sort (fun a b -> js_compare a.path b.path) (out @ deleted))
 
-let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8 option) =
-  match a, b with
-  | None, None -> true
-  | Some a, Some b ->
-    a == b
-    || (let n = Tarray.length a in
-        n = Tarray.length b && (let rec go i = i = n || (Js.byte a i = Js.byte b i && go (i + 1)) in go 0))
-  | _ -> false
-
 let delete o k = ignore (Jv.call (Jv.get Jv.global "Reflect") "deleteProperty" [| o; Jv.of_jstr k |])
 
 type pulled = { applied : int; removed : int; conflicts : int }
@@ -348,7 +339,7 @@ let pull t : pulled Fut.or_error =
     let entries = ref [] and removed = ref [] in
     List.iter2 (fun (path, file, app, copy) bytes ->
         let current = Js.Tbl.find_opt now path in
-        if not (same_bytes current app) then begin
+        if not (Sync.same_bytes current app) then begin
           let b = Jv.get' base path in
           if Js.truthy b then Jv.set' next path b else delete next path;
           if copy then decr conflicts

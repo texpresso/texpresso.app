@@ -59,8 +59,8 @@ type override = {
 
 type mode = Fit_width | Fit_page | Scale of float
 
-(** A preview (its fields read outside; mode set by app_preview.ml). *)
-type t = {
+(** A preview (its fields read outside, the mode set with {!set_mode}). *)
+type t = private {
   container : Brr.El.t;
   viewer : Render.viewer;
   on_page : int -> int -> unit;
@@ -103,6 +103,9 @@ val count : t -> int
 (** {1 Zoom} *)
 
 (** "fit-width", "fit-page" or the scale, as the settings keep it. *)
+val set_mode : t -> mode -> unit
+(** The mode, for the next layout (nothing redrawn: see {!set_zoom}). *)
+
 val mode_js : mode -> Jv.t
 
 (** The mode of a value of the settings: a mode other than a number,
