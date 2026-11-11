@@ -40,7 +40,7 @@ type font = {
 (* A glyph of a page drawn, with its place in the text of the file (off: a
    byte offset, or -1), the character of its code (ch) and its rank (n) *)
 type glyph = {
-  dvi : Xdv.dvi_ref;
+  tagged : Xdv.tagged;
   dfont : Fonts.def option;
   pos : int;
   dend : int;
@@ -200,9 +200,9 @@ let drawn ?source t index (page : Xdv.result) =
              && tag < Tags.entry_end tags i
           then Tags.offset_of ~target:version tags i tag
           else -1 in
-        let dfont = g.dvi.dfont in
-        let ch = match font t dfont with Some f -> f.char g.dvi.code | None -> -1 in
-        glyphs := { dvi = g.dvi; dfont; pos = g.dvi.pos; dend = g.dvi.dend;
+        let dfont = g.dfont in
+        let ch = match font t dfont with Some f -> f.char g.code | None -> -1 in
+        glyphs := { tagged = g; dfont; pos = g.pos; dend = g.dend;
                     x0 = g.tx0; x1 = g.tx1; y0 = g.ty0; y1 = g.ty1; baseline = g.baseline;
                     n = !n; off; ch } :: !glyphs;
         incr n)
@@ -421,9 +421,9 @@ and edit t index record base_doc changes now =
           if g0.off <> ba && not (ligature (Some g0)) then raise Cannot_edit;
           if Array.exists (fun x -> (not (in_place x) && not (ligature (Some x))) || Float.abs (x.baseline -. g0.baseline) > 0.5) g then
             raise Cannot_edit;
-          let word = g0.dvi.word in
+          let word = g0.tagged.word in
           let font = match font t g0.dfont with Some f -> f | None -> raise Cannot_edit in
-          if Array.exists (fun x -> not (Option.equal Fonts.equal_def x.dfont g0.dfont) || x.dvi.word <> word) g then
+          if Array.exists (fun x -> not (Option.equal Fonts.equal_def x.dfont g0.dfont) || x.tagged.word <> word) g then
             raise Cannot_edit;
           (* the characters: their codes and advances, spaces as advances *)
           let chars = Array.of_list (List.map (fun c ->
@@ -461,7 +461,7 @@ and edit t index record base_doc changes now =
           (* the moves between the glyphs replaced (glue, kerns): undone *)
           let extent = (g.(Array.length g - 1).x1 -. g0.x0) /. s in
           if not word then begin
-            let widths = Array.fold_left (fun w x -> w +. x.dvi.dwidth) 0. g in
+            let widths = Array.fold_left (fun w x -> w +. x.tagged.dwidth) 0. g in
             let rest = round (extent -. widths) in
             let ops = ref [] and count = ref 0 in
             p.starts <- Array.map (fun ch ->
@@ -556,7 +556,7 @@ and edit t index record base_doc changes now =
           let h = byte_offset base (Cm.Changes.map_pos inverse head 1) in
           let at off = Array.find_opt (fun g -> g.off = off && not (removed g)) record.glyphs in
           List.find_map (fun (g, after) ->
-              Option.map (fun g -> (moved cuts g.pos, g.dvi.index, after)) g)
+              Option.map (fun g -> (moved cuts g.pos, g.tagged.index, after)) g)
             [ at h, false; at (h - 1), true; at (h + 1), false ] in
       let override = { Preview.index; obytes = bytes; odoc = doc; page_bytes;
                        base = Some (Brr.Tarray.sub ~start ~stop:end_ record.bytes); on_drawn = None; rebase = None } in
@@ -565,7 +565,7 @@ and edit t index record base_doc changes now =
         | None -> ()
         | Some (pos, index_, after) ->
           let found = Array.find_opt (fun (x : Xdv.tagged) ->
-              x.dvi.pos = pos && x.dvi.index = index_) layout.ptagged in
+              x.pos = pos && x.index = index_) layout.ptagged in
           Option.iter (fun (g : Xdv.tagged) ->
               let x = if after then g.tx1 else g.tx0 in
               Preview.mark ~kind:"caret" t.preview (Some index) [ { Xdv.x0 = x; x1 = x; y0 = g.ty0; y1 = g.ty1 } ])

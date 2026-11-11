@@ -79,6 +79,6 @@ val glyph : t -> def -> int -> glyph option
     draws nothing. *)
 val glyph_box : t -> def -> int -> float array option option
 
-(** [transform_box box m]: the bounds of box [x0, y0, x1, y1] transformed
-    by m. *)
-val transform_box : float array -> float array -> float array
+(** [transform_box box m e f]: the bounds of box [x0, y0, x1, y1]
+    transformed by [[| m.(0); m.(1); m.(2); m.(3); e; f |]]. *)
+val transform_box : float array -> float array -> float -> float -> float array

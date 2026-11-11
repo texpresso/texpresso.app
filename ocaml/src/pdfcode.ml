@@ -141,7 +141,10 @@ and item =
   | Fill of { path : cmd array; even_odd : bool; ctm : matrix; paint : paint; alpha : float; blend : string }
   | Stroke of { path : cmd array; ctm : matrix; paint : paint; alpha : float; blend : string;
                 width : float; cap : float; join : float; miter : float; dash : float array; phase : float }
-  | Glyph of { font : Fonts.def; glyph : int; ctm : matrix; color : rgb; alpha : float; blend : string }
+  (* (its ctm: [| lin.(0); lin.(1); lin.(2); lin.(3); x; y |], lin shared by the
+     glyphs of the same graphic state) *)
+  | Glyph of { font : Fonts.def; glyph : int; lin : float array; x : float; y : float; color : rgb; alpha : float;
+               blend : string }
   | Image of { ctm : matrix; file : string; xf : xform; alpha : float }
   | Shade of { shading : value; ctm : matrix; alpha : float; blend : string }
   | Clip of { path : cmd array; even_odd : bool; ctm : matrix }  (* pushes a clip *)

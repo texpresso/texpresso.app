@@ -657,16 +657,15 @@ type rect = { mutable x0 : float; mutable x1 : float; mutable y0 : float; mutabl
 type link = { action : action option; rects : rect Dynarray.t }
 type dest = { dx : float; dy : float }
 
-(* Where a tagged glyph comes from: the operation at [pos, end_) of the
-   bytes; code (the character, or the glyph id), font; width for TFM
-   characters (nan for native words), index in the word for native words
-   (0 for TFM characters) *)
-type dvi_ref = { pos : int; dend : int; code : int; dfont : Fonts.def option; dwidth : float;
-                 index : int; word : bool }
-
-(* A glyph of the page with the tag of its character, in bp, y down *)
+(* A glyph of the page with the tag of its character, in bp, y down, and
+   where it comes from: the operation at [pos, dend) of the bytes; code
+   (the character, or the glyph id), font; width for TFM characters (nan
+   for native words), index in the word for native words (0 for TFM
+   characters) *)
 type tagged = { tag : int; context : int; tword : int; tglyph : int; character : int;
-                tx0 : float; ty0 : float; tx1 : float; ty1 : float; baseline : float; dvi : dvi_ref }
+                tx0 : float; ty0 : float; tx1 : float; ty1 : float; baseline : float;
+                pos : int; dend : int; code : int; dfont : Fonts.def option; dwidth : float;
+                index : int; word : bool }
 
 type tags = { mutable tcontext : int; mutable truns : (int * int) array option; mutable words : int;
               mutable tfm_next : int; mutable tfm_index : int }
@@ -688,6 +687,7 @@ type interp = {
   tagged : tagged Dynarray.t; tags : tags;
   mutable replaying : int;
   box : text_box;  (* the last of text_box *)
+  mutable lin_of : matrix; mutable lin : float array;  (* a ctm, the linear part of its glyphs *)
 }
 
 let min4 p q r t = Float.min (Float.min p q) (Float.min r t)
@@ -743,7 +743,7 @@ let tag_char it st width code pos end_ =
     Dynarray.add_last it.tagged
       { tag = t.tfm_next; context = 0; tword = t.words - 1; tglyph = 0; character = t.tfm_index;
         tx0 = b.bx0; ty0 = b.by0; tx1 = b.bx1; ty1 = b.by1; baseline = b.bbase;
-        dvi = { pos; dend = end_; code; dfont = st.font; dwidth = width; index = 0; word = false } };
+        pos; dend = end_; code; dfont = st.font; dwidth = width; index = 0; word = false };
     t.tfm_next <- t.tfm_next + 1;
     t.tfm_index <- t.tfm_index + 1
   end
@@ -775,7 +775,7 @@ let tag_glyphs it st width (dx : int array) (dy : int array) (ids : int array) p
         Dynarray.add_last it.tagged
           { tag = !tag; context = t.tcontext; tword = word; tglyph = i; character = k;
             tx0 = b.bx0; ty0 = b.by0; tx1 = b.bx1; ty1 = b.by1; baseline = b.bbase;
-            dvi = { pos; dend = end_; code = ids.(i); dfont = st.font; dwidth = Float.nan; index = i; word = true } }
+            pos; dend = end_; code = ids.(i); dfont = st.font; dwidth = Float.nan; index = i; word = true }
       done
     end
   | _ -> ()
@@ -840,12 +840,15 @@ let glyph it st glyph dx dy =
     let s = it.s and gs = st.gs in
     let gx = (st.regs.h -. st.origin.h) *. s +. dx *. s and gy = -. (st.regs.v -. st.origin.v) *. s -. dy *. s in
     (* Glyph matrices (fonts.ml) are in DVI units, y down: their CTM is
-       compose [s, 0, 0, -s, gx, gy] gs.ctm, written out (once per glyph) *)
+       compose [s, 0, 0, -s, gx, gy] gs.ctm, written out; its linear part
+       made once per ctm *)
     let m = gs.ctm in
     let a = m.(0) and b = m.(1) and c = m.(2) and d = m.(3) and e = m.(4) and f = m.(5) in
-    emit it.dc (Glyph { font; glyph;
-                        ctm = [| a *. s +. c *. 0.; b *. s +. d *. 0.; a *. 0. +. c *. -. s; b *. 0. +. d *. -. s;
-                                 a *. gx +. c *. gy +. e; b *. gx +. d *. gy +. f |];
+    if m != it.lin_of then begin
+      it.lin_of <- m;
+      it.lin <- [| a *. s; b *. s; c *. -. s; d *. -. s |]
+    end;
+    emit it.dc (Glyph { font; glyph; lin = it.lin; x = a *. gx +. c *. gy +. e; y = b *. gx +. d *. gy +. f;
                         color = gs.fill; alpha = gs.fill_alpha; blend = gs.blend });
     if Option.is_some it.link then
       extend_link_text it st dx dy (match font with Tfm _ -> char_width it st.font glyph | Native _ -> 0.)
@@ -1136,7 +1139,8 @@ let create_interp bytes doc metrics colors =
     dests = Js.Strings.create 8; dest_order = Dynarray.create ();
     tagged = Dynarray.create ();
     tags = { tcontext = 0; truns = None; words = 0; tfm_next = -1; tfm_index = 0 };
-    replaying = 0; box = { bx0 = 0.; bx1 = 0.; by0 = 0.; by1 = 0.; bbase = 0. } } in
+    replaying = 0; box = { bx0 = 0.; bx1 = 0.; by0 = 0.; by1 = 0.; bbase = 0. };
+    lin_of = [||]; lin = [||] } in
   it.dc.replay_dvi <- replay it;
   it
 

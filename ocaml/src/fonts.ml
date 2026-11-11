@@ -133,13 +133,14 @@ let box_of_commands commands =
     commands;
   if !x0 <= !x1 then Some [| !x0; !y0; !x1; !y1 |] else None
 
-(* The bounds of box [x0, y0, x1, y1] transformed by m *)
-let transform_box (b : float array) (m : float array) =
+(* The bounds of box [x0, y0, x1, y1] transformed by [| m.(0); m.(1);
+   m.(2); m.(3); e; f |] *)
+let transform_box (b : float array) (m : float array) e f =
   let xa = m.(0) *. b.(0) and xb = m.(0) *. b.(2) and ya = m.(1) *. b.(0) and yb = m.(1) *. b.(2) in
   let xc = m.(2) *. b.(1) and xd = m.(2) *. b.(3) and yc = m.(3) *. b.(1) and yd = m.(3) *. b.(3) in
   let min = Float.min and max = Float.max in
-  [| min xa xb +. min xc xd +. m.(4); min ya yb +. min yc yd +. m.(5);
-     max xa xb +. max xc xd +. m.(4); max ya yb +. max yc yd +. m.(5) |]
+  [| min xa xb +. min xc xd +. e; min ya yb +. min yc yd +. f;
+     max xa xb +. max xc xd +. e; max ya yb +. max yc yd +. f |]
 
 (* opentype.js *)
 let opentype = ref None
@@ -407,7 +408,7 @@ let glyph_box t def g =
     | Some b -> Some b
     | None ->
       let box = match glyph t def g with
-        | Some { gbox = Some b; matrix; _ } -> Some (transform_box b (Array.append matrix [| 0.; 0. |]))
+        | Some { gbox = Some b; matrix; _ } -> Some (transform_box b matrix 0. 0.)
         | _ -> None in
       Js.Ints.replace face.boxes g box;
       Some box
