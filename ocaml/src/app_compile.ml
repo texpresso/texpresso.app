@@ -18,7 +18,7 @@ let notify_error text = notify ~is_error:true text
 (* The worker *)
 let ready = ref false
 let post_message ?(transfer = []) message =
-  ignore (Jv.call !worker "postMessage" (Array.of_list (message :: (if transfer = [] then [] else [ Jv.of_list Fun.id transfer ]))))
+  ignore (Jv.call !worker "postMessage" (Array.of_list (message :: (if List.is_empty transfer then [] else [ Jv.of_list Fun.id transfer ]))))
 
 (* The state of the runs *)
 let incremental = ref false (* the worker keeps runs alive (JSPI backend) *)
@@ -34,8 +34,8 @@ let idle_waiters = ref []
 
 (* Engine runs *)
 let next_id = ref 1
-let pending : (int, Jv.t * Jv.t) Hashtbl.t = Hashtbl.create 4 (* id → resolve, reject *)
-let pending_ids () = List.sort compare (Hashtbl.fold (fun id _ acc -> id :: acc) pending [])
+let pending : (Jv.t * Jv.t) Js.Ints.t = Js.Ints.create 4 (* id → resolve, reject *)
+let pending_ids () = List.sort compare (Js.Ints.fold (fun id _ acc -> id :: acc) pending [])
 
 let run name =
   let id = !next_id in
@@ -43,7 +43,7 @@ let run name =
   App_outline.set_engine_held false;
   List.iter (fun (_, output) -> Output.truncate output 0) channels;
   new_promise (fun resolve reject ->
-      Hashtbl.replace pending id (resolve, reject);
+      Js.Ints.replace pending id (resolve, reject);
       post_message (Jv.obj [| "cmd", Jv.of_string "start"; "id", Jv.of_int id; "name", name; "seeds", App_outputs.output_seeds () |]))
 
 (* The engine computes the page shown first, and waits for it to be drawn
@@ -252,7 +252,7 @@ let rec compile () : unit Fut.t =
             let fatal = if Js.truthy result then Jv.get result "fatal" else Jv.undefined in
             let failed =
               if !stopping then (stopping := false; Fut.return ())
-              else if failure <> None || Js.truthy fatal then begin
+              else if Option.is_some failure || Js.truthy fatal then begin
                 (* A failed run keeps the pages it did not reach. *)
                 fatal_message := (match failure with Some f -> f | None -> fatal);
                 App_runs.render_outputs ();
@@ -301,7 +301,7 @@ let on_done () =
   App_outline.set_engine_held false;
   App_outline.update ~done_:true ();
   (* A document with errors may have lost pages by mistake: keep them *)
-  finished := (if App_engine.first_error () <> None then -1 else dvi_version_now ());
+  finished := (if Option.is_some (App_engine.first_error ()) then -1 else dvi_version_now ());
   ignore (Fut.map (fun _ ->
       let count = Array.length (viewer ()).doc.pages in (* not the pages kept *)
       let ms = elapsed () in
@@ -319,7 +319,7 @@ let on_shown page =
   shown_at := page;
   App_runs.render_outputs ();
   ignore (Fut.map (fun _ ->
-      let error = App_engine.first_error () <> None in
+      let error = Option.is_some (App_engine.first_error ()) in
       report ~error (Jstr.concat [ v (Printf.sprintf "%d page(s) in %s; low power: the next ones as you scroll" (page + 1) (ms_text ()));
                                    tex_error_suffix ", with errors: " ]);
       notify_idle ())
@@ -361,7 +361,7 @@ let exported = ref None (* resolves the export in progress *)
 let left_re = Js.re ~flags:"g" {|(?:Failed to read image file: |inclusion failed for ")([^"\n]+)|}
 let error_re = Js.re ~flags:"m" {|^error: (.*)$|}
 let export_pdf ?(download = true) () : Jv.t Fut.t =
-  if !exported <> None then Fut.return Jv.null
+  if Option.is_some !exported then Fut.return Jv.null
   else begin
     let button = el "export-pdf" in
     Dom.set_prop button "disabled" Jv.true';
@@ -425,11 +425,11 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
               let href = Dom.get_prop a "href" in
               ignore (set_timeout (fun () -> ignore (Jv.call (Jv.get Jv.global "URL") "revokeObjectURL" [| href |])) 60000.)
             end;
-            if left <> [] then
+            if not (List.is_empty left) then
               notify_error (Jstr.concat [ v "PDF without "; Jstr.concat ~sep:(v ", ") left; v ": ";
                                           (if List.exists (fun f -> Js.test (Js.re ~flags:"i" {|\.e?ps$|}) f) left
                                            then v "PostScript images are not supported, convert them to PDF" else v "not found") ])
-            else if App_engine.first_error () <> None then notify_error (v "PDF downloaded, as the preview shows it: the document has errors")
+            else if Option.is_some (App_engine.first_error ()) then notify_error (v "PDF downloaded, as the preview shows it: the document has errors")
             else notify (v "PDF downloaded");
             answer
           end)
@@ -472,7 +472,8 @@ let on_worker_message e =
   if not (Js.truthy data) then ()
   else if is "answer" then App_definitions.answered data
   else if strict (Jv.get data "command") (Jv.of_string "output") then begin
-    match List.assoc_opt (Jv.to_int (Jv.get data "channel")) channels with
+    let channel = Jv.to_int (Jv.get data "channel") in
+    match List.find_map (fun (c, o) -> if Int.equal c channel then Some o else None) channels with
     | None -> ()
     | Some output ->
       let chunk = Tarray.of_jv (Jv.new' (Jv.get Jv.global "Uint8Array") [| Jv.get data "data" |]) in
@@ -493,12 +494,12 @@ let on_worker_message e =
   end
   else begin
     if not (is "prefetch" || is "file" || is "downloads") then console "log" [ Jv.of_string "message"; data ];
-    match if Jv.typeof cmd = v "string" then Jv.to_string cmd else "" with
+    match if Js.Str.equal (Jv.typeof cmd) (v "string") then Jv.to_string cmd else "" with
     | "ready" ->
       let backend = Jv.get data "backend" in
       console "log" [ Jv.of_jstr (Jstr.concat [ v "🟢 Main: worker ready ("; str backend; v " backend)" ]) ];
       incremental := strict backend (Jv.of_string "jspi");
-      if not !incremental && not (Jv.typeof (Jv.get (Jv.get Jv.global "WebAssembly") "Suspending") = v "function") then no_jspi ();
+      if not !incremental && not (Js.Str.equal (Jv.typeof (Jv.get (Jv.get Jv.global "WebAssembly") "Suspending")) (v "function")) then no_jspi ();
       ready := true;
       Dom.set_prop (el "run") "disabled" Jv.false';
       set_status "ok" (v "Ready");
@@ -538,11 +539,11 @@ let on_worker_message e =
       notify_idle ()
     | "result" ->
       let id = Jv.to_int (Jv.get data "id") in
-      (match Hashtbl.find_opt pending id with
+      (match Js.Ints.find_opt pending id with
        | Some (resolve, _) ->
          let fatal = Jv.get data "fatal" in
          ignore (Jv.apply resolve [| if Js.truthy fatal then Jv.obj [| "fatal", fatal |] else Jv.get data "success" |]);
-         Hashtbl.remove pending id
+         Js.Ints.remove pending id
        | None -> ())
     | "error" ->
       let message = Jv.get data "message" and id = Jv.get data "id" in
@@ -562,12 +563,12 @@ let on_worker_message e =
       end;
       List.iter (fun pid ->
           if Jv.is_undefined id || Jv.to_int id = pid then begin
-            let _, reject = Hashtbl.find pending pid in
+            let _, reject = Js.Ints.find pending pid in
             let err = Jv.new' (Jv.get Jv.global "Error") [| message |] in
             Jv.set err "fromWorker" Jv.true';
             Jv.set err "workerStack" (Jv.get data "stack");
             ignore (Jv.apply reject [| err |]);
-            Hashtbl.remove pending pid
+            Js.Ints.remove pending pid
           end)
         (pending_ids ())
     | _ -> console "warn" [ Jv.of_string "Main: unknown command"; data ]
@@ -611,7 +612,7 @@ let start_worker () =
    | _ -> ());
   let files = Project.entries (project ()) in
   List.iter (fun (path, _) -> hooks.sent_whole path !text_version) files;
-  if files <> [] then begin
+  if not (List.is_empty files) then begin
     let put = Jv.obj [||] in
     List.iter (fun (path, data) -> Jv.set' put path (Tarray.to_jv data)) files;
     post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "version", Jv.of_int !text_version |])
@@ -623,10 +624,10 @@ let restart_worker reason =
   console "warn" [ Jv.of_jstr (Jstr.concat [ v "Main: restarting worker ("; v reason; v ")" ]) ];
   ignore (Jv.call !worker "terminate" [||]);
   List.iter (fun id ->
-      let _, reject = Hashtbl.find pending id in
+      let _, reject = Js.Ints.find pending id in
       ignore (Jv.apply reject [| Jv.new' (Jv.get Jv.global "Error") [| Jv.of_string reason |] |]))
     (pending_ids ());
-  Hashtbl.reset pending;
+  Js.Ints.reset pending;
   start_worker ()
 let () = restart_worker_ref := restart_worker
 

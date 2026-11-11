@@ -150,7 +150,7 @@ let where_now () : Assist_tools.where =
       find 0 (Beamer.frames (Jv.to_jstr (Jv.call doc "toString" [||]))) in
     { w with
       file = Some (str path); cursor; selection;
-      cursor_pages = (if App_index.tag_index () = None then None
+      cursor_pages = (if Option.is_none (App_index.tag_index ()) then None
                       else Some (List.map (fun p -> p + 1) (App_index.pages_showing (Jv.to_jstr path) line line)));
       slides = (if !App_slides.slides then slides (frame ()) (Option.map (fun s -> s + 1) (App_slides.slide_of_cursor ()))
                 else None) }
@@ -294,8 +294,8 @@ let setup () =
           show_file_keeping_focus (Jv.of_jstr path);
           let doc = doc () in
           let len = Jv.to_int (Jv.get doc "length") in
-          let from = min from len in
-          let to_ = min (max to_ from) len in
+          let from = Int.min from len in
+          let to_ = Int.min (Int.max to_ from) len in
           let inserted = Jv.to_jstr (Jv.call doc "sliceString" [| Jv.of_int from; Jv.of_int to_ |]) in
           dispatch [| "changes", Jv.obj [| "from", Jv.of_int from; "to", Jv.of_int to_; "insert", Jv.of_jstr text |];
                       "userEvent", Jv.of_string "ai.undo" |];
@@ -344,7 +344,7 @@ let setup () =
       ~show:(fun (path, _, from) ->
           open_file path;
           App_layout.reveal "edit";
-          let pos = min from (Jv.to_int (Jv.get (doc ()) "length")) in
+          let pos = Int.min from (Jv.to_int (Jv.get (doc ()) "length")) in
           dispatch [| "selection", Jv.obj [| "anchor", Jv.of_int pos |]; "effects", scroll_into_view (Jv.of_int pos) |])
       ~store:conversation_store);
   App_settings.enable_ai ();

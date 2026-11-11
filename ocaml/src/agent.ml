@@ -37,7 +37,7 @@ let reset t = t.history <- Jv.Jarray.create 0
 let json = lazy (Jv.get Jv.global "JSON")
 let stringify x = Jv.to_jstr (Jv.call (Lazy.force json) "stringify" [| x |])
 let parse s = Jv.call (Lazy.force json) "parse" [| Jv.of_jstr s |]
-let str_is x = Jv.typeof x = v "string"
+let str_is x = Js.Str.equal (Jv.typeof x) (v "string")
 let field o k = if Jv.is_none o then Jv.undefined else Jv.get o k (* o?.k *)
 let ( |? ) x d = if Jv.is_none x then d else x
 let push a x = ignore (Jv.call a "push" [| x |])
@@ -91,7 +91,7 @@ let to_openai history =
         let said = text content in
         let o = Jv.obj [| "role", Jv.of_string "assistant";
                           "content", if Jstr.is_empty said then Jv.null else Jv.of_jstr said |] in
-        if calls <> [] then
+        if not (List.is_empty calls) then
           Jv.set o "tool_calls" (Jv.of_list (fun c ->
               Jv.obj [| "id", Jv.get c "id"; "type", Jv.of_string "function";
                         "function", Jv.obj [| "name", Jv.get c "name";
@@ -114,7 +114,7 @@ let to_openai history =
                                         "image_url", Jv.obj [| "url", Jv.of_jstr url |] |] :: !images
                   end) (list c))
           (List.filter (fun b -> type_is b "tool_result") (list content));
-        if !images <> [] then
+        if not (List.is_empty !images) then
           add (Jv.obj [| "role", Jv.of_string "user";
                          "content", Jv.of_list Fun.id
                            (Jv.obj [| "type", Jv.of_string "text";
@@ -146,7 +146,7 @@ let request t (config : Ai.config) model no_tools =
         "model", Jv.of_string model; "max_tokens", Jv.of_int max_tokens; "stream", Jv.true'; "messages", messages;
         "system", Jv.of_list Fun.id [ Jv.obj [| "type", Jv.of_string "text"; "text", Jv.of_jstr t.system;
                                                  "cache_control", ephemeral () |] ] |] in
-    if tools <> [] then begin
+    if not (List.is_empty tools) then begin
       Jv.set o "tools" (Jv.of_list (fun (tool : Assist_tools.tool) ->
           Jv.obj [| "name", Jv.of_string tool.name; "description", Jv.of_string tool.description;
                     "input_schema", parse (v tool.input_schema) |]) tools);
@@ -158,7 +158,7 @@ let request t (config : Ai.config) model no_tools =
         "model", Jv.of_string model; "stream", Jv.true';
         "messages", Jv.of_list Fun.id
           (Jv.obj [| "role", Jv.of_string "system"; "content", Jv.of_jstr t.system |] :: to_openai history) |] in
-    if tools <> [] then begin
+    if not (List.is_empty tools) then begin
       Jv.set o "tools" (Jv.of_list (fun (tool : Assist_tools.tool) ->
           Jv.obj [| "type", Jv.of_string "function";
                     "function", Jv.obj [| "name", Jv.of_string tool.name; "description", Jv.of_string tool.description;
@@ -172,11 +172,11 @@ let request t (config : Ai.config) model no_tools =
 type call = { id : Jv.t; mutable name : Jstr.t; mutable input : Jv.t; mutable json : Jstr.t; mutable done_ : bool }
 type block = Text of { mutable text : Jstr.t } | Tool_use of call
 
-type blocks = { table : (int, block) Hashtbl.t; mutable length : int }
+type blocks = { table : block Js.Ints.t; mutable length : int }
 
-let set blocks i b = Hashtbl.replace blocks.table i b; blocks.length <- max blocks.length (i + 1)
+let set blocks i b = Js.Ints.replace blocks.table i b; blocks.length <- Int.max blocks.length (i + 1)
 let add blocks b = set blocks blocks.length b
-let all blocks = List.filter_map (Hashtbl.find_opt blocks.table) (List.init blocks.length Fun.id)
+let all blocks = List.filter_map (Js.Ints.find_opt blocks.table) (List.init blocks.length Fun.id)
 let calls blocks = List.filter_map (function Tool_use c -> Some c | Text _ -> None) (all blocks)
 
 let finish_call c =
@@ -210,7 +210,7 @@ let anthropic_events blocks on =
          else Text { text = Jstr.empty })
     | Some "content_block_delta" ->
       let d = Jv.get data "delta" in
-      (match Hashtbl.find_opt blocks.table (Jv.to_int (Jv.get data "index")) with
+      (match Js.Ints.find_opt blocks.table (Jv.to_int (Jv.get data "index")) with
        | None -> (Jv.throw ~name:(v "TypeError") (v "Cannot read properties of undefined (reading 'type')") : unit)
        | Some b ->
          if type_is d "text_delta" then
@@ -222,7 +222,7 @@ let anthropic_events blocks on =
             | Tool_use c -> c.json <- Jstr.append c.json (Jv.to_jstr (Jv.get d "partial_json"))
             | Text _ -> ()))
     | Some "content_block_stop" ->
-      (match Hashtbl.find_opt blocks.table (Jv.to_int (Jv.get data "index")) with
+      (match Js.Ints.find_opt blocks.table (Jv.to_int (Jv.get data "index")) with
        | Some (Tool_use c) -> finish_call c
        | _ -> ())
     | Some "message_delta" ->
@@ -374,7 +374,7 @@ let run_tool t (c : call) : (Jstr.t * Assist_tools.image list, Jstr.t) result Fu
 let send t content ~(config : Ai.config) ~key ~model ?signal on : unit Fut.or_error =
   add_user t content;
   let rec step n =
-    let blocks = { table = Hashtbl.create 4; length = 0 } in
+    let blocks = { table = Js.Ints.create 4; length = 0 } in
     let attempt () = guard (fun () -> stream config key (request t config model (n >= max_steps)) signal blocks on) in
     let answered = Fut.bind (attempt ()) (function
         | Ok () -> ok ()
@@ -399,11 +399,11 @@ let send t content ~(config : Ai.config) ~key ~model ?signal on : unit Fut.or_er
                   Some (Jv.obj [| "type", Jv.of_string "tool_use"; "id", c.id; "name", Jv.of_jstr c.name;
                                   "input", c.input |])
                 | _ -> None) (all blocks) in
-            if kept <> [] then
+            if not (List.is_empty kept) then
               push t.history (Jv.obj [| "role", Jv.of_string "assistant"; "content", Jv.of_list Fun.id kept |]);
             let* () = Fut.return r in
             let calls = List.filter (fun c -> c.done_) (calls blocks) in
-            if calls = [] then ok ()
+            if List.is_empty calls then ok ()
             else begin
               let rec results acc = function
                 | [] -> ok (List.rev acc)
@@ -417,7 +417,7 @@ let send t content ~(config : Ai.config) ~key ~model ?signal on : unit Fut.or_er
                     | Error m -> m, true, [] in
                   shown result error;
                   let content =
-                    if images = [] then Jv.of_jstr result
+                    if List.is_empty images then Jv.of_jstr result
                     else Jv.of_list Fun.id (Jv.obj [| "type", Jv.of_string "text"; "text", Jv.of_jstr result |]
                                             :: List.map (fun (i : Assist_tools.image) ->
                                                 Jv.obj [| "type", Jv.of_string "image";

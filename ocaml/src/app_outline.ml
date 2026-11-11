@@ -9,11 +9,13 @@ let engine_held = ref false
 type task = { mutable timer : Jv.t; mutable wait : unit -> unit }
 (* key → task, in the order of a Map *)
 let idle_tasks : (string * task) list ref = ref []
-let has_task key = List.mem_assoc key !idle_tasks
+let has_task key = List.exists (fun (k, _) -> String.equal k key) !idle_tasks
 let set_task key task =
   if has_task key then idle_tasks := List.map (fun (k, t) -> if k = key then k, task else k, t) !idle_tasks
   else idle_tasks := !idle_tasks @ [ key, task ]
-let delete_task key = idle_tasks := List.remove_assoc key !idle_tasks
+let delete_task key =
+  let rec remove = function [] -> [] | (k, _) :: l when String.equal k key -> l | x :: l -> x :: remove l in
+  idle_tasks := remove !idle_tasks
 
 let set_timeout ms f = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_float ms |]
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
@@ -76,25 +78,25 @@ let mark () =
 let render ?(t = App_index.tag_index ()) () =
   let entries = !outline_shown in
   let key = Jstr.to_string (Jv.to_jstr (Jv.call Dom.json "stringify" [| Jv.of_list shown_js entries |]))
-            ^ (if t <> None then "true" else "false") in
+            ^ (if Option.is_some t then "true" else "false") in
   if key = !outline_key then mark ()
   else begin
     outline_key := key;
     let list = el "outline" in
-    if entries = [] then begin
+    if List.is_empty entries then begin
       Dom.set_prop list "innerHTML" (Jv.of_string "<li class=\"empty\"></li>");
       Dom.set_text (List.hd (El.children list))
-        (v (if t = None then "The outline comes from the engine, once it has run."
+        (v (if Option.is_none t then "The outline comes from the engine, once it has run."
             else "No \\part, \\chapter, \\section… or frame in the document yet."))
     end else begin
-      let top = List.fold_left (fun m s -> min m s.entry.level) max_int entries in
+      let top = List.fold_left (fun m s -> Int.min m s.entry.level) max_int entries in
       El.set_children list (List.mapi (fun i s ->
           let e = s.entry in
           let li = Dom.el "li" in
           Dom.set_prop li "className" (Jv.of_string (Printf.sprintf "l%d%s%s" e.level
                                                        (if e.kind = "frame" then " frame" else "")
                                                        (if s.stale then " stale" else "")));
-          Dom.style li "paddingLeft" (Js.num_str (0.4 +. 0.9 *. float (min (e.level - top) 5)) ^ "rem");
+          Dom.style li "paddingLeft" (Js.num_str (0.4 +. 0.9 *. float (Int.min (e.level - top) 5)) ^ "rem");
           Jv.set (Dom.get_prop li "dataset") "i" (Jv.of_int i);
           if not (Jstr.is_empty e.title) then Dom.set_text li e.title
           else begin
@@ -108,12 +110,12 @@ let render ?(t = App_index.tag_index ()) () =
               open_file e.file ~line:e.line;
               let editor = editor () in
               let doc = editor_doc () in
-              let line = Jv.call doc "line" [| Jv.of_int (max 1 (min e.line (Jv.to_int (Jv.get doc "lines")))) |] in
+              let line = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min e.line (Jv.to_int (Jv.get doc "lines")))) |] in
               let text = Jv.get line "text" in
               let prefix = Jv.call (Jv.call (Jv.call (Jv.get Jv.global "Array") "from" [| text |]) "slice"
                                       [| Jv.of_int 0; Jv.of_int e.column |]) "join" [| Jv.of_string "" |] in
               let at = Jv.to_int (Jv.get line "from")
-                       + min (Jv.to_int (Jv.get prefix "length")) (Jv.to_int (Jv.get line "length")) in
+                       + Int.min (Jv.to_int (Jv.get prefix "length")) (Jv.to_int (Jv.get line "length")) in
               let scroll = Jv.call (Cm.get "EditorView") "scrollIntoView"
                   [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "start"; "yMargin", Jv.of_int 40 |] |] in
               ignore (Jv.call editor "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int at |];
@@ -189,10 +191,10 @@ let edited path changes before =
     outline_edits := [];
     outline_done := []
   end else begin
-    let entry = match List.assoc_opt path !outline_edits with
+    let entry = match List.find_map (fun (p, x) -> if Js.Str.equal p path then Some x else None) !outline_edits with
       | Some (pending, before) -> Jv.call pending "compose" [| changes |], before
       | None -> changes, before in
-    if List.mem_assoc path !outline_edits then
+    if List.exists (fun (p, _) -> Js.Str.equal p path) !outline_edits then
       outline_edits := List.map (fun (p, x) -> if Js.Str.equal p path then p, entry else p, x) !outline_edits
     else outline_edits := !outline_edits @ [ path, entry ];
     when_idle "outline" (fun () -> update ())

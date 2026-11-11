@@ -42,6 +42,9 @@ let limit_bottom h = clamp h 60. (num (el "editor") "clientHeight" -. 120.)
 let mode = ref "wide"
 let orient = ref "cols"
 let view : string option ref = ref None (* files, edit, both or pdf *)
+(* o = Some s *)
+let some_is s o = match o with Some x -> String.equal x s | None -> false
+let view_is s = some_is s !view
 
 let swap () = Js.truthy (Jv.get (settings ()) "swap")
 (* f is the editor's: the preview comes first when swapped *)
@@ -88,27 +91,27 @@ let apply_layout () =
     delete_data "panes";
     set_data "orient" !orient;
     (* Files is a pane of its own only on the smallest screens *)
-    if !view = None || (!view = Some "both" && !mode = "single") || (!view = Some "files" && !mode = "compact") then
+    if Option.is_none !view || (view_is "both" && !mode = "single") || (view_is "files" && !mode = "compact") then
       view := Some (if !mode = "single" then (if is (lget "view") "pdf" then "pdf" else "edit")
                     else Option.value ~default:"both" (str_opt (lget "view")));
     let current = Option.get !view in
     set_data "view" current;
     List.iter (fun b ->
         let bv = Option.map Jstr.to_string (Dom.data b "view") in
-        pressed b (bv = Some current || (bv = Some "files" && has_class "drawer" body)))
+        pressed b (some_is current bv || (some_is "files" bv && has_class "drawer" body)))
       (Dom.query_all body "#views button")
   end;
   let header = Jv.call (document ()) "querySelector" [| Jv.of_string "header" |] in
   ignore (Jv.call (Jv.get (Jv.get (document ()) "documentElement") "style") "setProperty"
             [| Jv.of_string "--header"; Jv.of_string (Js.num_str (Jv.to_float (Jv.get header "offsetHeight")) ^ "px") |]);
   let sidebar = if Jv.is_null (lget "sidebar") then "13rem" else Dom.px (limit_sidebar (Jv.to_float (lget "sidebar"))) in
-  let both = if !mode = "wide" then panes = "both" else !view = Some "both" in
-  List.iter (fun b -> pressed b (Option.map Jstr.to_string (Dom.data b "panes") = Some panes)) (Dom.query_all body "#panes button");
+  let both = if !mode = "wide" then panes = "both" else view_is "both" in
+  List.iter (fun b -> pressed b (some_is panes (Option.map Jstr.to_string (Dom.data b "panes")))) (Dom.query_all body "#panes button");
   let files = !mode = "wide" && not (Js.truthy (lget "filesHidden")) in
   El.set_class (v "files-hidden") (not files) body;
   place_drawer both (if !mode = "wide" then panes else Option.value ~default:"" !view);
   El.set_at (v "aria-expanded")
-    (Some (v (if (if !mode = "wide" then files else if !mode = "compact" then has_class "drawer" body else !view = Some "files")
+    (Some (v (if (if !mode = "wide" then files else if !mode = "compact" then has_class "drawer" body else view_is "files")
               then "true" else "false"))) (el "drawer");
   let split k = limit_split (Jv.to_float (lget k)) in
   let main = main_el () in
@@ -154,7 +157,7 @@ let reveal pane =
   if !mode = "wide" then begin
     let panes = Jv.to_string (lget "panes") in
     if panes <> "both" && panes <> pane then set_panes "both"
-  end else if not (!view = Some "both" || !view = Some pane) then
+  end else if not (view_is "both" || view_is pane) then
     set_view (if !mode = "compact" then "both" else pane)
 
 (* The files: folded away or back (wide), the drawer, or their view *)
@@ -166,7 +169,7 @@ let toggle_files ?show () =
     request_measure ()
   end else if !mode = "compact" then toggle_drawer ?openning:show ()
   else
-    set_view (if (match show with Some s -> s | None -> !view <> Some "files") then "files"
+    set_view (if (match show with Some s -> s | None -> not (view_is "files")) then "files"
               else Option.value ~default:"edit" (str_opt (lget "view")))
 
 (* A handle sets a size from the pointer position (or the arrow keys) *)
@@ -191,7 +194,7 @@ let splitter el' axis_of size set =
         set (size +. (if !axis = "cols" then m e "clientX" else m e "clientY") -. pos);
         apply_layout ());
   let end_ _ =
-    if !start <> None then begin
+    if Option.is_some !start then begin
       start := None;
       El.set_class (v "dragging") false el';
       El.set_class (v "resizing") false (body ());

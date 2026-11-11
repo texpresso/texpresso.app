@@ -69,7 +69,7 @@ let did name i =
                                    if Js.truthy (f "pattern") then cat [ v " ("; str (f "pattern"); v ")" ] else Jstr.empty ])
     | "wait_compiled" -> Some (v "Waited for TeX")
     | _ -> None in
-  match if Jv.typeof name = v "string" then some (Jv.to_string name) else None with
+  match if Js.Str.equal (Jv.typeof name) (v "string") then some (Jv.to_string name) else None with
   | Some s -> Jv.of_jstr s
   | None -> name
 
@@ -279,7 +279,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
   El.insert_siblings `Before form [ bar ];
   let reviewed () =
     let pending = Review.pending review in
-    Dom.set_prop bar "hidden" (Jv.of_bool (pending = []));
+    Dom.set_prop bar "hidden" (Jv.of_bool (List.is_empty pending));
     match pending with
     | [] -> ()
     | (first, _, _) :: _ ->
@@ -294,7 +294,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
       Dom.on' next Ev.click (fun e ->
           prevent e;
           let list = Review.pending review in
-          if list <> [] then begin
+          if not (List.is_empty list) then begin
             shown := (!shown + 1) mod List.length list;
             show (List.nth list !shown)
           end);
@@ -311,7 +311,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
     Dom.style input "height" "auto";
     Dom.style input "height" (Dom.px (prop input "scrollHeight" +. 2.));
     Dom.set_prop send "disabled"
-      (Jv.of_bool (!running = None && Jstr.is_empty (Jstr.trim (Jv.to_jstr (Dom.get_prop input "value"))))) in
+      (Jv.of_bool (Option.is_none !running && Jstr.is_empty (Jstr.trim (Jv.to_jstr (Dom.get_prop input "value"))))) in
   (* While the model answers, the send button stops it *)
   let set_running on =
     El.set_class (v "running") on pane;
@@ -338,7 +338,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
         text = (fun delta ->
             wait false;
             wait_timer := after wait_ms (fun () -> wait true);
-            if !bubble = None then begin bubble := Some (add (el "div" ~cls:"msg them answer")); said := Jstr.empty end;
+            if Option.is_none !bubble then begin bubble := Some (add (el "div" ~cls:"msg them answer")); said := Jstr.empty end;
             said := Jstr.append !said delta;
             let end_ = at_end () in
             if !frame = 0 then frame := request_frame (fun () -> draw (); if end_ then scroll ()));
@@ -384,7 +384,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
       if Js.Str.equal (Ev.Keyboard.key k) (v "Enter") && not (Ev.Keyboard.shift_key k)
          && not (Js.truthy (Jv.get (Ev.to_jv e) "isComposing")) then begin
         prevent e;
-        if !running = None then ignore (Jv.call (jv form) "requestSubmit" [||])
+        if Option.is_none !running then ignore (Jv.call (jv form) "requestSubmit" [||])
       end);
   Dom.on' form Dom.submit (fun e ->
       prevent e;
@@ -406,7 +406,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
     let kept_used = Jv.get kept "used" in
     let number k r =
       let x = if Jv.is_none kept_used then Jv.undefined else Jv.get kept_used k in
-      if Jv.typeof x = v "number" then r := Jv.to_float x in
+      if Js.Str.equal (Jv.typeof x) (v "number") then r := Jv.to_float x in
     number "input" used_input;
     number "output" used_output;
     El.append_children log [ el "div" ~cls:"day" ~text:(Jv.of_string "Earlier") ];
@@ -421,7 +421,7 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
         show_foot ());
     reviewed;
     ask = (fun text ->
-        if !running = None then Some (ask text)
+        if Option.is_none !running then Some (ask text)
         else begin
           Dom.set_prop input "value" (Jv.of_jstr text);
           fit ();
