@@ -173,7 +173,7 @@ request takes, keep hundreds of MB of the compartment for as long as the
 run lives (a beamer document with luatexja: 1.4 GB, 830 MB with them): if
 the bundle has luatexja, `deploy/luatex-format.sh` makes them with
 `deploy/luatex-ja.tex`, and those of ctex's Fandol fonts with
-`deploy/luatex-zh.tex` (a ctex document: 710 MB, 490 MB with them). The
+`deploy/luatex-zh.tex` (a ctex document: 500 MB, 345 MB with them). The
 worker gives the caches a run writes to the next runs of the session
 (`engineFiles`).
 
@@ -188,10 +188,13 @@ collection (`lua_gcyoung`) just before each snapshot: the trick of Tardis
 Runtimes*, OOPSLA 2014), snapshots taken when the young generation is empty.
 The garbage made since the last snapshot dies before the next one, and the
 collection's stores are few, as it visits only the young objects and the
-old ones they were stored in. The same beamer document without the caches
-of luatexja: 1.4 GB, 1.2 GB with it, no slower. Finalizers are not called
-there (they may raise a Lua error, out of a protected call): they wait for
-the next step of the collector.
+old ones they were stored in. Finalizers are not called there (they may
+raise a Lua error, out of a protected call): they wait for the next step of
+the collector. The memory freed so goes to blocks of any size when it is a
+large block (commode's arena: its slabs, kept for the backtracks while a
+snapshot needs them), as most of Lua's are. The same beamer document
+without the caches of luatexja: 1.4 GB before, 1.2 GB with the minor
+collections, 740 MB with both, no slower (650 MB with the caches).
 
 The documents are in XDV (`--output-format=xdv`, commode's
 `luatex-xdv.patch`): LuaTeX in its PDF mode, `\ifpdf` true, LaTeX's drivers
