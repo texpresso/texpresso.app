@@ -72,6 +72,7 @@ type t = {
   mutable compound_min : int;
   mutable full_strip : bool;
   numbers : int Tbl.t;                      (* flag → its number *)
+  mutable names : Jstr.t array;             (* number → its flag (made when needed) *)
   words : flags list Tbl.t;                 (* word → its flag sets (homonyms) *)
   cache : flags list option Tbl.t;          (* find's results, while the words looked up repeat *)
   (* the flags of the .aff *)
@@ -309,7 +310,7 @@ let create aff dic =
   let t = {
     flag_type = "char"; aliases = None; prefixes = Tbl.create 64; suffixes = Tbl.create 256; max_prefix = 0; max_suffix = 0;
     rep = []; iconv = []; key = v "qwertyuiop|asdfghjkl|zxcvbnm"; try_ = Jstr.empty; ignore = None; compound_min = 3;
-    full_strip = false; numbers = Tbl.create 256; words = Tbl.create 65536;
+    full_strip = false; numbers = Tbl.create 256; names = [||]; words = Tbl.create 65536;
     cache = Tbl.create 1024; need_affix = undefined; forbidden = undefined; keep_case = undefined;
     only_in_compound = undefined; no_suggest = undefined; any = undefined; begin_ = undefined; middle = undefined;
     end_ = undefined; compounds = false;
@@ -391,14 +392,19 @@ let find_new t word (mode : int list option) =
         (entries t root));
   match !results with [] -> None | r -> Some (List.rev r)
 
-let flag_names t = lazy (let a = Array.make (Tbl.length t.numbers) Jstr.empty in
-                          Tbl.iter (fun f n -> a.(n) <- f) t.numbers; a)
+let flag_names t =
+  if Array.length t.names <> Tbl.length t.numbers then begin
+    let a = Array.make (Tbl.length t.numbers) Jstr.empty in
+    Tbl.iter (fun f n -> a.(n) <- f) t.numbers;
+    t.names <- a
+  end;
+  t.names
 
 let find t ?mode word =
   let key = match mode with
     | None -> word
     | Some m ->
-      let names = Lazy.force (flag_names t) in
+      let names = flag_names t in
       Jstr.concat ~sep:s_nul (word :: List.map (fun f -> if f >= 0 then names.(f) else s_undefined_) m) in
   match Tbl.find_opt t.cache key with
   | Some r -> r

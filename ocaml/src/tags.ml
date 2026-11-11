@@ -208,6 +208,11 @@ let rec outward t c f =
     match f t.calls.(c) with None -> outward t t.calls.(c).parent f | found -> found
   else None
 
+(* Whether one of the macro calls from c outwards has p *)
+let rec exists_outward t c p =
+  c > 0 && c < Array.length t.calls
+  && (let call = Array.unsafe_get t.calls c in p call || exists_outward t call.parent p)
+
 (* The place of a glyph: of its tag, or of the innermost macro call made in
    the project (the text made by macros of the distribution) *)
 let place_of_glyph t (g : glyph) text_of =
@@ -248,22 +253,24 @@ let stretches t file line0 column0 line1 column1 text_of =
   | Some data ->
     let p0 = byte_at data (line_start data line0) column0
     and p1 = byte_at data (line_start data line1) column1 in
-    let within = Fonts.Ints.create 8 in (* version → p0, p1 in the text of that version *)
+    let within = Js.Ints.create 8 in (* version → p0, p1 in the text of that version *)
+    let version = ref (-1) and q0 = ref 0 and q1 = ref 0 in (* those of the entry before *)
     let out = ref [] in
     Array.iteri (fun i (e : entry) ->
         if e.file >= 0 && e.file < Array.length t.files && Js.Str.equal (Array.unsafe_get t.files e.file) file then begin
           let end_ = entry_end t i in
           (* (in the text the entry was read in) *)
-          let q0, q1 =
-            match Fonts.Ints.find_opt within e.version with
-            | Some q -> q
+          if e.version <> !version then begin
+            version := e.version;
+            match Js.Ints.find_opt within e.version with
+            | Some (a, b) -> q0 := a; q1 := b
             | None ->
-              let q = (offset_in t i p0, offset_in t i p1) in
-              Fonts.Ints.replace within e.version q;
-              q
-          in
+              q0 := offset_in t i p0; q1 := offset_in t i p1;
+              Js.Ints.replace within e.version (!q0, !q1)
+          end;
+          let q0 = !q0 and q1 = !q1 in
           let at q = if q = inf then inf else e.clock + (q - e.offset) in
-          let from = max e.clock (at q0) and to_ = min end_ (at q1) in
+          let from = Int.max e.clock (at q0) and to_ = Int.min end_ (at q1) in
           if from < to_ || (from = to_ && from >= e.clock && from < end_) then
             out := { lo = e.clock; hi = end_; from; to_ } :: !out
         end)
@@ -347,41 +354,42 @@ let call_caret t pages stretches data line column =
             let call = target - utf8_length chars from column in
             if call < lo || call >= hi then over_stretches rest
             else
+              let is_call c = c.tag = call in
               let rec over_pages = function
                 | [] -> over_stretches rest
                 | { index; glyphs } :: pages ->
-                  let first = ref None and last = ref None in
-                  Array.iter (fun (g : glyph) ->
-                      (* (the text before the call is not made by it, though
-                         TeX may have it with the call: the characters
-                         before a command become glyphs when the command is
-                         read) *)
-                      if not (g.tag >= lo && g.tag < call) then
-                        let made = outward t g.context (fun c -> if c.tag = call then Some () else None) in
-                        if made <> None then begin
-                          if !first = None then first := Some g;
-                          last := Some g
-                        end)
-                    glyphs;
-                  if !first = None && after then over_pages pages
+                  (* the first and last glyphs made by the call (-1: none) *)
+                  let first = ref (-1) and last = ref (-1) in
+                  for k = 0 to Array.length glyphs - 1 do
+                    let g = Array.unsafe_get glyphs k in
+                    (* (the text before the call is not made by it, though
+                       TeX may have it with the call: the characters
+                       before a command become glyphs when the command is
+                       read) *)
+                    if not (g.tag >= lo && g.tag < call) && exists_outward t g.context is_call then begin
+                      if !first < 0 then first := k;
+                      last := k
+                    end
+                  done;
+                  if !first < 0 && after then over_pages pages
                   else begin
                     (* No glyph has the call (LuaTeX: only the macros of the
                        distribution have their calls): the first glyph of
                        its arguments, if it shows them *)
-                    if !first = None then begin
+                    if !first < 0 then begin
                       let span = utf8_length chars from !args in
-                      Array.iter (fun (g : glyph) ->
+                      Array.iteri (fun k (g : glyph) ->
                           if g.tag >= call && g.tag < call + span && g.tag < hi
-                             && (match !first with None -> true | Some f -> g.tag < f.tag) then
-                            first := Some g)
+                             && (!first < 0 || g.tag < glyphs.(!first).tag) then
+                            first := k)
                         glyphs
                     end;
-                    match !first with
-                    | None -> over_pages pages
-                    | Some first ->
-                      let g = if after then Option.get !last else first in
+                    if !first < 0 then over_pages pages
+                    else begin
+                      let g = glyphs.(if after then !last else !first) in
                       let x = if after then g.x1 else g.x0 in
                       Some { page = index; rects = [rect_at g x]; exact = true; g = None }
+                    end
                   end
               in
               over_pages pages
@@ -396,29 +404,34 @@ let caret_at ?hint ?(behind = false) t pages file line column text_of =
   match call_caret t pages stretches (text_of file) line column with
   | Some _ as at_call -> at_call
   | None ->
-    let best = ref None in
+    (* The best glyph (k: its index in glyphs, -1 if none), its distance,
+       its distance to hint, its tag less the target *)
+    let best_k = ref (-1) and best_glyphs = ref [||] and best_page = ref 0
+    and best_d = ref max_int and best_away = ref 0. and best_shift = ref 0 in
     List.iter (fun { lo; hi; from = target; _ } ->
         List.iter (fun { index; glyphs } ->
-            Array.iter (fun g ->
-                let tg = effective t g lo hi in
-                if tg >= 0 then begin
-                  (* a glyph after the target is worth less than the one
-                     before it at the same distance: the caret follows text *)
-                  let d = abs (tg - target) * 2 + (if tg > target then 1 else 0) in
-                  let skip = match !best with Some (bd, _, _, _, _, _) -> d > bd | None -> false in
-                  if not skip then begin
-                    let away = match hint with Some h -> hint_distance h index g | None -> 0. in
-                    match !best with
-                    | Some (bd, baway, _, _, _, _) when not (d < bd || away < baway) -> ()
-                    | _ -> best := Some (d, away, index, g, tg < target, tg - target)
+            for k = 0 to Array.length glyphs - 1 do
+              let g = Array.unsafe_get glyphs k in
+              let tg = effective t g lo hi in
+              if tg >= 0 then begin
+                (* a glyph after the target is worth less than the one
+                   before it at the same distance: the caret follows text *)
+                let d = abs (tg - target) * 2 + (if tg > target then 1 else 0) in
+                if d <= !best_d then begin
+                  let away = match hint with Some h -> hint_distance h index g | None -> 0. in
+                  if !best_k < 0 || d < !best_d || away < !best_away then begin
+                    best_k := k; best_glyphs := glyphs; best_page := index;
+                    best_d := d; best_away := away; best_shift := tg - target
                   end
-                end)
-              glyphs)
+                end
+              end
+            done)
           pages)
       stretches;
-    match !best with
-    | None -> None
-    | Some (_, _, page, g, after, best_shift) ->
+    if !best_k < 0 then None
+    else
+      let page = !best_page and g = !best_glyphs.(!best_k) and best_shift = !best_shift in
+      let after = best_shift < 0 in
       (* exact: at the glyph of the character, or just after the one before
          it (d 2: the end of a word), or only spaces between them in the
          text (TeX makes one space of them, or none at the end of a line)
@@ -440,7 +453,7 @@ let offset_in_entry t i tag file =
     let e = Array.unsafe_get t.log i in
     if e.file >= 0 && e.file < Array.length t.files && Js.Str.equal (Array.unsafe_get t.files e.file) file then begin
       let b = e.offset + (tag - e.clock) in
-      match t.edits with Some edits -> Edits.forward ~target:inf edits file e.version b | None -> b
+      match t.edits with Some edits -> Edits.forward edits file e.version b | None -> b
     end
     else -1
 
@@ -457,7 +470,8 @@ let entry_near t tag hint =
    than after at the same distance (the caret after it): page, glyph,
    after, distance *)
 let nearest_in_file t pages file offset =
-  let best = ref None and best_distance = ref max_int and entry = ref (-1) in
+  let best_k = ref (-1) and best_glyphs = ref [||] and best_page = ref 0
+  and best_distance = ref max_int and best_b = ref 0 and entry = ref (-1) in
   List.iter (fun { index; glyphs } ->
       for k = 0 to Array.length glyphs - 1 do
         let g = Array.unsafe_get glyphs k in
@@ -466,13 +480,16 @@ let nearest_in_file t pages file offset =
         if b >= 0 then begin
           let distance = abs (b - offset) * 2 + (if b >= offset then 1 else 0) in
           if distance < !best_distance then begin
-            best_distance := distance;
-            best := Some (distance, index, g, b < offset, abs (b - offset))
+            best_k := k; best_glyphs := glyphs; best_page := index;
+            best_distance := distance; best_b := b
           end
         end
       done)
     pages;
-  !best
+  if !best_k < 0 then None
+  else
+    let b = !best_b in
+    Some (!best_distance, !best_page, !best_glyphs.(!best_k), b < offset, abs (b - offset))
 
 (* The caret at line, column of file: before the glyph of the character
    there, or after the glyph before it (the end of a word, of a line).
@@ -557,6 +574,7 @@ let pages_of t (pages : page_tags option array) file line0 line1 text_of =
   if iv = [] then []
   else begin
     let hit lo hi = List.exists (fun s -> lo < s.to_ && s.from < hi) iv in
+    let hit_call call = hit call.tag (call.tag + 1) in
     let out = ref [] in
     Array.iteri (fun index page ->
         let { runs; contexts } = match page with Some p -> p | None -> { runs = [||]; contexts = [||] } in
@@ -568,7 +586,7 @@ let pages_of t (pages : page_tags option array) file line0 line1 text_of =
         done;
         Array.iter (fun c0 ->
             if not !found then
-              found := outward t c0 (fun call -> if hit call.tag (call.tag + 1) then Some () else None) <> None)
+              found := exists_outward t c0 hit_call)
           contexts;
         if !found then out := index :: !out)
       pages;
@@ -582,10 +600,11 @@ let range_rects t (glyphs : glyph array) file line0 column0 line1 column1 text_o
   if iv = [] then []
   else begin
     let in_range tg = List.exists (fun s -> tg >= s.from && tg < s.to_) iv in
+    let in_range_call c = in_range c.tag in
     let rects = ref [] and open_ = ref false and baseline = ref 0. in
     Array.iter (fun (g : glyph) ->
         let selected = in_range g.tag
-                       || outward t g.context (fun c -> if in_range c.tag then Some () else None) <> None in
+                       || exists_outward t g.context in_range_call in
         if not selected then open_ := false
         else begin
           let h = g.y1 -. g.y0 in

@@ -1,0 +1,4 @@
+; make polycheck: the polymorphic comparisons and hashes of src/
+(executable
+ (name polycheck)
+ (libraries compiler-libs.common))

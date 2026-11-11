@@ -148,6 +148,16 @@ module Tbl = struct
     !acc
 end
 
+(* (the tables of Hashtbl compare and hash any value: caml_compare,
+   caml_hash) *)
+module Ints = Hashtbl.Make (struct
+    type t = int
+    let equal (a : int) b = a = b
+    let hash (x : int) = x land max_int
+  end)
+
+module Strings = Hashtbl.Make (String)
+
 external to_int32 : Jv.t -> int = "texpresso_int32"
 
 let merge a b = Jv.call (Jv.get Jv.global "Object") "assign" [| Jv.obj [||]; a; b |]

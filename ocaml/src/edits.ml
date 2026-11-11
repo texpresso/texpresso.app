@@ -37,7 +37,7 @@ let compose map step =
       let k = ref !j in
       while !k < n && step.(!k).from < end_ do
         let { from = p; to_ = q; at = r } = step.(!k) in
-        let x0 = max c p and x1 = min end_ q in
+        let x0 = Int.max c p and x1 = Int.min end_ q in
         if x0 < x1 then
           out := { from = a + (x0 - c); to_ = (if x1 = inf then inf else a + (x1 - c));
                    at = r + (x0 - p) } :: !out;
@@ -75,23 +75,26 @@ type file = {
 (* By path *)
 type t = {
   files : file Js.Tbl.t;
-  mutable last : (Jstr.t * file) option; (* the file looked up last *)
+  mutable last_path : Jstr.t; (* the file looked up last (none: no file) *)
+  mutable last : file;
 }
 
-let create () = { files = Js.Tbl.create 16; last = None }
+let none = { steps = [||]; text = None; pending = []; cache = Versions.create 1 }
 
+let create () = { files = Js.Tbl.create 16; last_path = Jstr.empty; last = none }
+
+(* The file of path, or none (per glyph: allocating nothing) *)
 let find t path =
-  match t.last with
-  | Some (p, f) when Js.Str.equal p path -> Some f
-  | _ ->
-    let f = Js.Tbl.find_opt t.files path in
-    Option.iter (fun f -> t.last <- Some (path, f)) f;
-    f
+  if t.last != none && Js.Str.equal t.last_path path then t.last
+  else
+    match Js.Tbl.find_opt t.files path with
+    | Some f -> t.last_path <- path; t.last <- f; f
+    | None -> none
 
 let file t path =
-  match find t path with
-  | Some f -> f
-  | None ->
+  let f = find t path in
+  if f != none then f
+  else
     let f = { steps = [||]; text = None; pending = []; cache = Versions.create 16 } in
     Js.Tbl.replace t.files path f;
     f
@@ -145,34 +148,32 @@ let whole t path version bytes =
 
 (* The pieces kept from version to target, or None if nothing changed *)
 let pieces t path version target =
-  match find t path with
-  | None -> None
-  | Some { steps; cache; _ } ->
-    let n = Array.length steps in
-    if n = 0 || steps.(n - 1).version <= version then None
+  let { steps; cache; _ } = find t path in
+  let n = Array.length steps in
+  if n = 0 || steps.(n - 1).version <= version then None
+  else begin
+    let i = search steps version (fun s -> s.version) in
+    let j = if target = inf then n else search steps target (fun s -> s.version) in
+    if i >= j then None
     else begin
-      let i = search steps version (fun s -> s.version) in
-      let j = if target = inf then n else search steps target (fun s -> s.version) in
-      if i >= j then None
-      else begin
-        let key v = (steps.(i).version, v) in
-        (* (the longest composition cached, then the steps after it) *)
-        let k = ref j and map = ref None in
-        while !k > i && (map := Versions.find_opt cache (key steps.(!k - 1).version); Option.is_none !map) do
-          decr k
-        done;
-        let map = match !map with
-          | Some m -> ref m
-          | None -> k := i + 1; ref steps.(i).kept in
-        if Versions.length cache > cached then Versions.reset cache;
-        while !k < j do
-          map := compose !map steps.(!k).kept;
-          Versions.replace cache (key steps.(!k).version) !map;
-          incr k
-        done;
-        Some !map
-      end
+      let key v = (steps.(i).version, v) in
+      (* (the longest composition cached, then the steps after it) *)
+      let k = ref j and map = ref None in
+      while !k > i && (map := Versions.find_opt cache (key steps.(!k - 1).version); Option.is_none !map) do
+        decr k
+      done;
+      let map = match !map with
+        | Some m -> ref m
+        | None -> k := i + 1; ref steps.(i).kept in
+      if Versions.length cache > cached then Versions.reset cache;
+      while !k < j do
+        map := compose !map steps.(!k).kept;
+        Versions.replace cache (key steps.(!k).version) !map;
+        incr k
+      done;
+      Some !map
     end
+  end
 
 let forward ?(target = inf) t path version offset =
   match pieces t path version target with

@@ -23,11 +23,6 @@ module Defs = Hashtbl.Make (struct
     let equal (a : def) b = a == b || a = b
     let hash = function Tfm d -> d.id * 65599 + d.scale | Native d -> d.id * 65599 + d.size
   end)
-module Ints = Hashtbl.Make (struct
-    type t = int
-    let equal (a : int) b = a = b
-    let hash (x : int) = x land max_int
-  end)
 
 (* pdftex.map: tfm name → { file, encoding, slant, extend } *)
 type entry = { file : string option; encoding : string option; slant : float; extend : float }
@@ -154,8 +149,8 @@ type face = {
   units_per_em : float; size : float; extend : float; slant : float;
   color : string option;
   commands : int -> Type1.command array option;
-  paths : outline option Ints.t;
-  boxes : float array option Ints.t;
+  paths : outline option Js.Ints.t;
+  boxes : float array option Js.Ints.t;
 }
 
 (* The characters and glyphs of a native font *)
@@ -282,7 +277,7 @@ let type1_face t (d : tfm_def) =
                        color = None;
                        commands = (fun code ->
                            font.outline (if code >= 0 && code < Array.length names then names.(code) else ".notdef"));
-                       paths = Ints.create 64; boxes = Ints.create 64 })
+                       paths = Js.Ints.create 64; boxes = Js.Ints.create 64 })
               encoding))
 
 (* An XDV native font, or a LuaTeX OpenType font (a TFM font definition,
@@ -299,7 +294,7 @@ let native_face t def =
             Printf.sprintf "rgba(%d,%d,%d,%s)" (b 24) (b 16) (b 8) (Js.num_str (float (b 0) /. 255.)))
             rgba;
         commands = (fun id -> if id < num_glyphs font then Some (open_type_commands (glyph_of font id)) else None);
-        paths = Ints.create 64; boxes = Ints.create 64 }))
+        paths = Js.Ints.create 64; boxes = Js.Ints.create 64 }))
     (open_type t (def_name def))
 
 (* Load what is needed to draw the given fonts. *)
@@ -358,12 +353,12 @@ let glyph t def glyph =
   match face t def with
   | None | Some None -> None
   | Some (Some face) ->
-    let outline = match Ints.find_opt face.paths glyph with
+    let outline = match Js.Ints.find_opt face.paths glyph with
       | Some o -> o
       | None ->
         let o = Option.map (fun commands -> { path = path_from_commands commands; box = box_of_commands commands })
             (face.commands glyph) in
-        Ints.replace face.paths glyph o;
+        Js.Ints.replace face.paths glyph o;
         o in
     Option.map (fun o ->
         let s = face.size /. face.units_per_em in
@@ -377,11 +372,11 @@ let glyph_box t def g =
   | None -> None
   | Some None -> Some None
   | Some (Some face) ->
-    match Ints.find_opt face.boxes g with
+    match Js.Ints.find_opt face.boxes g with
     | Some b -> Some b
     | None ->
       let box = match glyph t def g with
         | Some { gbox = Some b; matrix; _ } -> Some (transform_box b (Array.append matrix [| 0.; 0. |]))
         | _ -> None in
-      Ints.replace face.boxes g box;
+      Js.Ints.replace face.boxes g box;
       Some box

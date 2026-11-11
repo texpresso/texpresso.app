@@ -365,7 +365,7 @@ and edit t index record base_doc changes now =
   let offs = List.filter_map (fun g -> if g.off >= 0 then Some g.off else None) (Array.to_list record.glyphs) in
   if offs = [] then Not_here
   else try
-    let lo = List.fold_left min max_int offs and hi = List.fold_left max min_int offs in
+    let lo = List.fold_left Int.min max_int offs and hi = List.fold_left Int.max min_int offs in
     (* The places changed, widened to their words, merged *)
     let places = ref [] in
     Cm.Changes.iter_changed_ranges changes (fun from_a to_a _ _ ->
@@ -379,7 +379,7 @@ and edit t index record base_doc changes now =
           while !a > 0 && word_char (at (!a - 1)) do decr a done
         end;
         match !places with
-        | last :: _ when !a <= last.b -> last.b <- max last.b !b
+        | last :: _ when !a <= last.b -> last.b <- Int.max last.b !b
         | _ -> places := { a = !a; b = !b; na = 0; nb = 0; glyphs = [||]; chars = [||]; word = false;
                            starts = [||]; nops = 0; glyph = [||] } :: !places);
     let places = List.rev !places in
