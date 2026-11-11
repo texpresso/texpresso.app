@@ -3042,18 +3042,18 @@ static const struct retcon_trail_outside outside = {
 // anywhere restarts close to it. The first one, and the latest ones taken for
 // marks (the cursor, \begin{document}), are kept.
 // Over [memory_limit] bytes (0: none), at a snapshot, the history of the run
-// (the trail and the blocks kept for backtracks) shrinks, in grades: the
-// snapshots kept are halved, down to SNAPSHOT_MIN (merging two snapshots
-// costs what the second alone would: 4 instead of 32 save about two thirds
-// of the history); then it is released, the snapshot becoming the first: the
-// run goes on with the memory of a run without backtracking, and a change
-// before that snapshot restarts the run from scratch (TEX_RESTART), the host
-// seeding the outputs written so far.
+// (the trail and the blocks kept for backtracks) shrinks: snapshots are
+// merged, chosen as above, until it is under the limit again (merging two
+// snapshots costs what the second alone would), down to SNAPSHOT_MIN; the
+// snapshots taken next are kept as before, up to SNAPSHOT_MAX. Still over the
+// limit, the history is released, the snapshot becoming the first: the run
+// goes on with the memory of a run without backtracking, and a change before
+// that snapshot restarts the run from scratch (TEX_RESTART), the host seeding
+// the outputs written so far.
 static size_t memory_limit;
-// The snapshots kept, at least SNAPSHOT_MIN: two besides those of the marks,
-// which are not dropped
+// The snapshots kept at least: two besides those of the marks, which are not
+// dropped
 enum { SNAPSHOT_MIN = MARK_COUNT + 2 };
-static int snapshot_max = SNAPSHOT_MAX;
 
 EMSCRIPTEN_KEEPALIVE
 void tex_set_memory_limit(size_t megabytes)
@@ -3068,17 +3068,39 @@ size_t tex_memory(void)
   return retcon_trail_footprint() >> 20;
 }
 
+// Merge the snapshot whose removal leaves the smallest gap into the one
+// before it (not the first, nor those of marks): false if there is none
+static bool snapshot_merge_one(void)
+{
+  int victim = -1;
+  unsigned int best = UINT_MAX;
+  for (int i = 1; i < state.snapshot_count; i++)
+  {
+    if (state.snapshots[i]->mark >= 0)
+      continue;
+    unsigned int next = i + 1 < state.snapshot_count ? state.snapshots[i + 1]->cycle : state.cycle;
+    unsigned int gap = next - state.snapshots[i - 1]->cycle;
+    if (gap < best)
+    {
+      best = gap;
+      victim = i;
+    }
+  }
+  if (victim < 0)
+    return false;
+  retcon_trail_drop(victim);
+  return true;
+}
+
 static void snapshot_push(void)
 {
-  size_t before = 0;
-  bool thinned = false;
-  if (memory_limit && state.snapshot_count > 0 && (before = retcon_trail_footprint()) > memory_limit &&
-      snapshot_max > SNAPSHOT_MIN)
-  {
-    snapshot_max = snapshot_max / 2 > SNAPSHOT_MIN ? snapshot_max / 2 : SNAPSHOT_MIN;
-    thinned = true;
-  }
-  else if (before > memory_limit)
+  size_t before = memory_limit && state.snapshot_count > 0 ? retcon_trail_footprint() : 0;
+  int merged = 0;
+  while (before > memory_limit && retcon_trail_footprint() > memory_limit &&
+         state.snapshot_count > SNAPSHOT_MIN && snapshot_merge_one())
+    merged++;
+  // (merging all it can does not bring it under the limit)
+  if (before > memory_limit && retcon_trail_footprint() > memory_limit)
   {
     retcon_trail_release(0);
     state.rebased = true;
@@ -3103,28 +3125,15 @@ static void snapshot_push(void)
         state.snapshots[i]->mark = -1;
 
   // (room for the one taken)
-  while (state.snapshot_count >= snapshot_max)
+  while (state.snapshot_count >= SNAPSHOT_MAX)
   {
-    int victim = -1;
-    unsigned int best = UINT_MAX;
-    for (int i = 1; i < state.snapshot_count; i++)
-    {
-      if (state.snapshots[i]->mark >= 0)
-        continue;
-      unsigned int next = i + 1 < state.snapshot_count ? state.snapshots[i + 1]->cycle : state.cycle;
-      unsigned int gap = next - state.snapshots[i - 1]->cycle;
-      if (gap < best)
-      {
-        best = gap;
-        victim = i;
-      }
-    }
-    assert(victim > 0);
-    retcon_trail_drop(victim);
+    bool dropped = snapshot_merge_one();
+    assert(dropped);
+    (void)dropped;
   }
-  if (thinned)
-    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB, %d snapshots kept at most (%zu MB)\n",
-            before >> 20, memory_limit >> 20, snapshot_max, retcon_trail_footprint() >> 20);
+  if (merged)
+    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB, %d snapshots merged, %d kept (%zu MB)\n",
+            before >> 20, memory_limit >> 20, merged, state.snapshot_count, retcon_trail_footprint() >> 20);
   state.taking_mark = mark;
   retcon_trail_checkpoint();
   state.taking_mark = -1;
