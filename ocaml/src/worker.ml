@@ -44,21 +44,21 @@ let param name =
 let pick_backend () =
   match param "backend" with
   | Some forced when forced <> "" -> forced
-  | _ -> if Jv.typeof (Jv.get (Jv.get global "WebAssembly") "Suspending") = Jstr.v "function" then "jspi" else "sync"
+  | _ -> if Js.Str.equal (Jv.typeof (Jv.get (Jv.get global "WebAssembly") "Suspending")) (Jstr.v "function") then "jspi" else "sync"
 
 (* A Map of JavaScript: its keys in the order they were first set *)
 module Ordered = struct
-  type 'a t = { tbl : (string, int * 'a) Hashtbl.t; mutable next : int }
-  let create () = { tbl = Hashtbl.create 64; next = 0 }
-  let find t k = Option.map snd (Hashtbl.find_opt t.tbl k)
-  let mem t k = Hashtbl.mem t.tbl k
+  type 'a t = { tbl : (int * 'a) Js.Strings.t; mutable next : int }
+  let create () = { tbl = Js.Strings.create 64; next = 0 }
+  let find t k = Option.map snd (Js.Strings.find_opt t.tbl k)
+  let mem t k = Js.Strings.mem t.tbl k
   let set t k v =
-    match Hashtbl.find_opt t.tbl k with
-    | Some (i, _) -> Hashtbl.replace t.tbl k (i, v)
-    | None -> Hashtbl.replace t.tbl k (t.next, v); t.next <- t.next + 1
-  let remove t k = Hashtbl.remove t.tbl k
+    match Js.Strings.find_opt t.tbl k with
+    | Some (i, _) -> Js.Strings.replace t.tbl k (i, v)
+    | None -> Js.Strings.replace t.tbl k (t.next, v); t.next <- t.next + 1
+  let remove t k = Js.Strings.remove t.tbl k
   let to_list t =
-    List.map snd (List.sort (fun (a, _) (b, _) -> compare a b) (Hashtbl.fold (fun k (i, v) acc -> (i, (k, v)) :: acc) t.tbl []))
+    List.map snd (List.sort (fun (a, _) (b, _) -> compare a b) (Js.Strings.fold (fun k (i, v) acc -> (i, (k, v)) :: acc) t.tbl []))
   let keys t = List.map fst (to_list t)
 end
 
@@ -75,7 +75,7 @@ let files_version = ref 0
 (* Object.entries of a message's object *)
 let entries o = Jv.to_list (fun e -> Jv.to_string (Jv.Jarray.get e 0), Jv.Jarray.get e 1)
     (Jv.call (Jv.get global "Object") "entries" [| o |])
-let contents v : bytes = if Jv.typeof v = Jstr.v "string" then Js.encode (Jv.to_jstr v) else Brr.Tarray.of_jv v
+let contents v : bytes = if Js.Str.equal (Jv.typeof v) (Jstr.v "string") then Js.encode (Jv.to_jstr v) else Brr.Tarray.of_jv v
 
 let update_files data =
   let put = Jv.get data "put" and remove = Jv.get data "remove" in
@@ -178,7 +178,7 @@ let set_u32 (b : bytes) p v =
 (* f of a copy of bytes in the engine's memory (at least a byte) *)
 let with_bytes m (data : bytes) f =
   let n = Brr.Tarray.length data in
-  let ptr = alloc m (max 1 n) in
+  let ptr = alloc m (Int.max 1 n) in
   Brr.Tarray.set_tarray (heap m) ~dst:ptr data;
   Fun.protect ~finally:(fun () -> free m ptr) (fun () -> f ptr n)
 
@@ -246,7 +246,7 @@ type session = {
   mutable loop : int * float;                (* cycle, since *)
   mutable fatal : string option;             (* message of the last fatal error *)
   mutable held : patch list;                 (* patches not given to the engine yet (bursts), reversed *)
-  held_base : (string, bytes) Hashtbl.t;     (* path → its text before them: the engine's *)
+  held_base : bytes Js.Strings.t;            (* path → its text before them: the engine's *)
   mutable held_since : float;
   mutable held_cursor : (string * int) option; (* the cursor in the text with them *)
   mutable last_edit : float;                 (* when the last change came *)
@@ -263,7 +263,7 @@ type session = {
 
 let new_session m = {
   m; id = Jv.null; live = false; state = "running"; wake = None; stop_requested = false; last_yield = now ();
-  loop = (-1, 0.); fatal = None; held = []; held_base = Hashtbl.create 8; held_since = 0.; held_cursor = None;
+  loop = (-1, 0.); fatal = None; held = []; held_base = Js.Strings.create 8; held_since = 0.; held_cursor = None;
   last_edit = 0.; recheck = None; recheck_timer = 0; whole = false; changed_since = None; outputs = None;
   given = !files_version; drawn = (fun () -> ());
 }
@@ -298,7 +298,7 @@ let same (a : bytes) (b : bytes) =
 (* The files TeX wrote (.aux, .toc...), to the page each time the document
    is finished: those that changed, all of them the first time *)
 let post_outputs s =
-  let first = s.outputs = None and outputs = Ordered.create () and put = ref [] in
+  let first = Option.is_none s.outputs and outputs = Ordered.create () and put = ref [] in
   read_outputs s (fun path data ->
       match Option.bind s.outputs (fun o -> Ordered.find o path) with
       | Some old when same old data -> Ordered.set outputs path old
@@ -359,27 +359,27 @@ let give s version =
 (* Whether a new edit waits: the engine is running, and edits have kept the
    page shown from being finished for a while *)
 let holding s =
-  if not hold_in_bursts || s.wake <> None || !view < 0. then false
-  else s.held <> [] || (match s.changed_since with Some t -> now () -. t > burst_ms | None -> false)
+  if not hold_in_bursts || Option.is_some s.wake || !view < 0. then false
+  else not (List.is_empty s.held) || (match s.changed_since with Some t -> now () -. t > burst_ms | None -> false)
 
 (* While edits are held, the cursor too: it is in the text with them, and
    in the engine's text it would be further, past the line it is on (the
    engine keeps a snapshot before that line, for the next edits) *)
 let rec set_cursor s path offset =
-  if s.held <> [] || holding s then s.held_cursor <- Some (path, offset)
+  if not (List.is_empty s.held) || holding s then s.held_cursor <- Some (path, offset)
   else with_string s.m path (fun ptr -> ignore (mcall s.m "_tex_set_cursor" [| ptr; offset |]))
 
 (* The held edits, to the engine: true if they invalidate part of the run.
    A file patched whole has the later edits already. *)
 and release s =
-  let held = List.rev s.held and whole = Hashtbl.create 4 in
+  let held = List.rev s.held and whole = Js.Strings.create 4 in
   s.held <- [];
-  Hashtbl.reset s.held_base;
+  Js.Strings.reset s.held_base;
   s.held_since <- 0.;
   let invalidated = ref false in
   List.iter (fun { path; edits; version } ->
-      if not (Hashtbl.mem whole path)
-      && patch_engine_file ~whole:(fun () -> Hashtbl.replace whole path ()) s path edits <> 0 then
+      if not (Js.Strings.mem whole path)
+      && patch_engine_file ~whole:(fun () -> Js.Strings.replace whole path ()) s path edits <> 0 then
         invalidated := true;
       Option.iter (give s) version)
     held;
@@ -393,7 +393,7 @@ and release s =
    held (a file it opens while they are held is patched with them when they
    are given; its places are read in the version given) *)
 let text_of s path =
-  match Hashtbl.find_opt s.held_base path with Some b -> Some b | None -> Ordered.find user_files path
+  match Js.Strings.find_opt s.held_base path with Some b -> Some b | None -> Ordered.find user_files path
 
 (* The page shown, or the document, is finished: the edits held go on *)
 let finished_shown s =
@@ -425,8 +425,8 @@ let update s ?(put = Jv.undefined) ?patch ?before () =
   s.last_edit <- now ();
   let files = if Jv.is_none put then [] else List.map fst (entries put) in
   match patch, before with
-  | Some p, Some before when files = [] && holding s ->
-    if not (Hashtbl.mem s.held_base p.path) then Hashtbl.replace s.held_base p.path before;
+  | Some p, Some before when List.is_empty files && holding s ->
+    if not (Js.Strings.mem s.held_base p.path) then Js.Strings.replace s.held_base p.path before;
     s.held <- p :: s.held;
     if s.held_since = 0. then s.held_since <- now ()
   | _ ->
@@ -441,8 +441,8 @@ let update s ?(put = Jv.undefined) ?patch ?before () =
      | Some p -> if patch_engine_file s p.path p.edits <> 0 then invalidated := true
      | None -> ());
     give s !files_version;
-    if !invalidated && s.changed_since = None then s.changed_since <- Some (now ());
-    if s.wake <> None then begin
+    if !invalidated && Option.is_none s.changed_since then s.changed_since <- Some (now ());
+    if Option.is_some s.wake then begin
       if !invalidated then resume s 0
       (* Waiting after the pages shown, for the typing to stop: longer *)
       else if s.state = "typing" then Option.iter (fun f -> f ()) s.recheck
@@ -466,7 +466,7 @@ let wait_shown s page =
             let left = typing () in
             if left > 0. then begin
               s.state <- "typing";
-              if !idle_since = None then begin
+              if Option.is_none !idle_since then begin
                 idle_since := Some (now ());
                 post [| "cmd", Jv.of_string "typing"; "id", s.id; "page", Jv.of_int page |]
               end;
@@ -511,7 +511,7 @@ let main bundles default_bundle =
         | None -> Option.get (get default_bundle)) in
   (* The engine (`worker.js?engine=luatex`: LuaLaTeX, with the format of the
      bundle for it; XeLaTeX otherwise) *)
-  let luatex = param "engine" = Some "luatex" && bundle.luatex_format <> None in
+  let luatex = (match param "engine" with Some "luatex" -> true | _ -> false) && Option.is_some bundle.luatex_format in
   console_log (Printf.sprintf "🟢 Worker: bundle %s, %s" bundle.name (if luatex then "LuaLaTeX" else "XeLaTeX"));
 
   (* name → address of its folder. Files are downloaded once it is known:
@@ -554,28 +554,28 @@ let main bundles default_bundle =
   let downloads (name, count) =
     [| "cmd", Jv.of_string "downloads"; "name", Js.nullable Jv.of_string name; "count", Jv.of_int count |] in
   let report_downloads ~name ~count =
-    let now_ = name <> fst !reported || (count = 0) <> (snd !reported = 0) in
+    let now_ = not (Option.equal String.equal name (fst !reported)) || (count = 0) <> (snd !reported = 0) in
     reported := (name, count);
     if now_ then begin
       Option.iter Brr.G.stop_timer !report_timer;
       report_timer := None;
       post (downloads (name, count))
-    end else if !report_timer = None then
+    end else if Option.is_none !report_timer then
       report_timer := Some (Brr.G.set_timeout ~ms:report_ms (fun () ->
           report_timer := None;
           post (downloads !reported))) in
   prefetcher.on_change <- Some report_downloads;
 
-  let deps : (string, string list) Hashtbl.t ref = ref (Hashtbl.create 1) in
+  let deps : string list Js.Strings.t ref = ref (Js.Strings.create 1) in
   let prefetch_list files =
-    if files <> [] then
+    if not (List.is_empty files) then
       Fut.await bundle_set (function
           | Error _ -> ()
           | Ok set ->
-            let files = List.filter (Hashtbl.mem set.folders) files in
+            let files = List.filter (Js.Strings.mem set.folders) files in
             Prefetch.want prefetcher (List.filter (fun f -> not (page_only f)) files);
             let page = List.filter page_only files in
-            if page <> [] then post [| "cmd", Jv.of_string "prefetch"; "names", Jv.of_list Jv.of_string page |]) in
+            if not (List.is_empty page) then post [| "cmd", Jv.of_string "prefetch"; "names", Jv.of_list Jv.of_string page |]) in
   let bundle_deps : unit Fut.t =
     let text = match bundle.deps with
       | None -> Fut.return ""
@@ -587,12 +587,12 @@ let main bundles default_bundle =
                | Ok _ -> Fut.return (Ok "")
                | Error e -> Fut.return (Error e))) in
     Fut.map (fun text ->
-        let d = Hashtbl.create 1024 in
-        List.iter (fun (name, files) -> Hashtbl.replace d name files) (Prefetch.parse_deps text);
+        let d = Js.Strings.create 1024 in
+        List.iter (fun (name, files) -> Js.Strings.replace d name files) (Prefetch.parse_deps text);
         deps := d;
         if text = "" then
           Brr.Console.warn [ Jstr.v (Printf.sprintf "%s: no prefetch lists" (Option.value bundle.deps ~default:"undefined")) ];
-        prefetch_list (Option.value (Hashtbl.find_opt d "*") ~default:[]))
+        prefetch_list (Option.value (Js.Strings.find_opt d "*") ~default:[]))
       text in
 
   (* The sync backend blocks the worker while TeX runs, and downloads cannot
@@ -601,21 +601,21 @@ let main bundles default_bundle =
     Fut.bind bundle_deps (fun () -> Fut.bind bundle_set (fun _ -> Prefetch.idle prefetcher)) in
 
   (* A file TeX reads: download what it leads to, with it *)
-  let follow name = Option.iter prefetch_list (Hashtbl.find_opt !deps name) in
+  let follow name = Option.iter prefetch_list (Js.Strings.find_opt !deps name) in
 
   (* The packages of the documents among the user files *)
-  let scanned = Hashtbl.create 8 in (* path → files named in its preamble *)
+  let scanned = Js.Strings.create 8 in (* path → files named in its preamble *)
   let tex_re = Js.re ~flags:"i" {|\.(tex|ltx)$|} and documentclass_re = Js.re {|\\documentclass|} in
   let prefetch_preambles put =
     List.iter (fun (path, c) ->
         if Js.test tex_re (Jstr.v path) then begin
-          let text = if Jv.typeof c = Jstr.v "string" then Jv.to_jstr c
-            else let b = Brr.Tarray.of_jv c in Js.decode (Brr.Tarray.sub ~start:0 ~stop:(min 65536 (Brr.Tarray.length b)) b) in
+          let text = if Js.Str.equal (Jv.typeof c) (Jstr.v "string") then Jv.to_jstr c
+            else let b = Brr.Tarray.of_jv c in Js.decode (Brr.Tarray.sub ~start:0 ~stop:(Int.min 65536 (Brr.Tarray.length b)) b) in
           if Js.test documentclass_re text then begin
             let files = Prefetch.preamble_files text in
             let key = String.concat " " files in
-            if Hashtbl.find_opt scanned path <> Some key then begin
-              Hashtbl.replace scanned path key;
+            if not (Option.equal String.equal (Js.Strings.find_opt scanned path) (Some key)) then begin
+              Js.Strings.replace scanned path key;
               Fut.await bundle_deps (fun () ->
                   prefetch_list files;
                   List.iter follow files)
@@ -670,7 +670,7 @@ let main bundles default_bundle =
     | Some ready -> Some ready
     | None ->
       (* Blocking: the page is told now (timers do not run until it returns) *)
-      let others = if fst !reported = Some name then snd !reported - 1 else snd !reported in
+      let others = if Option.equal String.equal (fst !reported) (Some name) then snd !reported - 1 else snd !reported in
       post (downloads (Some name, others + 1));
       Fun.protect ~finally:(fun () -> post (downloads !reported)) (fun () -> fetch_sync name) in
 
@@ -681,7 +681,7 @@ let main bundles default_bundle =
   (* name → contents: the files given to the engine before those of the
      bundle, the caches of luaotfload made with the LuaTeX format
      (luatex_cache, an ustar archive: see deploy/luatex-format.sh) *)
-  let engine_files : (string, bytes) Hashtbl.t = Hashtbl.create 16 in
+  let engine_files : bytes Js.Strings.t = Js.Strings.create 16 in
 
   (* -------------------------------------------------------------
      Host interface used by the engine (see fs_lookup/fs_fetch in
@@ -715,7 +715,7 @@ let main bundles default_bundle =
     else if s.stop_requested then Now 1
     else begin
       let now_ = now () in
-      if s.held <> [] && now_ -. s.held_since > hold_max_ms then ignore (release s);
+      if not (List.is_empty s.held) && now_ -. s.held_since > hold_max_ms then ignore (release s);
       (* Held edits instead of waiting: the engine goes on with them *)
       if reason = poll_done then begin
         s.whole <- false;
@@ -768,7 +768,7 @@ let main bundles default_bundle =
     let rec try_bundle candidates i =
       let n = Array.length candidates in
       let i = ref i in
-      while !i < n && not (Hashtbl.mem set.folders candidates.(!i)) do incr i done;
+      while !i < n && not (Js.Strings.mem set.folders candidates.(!i)) do incr i done;
       if !i = n then Now (-1)
       else begin
         let i = !i in
@@ -789,7 +789,7 @@ let main bundles default_bundle =
           | Some data -> found := Some data; Some (Now i)
           | _ -> user (i + 1) in
       (* (the engine's files, as files of the bundle) *)
-      let rec engine i = if i = n then None else match Hashtbl.find_opt engine_files candidates.(i) with
+      let rec engine i = if i = n then None else match Js.Strings.find_opt engine_files candidates.(i) with
           | Some data -> found := Some data; Some (Now (n + i))
           | None -> engine (i + 1) in
       match user 0 with
@@ -799,26 +799,26 @@ let main bundles default_bundle =
        ignoring case, user files first, or null. *)
     let lookup_nocase path exts =
       let candidates = Array.map lower (candidates path exts) in
-      let user = Hashtbl.create 16 in
-      List.iter (fun name -> let l = lower name in if not (Hashtbl.mem user l) then Hashtbl.replace user l name)
+      let user = Js.Strings.create 16 in
+      List.iter (fun name -> let l = lower name in if not (Js.Strings.mem user l) then Js.Strings.replace user l name)
         (Ordered.keys user_files);
-      match Array.find_map (Hashtbl.find_opt user) candidates with
+      match Array.find_map (Js.Strings.find_opt user) candidates with
       | Some name -> Some name
       | None ->
         let nocase = match !bundle_nocase with
           | Some t -> t
           | None ->
-            let t = Hashtbl.create 4096 in
-            Array.iter (fun name -> let l = lower name in if not (Hashtbl.mem t l) then Hashtbl.replace t l name) set.names;
+            let t = Js.Strings.create 4096 in
+            Array.iter (fun name -> let l = lower name in if not (Js.Strings.mem t l) then Js.Strings.replace t l name) set.names;
             bundle_nocase := Some t;
             t in
-        Array.find_map (Hashtbl.find_opt nocase) candidates in
+        Array.find_map (Js.Strings.find_opt nocase) candidates in
     let fetch ptr size =
       (* The engine always fetches the file it just looked up. *)
       match !found with
       | None -> 0
       | Some data ->
-        Brr.Tarray.set_tarray (heap m) ~dst:ptr (Brr.Tarray.sub ~start:0 ~stop:(min size (Brr.Tarray.length data)) data);
+        Brr.Tarray.set_tarray (heap m) ~dst:ptr (Brr.Tarray.sub ~start:0 ~stop:(Int.min size (Brr.Tarray.length data)) data);
         found := None;
         1 in
     (* latexminted (lio_system, minted.ml): the size of the answer, which
@@ -887,7 +887,7 @@ let main bundles default_bundle =
 
   let untar (tar : bytes) files =
     let text at n =
-      let s = Jstr.to_string (Js.decode (Brr.Tarray.sub ~start:at ~stop:(min (Brr.Tarray.length tar) (at + n)) tar)) in
+      let s = Jstr.to_string (Js.decode (Brr.Tarray.sub ~start:at ~stop:(Int.min (Brr.Tarray.length tar) (at + n)) tar)) in
       match String.index_opt s '\000' with Some i -> String.sub s 0 i | None -> s in
     let at = ref 0 in
     while !at + 512 <= Brr.Tarray.length tar && Js.byte tar !at <> 0 do
@@ -897,8 +897,8 @@ let main bundles default_bundle =
       let size = if Float.is_nan size then 0 else int_of_float size in
       let typ = Js.byte tar (!at + 156) in
       if typ = Char.code '0' || typ = 0 then
-        Hashtbl.replace files (if prefix <> "" then prefix ^ "/" ^ name else name)
-          (Brr.Tarray.slice ~start:(!at + 512) ~stop:(min (Brr.Tarray.length tar) (!at + 512 + size)) tar);
+        Js.Strings.replace files (if prefix <> "" then prefix ^ "/" ^ name else name)
+          (Brr.Tarray.slice ~start:(!at + 512) ~stop:(Int.min (Brr.Tarray.length tar) (!at + 512 + size)) tar);
       at := !at + 512 + (size + 511) / 512 * 512
     done in
   let engine_cache : (unit, Jv.Error.t) result Fut.t =
@@ -1122,7 +1122,7 @@ let main bundles default_bundle =
               let seeds = ref seeds in
               read_outputs s (fun path data ->
                   let data = Brr.Tarray.slice data in
-                  seeds := if List.mem_assoc path !seeds
+                  seeds := if List.exists (fun (p, _) -> String.equal p path) !seeds
                     then List.map (fun (p, d) -> p, if p = path then data else d) !seeds
                     else !seeds @ [ (path, data) ]);
               (* A document whose outputs do not settle: done as it is, the
@@ -1207,7 +1207,7 @@ let main bundles default_bundle =
         Option.iter (fun s -> set_cursor s path offset) (live ())
       | "start" ->
         let id = get "id" in
-        if live () <> None then
+        if Option.is_some (live ()) then
           post [| "cmd", Jv.of_string "error"; "id", id; "message", Jv.of_string "Engine is already running" |]
         else begin
           let seeds = if Jv.is_none (get "seeds") then [] else List.map (fun (p, d) -> p, Brr.Tarray.of_jv d) (entries (get "seeds")) in

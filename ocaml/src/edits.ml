@@ -100,7 +100,7 @@ let file t path =
     f
 
 let step f version ranges =
-  if ranges <> [] then f.steps <- Array.append f.steps [| { version; kept = kept ranges } |]
+  if not (List.is_empty ranges) then f.steps <- Array.append f.steps [| { version; kept = kept ranges } |]
 
 let patch t path version ranges =
   let f = file t path in

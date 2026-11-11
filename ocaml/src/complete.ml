@@ -11,7 +11,7 @@ let opt' o k = if Jv.is_none o then Jv.undefined else Jv.get' o k
 let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 
 let query = [ "complete", 0; "prefix", 1; "environments", 2; "definition", 3; "trace", 4 ]
-let q name = List.assoc name query
+let q name = match List.find_opt (fun (k, _) -> String.equal k name) query with Some (_, n) -> n | None -> raise Not_found
 
 (* The commands whose arguments are completed, by kind *)
 let arguments = [
@@ -23,7 +23,7 @@ let arguments = [
   "citation", [ "cite"; "citep"; "citet"; "citealt"; "citealp"; "citeauthor"; "citeyear"; "nocite";
                 "Cite"; "Citep"; "Citet"; "parencite"; "textcite"; "autocite"; "footcite" ];
 ]
-let kind_of command = List.find_map (fun (kind, names) -> if List.mem command names then Some kind else None) arguments
+let kind_of command = List.find_map (fun (kind, names) -> if List.exists (String.equal command) names then Some kind else None) arguments
 
 (* UTF-16 units of a string *)
 let code = Js.Str.code_at
@@ -197,6 +197,7 @@ let in_math t pos =
       else begin
         let top = List.hd !stack in
         let mode = top.mode in
+        let closes s = match top.delimiter with Some d -> Js.Str.equal d s | None -> false in
         if is m 6 "{" then begin
           incr depth;
           Option.iter (fun p -> push { mode = p; depth = !depth; delimiter = None }) !pending
@@ -207,21 +208,21 @@ let in_math t pos =
         pending := None;
         let env () = Option.value (Js.group m 2) ~default:(v "undefined") in
         if is m 1 "begin" then begin
-          if List.mem (Jstr.to_string (env ())) math_environments && mode = `Text then
+          if List.exists (String.equal (Jstr.to_string (env ()))) math_environments && mode = `Text then
             push { mode = `Math; depth = -1; delimiter = Some (Jstr.append (v "env:") (env ())) }
         end else if is m 1 "end" then begin
-          if top.delimiter = Some (Jstr.append (v "env:") (env ())) then pop ()
+          if closes (Jstr.append (v "env:") (env ())) then pop ()
         end else begin
           match Js.group m 3, Js.group m 4, Js.group m 5 with
           | Some cs, _, _ ->
             let cs = Jstr.to_string cs in
-            if List.mem cs text_argument && mode = `Math then pending := Some `Text
+            if List.exists (String.equal cs) text_argument && mode = `Math then pending := Some `Text
             else if cs = "ensuremath" && mode = `Text then pending := Some `Math
           | None, Some symbol, _ when is m 4 "(" || is m 4 "[" -> push { mode = `Math; depth = -1; delimiter = Some symbol }
           | None, Some _, _ when is m 4 ")" || is m 4 "]" ->
-            if top.delimiter = Some (v (if is m 4 ")" then "(" else "[")) then pop ()
+            if closes (v (if is m 4 ")" then "(" else "[")) then pop ()
           | None, _, Some dollar ->
-            if top.delimiter = Some dollar then pop ()
+            if closes dollar then pop ()
             else if mode = `Text then push { mode = `Math; depth = -1; delimiter = Some dollar }
           | _ -> ()
         end;
@@ -234,30 +235,30 @@ let in_math t pos =
    begin{ENV}, end{ENV} or None *)
 let previous_command t end_ =
   let re = Js.re ~flags:"g" {|%[^\n]*|\\(?:(begin|end)\s*\{([^{}\s]*)\}|([A-Za-z]+)|([()[\]])|[^])|([{}])|\$|} in
-  set_last_index re (max 0 (end_ - 4000));
+  set_last_index re (Int.max 0 (end_ - 4000));
   let depth = ref 0 in
-  let last = Hashtbl.create 16 in
-  Hashtbl.replace last 0 None;
+  let last = Js.Ints.create 16 in
+  Js.Ints.replace last 0 None;
   scan re t (fun m ->
       if index m >= end_ || index m + Js.Str.length (whole m) > end_ then false
       else begin
         let g i = Js.group m i in
         (match g 5 with
-         | Some b when Js.Str.equal b (v "{") -> incr depth; Hashtbl.replace last !depth None
+         | Some b when Js.Str.equal b (v "{") -> incr depth; Js.Ints.replace last !depth None
          | Some _ ->
-           Hashtbl.remove last !depth;
+           Js.Ints.remove last !depth;
            decr depth;
-           if not (Hashtbl.mem last !depth) then Hashtbl.replace last !depth None
+           if not (Js.Ints.mem last !depth) then Js.Ints.replace last !depth None
          | None ->
            match g 1, g 3, g 4 with
            | Some kind, _, _ when not (Jstr.is_empty kind) ->
-             Hashtbl.replace last !depth (Some (Jstr.concat [ kind; v "{"; Option.value (g 2) ~default:(v "undefined"); v "}" ]))
-           | _, Some cs, _ when not (Jstr.is_empty cs) -> Hashtbl.replace last !depth (Some cs)
-           | _, _, Some s when not (Jstr.is_empty s) -> Hashtbl.replace last !depth None (* (into or out of math) *)
-           | _ -> if Js.Str.equal (whole m) (v "$") then Hashtbl.replace last !depth None);
+             Js.Ints.replace last !depth (Some (Jstr.concat [ kind; v "{"; Option.value (g 2) ~default:(v "undefined"); v "}" ]))
+           | _, Some cs, _ when not (Jstr.is_empty cs) -> Js.Ints.replace last !depth (Some cs)
+           | _, _, Some s when not (Jstr.is_empty s) -> Js.Ints.replace last !depth None (* (into or out of math) *)
+           | _ -> if Js.Str.equal (whole m) (v "$") then Js.Ints.replace last !depth None);
         true
       end);
-  Option.join (Hashtbl.find_opt last !depth)
+  Option.join (Js.Ints.find_opt last !depth)
 
 type context = { math : bool; preamble : bool; environment : Jstr.t option; previous : Jstr.t option }
 
@@ -271,7 +272,7 @@ let context_at state end_ path =
   let len = Js.Str.length head in
   let has s = Js.Str.index_of head (v s) 0 >= 0 in
   { (* (in math: a paragraph back at most) *)
-    math = in_math (Js.Str.slice_from head (max 0 (len - 20000))) (min end_ 20000);
+    math = in_math (Js.Str.slice_from head (Int.max 0 (len - 20000))) (Int.min end_ 20000);
     preamble = Js.test package_path_re path || (has "\\documentclass" && not (has "\\begin{document}"));
     environment = (match environment with Some e when Js.Str.equal e (v "document") -> None | e -> e);
     previous = previous_command head end_ }
@@ -359,7 +360,7 @@ let tex_completion ~ask ~path ~labels ~files =
         let to_ = ref col in
         while !to_ < Js.Str.length line_text && not (Js.test name_end_re (Js.Str.char_at line_text !to_)) do incr to_ done;
         let result options =
-          if options = [] then Jv.null
+          if List.is_empty options then Jv.null
           else Jv.obj [| "from", Jv.of_int (line_from + arg.start); "to", Jv.of_int (line_from + !to_);
                          "options", Jv.of_list Fun.id options; "validFor", Brr.Regexp.to_jv valid_argument_re |] in
         begin match arg.kind with
@@ -441,12 +442,12 @@ let tex_completion ~ask ~path ~labels ~files =
           if not (Js.truthy fields) || Jv.Jarray.length fields = 0 || Js.truthy (Jv.get context "aborted") then ok Jv.null
           else begin
             let prefix = Jv.Jarray.get fields 0 and found = items ~from:1 fields in
-            if found = [] then ok Jv.null
+            if List.is_empty found then ok Jv.null
             else begin
               let* symbol = Fut.map (fun x -> Ok x) (Hints.symbols ()) in
               (* (the context before the backslash) *)
               let prefix_length = Jv.to_int (Jv.get prefix "length") in
-              let ctx = context_at state (max 0 (pos - prefix_length - 1)) path_text in
+              let ctx = context_at state (Int.max 0 (pos - prefix_length - 1)) path_text in
               let detail it =
                 let place = place it in
                 let kind_place = List.filter (fun s -> not (Jstr.is_empty s))
@@ -473,7 +474,7 @@ let tex_completion ~ask ~path ~labels ~files =
 (* The UTF-16 index of the byte offset b of text (UTF-8) *)
 let from_bytes t b =
   let bytes = Js.encode t in
-  Js.Str.length (Js.decode (Brr.Tarray.sub ~stop:(min b (Brr.Tarray.length bytes)) bytes))
+  Js.Str.length (Js.decode (Brr.Tarray.sub ~stop:(Int.min b (Brr.Tarray.length bytes)) bytes))
 
 (* The definition of a control sequence, as the engine has it *)
 type definition = {

@@ -38,11 +38,11 @@ let fetch_bytes name : Brr.Tarray.uint8 Fut.or_error =
     Fut.return (Ok (Brr.Tarray.of_buffer Brr.Tarray.Uint8 (Brr.Tarray.Buffer.of_jv buffer)))
 
 (* file → its dictionary, or None (tried again next time) *)
-let loaded : (string, Hunspell.t option Fut.t) Hashtbl.t = Hashtbl.create 8
+let loaded : Hunspell.t option Fut.t Js.Strings.t = Js.Strings.create 8
 let active = ref []
 
 let load file =
-  match Hashtbl.find_opt loaded file with
+  match Js.Strings.find_opt loaded file with
   | Some d -> d
   | None ->
     let aff = fetch_bytes (file ^ ".aff") and dic = fetch_bytes (file ^ ".dic") in
@@ -58,9 +58,9 @@ let load file =
         | Ok h -> Some h
         | Error e ->
           Brr.Console.warn [ Jv.of_string "spell checker:"; Jv.repr e ];
-          Hashtbl.remove loaded file;
+          Js.Strings.remove loaded file;
           None) d in
-    Hashtbl.replace loaded file d;
+    Js.Strings.replace loaded file d;
     d
 
 (* Right in one of the languages; with an apostrophe, also as the word

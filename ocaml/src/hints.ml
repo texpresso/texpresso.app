@@ -55,7 +55,7 @@ let load = shared (fun () ->
 let described = Js.Tbl.create 64 (* file → its table (or null) *)
 let table (file : Jv.t) : Jv.t Fut.t =
   Fut.bind (load ()) (fun { files; _ } ->
-      if not (Jv.typeof file = v "string" && Js.Tbl.mem files (Jv.to_jstr file)) then Fut.return Jv.null
+      if not (Js.Str.equal (Jv.typeof file) (v "string") && Js.Tbl.mem files (Jv.to_jstr file)) then Fut.return Jv.null
       else begin
         let file = Jv.to_jstr file in
         if not (Js.Tbl.mem described file) then Js.Tbl.replace described file (get (Jstr.append file (v ".json")) "json");
@@ -125,7 +125,7 @@ let suggestion bare where : hint option Fut.or_error =
     let asks = List.map where.loaded names in
     let rec all acc = function [] -> ok (List.rev acc) | f :: rest -> let* x = f in all (x :: acc) rest in
     all [] asks in
-  if names = [] || List.mem true answers then ok None
+  if List.is_empty names || List.exists Fun.id answers then ok None
   else begin
     let* local = Fut.map (fun t -> Ok t) (load ()) in
     let candidates =
@@ -168,13 +168,13 @@ let hint_for ?(kind = "commands") name (where : where option) : hint option Fut.
       else if not (Jstr.is_empty path) then []
       else if primitive then [ s "primitives"; s "latex.ltx" ]
       else [ s "latex.ltx"; s "primitives" ] in
-    let order = if where = None then order @ [ local ] else order in
+    let order = if Option.is_none where then order @ [ local ] else order in
     let* entry, found = Fut.map (fun x -> Ok x) (first_entry kind bare order) in
     let file = if Jv.is_null file && Jv.strict_equal found local && Js.truthy local then local else file in
     let* pkg =
       if Js.truthy file then Fut.map (fun p -> Ok (Some p)) (package_for (text file))
       else ok (if Jv.strict_equal found (s "latex.ltx") && not primitive then Some latex else None) in
-    if not (Js.truthy entry) && pkg = None then ok None
+    if not (Js.truthy entry) && Option.is_none pkg then ok None
     else begin
       let* symbol =
         if commands then Fut.map (fun t -> Ok (Jv.get' t bare)) (symbols ()) else ok Jv.undefined in
@@ -308,7 +308,7 @@ let hover_hints ?(delay = 1000) (hint_at : Jv.t -> target -> hint option Fut.t) 
        | Some _, _ -> hide h
        | None, _ -> ());
       match cs with
-      | Some cs when h.shown = None && not (Js.truthy (Jv.get ev "buttons")) ->
+      | Some cs when Option.is_none h.shown && not (Js.truthy (Jv.get ev "buttons")) ->
         h.timer <- G.set_timeout ~ms:delay (fun () -> ask h cs)
       | _ -> () in
   let view_plugin = Cm.get "ViewPlugin" in
