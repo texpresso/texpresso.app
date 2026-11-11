@@ -29,10 +29,10 @@ let rotate deg =
   [| cos; sin; -. sin; cos; 0.; 0. |] (* counterclockwise, y up *)
 let pre_translate m x y = compose (translate x y) m
 
-let warned = Hashtbl.create 16
+let warned = Js.Strings.create 16
 let warn_once message =
-  if not (Hashtbl.mem warned message) then begin
-    Hashtbl.replace warned message ();
+  if not (Js.Strings.mem warned message) then begin
+    Js.Strings.replace warned message ();
     Brr.Console.warn [Jstr.v ("renderer: " ^ message)]
   end
 
@@ -133,7 +133,7 @@ type context = {
   mutable path_clip : int;
   mutable replay_depth : int;
   mutable replay_dvi : state -> dvi -> unit;
-  mutable patterns : (dict * (string, item Dynarray.t) Hashtbl.t) list;  (* pattern → color → cell *)
+  mutable patterns : (dict * item Dynarray.t Js.Strings.t) list;  (* pattern → color → cell *)
 }
 
 let new_context store replay_dvi =
@@ -205,7 +205,7 @@ and load_pattern dc st pat color =
   let store = dc.store in
   let get key = get_entry store (Dict pat) key in
   let ptm = compose (Option.value (numbers (get "Matrix") None) ~default:identity) st.base in
-  if get "PatternType" = Num 2. then Some (Shading_pattern { shading = get "Shading"; ptm })
+  if (match get "PatternType" with Num 2. -> true | _ -> false) then Some (Shading_pattern { shading = get "Shading"; ptm })
   else begin
     let bbox = numbers (get "BBox") None in
     let step k = Float.abs (match get k with Null -> 0. | v -> to_number v) in
@@ -213,12 +213,12 @@ and load_pattern dc st pat color =
     let zero f = f = 0. || Float.is_nan f in
     match bbox with
     | Some bbox when not (zero xstep || zero ystep || dc.replay_depth >= 16) ->
-      let uncolored = get "PaintType" = Num 2. in
+      let uncolored = (match get "PaintType" with Num 2. -> true | _ -> false) in
       let key = if uncolored then String.concat "," (Array.to_list (Array.map Js.num_str color)) else "" in
       let cells = match List.assq_opt pat dc.patterns with
         | Some c -> c
-        | None -> let c = Hashtbl.create 2 in dc.patterns <- (pat, c) :: dc.patterns; c in
-      if not (Hashtbl.mem cells key) then begin
+        | None -> let c = Js.Strings.create 2 in dc.patterns <- (pat, c) :: dc.patterns; c in
+      if not (Js.Strings.mem cells key) then begin
         let sub = new_state identity identity (match get "Resources" with Null -> st.resources | r -> r) in
         sub.gs.clip_depth <- 0;
         if uncolored then begin
@@ -229,9 +229,9 @@ and load_pattern dc st pat color =
         end;
         let items = Dynarray.create () in
         ignore (with_output dc (Some items) (fun () -> run_pdf_code dc sub (Option.value pat.stream ~default:"")));
-        Hashtbl.replace cells key items
+        Js.Strings.replace cells key items
       end;
-      Some (Tiling { items = Hashtbl.find cells key; bbox; xstep; ystep; ptm })
+      Some (Tiling { items = Js.Strings.find cells key; bbox; xstep; ystep; ptm })
     | _ -> None
   end
 
@@ -242,7 +242,7 @@ and paint dc st op =
   let gs = st.gs in
   if op land paint_close <> 0 then Dynarray.add_last dc.path Type1.Z;
   let path = Dynarray.to_array dc.path in
-  if dc.out <> None && Array.length path > 0 then begin
+  if Option.is_some dc.out && Array.length path > 0 then begin
     if op land paint_fill <> 0 then
       (match paint_of dc st gs.fill_pattern gs.fill with
        | Some paint -> emit dc (Fill { path; even_odd = op land paint_even_odd <> 0; ctm = gs.ctm; paint;
@@ -272,10 +272,10 @@ and blend_modes = [
 and apply_soft_mask dc st smask =
   let store = dc.store in
   match resolve store (Some smask) with
-  | Dict _ as smask when dc.out <> None ->
+  | Dict _ as smask when Option.is_some dc.out ->
     (match get_entry store smask "G" with
      | Dict form ->
-       let luminosity = get_entry store smask "S" <> Name "Alpha" in
+       let luminosity = (match get_entry store smask "S" with Name "Alpha" -> false | _ -> true) in
        let bc = numbers (get_entry store smask "BC") None in
        let sub = { st with gs = { (new_graphic_state st.gs.ctm) with clip_depth = st.gs.clip_depth }; regs = { st.regs with h = st.regs.h } } in
        let items = Dynarray.create () in
@@ -310,7 +310,7 @@ and apply_ext_gstate dc st name =
         | "ca" -> gs.fill_alpha <- clamp (to_number v)
         | "BM" ->
           let mode = if is_array v then resolve store (nth v 0) else v in
-          gs.blend <- (match mode with Name n -> Option.value (List.assoc_opt n blend_modes) ~default:"source-over"
+          gs.blend <- (match mode with Name n -> Option.value (List.find_map (fun (k, m) -> if String.equal k n then Some m else None) blend_modes) ~default:"source-over"
                                      | _ -> "source-over")
         | "SMask" -> apply_soft_mask dc st v
         | _ -> ())
@@ -335,7 +335,7 @@ and initial_color (cs : Shading.cs) =
 (* Draw a form XObject, with its coordinate space mapped by ctm *)
 and draw_form ?(mask = false) dc st (form : dict) ctm =
   let store = dc.store in
-  if dc.out <> None && dc.replay_depth < 16 && (form.dvi <> None || form.stream <> None) then begin
+  if Option.is_some dc.out && dc.replay_depth < 16 && (Option.is_some form.dvi || Option.is_some form.stream) then begin
     let get key = get_entry store (Dict form) key in
     let ctm = compose (Option.value (numbers (get "Matrix") None) ~default:identity) ctm in
     let bbox = numbers (get "BBox") None in
@@ -371,7 +371,7 @@ and draw_form ?(mask = false) dc st (form : dict) ctm =
 (* Draw a XObject of the store (form or named image); xf is the
    transformation of pdf:uxobj, if any *)
 and draw_xobject ?xf dc st (xobj : dict) ctm =
-  if dc.out <> None then
+  if Option.is_some dc.out then
     match xobj.file with
     | Some file ->
       (* Image defined by pdf:image @name *)
@@ -384,7 +384,7 @@ and draw_xobject ?xf dc st (xobj : dict) ctm =
         | None -> spec, ctm in
       emit dc (Image { ctm; file; xf = spec; alpha = st.gs.fill_alpha })
     | None ->
-      if get_entry dc.store (Dict xobj) "Subtype" = Name "Image" then
+      if (match get_entry dc.store (Dict xobj) "Subtype" with Name "Image" -> true | _ -> false) then
         warn_once "image XObjects defined in PDF code are not supported"
       else
         draw_form dc st xobj (match xf with Some xf -> compose xf.ctm ctm | None -> ctm)
@@ -484,7 +484,7 @@ and run_pdf_code dc st code =
          (match name_arg () with
           | None -> raise (Error "sh: expecting a name")
           | Some name ->
-            if dc.out <> None then
+            if Option.is_some dc.out then
               match lookup_resource dc st "Shading" name with
               | shading when not (truthy shading) -> warn_once ("unknown shading " ^ name)
               | shading -> emit dc (Shade { shading; ctm = gs.ctm; alpha = gs.fill_alpha; blend = gs.blend }))

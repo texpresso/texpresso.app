@@ -244,7 +244,7 @@ and draw_visible t : unit Fut.or_error =
         (* (drawn again when objects it referred to are defined since: pgf's
            resources, at the end of a LuaTeX document) *)
         let objects = t.viewer.doc.store.objects in
-        let defined = function Pdfobj.Num_ref n -> Hashtbl.mem objects (Some n) | Text_ref _ -> false in
+        let defined = function Pdfobj.Num_ref n -> Pdfobj.Objects.mem objects (Some n) | Text_ref _ -> false in
         let up_to_date = match page.drawn with
           | Some d ->
             same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes

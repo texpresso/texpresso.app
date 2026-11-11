@@ -10,6 +10,9 @@ type command = M of float * float | L of float * float
              | Q of float * float * float * float  (** (of OpenType outlines, fonts.ml) *)
              | Z
 
+val equal_command : command -> command -> bool
+(** (NaN not equal to itself, as [( = )]) *)
+
 type t = {
   encoding : string array;  (** the glyph names of the codes 0 to 255 *)
   units_per_em : float;     (** glyph units per em (from FontMatrix, normally 1000) *)

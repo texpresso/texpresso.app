@@ -50,11 +50,11 @@ external set_fill_style : ctx -> Jv.t -> unit = "texpresso_ctx_set_fill_style"
 external set_global_alpha : ctx -> float -> unit = "texpresso_ctx_set_global_alpha"
 external set_composite' : ctx -> Jstr.t -> unit = "texpresso_ctx_set_composite"
 (* (the operations are few: their texts made once) *)
-let operations : (string, Jstr.t) Hashtbl.t = Hashtbl.create 16
+let operations : Jstr.t Js.Strings.t = Js.Strings.create 16
 let set_composite c op =
-  let j = match Hashtbl.find_opt operations op with
+  let j = match Js.Strings.find_opt operations op with
     | Some j -> j
-    | None -> let j = Jstr.v op in Hashtbl.replace operations op j; j in
+    | None -> let j = Jstr.v op in Js.Strings.replace operations op j; j in
   set_composite' c j
 let set_line_width c w = set c "lineWidth" (f w)
 let set_miter_limit c m = set c "miterLimit" (f m)

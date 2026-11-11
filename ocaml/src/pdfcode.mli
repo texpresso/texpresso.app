@@ -128,7 +128,7 @@ type context = {
   mutable replay_depth : int;  (** nesting of forms and patterns *)
   mutable replay_dvi : state -> Pdfobj.dvi -> unit;  (** interpret a form recorded from DVI *)
   mutable patterns :
-    (Pdfobj.dict * (string, item Dynarray.t) Hashtbl.t) list;  (** pattern → color → cell *)
+    (Pdfobj.dict * item Dynarray.t Js.Strings.t) list;  (** pattern → color → cell *)
 }
 
 (** An error of PDF code or of a special (its message). *)

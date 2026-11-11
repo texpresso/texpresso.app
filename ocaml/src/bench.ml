@@ -35,7 +35,7 @@ let () =
       "caret", Jv.callback ~arity:5 (fun pages n file line column ->
           let pages : Tags.page array = Obj.magic pages in
           let t = Option.get (App_index.tag_index ()) in
-          let pages = Array.to_list (if Js.truthy n then Array.sub pages 0 (min (Jv.to_int n) (Array.length pages)) else pages) in
+          let pages = Array.to_list (if Js.truthy n then Array.sub pages 0 (Int.min (Jv.to_int n) (Array.length pages)) else pages) in
           ignore (Tags.caret t pages (str file) (Jv.to_int line) (Jv.to_int column) App_index.text_of); Jv.undefined);
       "parseLog", Jv.callback ~arity:1 (fun log -> ignore (Diagnostics.parse_log (str log)); Jv.undefined);
       "sha256", Jv.callback ~arity:1 (fun b -> Jv.of_string (Sha256.sha256 (bytes b)));

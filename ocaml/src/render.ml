@@ -66,7 +66,7 @@ let place_image (xf : Pdfobj.xform) (box : Images.box) =
       else if not (Float.is_nan h) then (h +. d) /. bh, (h +. d) /. bh, d
       else 1., 1., 0. in
     let m = [| sx; 0.; 0.; sy; 0.; -. dp |] in
-    let m = if xf.bbox <> None then pre_translate m (-. r.(0)) (-. r.(1)) else m in
+    let m = if Option.is_some xf.bbox then pre_translate m (-. r.(0)) (-. r.(1)) else m in
     compose m xf.ctm, (if xf.clip <> 0. && not (Float.is_nan xf.clip) then xf.bbox else None)
 
 (* Damage tracking: when a canvas is drawn again at the same size, only the
@@ -76,6 +76,9 @@ let place_image (xf : Pdfobj.xform) (box : Images.box) =
 (* Structural equality, to a depth (beyond: different), NaN equal to NaN *)
 let same_float a b = a = b || (Float.is_nan a && Float.is_nan b)
 let same_floats a b = Array.length a = Array.length b && Array.for_all2 same_float a b
+(* (as ( = ): NaN not equal to itself) *)
+let equal_floats = Array.equal (fun (x : float) y -> x = y)
+let equal_path = Array.equal Type1.equal_command
 let rec same_value depth (a : Pdfobj.value) (b : Pdfobj.value) =
   a == b || (depth <= 8 &&
              match a, b with
@@ -87,9 +90,13 @@ let rec same_value depth (a : Pdfobj.value) (b : Pdfobj.value) =
                let ex = Pdfobj.entries x and ey = Pdfobj.entries y in
                List.length ex = List.length ey
                && List.for_all2 (fun (k, v) (k', v') -> k = k' && same_value (depth + 1) v v') ex ey
-               && x.stream = y.stream && x.file = y.file && x.dvi = y.dvi
-             | (Dict _ | Array _ | Num _), _ -> false
-             | _ -> a = b)
+               && Option.equal String.equal x.stream y.stream && Option.equal String.equal x.file y.file
+               && Option.equal Pdfobj.equal_dvi x.dvi y.dvi
+             | Bool x, Bool y -> Bool.equal x y
+             | Name x, Name y | Str x, Str y | Op x, Op y -> String.equal x y
+             | Ref x, Ref y -> Pdfobj.equal_ref_key x y
+             | Null, Null | Dict_end, Dict_end | Array_end, Array_end -> true
+             | _ -> false)
 let rec same_items depth a b =
   Dynarray.length a = Dynarray.length b
   && (let ok = ref true in Dynarray.iteri (fun i x -> if !ok then ok := same_item ~depth:(depth + 1) x (Dynarray.get b i)) a; !ok)
@@ -107,22 +114,22 @@ and same_item ?(depth = 0) a b =
   match a, b with
   | Glyph g, Glyph h ->
     g.glyph = h.glyph && same_floats g.ctm h.ctm && same_float g.alpha h.alpha && g.blend = h.blend
-    && (g.font == h.font || g.font = h.font) && same_floats g.color h.color
+    && Fonts.equal_def g.font h.font && same_floats g.color h.color
   | Fill f, Fill g ->
-    f.path = g.path && f.even_odd = g.even_odd && same_floats f.ctm g.ctm && same_paint (depth + 1) f.paint g.paint
+    equal_path f.path g.path && f.even_odd = g.even_odd && same_floats f.ctm g.ctm && same_paint (depth + 1) f.paint g.paint
     && same_float f.alpha g.alpha && f.blend = g.blend
   | Stroke f, Stroke g ->
-    f.path = g.path && same_floats f.ctm g.ctm && same_paint (depth + 1) f.paint g.paint && same_float f.alpha g.alpha
+    equal_path f.path g.path && same_floats f.ctm g.ctm && same_paint (depth + 1) f.paint g.paint && same_float f.alpha g.alpha
     && f.blend = g.blend && same_float f.width g.width && same_float f.cap g.cap && same_float f.join g.join
     && same_float f.miter g.miter && same_floats f.dash g.dash && same_float f.phase g.phase
   | Image i, Image j ->
     same_floats i.ctm j.ctm && i.file = j.file && same_float i.alpha j.alpha
     && same_floats i.xf.ctm j.xf.ctm && same_float i.xf.width j.xf.width && same_float i.xf.height j.xf.height
-    && same_float i.xf.depth j.xf.depth && i.xf.bbox = j.xf.bbox && i.xf.clip = j.xf.clip
-    && i.xf.hide = j.xf.hide && i.xf.page = j.xf.page && i.xf.pagebox = j.xf.pagebox
+    && same_float i.xf.depth j.xf.depth && Option.equal equal_floats i.xf.bbox j.xf.bbox && i.xf.clip = j.xf.clip
+    && i.xf.hide = j.xf.hide && i.xf.page = j.xf.page && Option.equal String.equal i.xf.pagebox j.xf.pagebox
   | Shade s, Shade t ->
     same_value (depth + 1) s.shading t.shading && same_floats s.ctm t.ctm && same_float s.alpha t.alpha && s.blend = t.blend
-  | Clip c, Clip d -> c.path = d.path && c.even_odd = d.even_odd && same_floats c.ctm d.ctm
+  | Clip c, Clip d -> equal_path c.path d.path && c.even_odd = d.even_odd && same_floats c.ctm d.ctm
   | Group g, Group h -> same_float g.alpha h.alpha && g.blend = h.blend
   | Mask m, Mask n -> m.luminosity = n.luminosity && same_floats m.backdrop n.backdrop && depth <= 8 && same_items depth m.items n.items
   | Pop, Pop -> true
@@ -169,7 +176,7 @@ let item_box item fonts =
    Known None when they draw the same, or Unknown *)
 let damage before after fonts =
   let lb = Dynarray.length before and la = Dynarray.length after in
-  let n = min lb la in
+  let n = Int.min lb la in
   let start = ref 0 and end_ = ref 0 in
   while !start < n && same_item (Dynarray.get before !start) (Dynarray.get after !start) do incr start done;
   while !end_ < n - !start && same_item (Dynarray.get before (lb - 1 - !end_)) (Dynarray.get after (la - 1 - !end_)) do incr end_ done;
@@ -189,7 +196,7 @@ let damage before after fonts =
     Known !box
   with Exit -> Unknown
 
-let meets a b = a.(0) < b.(2) && b.(0) < a.(2) && a.(1) < b.(3) && b.(1) < a.(3)
+let meets (a : float array) (b : float array) = a.(0) < b.(2) && b.(0) < a.(2) && a.(1) < b.(3) && b.(1) < a.(3)
 
 let create_canvas () = Jv.call (Jv.get Jv.global "document") "createElement" [| Jv.of_string "canvas" |]
 let context canvas : Canvas.ctx = Jv.call canvas "getContext" [| Jv.of_string "2d" |]
@@ -255,7 +262,7 @@ let rec draw p items =
     items
 
 (* Close the clips, groups and masks left open *)
-and finish p = while p.stack <> [] do pop p done
+and finish p = while not (List.is_empty p.stack) do pop p done
 
 and pop p =
   match p.stack with
@@ -448,7 +455,7 @@ and draw_item p item =
   | Pop -> pop p
 
 (* What a canvas was drawn with last *)
-type drawn = { ditems : item Dynarray.t; dwidth : float; dheight : float; dmissing : (Pdfobj.ref_key, unit) Hashtbl.t;
+type drawn = { ditems : item Dynarray.t; dwidth : float; dheight : float; dmissing : unit Pdfobj.Refs.t;
                dcolors : string option }
 
 type viewer = {
@@ -474,7 +481,7 @@ let update ?changed_from v bytes =
 
 let page_count v = Array.length v.doc.pages
 
-let all_defs (doc : Xdv.doc) = Hashtbl.fold (fun _ d acc -> d :: acc) doc.fonts []
+let all_defs (doc : Xdv.doc) = Js.Ints.fold (fun _ d acc -> d :: acc) doc.fonts []
 
 let metrics v def = Fonts.metrics v.fonts def
 
@@ -503,7 +510,7 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
   let fonts = v.fonts and images = v.images in
   let bytes, doc = match source with Some s -> s | None -> v.bytes, v.doc in
   Fut.bind (Fonts.prepare_metrics fonts (all_defs doc)) (fun () ->
-      let missing = Hashtbl.create 4 in
+      let missing = Pdfobj.Refs.create 4 in
       doc.store.missing <- Some missing;
       match Xdv.interpret_page bytes doc index (Fonts.metrics fonts) with
       | exception e -> Fut.return (Stdlib.Error e)
@@ -547,8 +554,8 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
           (* (drawn with objects then missing: all again) *)
           if v.partial_redraw && not (Jv.is_undefined last) then begin
             let (last : drawn) = Obj.magic last in
-            if Hashtbl.length last.dmissing = 0 && last.dwidth = width && last.dheight = height
-               && last.dcolors = colors && canvas_width canvas = width && canvas_height canvas = height then
+            if Pdfobj.Refs.length last.dmissing = 0 && last.dwidth = width && last.dheight = height
+               && Option.equal String.equal last.dcolors colors && canvas_width canvas = width && canvas_height canvas = height then
               match damage last.ditems page.items fonts with
               | Known None -> region := Some [| 0.; 0.; 0.; 0. |]
               | Known (Some box) ->
@@ -560,14 +567,14 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
               | Unknown -> ()
           end;
           let region = !region in
-          if region = None then begin
+          if Option.is_none region then begin
             Jv.set canvas "width" (Jv.of_float width);
             Jv.set canvas "height" (Jv.of_float height);
             let st = Jv.get canvas "style" in
             Jv.set st "width" (Jv.of_string (Js.num_str (canvas_width canvas /. dpr) ^ "px"));
             Jv.set st "height" (Jv.of_string (Js.num_str (canvas_height canvas /. dpr) ^ "px"))
           end;
-          let missing_list () = Hashtbl.fold (fun key () acc -> key :: acc) missing [] in
+          let missing_list () = Pdfobj.Refs.fold (fun key () acc -> key :: acc) missing [] in
           let remember () =
             Jv.call v.drawn "set" [| canvas; Jv.repr { ditems = page.items; dwidth = width; dheight = height;
                                                          dmissing = missing; dcolors = colors } |] |> ignore in

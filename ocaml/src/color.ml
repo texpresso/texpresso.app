@@ -83,7 +83,7 @@ let pdf_literal text = Option.bind (Js.exec literal_re text) (fun m -> Js.group 
 (* A literal of a stack that is not a color (None: none, a color) *)
 let is_code = function
   | None -> false
-  | Some literal -> not (Jstr.is_empty (Jstr.trim literal)) && parse_pdf_color literal = None
+  | Some literal -> not (Jstr.is_empty (Jstr.trim literal)) && Option.is_none (parse_pdf_color literal)
 
 type stack = {
   mutable origin : color option;
@@ -130,7 +130,7 @@ let page_code c =
   List.filter_map (fun (_, s) -> if s.page && is_code (literal s) then literal s else None) c.stacks
 
 let set_stack c i s =
-  if List.mem_assoc i c.stacks then c.stacks <- List.map (fun (j, t) -> if j = i then (j, s) else (j, t)) c.stacks
+  if List.exists (fun (j, _) -> Float.equal j i) c.stacks then c.stacks <- List.map (fun (j, t) -> if j = i then (j, s) else (j, t)) c.stacks
   else c.stacks <- c.stacks @ [i, s]
 
 let color_push_re = Js.re ~flags:"s" {|^\s*color\s+(push|pop)\b\s*(.*)$|}
@@ -184,12 +184,13 @@ let special c text =
   | None ->
   match exec stack_re with
   | Some m ->
-    (match List.assoc_opt (Js.number (g m 1)) c.stacks with
+    (let i = Js.number (g m 1) in
+     match List.find_map (fun (j, s) -> if Float.equal j i then Some s else None) c.stacks with
      | None -> true (* undefined stack: ignored *)
      | Some stack ->
        let op = Jstr.to_string (g m 2) in
        if op = "pop" then begin
-         if stack.items <> [] then begin
+         if not (List.is_empty stack.items) then begin
            pop stack;
            stack.literals <- List.tl stack.literals
          end
@@ -225,10 +226,9 @@ let dark_palette bg fg =
   let channels css = Option.map (fun m -> Array.init 3 (fun i -> Js.number (Option.get (Js.group m (i + 1))) /. 255.)) (parse css) in
   match channels bg, channels fg with
   | Some b, Some f ->
-    let cache = Hashtbl.create 64 in
+    let cache = Js.Tbl.create 64 in
     let recolor css =
-      let key = Jstr.to_string css in
-      match Hashtbl.find_opt cache key with
+      match Js.Tbl.find_opt cache css with
       | Some out -> out
       | None ->
         let out = match parse css with
@@ -243,8 +243,8 @@ let dark_palette bg fg =
             Jstr.v (match Js.group m 4 with
                 | None -> Printf.sprintf "rgb(%s)" c
                 | Some a -> Printf.sprintf "rgba(%s,%s)" c (Jstr.to_string a)) in
-        if Hashtbl.length cache > 4096 then Hashtbl.reset cache;
-        Hashtbl.replace cache key out;
+        if Js.Tbl.length cache > 4096 then Js.Tbl.reset cache;
+        Js.Tbl.replace cache css out;
         out in
     Some (recolor, Jstr.to_string bg ^ " " ^ Jstr.to_string fg)
   | _ -> None

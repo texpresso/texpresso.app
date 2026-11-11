@@ -2,15 +2,16 @@
 
 open Pdfobj
 
-let warned = Hashtbl.create 16
+let warned = Js.Strings.create 16
 let warn_once message =
-  if not (Hashtbl.mem warned message) then begin
-    Hashtbl.replace warned message ();
+  if not (Js.Strings.mem warned message) then begin
+    Js.Strings.replace warned message ();
     Brr.Console.warn [Jstr.v ("renderer: " ^ message)]
   end
 
 let device_spaces = ["DeviceGray", 1.; "G", 1.; "CalGray", 1.; "DeviceRGB", 3.; "RGB", 3.; "CalRGB", 3.;
                      "DeviceCMYK", 4.; "CMYK", 4.]
+let device_components name = List.find_map (fun (k, n) -> if String.equal k name then Some n else None) device_spaces
 
 (* A color space: n components; pattern for /Pattern and [/Pattern base],
    base being then the space of uncolored patterns *)
@@ -22,7 +23,7 @@ let black _ = [| 0.; 0.; 0. |]
 let take n c =
   let n = Js.to_integer n in
   let len = Array.length c in
-  let k = if n < 0. then max 0 (len + int_of_float (Float.max n (-. float len))) else int_of_float (Float.min n (float len)) in
+  let k = if n < 0. then Int.max 0 (len + int_of_float (Float.max n (-. float len))) else int_of_float (Float.min n (float len)) in
   Array.sub c 0 k
 
 let device_space n = { n; pattern = false; subtractive = false; base = None; to_rgb = (fun c -> Color.components_to_rgb (take n c)) }
@@ -36,7 +37,7 @@ let rec load_color_space store ?resources cs =
   match resolve store (Some cs) with
   | Name name ->
     if name = "Pattern" then { n = 0.; pattern = true; subtractive = false; base = None; to_rgb = black }
-    else (match List.assoc_opt name device_spaces with
+    else (match device_components name with
         | Some n -> device_space n
         | None ->
           (* A name of the resources *)
@@ -76,8 +77,10 @@ let rec load_color_space store ?resources cs =
              let comps = ref [] and j = ref 0. in
              while !j < base.n do comps := byte_at bytes (i +. !j) /. 255. :: !comps; j := !j +. 1. done;
              base.to_rgb (Array.of_list (List.rev !comps))) }
-     | Some f when List.mem_assoc f device_spaces -> device_space (List.assoc f device_spaces)
-     | _ -> warn_once "unsupported color space"; device_space 1.)
+     | family ->
+       match Option.bind family device_components with
+       | Some n -> device_space n
+       | None -> warn_once "unsupported color space"; device_space 1.)
   | _ -> warn_once "unsupported color space"; device_space 1.
 
 (* Evaluate a function (or an array of 1-output functions) at the inputs x *)
@@ -180,7 +183,7 @@ let paint_shading ?(recolor = Fun.id) ctx store shading =
   | Dict sh ->
     let get key = resolve store (Pdfobj.get sh key) in
     let type_ = get "ShadingType" in
-    if type_ <> Num 2. && type_ <> Num 3. then
+    if (match type_ with Num (2. | 3.) -> false | _ -> true) then
       warn_once ("unsupported shading type " ^ text type_)
     else begin
       let cs = load_color_space store (match get "ColorSpace" with Null -> Name "DeviceRGB" | v -> v) in
@@ -205,7 +208,7 @@ let paint_shading ?(recolor = Fun.id) ctx store shading =
       Canvas.begin_path ctx;
       let c = at coords in
       let gradient =
-        if type_ = Num 2. then begin
+        if (match type_ with Num 2. -> true | _ -> false) then begin
           let x0 = c 0 and y0 = c 1 and x1 = c 2 and y1 = c 3 in
           let g = Canvas.create_linear_gradient ctx x0 y0 x1 y1 in
           (* The band between the lines perpendicular to the axis, extended *)

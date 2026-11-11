@@ -25,6 +25,7 @@ type native_def = {
 type def = Tfm of tfm_def | Native of native_def
 
 val def_name : def -> string
+val equal_def : def -> def -> bool
 
 (** {1 Loading} *)
 

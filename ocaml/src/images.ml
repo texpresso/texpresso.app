@@ -63,17 +63,17 @@ let raster_density bytes =
 
 type t = {
   load_file : string -> bytes option Fut.t;
-  files : (string, opened option Fut.t) Hashtbl.t;
-  renders : (string, drawable option Fut.t) Hashtbl.t;  (* "file\npage\nscale" → drawable *)
+  files : opened option Fut.t Js.Strings.t;
+  renders : drawable option Fut.t Js.Strings.t;  (* "file\npage\nscale" → drawable *)
 }
 
 
-let create load_file = { load_file; files = Hashtbl.create 16; renders = Hashtbl.create 16 }
+let create load_file = { load_file; files = Js.Strings.create 16; renders = Js.Strings.create 16 }
 
 let warn parts = Brr.Console.warn parts
 
 let open_ t file : opened option Fut.t =
-  match Hashtbl.find_opt t.files file with
+  match Js.Strings.find_opt t.files file with
   | Some f -> f
   | None ->
     let f = Fut.bind (t.load_file file) (function
@@ -107,7 +107,7 @@ let open_ t file : opened option Fut.t =
                 (Js.await_js (Jv.apply (Jv.get Jv.global "createImageBitmap") [| blob |]))
             end
           with Jv.Error e -> Fut.return (fail (Jv.repr e))) in
-    Hashtbl.replace t.files file f;
+    Js.Strings.replace t.files file f;
     f
 
 (* The file changed: load it again when needed. The document can name it
@@ -115,19 +115,19 @@ let open_ t file : opened option Fut.t =
 let forget t file =
   let lower = String.lowercase_ascii file in
   let same name = String.lowercase_ascii (Jstr.to_string (Js.replace (Js.re {|^(?:\.\/+)+|}) ~by:"" (Jstr.v name))) = lower in
-  List.iter (fun name -> if same name then Hashtbl.remove t.files name)
-    (Hashtbl.fold (fun k _ acc -> k :: acc) t.files []);
+  List.iter (fun name -> if same name then Js.Strings.remove t.files name)
+    (Js.Strings.fold (fun k _ acc -> k :: acc) t.files []);
   List.iter (fun key ->
       let name = match String.index_opt key '\n' with Some i -> String.sub key 0 i | None -> key in
-      if same name then Hashtbl.remove t.renders key)
-    (Hashtbl.fold (fun k _ acc -> k :: acc) t.renders [])
+      if same name then Js.Strings.remove t.renders key)
+    (Js.Strings.fold (fun k _ acc -> k :: acc) t.renders [])
 
 let page_view page = Jv.to_array Jv.to_float (Jv.get page "view")
 let rotated page = Float.rem (Jv.to_float (Jv.get page "rotate")) 180. <> 0.
 
 let get_page pdf number =
   let n = Jv.to_int (Jv.get pdf "numPages") in
-  Js.await_js (Jv.call pdf "getPage" [| Jv.of_int (min (max 1 number) n) |])
+  Js.await_js (Jv.call pdf "getPage" [| Jv.of_int (Int.min (Int.max 1 number) n) |])
 
 (* The rectangle covered by a picture in its image space (bp, y up): the
    crop box of a PDF page, rotated, or the natural size of a raster image.
@@ -176,7 +176,7 @@ let get t file page_number px_per_bp =
         (* Render PDF pages at the next power of two of the needed resolution. *)
         let scale = Float.pow 2. (Float.min 4. (Float.max (-2.) (Float.ceil (Float.log2 px_per_bp)))) in
         let key = Printf.sprintf "%s\n%d\n%s" file page_number (Js.num_str scale) in
-        match Hashtbl.find_opt t.renders key with
+        match Js.Strings.find_opt t.renders key with
         | Some f -> f
         | None ->
           let f = Fut.map (function
@@ -185,5 +185,5 @@ let get t file page_number px_per_bp =
                 warn [Jv.of_string (Printf.sprintf "renderer: cannot render %s page %d:" file page_number); Jv.repr e];
                 None)
               (try render_pdf_page pdf page_number scale with Jv.Error e -> Fut.return (Error e)) in
-          Hashtbl.replace t.renders key f;
+          Js.Strings.replace t.renders key f;
           f)

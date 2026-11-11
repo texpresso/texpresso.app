@@ -138,7 +138,7 @@ let read_zip (bytes : bytes) : entries Fut.or_error =
   (* End of central directory: 22 bytes, then a comment of up to 64 KiB *)
   let n = length bytes in
   let end_ = ref (-1) and i = ref (n - 22) in
-  while !end_ < 0 && !i >= max 0 (n - 22 - 0xffff) do
+  while !end_ < 0 && !i >= Int.max 0 (n - 22 - 0xffff) do
     if u32 !i = 0x06054b50l then end_ := !i;
     decr i
   done;
@@ -218,7 +218,7 @@ let number bytes at len =
 
 (* "LENGTH key=value\n" records *)
 let pax_records data =
-  let out = Hashtbl.create 4 in
+  let out = Js.Strings.create 4 in
   let at = ref 0 and stop = ref false in
   let n = length data in
   while not !stop && !at < n do
@@ -230,7 +230,7 @@ let pax_records data =
       let record = Js.decode (Tarray.sub ~start:(space + 1) ~stop:(!at + len - 1) data) in
       (match Jstr.find_sub ~sub:(Jstr.v "=") record with
        | Some eq when eq > 0 ->
-         Hashtbl.replace out (Jstr.to_string (Jstr.slice ~stop:eq record)) (Jstr.slice ~start:(eq + 1) record)
+         Js.Strings.replace out (Jstr.to_string (Jstr.slice ~stop:eq record)) (Jstr.slice ~start:(eq + 1) record)
        | _ -> ());
       at := !at + len
     end
@@ -257,7 +257,7 @@ let read_tar bytes : (entries, Jv.Error.t) result =
           if Jstr.is_empty prefix then name else Jstr.concat ~sep:(Jstr.v "/") [prefix; name]
         else name in
       let size = int_of_float size in
-      let data = Tarray.sub ~start:(min n (at + 512)) ~stop:(min n (at + 512 + size)) bytes in
+      let data = Tarray.sub ~start:(Int.min n (at + 512)) ~stop:(Int.min n (at + 512 + size)) bytes in
       if length data < size then fail "truncated tar archive"
       else begin
         let at = at + 512 + (size + 511) / 512 * 512 in
@@ -266,16 +266,16 @@ let read_tar bytes : (entries, Jv.Error.t) result =
         | 'x' -> loop at long_name (pax_records data) acc
         | 'g' -> loop at long_name pax acc
         | _ ->
-          let name = match Hashtbl.find_opt pax "path", long_name with
+          let name = match Js.Strings.find_opt pax "path", long_name with
             | Some p, _ -> p | None, Some l -> l | None, None -> name in
           let acc =
             if (type_ = '0' || type_ = '7') && not (Jstr.ends_with ~suffix:(Jstr.v "/") name)
             then (Js.replace (Js.re {|^(?:\.\/+)+|}) ~by:"" name, Tarray.slice data) :: acc
             else acc in
-          loop at None (Hashtbl.create 1) acc
+          loop at None (Js.Strings.create 1) acc
       end
     end in
-  loop 0 None (Hashtbl.create 1) []
+  loop 0 None (Js.Strings.create 1) []
 
 let gunzip = decompress "gzip"
 
@@ -289,7 +289,7 @@ let gzip_name bytes =
     else begin
       (* (latin-1, by the format) *)
       let codes = Jv.to_array Fun.id (Jv.call (Jv.get Jv.global "Array") "from"
-                                        [| Tarray.to_jv (Tarray.sub ~start:at ~stop:(min end_ (at + 255)) bytes) |]) in
+                                        [| Tarray.to_jv (Tarray.sub ~start:at ~stop:(Int.min end_ (at + 255)) bytes) |]) in
       let name = Jv.to_jstr (Jv.apply (Jv.get (Jv.get Jv.global "String") "fromCharCode") codes) in
       let last = Array.to_list (Brr.Regexp.split (Js.re {|[\\/]|}) name) |> List.rev |> List.hd in
       if Jstr.is_empty last then None else Some last
@@ -336,7 +336,7 @@ let read_archive name bytes : entries Fut.or_error =
             let inner = match gzip_name bytes with Some n -> n | None -> archive_base (last_segment name) in
             let inner =
               if not (Js.test (Js.re ~flags:"i" {|\.[a-z]\w*$|}) inner)
-              && Js.test (Js.re {|^\s*[\\%]|}) (Js.decode (Tarray.sub ~start:0 ~stop:(min 200 (length data)) data))
+              && Js.test (Js.re {|^\s*[\\%]|}) (Js.decode (Tarray.sub ~start:0 ~stop:(Int.min 200 (length data)) data))
               then Jstr.append inner (Jstr.v ".tex") else inner in
             Fut.return (Ok [inner, data])
           end)

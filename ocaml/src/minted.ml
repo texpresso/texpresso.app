@@ -52,7 +52,7 @@ let entries x =
     let items = List.rev d.items in
     let indices = List.filter_map (fun (k, x) -> Option.map (fun i -> i, (k, x)) (index k)) items in
     List.map snd (List.sort (fun (a, _) (b, _) -> compare a b) indices)
-    @ List.filter (fun (k, _) -> index k = None) items
+    @ List.filter (fun (k, _) -> Option.is_none (index k)) items
   | List l -> List.mapi (fun i x -> Jstr.of_int i, x) l
   | Str s -> List.init (len s) (fun i -> Jstr.of_int i, Str (ch s i))
 
@@ -256,7 +256,7 @@ let load_data text =
    of the type and its parents, from the root (Keyword.Type: k+kt; Text: '',
    written as it is; Text.Whitespace: +w) *)
 
-let short = Hashtbl.of_seq (List.to_seq [
+let short = Js.Strings.of_seq (List.to_seq [
     "Text", ""; "Whitespace", "w"; "Escape", "esc"; "Error", "err"; "Other", "x";
     "Keyword", "k"; "Keyword.Constant", "kc"; "Keyword.Declaration", "kd"; "Keyword.Namespace", "kn";
     "Keyword.Pseudo", "kp"; "Keyword.Reserved", "kr"; "Keyword.Type", "kt";
@@ -288,16 +288,16 @@ let starts_with s prefix = String.starts_with ~prefix s
    Name.Literal, of ssrmint, is nLiteral) *)
 let short_name key =
   let key = ref key and rest = ref "" in
-  while not (Hashtbl.mem short !key) && String.contains !key '.' do
+  while not (Js.Strings.mem short !key) && String.contains !key '.' do
     let dot = String.rindex !key '.' in
     rest := String.sub !key (dot + 1) (String.length !key - dot - 1) ^ !rest;
     key := String.sub !key 0 dot
   done;
-  Option.value (Hashtbl.find_opt short !key) ~default:"" ^ !rest
+  Option.value (Js.Strings.find_opt short !key) ~default:"" ^ !rest
 
 let style_name typ =
   let head, rest = match String.split_on_char '.' typ with h :: r -> h, r | [] -> "", [] in
-  let full = String.split_on_char '.' (Option.value (List.assoc_opt head full) ~default:head) @ rest in
+  let full = String.split_on_char '.' (Option.value (List.find_map (fun (k, f) -> if String.equal k head then Some f else None) full) ~default:head) @ rest in
   String.concat "+" (List.init (List.length full) (fun n ->
       let key = String.concat "." (List.filteri (fun i _ -> i <= n) full) in
       let key = if starts_with key "Literal.String" || starts_with key "Literal.Number"
@@ -312,7 +312,7 @@ let is_keyword t = t = "Keyword" || starts_with t "Keyword."
 (* ----------------------------------------------------------------
    highlight.js scopes as Pygments types *)
 
-let scopes = Hashtbl.of_seq (List.to_seq [
+let scopes = Js.Strings.of_seq (List.to_seq [
     "keyword", "Keyword"; "built_in", "Name.Builtin"; "type", "Keyword.Type"; "literal", "Keyword.Constant";
     "number", "Number"; "operator", "Operator"; "punctuation", "Punctuation";
     "property", "Name.Attribute"; "regexp", "String.Regex"; "string", "String"; "subst", "String.Interpol";
@@ -351,19 +351,20 @@ let multiline_comment_re = Js.re {|^\/\*|^\(\*|^\{-|}
 let doc_string_re = Js.re {|^("""|''')|}
 
 let scope_type scope text lang =
-  if lang = Some "rust" && scope = "comment" && Js.test rust_doc_re text then "String.Doc"
-  else if scope = "type" && Js.test upper_re text && lang <> Some "haskell" then
-    (if lang = Some "java" then "Name" else "Name.Class")
-  else if lang = Some "json" && scope = "attr" then "Name.Tag"
+  let is_lang l = match lang with Some x -> String.equal x l | None -> false in
+  if is_lang "rust" && scope = "comment" && Js.test rust_doc_re text then "String.Doc"
+  else if scope = "type" && Js.test upper_re text && not (is_lang "haskell") then
+    (if is_lang "java" then "Name" else "Name.Class")
+  else if is_lang "json" && scope = "attr" then "Name.Tag"
   else begin
-    let t = ref (Hashtbl.find_opt scopes scope) and s = ref scope in
-    while !t = None && String.contains !s '.' do
+    let t = ref (Js.Strings.find_opt scopes scope) and s = ref scope in
+    while Option.is_none !t && String.contains !s '.' do
       s := String.sub !s 0 (String.rindex !s '.');
-      t := Hashtbl.find_opt scopes !s
+      t := Js.Strings.find_opt scopes !s
     done;
     let t = match !t with
       | Some t -> t
-      | None -> Option.value (Hashtbl.find_opt scopes (List.hd (String.split_on_char ' ' scope))) ~default:"Name" in
+      | None -> Option.value (Js.Strings.find_opt scopes (List.hd (String.split_on_char ' ' scope))) ~default:"Name" in
     (* finer types, as Pygments has them *)
     if t = "Number" then
       (if Js.test hex_re text then "Number.Hex" else if Js.test bin_re text then "Number.Bin"
@@ -406,7 +407,7 @@ let load_text url =
 let parse_json s = Jv.call (Jv.get Jv.global "JSON") "parse" [| Jv.of_jstr s |]
 let lexers = lazy (parse_json (load_text (Js.url "minted/lexers.json")))
 let styles = lazy (parse_json (load_text (Js.url "minted/styles.json")))
-let loaded_languages = Hashtbl.create 16
+let loaded_languages = Js.Strings.create 16
 
 (* (a classic script: its globals in the worker's) *)
 let eval text = ignore (Jv.apply (Jv.get Jv.global "eval") [| Jv.of_jstr text |])
@@ -432,12 +433,12 @@ let language name =
       | [] -> `Unknown
       | c :: rest ->
         if has c then `Lang c
-        else if List.exists (Js.Str.equal c) files && not (Hashtbl.mem loaded_languages (Jstr.to_string c)) then begin
+        else if List.exists (Js.Str.equal c) files && not (Js.Strings.mem loaded_languages (Jstr.to_string c)) then begin
           (* (offline, a language never fetched is missing: plain text) *)
           match eval (load_text (Js.url ("vendor/highlight/languages/" ^ Jstr.to_string c ^ ".min.js"))) with
           | exception e -> warn (exn_jv e); `Unknown
           | () ->
-            Hashtbl.replace loaded_languages (Jstr.to_string c) ();
+            Js.Strings.replace loaded_languages (Jstr.to_string c) ();
             if has c then `Lang c else first rest
         end
         else first rest in
@@ -455,7 +456,7 @@ let tokenize code lang =
    | Some lang ->
      let result = Jv.call (Lazy.force hljs) "highlight"
          [| Jv.of_jstr code; Jv.obj [| "language", Jv.of_jstr lang; "ignoreIllegals", Jv.true' |] |] in
-     let is_text n = Jv.typeof n = v "string" in
+     let is_text n = Js.Str.equal (Jv.typeof n) (v "string") in
      let children n = Jv.to_list Fun.id (Jv.get n "children") in
      let rec text n = if is_text n then Jv.to_jstr n else Jstr.concat (List.map text (children n)) in
      let lang_s = Jstr.to_string lang in
@@ -474,14 +475,14 @@ let tokenize code lang =
                    Dynarray.add_last out ((if Js.test brackets_re t then "Punctuation" else "Name.Tag"), t))
                  (Js.match_all tag_re s)
              | Some t -> Dynarray.add_last out (t, s)
-             | None -> if List.mem lang_s prose then Dynarray.add_last out ("Text", s) else split_plain s out
+             | None -> if List.exists (String.equal lang_s) prose then Dynarray.add_last out ("Text", s) else split_plain s out
            end else begin
              let scope = Jv.get child "scope" in
              if (match typ with Some t -> is_comment t || is_string t | None -> false) || not (Js.truthy scope)
              then walk child typ
              else
                let scope = Jv.to_string scope in
-               if List.mem scope containers then walk child None
+               if List.exists (String.equal scope) containers then walk child None
                else walk child (Some (scope_type scope (text child) (Some lang_s)))
            end)
          (children node) in
@@ -523,7 +524,7 @@ let dedent code =
 let preprocess error code o =
   let starts = [ "rangestartstring"; "rangestartstringline"; "rangestartafterstring"; "rangestartafterstringline" ] in
   let stops = [ "rangestopstring"; "rangestopstringline"; "rangestopbeforestring"; "rangestopbeforestringline" ] in
-  let has k = opt o k <> None in
+  let has k = Option.is_some (opt o k) in
   let count ks = List.length (List.filter has ks) in
   if has "rangeregex" && List.exists has (starts @ stops) then
     (error "Cannot use \"rangeregex\" at the same time as range string options"; None)
@@ -606,14 +607,14 @@ let contains s sub = Js.index_of s (v sub) >= 0
 
 let filters tokens o =
   (* the extra keywords of minted: names made keywords *)
-  let words = Hashtbl.create 16 in
+  let words = Js.Strings.create 16 in
   List.iter (fun (k, typ) ->
       let s = Option.value (opt o k) ~default:Jstr.empty in
-      List.iter (fun w -> let w = Jstr.trim w in if not (Jstr.is_empty w) then Hashtbl.replace words (Jstr.to_string w) typ)
+      List.iter (fun w -> let w = Jstr.trim w in if not (Jstr.is_empty w) then Js.Strings.replace words (Jstr.to_string w) typ)
         (Jstr.cuts ~sep:(v (if contains s "," then "," else " ")) s))
     extra;
   let out = ref (List.map (fun (t, x) ->
-      (if is_name t then Option.value (Hashtbl.find_opt words (Jstr.to_string x)) ~default:t else t), x) tokens) in
+      (if is_name t then Option.value (Js.Strings.find_opt words (Jstr.to_string x)) ~default:t else t), x) tokens) in
   (match opt o "keywordcase" with
    | Some c when not (Js.Str.equal c (v "none")) ->
      let f = match Jstr.to_string c with
@@ -693,7 +694,7 @@ let embed_escapes code lang left right =
       while !k < n && fst (Dynarray.get insertions !k) <= !pos + len x do
         let cut = fst (Dynarray.get insertions !k) - !pos in
         if cut > !start then Dynarray.add_last out (t, slice ~start:!start ~stop:cut x);
-        start := max !start cut;
+        start := Int.max !start cut;
         Dynarray.add_last out (snd (Dynarray.get insertions !k));
         incr k
       done;
@@ -723,7 +724,7 @@ let chars text at escape cp =
     let w = if c >= 0xD800 && c < 0xDC00 && !k + 1 < n
                && (let d = Js.char_code text (!k + 1) in d >= 0xDC00 && d < 0xE000) then 2 else 1 in
     let s = slice ~start:!k ~stop:(!k + w) text in
-    let e = if escape && c < 128 then List.assoc_opt (Char.chr c) escapes else None in
+    let e = if escape && c < 128 then (let c = Char.chr c in List.find_map (fun (k, e) -> if Char.equal k c then Some e else None) escapes) else None in
     out := (match e with
         | Some e -> { written = v (Printf.sprintf "\\%sZ%s{}" cp e); at = at + !k; exact = false }
         | None -> { written = s; at = at + !k; exact = true }) :: !out;
@@ -750,7 +751,7 @@ let format tokens o =
   let w = { parts = []; length = 0; marks = Dynarray.create () } in
   let raw' s = raw w (v s) in
   raw' (Printf.sprintf {|\begin{%s}[commandchars=\\\{\}|} env);
-  if mathescape || texcomments || escapeinside <> None then
+  if mathescape || texcomments || Option.is_some escapeinside then
     raw' {|,codes={\catcode`\$=3\catcode`\^=7\catcode`\_=8\relax}|};
   raw' "]\n";
   let pos = ref 0 in
@@ -797,7 +798,7 @@ let format tokens o =
         (* each line in \PYG{style}{...} *)
         let line = ref [] in
         let flush () =
-          if !line <> [] then begin
+          if not (List.is_empty !line) then begin
             raw' (Printf.sprintf {|\%s{%s}{|} cp style);
             List.iter (put w) (List.rev !line);
             raw' "}"
@@ -819,7 +820,7 @@ let align text code =
   let m = Array.make (Array.length t) (-1) and j = ref 0 in
   let n = Array.length c in
   Array.iteri (fun i x ->
-      let lim = if i = 0 then n else min n (!j + 256) in
+      let lim = if i = 0 then n else Int.min n (!j + 256) in
       let k = ref !j in
       while !k < lim && not (Js.Str.equal c.(!k) x) do incr k done;
       if !k < lim then (m.(i) <- !k; j := !k + 1))
@@ -851,7 +852,7 @@ let highlight_code (r : request) read_file error warning =
       else code in
     let lang = try language (Option.value (opt o "lexer") ~default:(v "text"))
       with e -> warn (exn_jv e); `Unknown in
-    if lang = `Unknown then
+    if (match lang with `Unknown -> true | `Lang _ | `Plain -> false) then
       warning (Printf.sprintf {|Pygments lexer \detokenize{"%s"} is not supported in the browser; the code is not highlighted|}
                          (Jstr.to_string (str (field o "lexer"))));
     let lang = match lang with `Lang l -> Some l | `Plain | `Unknown -> None in
@@ -907,10 +908,10 @@ let context m messages =
 
 let message_file messages =
   let lines = ref [] in
-  if messages.warnings <> [] then
+  if not (List.is_empty messages.warnings) then
     lines := !lines @ [ v {|\def\minted@exec@warning{%|} ]
              @ List.rev_map (fun m -> Jstr.concat [ v {|  \minted@warning{|}; m; v "}%" ]) messages.warnings @ [ v "}%" ];
-  if messages.errors <> [] then
+  if not (List.is_empty messages.errors) then
     lines := !lines @ [ v {|\def\minted@exec@error{%|} ]
              @ List.rev_map (fun m -> Jstr.concat [ v {|  \minted@error{|}; m; v "}%" ]) messages.errors @ [ v "}%" ];
   Jstr.concat ~sep:(v "\n") !lines
@@ -927,7 +928,7 @@ type places = { code : (int * int * int) list; text : (int * int * int * bool) l
 
 let places (r : request) (h : highlight) =
   match r.code_at, get r.d "code" with
-  | Some code_at, Some code when h.marks <> [] ->
+  | Some code_at, Some code when not (List.is_empty h.marks) ->
     let cb = byte_offsets code and tb = byte_offsets h.text in
     let out = ref [] in
     for i = 0 to len code - 1 do
@@ -1016,7 +1017,7 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
       let lines = ref [ Jstr.concat [ v {|\xdef\minted@executable@version{\detokenize{|}; v version; v "}}%" ];
                         Jstr.concat [ v {|\xdef\minted@executable@timestamp{\detokenize{|}; ts; v "}}%" ] ] in
       (match d with
-       | Some (`One r) when messages.errors = [] ->
+       | Some (`One r) when List.is_empty messages.errors ->
          let d = r.d in
          let line s = lines := !lines @ [ s ] in
          line (Jstr.concat [ v {|\xdef\minted@config@timestamp{\detokenize{|}; str (field d "timestamp"); v "}}%" ]);
@@ -1037,11 +1038,11 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
          add (Jstr.concat [ !cachepath; name ".index.minted" ], index_file md5 d timestamp [], None)
        | _ -> ());
       files := !files @ [ name ".config.minted", Jstr.concat ~sep:(v "\n") !lines, None ];
-      done_ (if messages.errors <> [] then 1 else 0)
+      done_ (if List.is_empty messages.errors then 0 else 1)
     end
     else match d with
       | None -> done_ 1
-      | Some _ when messages.errors <> [] -> done_ 1
+      | Some _ when not (List.is_empty messages.errors) -> done_ 1
       | Some d ->
         List.iter (fun (r : request) ->
             messages.context <- Some r.d;
@@ -1052,7 +1053,7 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
             | Some c when Js.Str.equal c (v "highlight") ->
               let request = match r.d with
                 | Dict d -> Dict { d with items = List.filter (fun (k, _) ->
-                    not (List.mem (Jstr.to_string k) [ "jobname"; "timestamp"; "currentfilepath"; "currentfile"; "inputlineno" ])) d.items }
+                    not (List.exists (String.equal (Jstr.to_string k)) [ "jobname"; "timestamp"; "currentfilepath"; "currentfile"; "inputlineno" ])) d.items }
                 | x -> x in
               let key = Jv.of_jstr (json (to_jv request)) in
               let h =
@@ -1085,5 +1086,5 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
             | _ -> ())
           (match d with `Batch l -> l | `One r -> [ r ]);
         messages.context <- None;
-        done_ (if messages.errors <> [] then 1 else 0)
+        done_ (if List.is_empty messages.errors then 0 else 1)
   end
