@@ -7,6 +7,38 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A label in the header says which version this is**: BETA on
+  edit.texpresso.app, TEST on test.texpresso.app (and PREPROD), by the
+  first name of the host; its tooltip says what that means (keep a copy
+  of your projects; the test version has projects of its own).
+- **LuaLaTeX needs half the memory.** A beamer talk with luatexja took
+  1.4 GB, at the limit of 1400 MB, so that its snapshots were merged
+  after each compile and its edits restarted far back; it takes 650 MB.
+  A ctex document: 1 GB, now 345 MB. Three changes:
+  - **More caches in luatex-cache.tar**: those of luatexja (its CID
+    tables, kinsoku) and of its fonts, Harano Aji, and those of ctex's
+    Fandol fonts (`deploy/luatex-ja.tex`, `deploy/luatex-zh.tex`), which
+    each compile made again: the archive is 2.1 MB with brotli, not 1.3.
+    The caches a compile writes (fonts not in the archive) are kept for
+    the next compiles of the session.
+  - **Lua's garbage collector is that of Lua 5.4, generational**
+    (texpresso-engines `lua53-gengc.patch`), and the engine does a minor
+    collection before each snapshot: the garbage made since the last
+    snapshot dies before the next one keeps it, as Tardis (OOPSLA 2014)
+    takes its snapshots when the young generation is empty
+    (`engine/doc/RETCON.md`).
+  - **A large block freed is reused by blocks of any size** (commode's
+    arena), instead of only by blocks of its size class: those took
+    490 MB of the 1.2 GB of a document. Its contents are logged when its
+    memory is reused while a snapshot needs them; the blocks cut are the
+    same wherever the snapshots are, so that a replay is the same as the
+    first run.
+- **Memory limit: snapshots merged, never fewer slots.** Over the limit,
+  the engine halved its number of snapshots for good: a document whose
+  memory hovered at the limit lost its snapshots edit after edit (32,
+  16, 8, 4) and its edits restarted further and further back, down to
+  the start. The snapshots are now merged until the memory is under the
+  limit, and new ones taken as before.
 - **One engine**: `engine/` is now the driver of the engines of the
   submodule `engines` and xdvipdfmx; the engine instrumented by hand
   (`src/xetex`, `dmain.c`, the debug, release and sanitize profiles) is
