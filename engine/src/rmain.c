@@ -1839,6 +1839,12 @@ void ttstub_pic_set_cached_bounds(const char *name, int type, int page, const fl
 }
 
 #ifdef RETCON_LUATEX
+// The modification time of the files of the bundle, and of the caches of
+// luaotfload given as its files (app/worker.js): fixed, as luaotfload makes
+// again the cache of a font whose time is not the one in the cache. The
+// caches deployed are made with it (DOCUMENT_TIME of the native driver,
+// deploy/luatex-format.sh). Those of the project have the document's.
+enum { BUNDLE_TIME = 1704067200 };
 #include "lio.c"
 #endif
 
@@ -4285,6 +4291,9 @@ static int drive(void)
 #ifndef RETCON_WORKER
 
 enum { DOCUMENT_TIME = 1704067200 };
+#ifdef RETCON_LUATEX
+_Static_assert(DOCUMENT_TIME == BUNDLE_TIME, "the caches deployed are made with the time of the bundle");
+#endif
 
 static void usage(void)
 {
