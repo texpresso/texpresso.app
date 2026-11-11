@@ -242,7 +242,7 @@ let setup () =
   bundle_files.on_change <- Some (fun ~name ~count ->
       page_downloads.name <- name;
       page_downloads.count <- count;
-      if !page_report = None then
+      if Option.is_none !page_report then
         page_report := Some (G.request_animation_frame (fun _ -> page_report := None; show_downloads ())));
   let viewer = Render.create load in
   the_viewer := Some viewer;
@@ -265,7 +265,7 @@ let setup () =
           Option.iter (fun page ->
               Slide_window.drawn index;
               App_index.drawn_glyphs index page;
-              if App_tags.show_cursor () && App_index.tag_index () <> None then App_tags.mark_cursor ();
+              if App_tags.show_cursor () && Option.is_some (App_index.tag_index ()) then App_tags.mark_cursor ();
               Overlay.drawn (overlay ()) index page;
               Overlay.update (overlay ()))
             page)
@@ -274,7 +274,7 @@ let setup () =
           let custom = Option.get (Dom.query zoom_select "option[value=custom]") in
           let options = Jv.to_list El.of_jv (Jv.call (Jv.get Jv.global "Array") "from" [| Dom.get_prop zoom_select "options" |]) in
           let known = List.find_opt (fun o -> o != custom && Jv.strict_equal (Dom.get_prop o "value") (Jv.of_jstr (str mode))) options in
-          Dom.set_prop custom "hidden" (Jv.of_bool (known <> None));
+          Dom.set_prop custom "hidden" (Jv.of_bool (Option.is_some known));
           Dom.set_text custom (Jstr.append (str (Jv.call (Jv.get Jv.global "Math") "round" [| Jv.of_float (scale *. 100.) |])) (v "%"));
           Dom.set_prop zoom_select "value" (match known with Some o -> Dom.get_prop o "value" | None -> Jv.of_string "custom");
           if not !App_slides.slides && not (Jv.strict_equal (Jv.get (project ()).meta "zoom") mode) then
@@ -287,7 +287,7 @@ let setup () =
       ~tags:(fun () -> if App_tags.show_cursor () then App_index.tag_index () else None)
       ~path:open_path
       ~doc:(fun () ->
-          if open_path () = None || Js.truthy (Dom.get_prop (el "source") "hidden") then Jv.null
+          if Option.is_none (open_path ()) || Js.truthy (Dom.get_prop (el "source") "hidden") then Jv.null
           else Jv.get (editor_state ()) "doc")
       ~head:(fun () -> Jv.to_int (Jv.get (Jv.get (Jv.get (editor_state ()) "selection") "main") "head"))
       ~version_of:(fun bytes ->

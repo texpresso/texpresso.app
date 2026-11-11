@@ -21,7 +21,7 @@ let place_of doc pos =
   Jv.to_int (Jv.get line "number"), code_points (Jstr.slice ~stop:(pos - from) (Jv.to_jstr (Jv.get line "text")))
 let pos_of doc line column =
   let lines = Jv.to_int (Jv.get doc "lines") in
-  let l = Jv.call doc "line" [| Jv.of_int (max 1 (min line lines)) |] in
+  let l = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min line lines)) |] in
   let text = Jv.to_jstr (Jv.get l "text") in
   let n = Jstr.length text in
   let rec go i column =
@@ -93,7 +93,7 @@ let group_at state pos =
     let char_at i = Jv.call (Jv.get Jv.global "String") "fromCodePoint" [| Jv.call text "codePointAt" [| Jv.of_int i |] |] in
     let unit_at i = Jv.to_jstr (Jv.call text "charAt" [| Jv.of_int i |]) in
     let kind_of i = Jv.apply kind [| char_at i |] in
-    let i = min (pos - from0) (len - 1) in
+    let i = Int.min (pos - from0) (len - 1) in
     let i = if i > 0 && Js.test surrogate (unit_at i) then i - 1 else i in
     let k = kind_of i in
     let from = ref i and to_ = ref (i + Jv.to_int (Jv.get (char_at i) "length")) in
@@ -116,7 +116,7 @@ let range_of (place : Tags.place) unit =
   if unit = 2 then group_at state pos
   else if unit = 3 then
     let line = Jv.call doc "lineAt" [| Jv.of_int pos |] in
-    Jv.to_int (Jv.get line "from"), min (Jv.to_int (Jv.get line "to") + 1) (Jv.to_int (Jv.get doc "length"))
+    Jv.to_int (Jv.get line "from"), Int.min (Jv.to_int (Jv.get line "to") + 1) (Jv.to_int (Jv.get doc "length"))
   else pos, pos
 
 type drag = {
@@ -162,7 +162,7 @@ let rec over_text x y =
     | None -> false
     | Some (index, px, py) ->
       current_glyphs ();
-      match Hashtbl.find_opt glyphs_now index with
+      match Js.Ints.find_opt glyphs_now index with
       | None ->
         ignore (Fut.map (fun _ -> hover_at !hover_x !hover_y) (page_glyphs index));
         false
@@ -170,12 +170,12 @@ let rec over_text x y =
         let space = 4. and pad = 1. in (* bp *)
         Array.exists (fun (g : Tags.glyph) ->
             py >= g.y0 -. pad && py <= g.y1 +. pad && px >= g.x0 -. space && px <= g.x1 +. space
-            && Tags.place_of_glyph tags g text_of <> None)
+            && Option.is_some (Tags.place_of_glyph tags g text_of))
           glyphs
 and hover_at x y =
   hover_x := x; hover_y := y;
   caf !hover_frame;
-  hover_frame := raf (fun () -> El.set_class (v "over-text") (!drag <> None || over_text x y) (el "pages"))
+  hover_frame := raf (fun () -> El.set_class (v "over-text") (Option.is_some !drag || over_text x y) (el "pages"))
 
 let pressed d =
   if not (d.pressed || d.cancelled) then begin
@@ -183,7 +183,7 @@ let pressed d =
     ignore (Fut.map (fun place ->
         (* (a quick click may be over: drag None) *)
         match place with
-        | Some place when is_drag d || !drag = None ->
+        | Some place when is_drag d || Option.is_none !drag ->
           d.place <- Some place;
           if not d.moved then select_to d place
         | _ -> ())
@@ -198,7 +198,7 @@ let pressed d =
 let platform =
   let p = Jv.to_jstr (Jv.get (Jv.get Jv.global "navigator") "platform") in
   if Js.test (Js.re "Mac|iPhone|iPad") p then "mac" else if Js.test (Js.re "Win") p then "win" else "linux"
-let editable () = open_path () <> None && not (Js.truthy (Dom.get_prop (el "source") "hidden"))
+let editable () = Option.is_some (open_path ()) && not (Js.truthy (Dom.get_prop (el "source") "hidden"))
 let run_key names =
   editable () &&
   let ed = editor () in
@@ -242,6 +242,7 @@ let editing = [
   "undo", (fun () -> ignore (run_key [ "Mod-z" ]));
   "redo", (fun () -> ignore (run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ]));
   "selectAll", (fun () -> ignore (run_key [ "Mod-a" ])) ]
+let edit name = snd (List.find (fun (n, _) -> String.equal n name) editing)
 let mod_ = if platform = "mac" then "⌘" else "Ctrl+"
 
 let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 = r.y1 }
@@ -269,7 +270,9 @@ let show_in_preview () =
             let pages = (viewer ()).doc.pages in
             let w, h = if page < Array.length pages then pages.(page).size.width, pages.(page).size.height else 0., 0. in
             Preview.highlight (preview ()) page
-              (if rects <> [] then List.map xdv_rect rects else [ { Xdv.x0 = 0.; y0 = 0.; x1 = w; y1 = h } ]))
+              (match rects with
+               | [] -> [ { Xdv.x0 = 0.; y0 = 0.; x1 = w; y1 = h } ]
+               | _ -> List.map xdv_rect rects))
             (page_glyphs page));
         true
   end
@@ -282,7 +285,7 @@ let mark_request = ref 0
    no place of the cursor) *)
 let show_cursor () =
   let c = Jv.get (settings ()) "cursor" in
-  (Jv.is_none c || Js.truthy c) && tag_index () <> None
+  (Jv.is_none c || Js.truthy c) && Option.is_some (tag_index ())
 
 (* Until the engine has the changes of the text (rolled back for them),
    the tags are those of the text before: the mark stays *)
@@ -304,23 +307,25 @@ let mark_tags_now scroll =
     let near = match preview_at path line with Some p -> p | None -> preview.current in
     (* (the page of the hint first: the text may be there too) *)
     let hint = match !caret_hint with None -> [] | Some h -> [ h.page ] in
-    let order = List.fold_left (fun acc i -> if List.mem i acc then acc else acc @ [ i ]) [] (hint @ [ near; near - 1; near + 1 ]) in
+    let order = List.fold_left (fun acc i -> if List.exists (Int.equal i) acc then acc else acc @ [ i ]) [] (hint @ [ near; near - 1; near + 1 ]) in
     let order = List.filter (fun i -> i >= 0 && i < count) order in
-    let missing l = List.filter (fun i -> not (Hashtbl.mem glyphs_now i)) l in
-    let pages_of l = List.map (fun i -> { Tags.index = i; glyphs = Hashtbl.find glyphs_now i }) l in
+    let missing l = List.filter (fun i -> not (Js.Ints.mem glyphs_now i)) l in
+    let pages_of l = List.map (fun i -> { Tags.index = i; glyphs = Js.Ints.find glyphs_now i }) l in
     let caret_of l = Tags.caret ?hint:!caret_hint tags (pages_of l) path line column text_of in
     let exact = function Some (c : Tags.caret) -> c.exact | None -> false in
-    if missing order <> [] then Some (missing order)
-    else begin
+    match missing order with
+    | _ :: _ as l -> Some l
+    | [] ->
       let caret = caret_of order in
       let result =
         if exact caret then `Caret caret
         else
-          let rest = List.filter (fun i -> not (List.mem i order)) (List.init count Fun.id) in
-          if missing rest <> [] then `Missing (missing rest)
-          else
+          let rest = List.filter (fun i -> not (List.exists (Int.equal i) order)) (List.init count Fun.id) in
+          match missing rest with
+          | _ :: _ as l -> `Missing l
+          | [] ->
             let all = caret_of (order @ rest) in
-            `Caret (if all <> None && (caret = None || exact all) then all else caret) in
+            `Caret (if Option.is_some all && (Option.is_none caret || exact all) then all else caret) in
       match result with
       | `Missing l -> Some l
       | `Caret caret ->
@@ -331,9 +336,9 @@ let mark_tags_now scroll =
           | Some caret ->
             let rects = ref caret.rects and kind = ref "caret" in
             if anchor <> head then begin
-              let l0, c0 = place_of doc (min anchor head) and l1, c1 = place_of doc (max anchor head) in
-              let selected = Tags.range_rects tags (Hashtbl.find glyphs_now caret.page) path l0 c0 l1 c1 text_of in
-              if selected <> [] then (rects := selected; kind := "selection")
+              let l0, c0 = place_of doc (Int.min anchor head) and l1, c1 = place_of doc (Int.max anchor head) in
+              let selected = Tags.range_rects tags (Js.Ints.find glyphs_now caret.page) path l0 c0 l1 c1 text_of in
+              if not (List.is_empty selected) then (rects := selected; kind := "selection")
             end;
             Preview.mark ~scroll:(scroll || !cursor_moved) ~kind:!kind ~focus:(List.map xdv_rect caret.rects)
               preview (Some caret.page) (List.map xdv_rect !rects);
@@ -342,7 +347,6 @@ let mark_tags_now scroll =
              | [] -> ());
             cursor_moved := false;
             None
-    end
 
 (* The mark with the tags: the caret, or the selection on the page of its
    head. The pages showing its line are searched first. It is placed at
@@ -363,7 +367,7 @@ let mark_cursor ?(scroll = false) () =
   incr mark_request;
   (* (the preview follows the cursor: no need to show its line) *)
   Dom.set_prop (el "to-preview") "hidden" (Jv.of_bool (show_cursor ()));
-  if not (show_cursor ()) || open_path () = None || Js.truthy (Dom.get_prop (el "source") "hidden") then
+  if not (show_cursor ()) || Option.is_none (open_path ()) || Js.truthy (Dom.get_prop (el "source") "hidden") then
     Preview.mark (preview ()) None []
   else
     (* the edits shown before the engine has them: the caret in them *)
@@ -388,7 +392,7 @@ let close_preview_menu () = Dom.set_prop (Lazy.force preview_menu) "hidden" Jv.t
 let open_preview_menu e =
   let x, y = client e in
   let preview = preview () in
-  if editable () && Preview.link_at preview x y = None then begin
+  if editable () && Option.is_none (Preview.link_at preview x y) then begin
     ignore (Jv.call e "preventDefault" [||]);
     ignore (Fut.map (fun place ->
         let ed = editor () in
@@ -441,8 +445,8 @@ let setup () =
      preview.ml). Without the tags, a double-click goes to the source. *)
   listen pages "dblclick" (fun e ->
       let x, y = client e in
-      if Preview.link_at (preview ()) x y = None then
-        if !drag <> None || tag_index () <> None then ignore (Jv.call e "preventDefault" [||])
+      if Option.is_none (Preview.link_at (preview ()) x y) then
+        if Option.is_some !drag || Option.is_some (tag_index ()) then ignore (Jv.call e "preventDefault" [||])
         else if to_source x y then ignore (Jv.call e "preventDefault" [||]));
   listen ~options:passive pages "pointermove" (fun e ->
       if not (strict (Jv.get e "pointerType") (Jv.of_string "touch")) then let x, y = client e in hover_at x y);
@@ -451,7 +455,7 @@ let setup () =
       drag := None;
       let b k = Js.truthy (Jv.get e k) in
       if Jv.to_int (Jv.get e "button") = 0 && not (strict (Jv.get e "pointerType") (Jv.of_string "touch"))
-         && not (b "ctrlKey" || b "metaKey" || b "altKey") && tag_index () <> None then begin
+         && not (b "ctrlKey" || b "metaKey" || b "altKey") && Option.is_some (tag_index ()) then begin
         let x, y = client e in
         match point_at x y with
         | None -> ()
@@ -471,7 +475,7 @@ let setup () =
         d.unit <- (Jv.to_int (Jv.get e "detail") - 1) mod 3 + 1;
         let x, y = client e in
         (* (the double-click of a link follows it, without selecting) *)
-        if d.unit > 1 && Preview.link_at (preview ()) x y <> None then begin
+        if d.unit > 1 && Option.is_some (Preview.link_at (preview ()) x y) then begin
           d.cancelled <- true;
           drag := None;
           ignore (Jv.call e "preventDefault" [||])
@@ -491,7 +495,7 @@ let setup () =
               d.seq <- d.seq + 1;
               let seq = d.seq in
               ignore (Fut.map (function
-                  | Some head when is_drag d && seq = d.seq && (d.place <> None || d.extend) -> select_to d head
+                  | Some head when is_drag d && seq = d.seq && (Option.is_some d.place || d.extend) -> select_to d head
                   | _ -> ())
                   (caret_at ~caret:(d.unit = 1) (point_at x y))))
         end
@@ -558,7 +562,7 @@ let setup () =
           | "a" when not shift -> Some "selectAll"
           | _ -> None in
         match action with
-        | Some a when editable () -> ignore (Jv.call e "preventDefault" [||]); (List.assoc a editing) ()
+        | Some a when editable () -> ignore (Jv.call e "preventDefault" [||]); edit a ()
         | _ -> ()
       end);
   (* The menu *)
@@ -579,7 +583,7 @@ let setup () =
         Dom.on' b Ev.click (fun _ ->
             close_preview_menu ();
             ignore (Jv.call (editor ()) "focus" [||]);
-            (List.assoc action editing) ());
+            edit action ());
         El.append_children menu [ b ])
     [ Some ("cut", "Cut", "X"); Some ("copy", "Copy", "C"); Some ("paste", "Paste", "V"); None;
       Some ("undo", "Undo", "Z"); Some ("redo", "Redo", if platform = "mac" then "⇧Z" else "Y"); None;
@@ -614,7 +618,7 @@ let setup () =
       | ("ArrowDown" | "ArrowUp") as k ->
         ignore (Jv.call e "preventDefault" [||]);
         let down = k = "ArrowDown" in
-        let j = if i < 0 then (if down then 0 else n - 1) else (i + (if down then 1 else n - 1)) mod (max n 1) in
+        let j = if i < 0 then (if down then 0 else n - 1) else (i + (if down then 1 else n - 1)) mod (Int.max n 1) in
         if j >= 0 && j < n then ignore (Jv.call (El.to_jv (List.nth items j)) "focus" [||])
       | _ -> ());
   List.iter (fun (target, type_) -> listen ~options:passive target type_ (fun _ -> close_preview_menu ()))

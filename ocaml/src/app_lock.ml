@@ -13,7 +13,7 @@ let channel = lazy (
 
 (* Set while this tab holds the lock *)
 let release_lock : (unit -> unit) option ref = ref None
-let held () = !release_lock <> None
+let held () = Option.is_some !release_lock
 
 let destroy_shared () =
   let r = match shared () with Some sh -> Sync.guard (fun () -> Collab.destroy sh) | None -> Sync.ok () in
@@ -31,10 +31,10 @@ let lock_others () : unit Fut.or_error =
   let option = Jv.get Jv.global "Option" in
   El.set_children (el "lock-project")
     (List.map (fun p -> El.of_jv (Jv.new' option [| Jv.get p "name"; Jv.get p "id" |])) list);
-  Dom.set_prop (el "lock-open") "hidden" (Jv.of_bool (list = []));
-  Dom.set_prop (el "lock-project") "hidden" (Jv.of_bool (list = []));
+  Dom.set_prop (el "lock-open") "hidden" (Jv.of_bool (List.is_empty list));
+  Dom.set_prop (el "lock-project") "hidden" (Jv.of_bool (List.is_empty list));
   Dom.set_text (Option.get (Dom.query (el "lock-others") "label"))
-    (v (if list <> [] then "Or open another project:" else "Or work on another project:"));
+    (v (if not (List.is_empty list) then "Or open another project:" else "Or work on another project:"));
   ok ()
 
 (* reload: the page must be reloaded (a newer version of the app has the

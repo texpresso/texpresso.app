@@ -15,7 +15,7 @@ let output_paths () = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") 
 let keeps path =
   has_file path
   || (let k = obj_get (Jv.get (kept ()) "keep") path in
-      if Jv.is_none k then List.mem (Jstr.to_string (Project.extension path)) kept_by_default else Js.truthy k)
+      if Jv.is_none k then List.exists (String.equal (Jstr.to_string (Project.extension path))) kept_by_default else Js.truthy k)
 
 let kept_timer = ref 0
 let save_kept () =
@@ -51,7 +51,7 @@ let render_written () =
   (* (a file of the project with the same contents: nothing to show) *)
   let paths = List.filter (fun path -> not (has_file path) || rewritten path) (output_paths ()) in
   let paths = List.sort Github.js_compare paths in
-  Dom.set_prop (el "outputs-box") "hidden" (Jv.of_bool (paths = []));
+  Dom.set_prop (el "outputs-box") "hidden" (Jv.of_bool (List.is_empty paths));
   El.set_children (el "outputs") (List.map (fun path ->
       let li = Dom.el "li" in
       Jv.set (Dom.get_prop li "dataset") "path" (Jv.of_jstr path);

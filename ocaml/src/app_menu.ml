@@ -45,7 +45,7 @@ let menus () =
     let off = not (App_tags.editable ()) in
     let read_only = off || flag (Jv.get (Jv.get (editor ()) "state") "readOnly") in
     let text = not off && not (Jstr.is_empty (App_tags.selected_text ())) in
-    let run action () = ignore (Jv.call (editor ()) "focus" [||]); List.assoc action App_tags.editing () in
+    let run action () = ignore (Jv.call (editor ()) "focus" [||]); App_tags.edit action () in
     let run_key key () = ignore (Jv.call (editor ()) "focus" [||]); ignore (App_tags.run_key [ key ]) in
     [ item "Undo" ~shortcut:(mod_ ^ "Z") ~action:(run "undo") ~disabled:read_only;
       item "Redo" ~shortcut:(mod_ ^ if platform = "mac" then "⇧Z" else "Y") ~action:(run "redo") ~disabled:read_only;
@@ -108,7 +108,7 @@ let menus () =
     let options = Jv.to_list El.of_jv (Jv.call (Jv.get Jv.global "Array") "from" [| Dom.get_prop main "options" |]) in
     let bundle = (bundle ()) in
     let bundles = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (Config.get "BUNDLES") "values" [||] |]) in
-    [ item "Main file" ~disabled:(options = []) ~submenu:(List.map (fun o ->
+    [ item "Main file" ~disabled:(List.is_empty options) ~submenu:(List.map (fun o ->
           item' (Jv.to_jstr (Dom.get_prop o "textContent"))
             ~checked:(Jv.strict_equal (Dom.get_prop o "value") (Dom.get_prop main "value"))
             ~action:(fun () ->

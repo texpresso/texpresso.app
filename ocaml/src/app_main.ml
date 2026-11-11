@@ -98,7 +98,7 @@ let console_api () =
     "worker", thunk (fun () -> !App.worker);
     "written", thunk App.outputs; "kept", thunk App.kept;
     (* whether a folder is synced; the GitHub repository linked *)
-    "folderSync", thunk (fun () -> if !App.folder_sync <> None then Jv.obj [||] else Jv.null);
+    "folderSync", thunk (fun () -> if Option.is_some !App.folder_sync then Jv.obj [||] else Jv.null);
     "github", thunk (fun () -> match !App_github.github with
       | Some repo -> Jv.obj [| "where", Jv.of_jstr (Github.where repo) |]
       | None -> Jv.null);

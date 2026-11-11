@@ -58,7 +58,7 @@ let vim_shared_undo m =
 
 let set_keys () : unit Fut.t =
   let loaded =
-    if Js.truthy (setting "vim") && !vim_module = None then
+    if Js.truthy (setting "vim") && Option.is_none !vim_module then
       Fut.map (function
           | Ok m ->
             vim_module := Some m;

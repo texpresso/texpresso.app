@@ -40,7 +40,7 @@ let linked link =
                                                              v " (the files stay on both sides)" ]
                                              else v dropbox_title));
   Jv.set (Dom.get_prop (el "folder-box") "dataset") "kind" (match kind with Some k -> k | None -> Jv.of_string "");
-  if kind = None then Dom.set_prop (el "folder-box") "hidden" Jv.true'
+  if Option.is_none kind then Dom.set_prop (el "folder-box") "hidden" Jv.true'
 
 (* The open file through the editor (its cursor and undo kept), when its
    text is UTF-8; the others into the project *)
@@ -68,7 +68,7 @@ let apply entries =
         false
       | _ -> true)
       entries in
-  if rest <> [] then
+  if not (List.is_empty rest) then
     Project.put_all (project ()) rest
 
 let hooks : Sync.hooks = {
@@ -142,13 +142,13 @@ let ask_folder ?(kind = "folder") name there here has_document : Jv.t Fut.t =
   let form = Option.get (Dom.query dialog "form") in
   let texts, title = texts kind in
   List.iter (fun e ->
-      let k = Option.value ~default:Jstr.empty (Dom.data e "text") in
-      Dom.set_prop e "textContent" (match List.assoc_opt (Jstr.to_string k) texts with
+      let k = Jstr.to_string (Option.value ~default:Jstr.empty (Dom.data e "text")) in
+      Dom.set_prop e "textContent" (match List.find_map (fun (k', t) -> if String.equal k' k then Some t else None) texts with
           | Some t -> Jv.of_string t | None -> Jv.undefined))
     (Dom.query_all dialog "[data-text]");
   Dom.set_text (Option.get (Dom.query dialog ".dlg-title")) (Jstr.append (v title) name);
   Dom.set_text (Option.get (Dom.query dialog ".dlg-note"))
-    (Jstr.concat [ v (List.assoc "has" texts); v (Printf.sprintf " %d file(s)" there);
+    (Jstr.concat [ v (snd (List.find (fun (k, _) -> String.equal k "has") texts)); v (Printf.sprintf " %d file(s)" there);
                    (if has_document then v ", with a document" else Jstr.empty); v (Printf.sprintf "; the project, %d." here) ]);
   let choice () = Jv.get (Jv.get (Dom.get_prop form "elements") "choice") "value" in
   Jv.set (Jv.get (Dom.get_prop form "elements") "choice") "value" (Jv.of_string (if has_document then "replace" else "project"));
@@ -166,7 +166,7 @@ let size () = Project.size (project ())
    asked; then synced *)
 let link_to link name there : unit Fut.or_error =
   let* prefer =
-    if there <> [] && size () > 0 then
+    if not (List.is_empty there) && size () > 0 then
       let has_document = List.exists (fun p -> Js.Str.equal (Project.extension p) (v "tex")) there in
       Fut.map (fun p -> Ok p) (ask_folder name (List.length there) (size ()) has_document)
     else ok (Jv.of_string "folder") in
@@ -219,7 +219,7 @@ let choose_dropbox_folder () : Jv.t Fut.or_error =
                 Dom.on' b Ev.click (fun _ -> ignore (show (Jv.to_jstr (Jv.get f "path"))));
                 El.append_children l [ b ];
                 l) folders);
-            if folders = [] then El.set_children list [ li ~text:(v "No folders here") ]
+            if List.is_empty folders then El.set_children list [ li ~text:(v "No folders here") ]
           end
         | Error err -> El.set_children list [ li ~text:(message (Jv.repr err)) ])
       (Sync.guard (fun () -> Dropbox.folders (Jv.of_jstr to_))) in

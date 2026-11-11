@@ -44,7 +44,7 @@ let slide_of_cursor () =
   let found = match frame with
     | Some frame ->
       let pages = pages_of frame in
-      if List.mem current pages then `Page current
+      if List.exists (Int.equal current) pages then `Page current
       (* The engine shipping the frame again an overlay at a time (a run
          after an edit), the slide shown later than those shipped yet: it
          stays, rather than go back to the first one meanwhile *)
@@ -54,7 +54,7 @@ let slide_of_cursor () =
                       && not (hooks.output_complete ())
           | None -> false) then `None
       else (match pages with p :: _ -> `Page p | [] -> `Next)
-    | None when list <> [] ->
+    | None when not (List.is_empty list) ->
       (* Between frames: a slide of the line between those of the frames
          around it (a frame made by a macro: \calloutframe{...}), else the
          last slide of the frame before, if any *)
@@ -65,14 +65,14 @@ let slide_of_cursor () =
       let lo = Option.value ~default:(-1) (last pages) in
       let own = List.filter (fun p -> p > lo && (match next with n :: _ -> p < n | [] -> true)) (pages_showing path line line) in
       (match own with
-       | first :: _ -> `Page (if List.mem current own then current else first)
+       | first :: _ -> `Page (if List.exists (Int.equal current) own then current else first)
        | [] -> (match last pages with Some p -> `Page p | None -> `None))
     | None -> `Next in
   match found with
   | `Page p -> Some p
   | `None -> None
   | `Next ->
-    if frame <> None then None
+    if Option.is_some frame then None
     else
       Option.bind path (fun p -> App_index.preview_at p line)
 
@@ -81,7 +81,7 @@ let follow () =
   if !paged then follow_pending := false
   else begin
     follow_pending := true;
-    if !slides && open_path () <> None && not (source_hidden ()) then
+    if !slides && Option.is_some (open_path ()) && not (source_hidden ()) then
       match slide_of_cursor () with
       | None -> ()
       | Some page ->
@@ -96,7 +96,7 @@ let update_frames () =
   let show = !slides && (match open_path () with
       | Some p -> not (source_hidden ()) && Js.Str.equal (Project.extension p) (v "tex") | None -> false) in
   frame_list := (if show then Beamer.frames (doc_text ()) else []);
-  Dom.set_prop select "hidden" (Jv.of_bool (not show || !frame_list = []));
+  Dom.set_prop select "hidden" (Jv.of_bool (not show || List.is_empty !frame_list));
   Dom.set_prop (el "new-frame") "hidden" (Jv.of_bool (not show));
   if not (Js.truthy (Dom.get_prop select "hidden")) then begin
     let line = cursor_line () in
@@ -139,7 +139,7 @@ let slide_page move =
   if not !slides || Jv.to_int (Dom.get_prop (el "pages") "clientHeight") = 0 then false
   else begin
     paged := true;
-    goto (max 0 (min (current () + move) (count () - 1)));
+    goto (Int.max 0 (Int.min (current () + move) (count () - 1)));
     true
   end
 
@@ -149,12 +149,12 @@ let slide_key e =
   if not (flag "ctrlKey" || flag "altKey" || flag "metaKey") then begin
     let key = Jstr.to_string (Jv.to_jstr (Jv.get m "key")) in
     let moves = [ "ArrowDown", 1; "ArrowRight", 1; "PageDown", 1; " ", 1; "ArrowUp", -1; "ArrowLeft", -1; "PageUp", -1 ] in
-    let target = match List.assoc_opt key moves with
+    let target = match List.find_map (fun (k, m) -> if String.equal k key then Some m else None) moves with
       | Some move -> Some (current () + (if flag "shiftKey" && key = " " then -1 else move))
       | None -> if key = "Home" then Some 0 else if key = "End" then Some (count () - 1) else None in
     Option.iter (fun target ->
         Ev.prevent_default e;
-        goto (max 0 (min target (count () - 1)))) target
+        goto (Int.max 0 (Int.min target (count () - 1)))) target
   end
 
 let scroll_into_view pos =

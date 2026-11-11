@@ -30,6 +30,9 @@ val editing : (string * (unit -> unit)) list
     binds to their keys: its history, or that of Yjs for a shared file
     (which undoes only the local changes). *)
 
+val edit : string -> unit -> unit
+(** The action of {!editing} of this name (Not_found if none) *)
+
 val show_in_preview : unit -> bool
 (** The line of the cursor shown in the preview (whether it could be) *)
 

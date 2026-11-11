@@ -58,7 +58,7 @@ let render_share () =
       else if peers > 0 then
         let others = List.filter_map (fun u -> if self u then None else Some (name u)) users in
         Jstr.append (v "Editing with ")
-          (if others = [] then v (Printf.sprintf "%d other(s)" peers) else Jstr.concat ~sep:(v ", ") others)
+          (if List.is_empty others then v (Printf.sprintf "%d other(s)" peers) else Jstr.concat ~sep:(v ", ") others)
       else v "Shared: nobody else has it open"));
   let dialog = share_dialog () in
   if Js.truthy (Dom.get_prop dialog "open") then begin
@@ -85,7 +85,7 @@ let offer_keep peers =
   let unkept = match keepable () with Some sh -> not (Js.truthy (Collab.kept sh)) | None -> false in
   if peers > 0 then others_before := List.filter_map (fun u -> if self u then None else Some (name u)) (users ())
   else if !peers_before > 0 && unkept && not !keep_declined && Js.truthy (Jv.get (Jv.get Jv.global "navigator") "onLine") then begin
-    let who = if !others_before = [] then v "The others" else Jstr.concat ~sep:(v ", ") !others_before in
+    let who = if List.is_empty !others_before then v "The others" else Jstr.concat ~sep:(v ", ") !others_before in
     Dom.set_text (el "keep-offer-text") (Jstr.append who (v " left. Keep your changes for them on the server?"));
     Dom.set_prop (el "keep-offer") "hidden" Jv.false'
   end;
