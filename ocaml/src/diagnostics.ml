@@ -50,7 +50,7 @@ let parse_diagnostics (bytes : Brr.Tarray.uint8) =
       let text = Jstr.trim (Js.replace bangs_re ~by:"" (Jstr.trim !text)) in
       (* Explanations of a warning come as more warnings, without location *)
       match !problems with
-      | last :: _ when m = None && severity = Warning && last.severity = Warning
+      | last :: _ when Option.is_none m && severity = Warning && last.severity = Warning
                        && Js.test lowercase_re text ->
         last.message <- Jstr.concat [last.message; Jstr.sp; text]
       | _ ->
@@ -112,7 +112,7 @@ let parse_log log =
        (* A warning continues on the following lines up to a blank line
           (package warnings indent them with "(name)") *)
        let message = ref text and j = ref (!i + 1) in
-       let bad_box = Js.group m 3 <> None in
+       let bad_box = Option.is_some (Js.group m 3) in
        if not bad_box then
          while !j < n && not (Jstr.is_empty (Jstr.trim lines.(!j)))
                && not (Js.test warning_start lines.(!j)) do
@@ -159,7 +159,7 @@ let collect_problems diag log fatal =
     | _ -> problems
   in
   let rank = function Error -> 0 | Warning -> 1 | Info -> 2 in
-  let seen = Hashtbl.create 16 in
+  let seen = Js.Strings.create 16 in
   problems
   |> List.filter (fun p ->
       let key = String.concat "\n" [
@@ -168,9 +168,10 @@ let collect_problems diag log fatal =
           (match p.line with Some l -> string_of_int l | None -> "null");
           field_text p.of_log p.column;
           Jstr.to_string p.message] in
-      if Hashtbl.mem seen key then false else (Hashtbl.add seen key (); true))
+      if Js.Strings.mem seen key then false else (Js.Strings.add seen key (); true))
   |> List.mapi (fun i p -> (i, p))
-  |> List.stable_sort (fun (i, a) (j, b) -> compare (rank a.severity, i) (rank b.severity, j))
+  |> List.stable_sort (fun (i, a) (j, b) ->
+      match Int.compare (rank a.severity) (rank b.severity) with 0 -> Int.compare i j | c -> c)
 
 (* The objects of JavaScript: those of the log without column nor error *)
 let to_js ?i p =

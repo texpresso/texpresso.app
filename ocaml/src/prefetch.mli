@@ -16,9 +16,9 @@ type t = {
   jobs : int;
   mutable active : int;                         (** background downloads running *)
   queue : string Queue.t;
-  queued : (string, unit) Hashtbl.t;
-  files : (string, bytes option Fut.t) Hashtbl.t; (** name → future of the contents *)
-  done_ : (string, bytes) Hashtbl.t;            (** name → contents, once downloaded *)
+  queued : unit Js.Strings.t;
+  files : bytes option Fut.t Js.Strings.t;      (** name → future of the contents *)
+  done_ : bytes Js.Strings.t;                   (** name → contents, once downloaded *)
   mutable asked : string list;                  (** names asked for and downloading, in order *)
   mutable on_change : (name:string option -> count:int -> unit) option;
   (** Called as the downloads in progress change: their count, and the
@@ -89,7 +89,7 @@ val fetch_retrying : ?hashed:bool -> ?delays:int list -> string -> fetched Fut.t
     SUFFIX', says how the files are stored: under their name and SUFFIX,
     '~h' for files starting with their sha256 (none: as they are). *)
 type list = {
-  folders : (string, string) Hashtbl.t;  (** name → address of its folder *)
+  folders : string Js.Strings.t;         (** name → address of its folder *)
   names : string array;                  (** in the order of the list *)
   suffix : string;
   hashed : bool;                         (** whether the files start with their sha256 *)

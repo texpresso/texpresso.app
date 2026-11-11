@@ -38,7 +38,7 @@ let args = [
   "bibitem", 1; "cmd", 1; "texttt", 0; "verb", 0; "lstinline", 0; "mintinline", 1; "path", 1; "SI", 2; "si", 1; "num", 1;
   "qty", 2; "unit", 1; "ang", 1; "siunitx", 1; "sisetup", 1; "newacronym", 2; "gls", 1; "Gls", 1; "glspl", 1; "Glspl", 1;
   "acrshort", 1; "acrlong", 1; "acrfull", 1; "ac", 1; "acp", 1; "Ac", 1; "index", 1; "glossary", 1 ]
-let args_table = let t = Hashtbl.create 256 in List.iter (fun (k, n) -> Hashtbl.replace t k n) args; t
+let args_table = let t = Js.Strings.create 256 in List.iter (fun (k, n) -> Js.Strings.replace t k n) args; t
 
 (* Environments whose contents are not prose *)
 let verbatim = [ "verbatim"; "verbatim*"; "Verbatim"; "BVerbatim"; "LVerbatim"; "lstlisting"; "minted";
@@ -50,6 +50,10 @@ let math = [ "equation"; "equation*"; "align"; "align*"; "alignat"; "alignat*"; 
 let env_args = [ "tabular", 1; "tabular*", 2; "tabularx", 2; "tabulary", 2; "array", 1; "longtable", 1; "tblr", 1; "minipage", 1;
                  "wrapfigure", 2; "wraptable", 2; "multicols", 1; "multicols*", 1; "thebibliography", 1; "tcolorbox", 0;
                  "subfigure", 1; "otherlanguage", 1; "otherlanguage*", 1; "mdframed", 0; "columns", 0; "column", 1 ]
+
+(* (List.mem and List.assoc_opt for these lists of names) *)
+let mem_name name l = List.exists (String.equal name) l
+let assoc_name name l = List.find_map (fun (k, x) -> if String.equal k name then Some x else None) l
 
 let is_letter ch = (ch >= c 'a' && ch <= c 'z') || (ch >= c 'A' && ch <= c 'Z') || ch = c '@'
 
@@ -106,7 +110,7 @@ let skip_ranges text =
   let skip from to_ =
     if to_ > from then
       match !ranges with
-      | (a, b) :: rest when b >= from -> ranges := (a, max b to_) :: rest
+      | (a, b) :: rest when b >= from -> ranges := (a, Int.max b to_) :: rest
       | r -> ranges := (from, to_) :: r in
   let index_of s i = Js.Str.index_of text s i in
   (* The end of \end{env} after i, or the end of the text *)
@@ -131,7 +135,7 @@ let skip_ranges text =
         else if d = c '$' then stop := true
         else incr j
       done;
-      let end_ = min n (!j + if display then 2 else 1) in
+      let end_ = Int.min n (!j + if display then 2 else 1) in
       skip !i end_;
       i := end_
     end else if ch = c '\\' then begin
@@ -160,8 +164,8 @@ let skip_ranges text =
             let env_name = Jstr.to_string env in
             let end_ =
               if name = "begin" then
-                if List.mem env_name verbatim || List.mem env_name math then end_of env close
-                else args_end text close (Option.value (List.assoc_opt env_name env_args) ~default:0)
+                if mem_name env_name verbatim || mem_name env_name math then end_of env close
+                else args_end text close (Option.value (assoc_name env_name env_args) ~default:0)
               else close in
             skip !i end_;
             i := end_
@@ -180,7 +184,7 @@ let skip_ranges text =
           skip !i end_;
           i := end_
         end else begin
-          let end_ = match Hashtbl.find_opt args_table name with Some k -> args_end text !j k | None -> !j in
+          let end_ = match Js.Strings.find_opt args_table name with Some k -> args_end text !j k | None -> !j in
           skip !i end_;
           i := end_
         end
@@ -202,7 +206,7 @@ let langs = [
   "romanian", "ro"; "catalan", "ca"; "basque", "eu"; "galician", "gl"; "irish", "ga"; "welsh", "cy"; "icelandic", "is";
   "estonian", "et"; "latvian", "lv"; "lithuanian", "lt"; "hebrew", "he"; "arabic", "ar"; "persian", "fa";
   "indonesian", "id"; "bahasa", "id"; "malay", "ms"; "vietnamese", "vi"; "afrikaans", "af"; "latin", "la" ]
-let lang name = List.assoc_opt (Jstr.to_string name) langs
+let lang name = assoc_name (Jstr.to_string name) langs
 
 let poly_re = Js.re {|\\set(?:default|main)language\s*(?:\[[^\]]*\])?\s*\{\s*([A-Za-z]+)\s*\}|}
 let babel_re = Js.re {|\\usepackage\s*(?:\[([^\]]*)\])?\s*\{[^}]*\bbabel\b[^}]*\}|}
@@ -229,14 +233,14 @@ let languages_of text =
         | None -> options in
       let main = List.find_opt (Jstr.starts_with ~prefix:(v "main=")) options
                  |> Option.map (fun o -> Jstr.trim (Jstr.slice ~start:5 o)) in
-      let known = List.filter (fun o -> lang o <> None) options in
+      let known = List.filter (fun o -> Option.is_some (lang o)) options in
       push (match main, List.rev known with Some m, _ -> Some m | None, last :: _ -> Some last | None, [] -> None);
       List.iter (fun o -> push (Some o)) (List.rev known))
     (Js.exec babel_re code);
   let seen = ref [] in
   List.filter_map (fun n ->
       match Option.bind n lang with
-      | Some l when not (List.mem l !seen) -> seen := l :: !seen; Some l
+      | Some l when not (List.exists (String.equal l) !seen) -> seen := l :: !seen; Some l
       | _ -> None)
     (List.rev !names)
 
@@ -261,7 +265,7 @@ let prose_marks view =
   let doc = doc_of view and marks = ref [] in
   let add offset ranges from to_ =
     List.iter (fun (a, b) ->
-        let s = max (a + offset) from and e = min (b + offset) to_ in
+        let s = Int.max (a + offset) from and e = Int.min (b + offset) to_ in
         if s < e then marks := Jv.call (Lazy.force no_check) "range" [| Jv.of_int s; Jv.of_int e |] :: !marks)
       ranges in
   if doc_length doc <= whole then begin
@@ -298,23 +302,23 @@ type speller = {
   mutable worker : Jv.t; (* null: not started *)
   on_change : unit -> unit;
   results : bool Js.Tbl.t; (* word → right *)
-  pending : (int, Jv.t -> unit) Hashtbl.t; (* id → resolve *)
+  pending : (Jv.t -> unit) Js.Ints.t; (* id → resolve *)
   mutable id : int;
   mutable files : Jstr.t list; (* the dictionaries in use *)
   mutable generation : int;    (* (changed with files) *)
-  added : (Jstr.t, unit) Hashtbl.t;
+  added : unit Js.Tbl.t;
   mutable added_order : Jstr.t list; (* the last first *)
 }
 
 let speller on_change =
-  let t = { worker = Jv.null; on_change; results = Js.Tbl.create 1024; pending = Hashtbl.create 16; id = 0;
-            files = []; generation = 0; added = Hashtbl.create 64; added_order = [] } in
+  let t = { worker = Jv.null; on_change; results = Js.Tbl.create 1024; pending = Js.Ints.create 16; id = 0;
+            files = []; generation = 0; added = Js.Tbl.create 64; added_order = [] } in
   (try
      let saved = Option.value (Dom.get_item words_key) ~default:(v "[]") in
      let words = Jv.call (Jv.get Jv.global "Array") "from" [| Jv.new' (Jv.get Jv.global "Set") [| Jv.call Dom.json "parse" [| Jv.of_jstr saved |] |] |] in
-     List.iter (fun w -> let w = Jv.to_jstr w in Hashtbl.replace t.added w (); t.added_order <- w :: t.added_order)
+     List.iter (fun w -> let w = Jv.to_jstr w in Js.Tbl.replace t.added w (); t.added_order <- w :: t.added_order)
        (Jv.to_list Fun.id words)
-   with Jv.Error _ -> Hashtbl.reset t.added; t.added_order <- []);
+   with Jv.Error _ -> Js.Tbl.reset t.added; t.added_order <- []);
   t
 
 let request t (fields : (string * Jv.t) list) : Jv.t Fut.t =
@@ -324,14 +328,14 @@ let request t (fields : (string * Jv.t) list) : Jv.t Fut.t =
     Jv.set worker "onmessage" (Jv.callback ~arity:1 (fun e ->
         let data = Jv.get e "data" in
         let id = Jv.to_int (Jv.get data "id") in
-        Option.iter (fun resolve -> Hashtbl.remove t.pending id; resolve data) (Hashtbl.find_opt t.pending id);
+        Option.iter (fun resolve -> Js.Ints.remove t.pending id; resolve data) (Js.Ints.find_opt t.pending id);
         Jv.undefined));
     t.worker <- worker
   end;
   t.id <- t.id + 1;
   let id = t.id in
   let fut, set = Fut.create () in
-  Hashtbl.replace t.pending id set;
+  Js.Ints.replace t.pending id set;
   ignore (Jv.call t.worker "postMessage" [| Jv.obj (Array.of_list (fields @ [ "id", Jv.of_int id ])) |]);
   fut
 
@@ -364,12 +368,13 @@ let check t words : unit Fut.t =
     (request t [ "type", Jv.of_string "check"; "words", Jv.of_list Jv.of_jstr words ])
 
 let known t word = Js.Tbl.mem t.results word
-let wrong t word = Js.Tbl.find_opt t.results word = Some false && not (Hashtbl.mem t.added word)
+let wrong t word =
+  (match Js.Tbl.find_opt t.results word with Some false -> true | _ -> false) && not (Js.Tbl.mem t.added word)
 let suggest t word = Fut.map (fun answer -> Jv.to_list Jv.to_jstr (Jv.get answer "words")) (request t [ "type", Jv.of_string "suggest"; "word", Jv.of_jstr word ])
 
 let add_word t word =
-  if not (Hashtbl.mem t.added word) then begin
-    Hashtbl.replace t.added word ();
+  if not (Js.Tbl.mem t.added word) then begin
+    Js.Tbl.replace t.added word ();
     t.added_order <- word :: t.added_order
   end;
   (try Dom.set_item words_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| Jv.of_list Jv.of_jstr (List.rev t.added_order) |]))
@@ -403,7 +408,7 @@ let words_of view kind =
     let pos = ref 0 in
     List.iter (fun (a, b) ->
         if a > !pos then scan (Js.Str.slice text !pos a) (offset + !pos) from to_;
-        pos := max !pos b)
+        pos := Int.max !pos b)
       (ranges @ [ Js.Str.length text, Js.Str.length text ]) in
   let whole_text = if doc_length doc <= whole then Some (Jv.to_jstr (Jv.call doc "toString" [||])) else None in
   let ranges = match whole_text with Some t when kind = "latex" -> Some (skip_ranges t) | _ -> None in
@@ -441,7 +446,7 @@ let custom_spelling t kind =
       let seen = Js.Tbl.create 64 in
       List.filter (fun w -> if Js.Tbl.mem seen w.word then false else (Js.Tbl.replace seen w.word (); not (known t w.word))) words
       |> List.map (fun w -> w.word) in
-    Fut.await (if unknown <> [] then check t unknown else Fut.return ()) (fun () ->
+    Fut.await (if not (List.is_empty unknown) then check t unknown else Fut.return ()) (fun () ->
         if Jv.strict_equal (doc_of view) doc && not p.destroyed then begin
           p.decorations <- set (List.filter_map (fun w ->
               if wrong t w.word then Some (Jv.call (Lazy.force misspelled) "range" [| Jv.of_int w.from; Jv.of_int w.to_ |]) else None)

@@ -170,7 +170,7 @@ let nth l k = List.nth_opt l k
 let parse_aff t text =
   let lines = Js.split newline_re text in
   let n_lines = Array.length lines in
-  let special = Hashtbl.create 16 in
+  let special = Js.Strings.create 16 in
   let i = ref 0 in
   while !i < n_lines do
     let line = Js.replace bom_re ~by:"" lines.(!i) in
@@ -214,7 +214,7 @@ let parse_aff t text =
                          strip; add; cont = set_of t cont; cond = condition cond prefix } in
             let table = if prefix then t.prefixes else t.suffixes in
             Tbl.replace table add ((match Tbl.find_opt table add with Some l -> l | None -> []) @ [ rule ]);
-            if prefix then t.max_prefix <- max t.max_prefix (len add) else t.max_suffix <- max t.max_suffix (len add);
+            if prefix then t.max_prefix <- Int.max t.max_prefix (len add) else t.max_suffix <- Int.max t.max_suffix (len add);
             incr k
           end
         done
@@ -242,16 +242,16 @@ let parse_aff t text =
       | "IGNORE" -> t.ignore <- Some (code_points (Option.value (arg 1) ~default:Jstr.empty))
       | "COMPOUNDMIN" ->
         let n = Js.number (Option.value (arg 1) ~default:s_undefined_) in
-        t.compound_min <- max 1 (if Float.is_nan n || n = 0. then 3 else int_of_float n)
+        t.compound_min <- Int.max 1 (if Float.is_nan n || n = 0. then 3 else int_of_float n)
       | ("NEEDAFFIX" | "PSEUDOROOT" | "FORBIDDENWORD" | "KEEPCASE" | "ONLYINCOMPOUND" | "COMPOUNDFLAG"
         | "COMPOUNDBEGIN" | "COMPOUNDMIDDLE" | "COMPOUNDEND" | "COMPOUNDPERMITFLAG" | "NOSUGGEST" | "CIRCUMFIX") as cmd ->
-        Hashtbl.replace special (if cmd = "PSEUDOROOT" then "NEEDAFFIX" else cmd)
+        Js.Strings.replace special (if cmd = "PSEUDOROOT" then "NEEDAFFIX" else cmd)
           (match parse_flags t (arg 1) with f :: _ -> number t f | [] -> undefined)
       | _ -> ()
     end;
     incr i
   done;
-  let flag name = Option.value (Hashtbl.find_opt special name) ~default:undefined in
+  let flag name = Option.value (Js.Strings.find_opt special name) ~default:undefined in
   t.need_affix <- flag "NEEDAFFIX";
   t.forbidden <- flag "FORBIDDENWORD";
   t.keep_case <- flag "KEEPCASE";
@@ -335,7 +335,7 @@ let forbidden_word t word = t.forbidden <> undefined && List.exists (fun s -> ha
 (* (root, rule) for the suffixes the word may end with *)
 let suffix_roots t word f =
   let n = len word in
-  for k = 0 to min t.max_suffix (n - (if t.full_strip then 0 else 1)) do
+  for k = 0 to Int.min t.max_suffix (n - (if t.full_strip then 0 else 1)) do
     match Tbl.find_opt t.suffixes (slice ~start:(n - k) word) with
     | None -> ()
     | Some rules ->
@@ -347,7 +347,7 @@ let suffix_roots t word f =
 
 let prefix_roots t word f =
   let n = len word in
-  for k = 0 to min t.max_prefix (n - (if t.full_strip then 0 else 1)) do
+  for k = 0 to Int.min t.max_prefix (n - (if t.full_strip then 0 else 1)) do
     match Tbl.find_opt t.prefixes (slice ~stop:k word) with
     | None -> ()
     | Some rules ->
@@ -366,8 +366,8 @@ let find_new t word (mode : int list option) =
   let has_ s f rules = has s f || List.exists (fun r -> has r.cont f) rules in
   let usable s rules =
     not (has s t.forbidden)
-    && (rules <> [] || not (has s t.need_affix))
-    && (mode <> None || not (has_ s t.only_in_compound rules))
+    && (not (List.is_empty rules) || not (has s t.need_affix))
+    && (Option.is_some mode || not (has_ s t.only_in_compound rules))
     && (match mode with None -> true | Some m -> List.exists (fun f -> has_ s f rules) m) in
   (* The word as it is *)
   List.iter (fun s -> if usable s [] then push s) (entries t word);
@@ -426,14 +426,14 @@ let rec compound_of t word index depth =
       else begin
         let head = slice ~stop:i word and rest = slice ~start:i word in
         let modes = defined [ t.any; (if index = 0 then t.begin_ else t.middle) ] in
-        if modes = [] || find t ~mode:modes head = None then go (i + 1)
+        if List.is_empty modes || Option.is_none (find t ~mode:modes head) then go (i + 1)
         else begin
           let last = defined [ t.any; t.end_ ] in
-          if last <> [] && find t ~mode:last rest <> None then true
+          if not (List.is_empty last) && Option.is_some (find t ~mode:last rest) then true
           else begin
             (* (the rest capitalized in the dictionary: German nouns) *)
             let cap = upper (ch rest 0) ^^ slice ~start:1 rest in
-            if last <> [] && not (Js.Str.equal cap rest) && find t ~mode:last cap <> None then true
+            if not (List.is_empty last) && not (Js.Str.equal cap rest) && Option.is_some (find t ~mode:last cap) then true
             else if compound_of t rest (index + 1) (depth + 1) then true
             else if not (Js.Str.equal cap rest) && compound_of t cap (index + 1) (depth + 1) then true
             else go (i + 1)

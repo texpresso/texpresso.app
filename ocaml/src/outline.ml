@@ -4,6 +4,7 @@ let levels = [
   "part", 0; "addpart", 0; "chapter", 1; "addchap", 1; "section", 2; "addsec", 2; "subsection", 3;
   "subsubsection", 4; "paragraph", 5; "subparagraph", 6; "frame", 7; "frametitle", 7;
 ]
+let level name = List.find_map (fun (k, l) -> if String.equal k name then Some l else None) levels
 
 let nl = 10 and cr = 13
 
@@ -48,9 +49,9 @@ let at (tags : Tags.t) tag text_of =
           if b < 0 then None
           else begin
             let n = Brr.Tarray.length data in
-            let start = ref (min b n) in
+            let start = ref (Int.min b n) in
             while !start > 0 && get data (!start - 1) <> nl && get data (!start - 1) <> cr do decr start done;
-            let end_ = ref (min b n) in
+            let end_ = ref (Int.min b n) in
             while !end_ < n && get data !end_ <> nl && get data !end_ <> cr do incr end_ done;
             (* (column in code points) *)
             let column = ref 0 in
@@ -70,19 +71,19 @@ let name_at tags tag text_of =
     let n = Array.length chars in
     let is i s = i >= 0 && i < n && Js.Str.equal chars.(i) (Jstr.v s) in
     (* (on the name or its backslash) *)
-    let c = ref (min p.column (n - 1)) in
+    let c = ref (Int.min p.column (n - 1)) in
     while !c > 0 && Js.test name_letter chars.(!c) && not (is (!c - 1) "\\") do decr c done;
     if not (is !c "\\") && is (!c - 1) "\\" then decr c;
     (* (chars.slice(c, c + 40), c -1 for an empty line: from the end) *)
-    let from = if !c < 0 then max 0 (n + !c) else !c in
-    let slice = Array.sub chars from (max 0 (min n (!c + 40) - from)) in
+    let from = if !c < 0 then Int.max 0 (n + !c) else !c in
+    let slice = Array.sub chars from (Int.max 0 (Int.min n (!c + 40) - from)) in
     match Js.exec call_name (Jstr.concat (Array.to_list slice)) with
     | None -> None
     | Some m ->
       let name = Jstr.to_string (Option.get (Js.group m 1)) in
       if name = "begin" then
-        (if Option.map Jstr.to_string (Js.group m 2) = Some "frame" then Some "frame" else None)
-      else if List.mem_assoc name levels && name <> "frame" then Some name
+        (match Js.group m 2 with Some s when String.equal (Jstr.to_string s) "frame" -> Some "frame" | _ -> None)
+      else if Option.is_some (level name) && name <> "frame" then Some name
       else None
 
 (* The first position of the clock whose text may have changed since the
@@ -98,7 +99,7 @@ let changed_from t (log : Tags.entry array) =
     let k = ref 0 in
     while !k < Array.length log && !k < Array.length old && same log.(!k) old.(!k) do incr k done;
     let clock (a : Tags.entry array) = if !k < Array.length a then a.(!k).clock else Tags.inf in
-    min (clock log) (clock old)
+    Int.min (clock log) (clock old)
 
 (* The calls new since the last scan (all of them, after a backtrack) *)
 let scan t (tags : Tags.t) text_of =
@@ -108,7 +109,7 @@ let scan t (tags : Tags.t) text_of =
      again names other text: a call there is another one (\par of a line
      inserted before \section has its tag) *)
   let changed = changed_from t tags.log in
-  let n = ref (match t.calls with Some _ -> min t.scanned (Array.length calls) | None -> 0) in
+  let n = ref (match t.calls with Some _ -> Int.min t.scanned (Array.length calls) | None -> 0) in
   (match t.calls with
    | Some old ->
      let same i = calls.(i).parent = old.(i).parent && calls.(i).tag = old.(i).tag in
@@ -135,7 +136,7 @@ let scan t (tags : Tags.t) text_of =
   t.calls <- Some calls;
   t.log <- Some tags.log;
   let added = ref [] in
-  for i = max 1 t.scanned to Array.length calls - 1 do
+  for i = Int.max 1 t.scanned to Array.length calls - 1 do
     match name_at tags calls.(i).tag text_of with
     | None -> ()
     | Some kind ->
@@ -230,20 +231,20 @@ let title_of text kind =
 let entries t tags text_of =
   scan t tags text_of;
   let calls = Option.get t.calls in
-  let out = ref [] and seen = Hashtbl.create 16 in
+  let out = ref [] and seen = Js.Ints.create 16 in
   List.iter (fun { shown; kind; _ } ->
       (* (a macro making two sections: shown once, the first) *)
-      if not (Hashtbl.mem seen shown) then begin
-        Hashtbl.add seen shown ();
+      if not (Js.Ints.mem seen shown) then begin
+        Js.Ints.add seen shown ();
         match at tags calls.(shown).tag text_of with
         | None -> ()
         | Some p ->
           let text = Js.decode (Brr.Tarray.sub ~start:p.start
-                                  ~stop:(min (Brr.Tarray.length p.data) (p.end_ + 2000)) p.data) in
+                                  ~stop:(Int.min (Brr.Tarray.length p.data) (p.end_ + 2000)) p.data) in
           let chars = Js.chars text in
-          let from = Jstr.length (Jstr.concat (Array.to_list (Array.sub chars 0 (min p.column (Array.length chars))))) in
+          let from = Jstr.length (Jstr.concat (Array.to_list (Array.sub chars 0 (Int.min p.column (Array.length chars))))) in
           let title = title_of (Jstr.slice ~start:from text) kind in
-          let entry = { level = List.assoc kind levels; kind = (if kind = "frametitle" then "frame" else kind);
+          let entry = { level = (match level kind with Some l -> l | None -> raise Not_found); kind = (if kind = "frametitle" then "frame" else kind);
                         file = p.file; line = line_of t p.data p.start; column = p.column; title } in
           (* \frametitle names the frame before it, if it had no title *)
           match !out with

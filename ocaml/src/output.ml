@@ -22,7 +22,7 @@ let shown t =
   | _ when Tarray.length t.kept <= n -> live
   | None -> live
   | Some sep ->
-    let end_ = Jv.to_int (Jv.call (Tarray.to_jv t.kept) "indexOf" [| Jv.of_int sep; Jv.of_int (max 0 (n - 1)) |]) in
+    let end_ = Jv.to_int (Jv.call (Tarray.to_jv t.kept) "indexOf" [| Jv.of_int sep; Jv.of_int (Int.max 0 (n - 1)) |]) in
     if end_ < 0 || end_ + 1 = Tarray.length t.kept then live
     else begin
       let tail = Tarray.sub ~start:(end_ + 1) t.kept in
@@ -35,9 +35,9 @@ let shown t =
     end
 
 let truncate t offset =
-  if t.separator <> None && offset < t.length then t.kept <- Tarray.of_jv (Jv.call (Tarray.to_jv (shown t)) "slice" [||]);
+  if Option.is_some t.separator && offset < t.length then t.kept <- Tarray.of_jv (Jv.call (Tarray.to_jv (shown t)) "slice" [||]);
   t.version <- t.version + 1;
-  t.length <- min t.length offset;
+  t.length <- Int.min t.length offset;
   t.changed <- Float.min t.changed (float offset)
 
 let write t offset (chunk : Tarray.uint8) =
@@ -48,12 +48,12 @@ let write t offset (chunk : Tarray.uint8) =
     t.changed <- Float.min t.changed (float offset);
     let end_ = offset + n in
     if end_ > Tarray.byte_length t.bytes then begin
-      let grown = Tarray.create Tarray.Uint8 (max end_ (Tarray.byte_length t.bytes * 2)) in
+      let grown = Tarray.create Tarray.Uint8 (Int.max end_ (Tarray.byte_length t.bytes * 2)) in
       Tarray.set_tarray grown ~dst:0 (Tarray.sub ~start:0 ~stop:t.length t.bytes);
       t.bytes <- grown
     end;
     Tarray.set_tarray t.bytes ~dst:offset chunk;
-    t.length <- max t.length end_
+    t.length <- Int.max t.length end_
   end
 
 let finish t =

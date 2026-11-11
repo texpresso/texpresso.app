@@ -194,7 +194,7 @@ let place t tag text_of =
           let b = offset_of t i tag in
           if b < 0 then None
           else begin
-            let start = ref (min b (Brr.Tarray.length data)) in
+            let start = ref (Int.min b (Brr.Tarray.length data)) in
             while !start > 0 && get data (!start - 1) <> nl && get data (!start - 1) <> 13 do decr start done;
             let line = ref 1 in
             for k = 0 to !start - 1 do if get data k = nl then incr line done;
@@ -227,7 +227,7 @@ let place_of_glyph t (g : glyph) text_of =
 let source_at ?(caret = false) t (glyphs : glyph array) x y text_of =
   let order = Array.mapi (fun i g -> (box_distance g x y, i)) glyphs in
   Array.stable_sort (fun (a, _) (b, _) -> compare a b) order;
-  let n = min 64 (Array.length order) in
+  let n = Int.min 64 (Array.length order) in
   let rec go k =
     if k >= n then None
     else
@@ -235,7 +235,7 @@ let source_at ?(caret = false) t (glyphs : glyph array) x y text_of =
       match place_of_glyph t g text_of with
       | None -> go (k + 1)
       | Some found ->
-        if caret && x > (g.x0 +. g.x1) /. 2. && place t g.tag text_of <> None then
+        if caret && x > (g.x0 +. g.x1) /. 2. && Option.is_some (place t g.tag text_of) then
           found.column <- found.column + 1;
         Some found
   in
@@ -538,7 +538,7 @@ let caret ?hint t pages file line column text_of =
       (* (\end{minted} after the code: just after it; not an empty line) *)
       let line_before () =
         let all_blank = ref true in
-        for k = 0 to min column (Array.length chars) - 1 do
+        for k = 0 to Int.min column (Array.length chars) - 1 do
           if not (blank (char_at chars k)) then all_blank := false
         done;
         if line > 1 && Array.length chars > 0 && !all_blank then begin
@@ -571,7 +571,7 @@ let caret ?hint t pages file line column text_of =
    them, or a macro call made in them *)
 let pages_of t (pages : page_tags option array) file line0 line1 text_of =
   let iv = stretches t file line0 0 (line1 + 1) 0 text_of in
-  if iv = [] then []
+  if List.is_empty iv then []
   else begin
     let hit lo hi = List.exists (fun s -> lo < s.to_ && s.from < hi) iv in
     let hit_call call = hit call.tag (call.tag + 1) in
@@ -597,7 +597,7 @@ let pages_of t (pages : page_tags option array) file line0 line1 text_of =
    file on a page, consecutive ones on a line merged *)
 let range_rects t (glyphs : glyph array) file line0 column0 line1 column1 text_of =
   let iv = stretches t file line0 column0 line1 column1 text_of in
-  if iv = [] then []
+  if List.is_empty iv then []
   else begin
     let in_range tg = List.exists (fun s -> tg >= s.from && tg < s.to_) iv in
     let in_range_call c = in_range c.tag in

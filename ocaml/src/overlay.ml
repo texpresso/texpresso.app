@@ -16,7 +16,8 @@ let max_words = 400 (* characters of the words of an edit *)
 let min_agreement = 0.85
 (* Characters with a meaning for TeX: not in the words edited *)
 let special_codes = List.map Char.code [ '\\'; '{'; '}'; '$'; '%'; '&'; '#'; '^'; '_'; '~'; '\n'; '\r'; '\t' ]
-let special ch = List.mem ch special_codes
+let rec mem_int (x : int) = function [] -> false | y :: rest -> x = y || mem_int x rest
+let special ch = mem_int ch special_codes
 let has_special s = let n = Js.Str.length s in let rec go i = i < n && (special (Js.Str.code_at s i) || go (i + 1)) in go 0
 let word_char ch = ch >= 0 && ch <> 32 && not (special ch)
 (* The environments whose spaces TeX keeps (when the page does not tell)
@@ -62,6 +63,24 @@ type file = {
   mutable log : (Jv.t * Jv.t) list; (* (changes, doc) *)
 }
 
+(* Fonts by their definition: equal when equal (looked up for each glyph,
+   the same definition most of the time) *)
+let equal_def (a : Fonts.def) (b : Fonts.def) =
+  a == b ||
+  match a, b with
+  | Tfm a, Tfm b ->
+    a.id = b.id && Int32.equal a.checksum b.checksum && a.scale = b.scale && a.design_size = b.design_size
+    && String.equal a.name b.name && Bool.equal a.opentype b.opentype
+  | Native a, Native b ->
+    a.id = b.id && a.size = b.size && a.flags = b.flags && String.equal a.name b.name && a.index = b.index
+    && Option.equal Int32.equal a.rgba b.rgba && a.extend = b.extend && a.slant = b.slant && a.embolden = b.embolden
+  | _ -> false
+module Defs = Hashtbl.Make (struct
+    type t = Fonts.def
+    let equal = equal_def
+    let hash = function Fonts.Tfm d -> d.id * 65599 + d.scale | Native d -> d.id * 65599 + d.size
+  end)
+
 (* The override shown, the layout drawn of it, and the caret placed in a
    layout of it *)
 type shown = { override : Preview.override; mutable layout : Xdv.result option; place_caret : Xdv.result -> unit }
@@ -76,15 +95,15 @@ type t = {
   version_of : Brr.Tarray.uint8 -> int option; (* the version of the texts of an output *)
   enabled : unit -> bool; (* whether to show the edits (the settings) *)
   files : file Js.Tbl.t;
-  records : (int, record) Hashtbl.t; (* page index → *)
+  records : record Js.Ints.t; (* page index → *)
   texts : Jv.t; (* WeakMap: Text → text *)
-  fonts : (Fonts.def, font option) Hashtbl.t;
+  fonts : font option Defs.t;
   mutable shown : shown option; (* the override shown, as drawn *)
 }
 
 let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled =
-  { preview; viewer; tags; path; doc; head; version_of; enabled; files = Js.Tbl.create 16; records = Hashtbl.create 16;
-    texts = Jv.new' (Jv.get Jv.global "WeakMap") [||]; fonts = Hashtbl.create 16; shown = None }
+  { preview; viewer; tags; path; doc; head; version_of; enabled; files = Js.Tbl.create 16; records = Js.Ints.create 16;
+    texts = Jv.new' (Jv.get Jv.global "WeakMap") [||]; fonts = Defs.create 16; shown = None }
 
 let file t path doc =
   match Js.Tbl.find_opt t.files path with
@@ -93,7 +112,7 @@ let file t path doc =
 
 let edited t path changes before after =
   let f = file t path before in
-  if f.log = [] then f.first <- before;
+  if List.is_empty f.log then f.first <- before;
   f.log <- f.log @ [ changes, after ]
 
 let sent t path doc version =
@@ -141,7 +160,7 @@ let font t (def : Fonts.def option) : font option =
   match def with
   | None -> None
   | Some def ->
-    match Hashtbl.find_opt t.fonts def with
+    match Defs.find_opt t.fonts def with
     | Some (Some f) -> Some f
     | _ ->
       let fonts = t.viewer.fonts in
@@ -166,7 +185,7 @@ let font t (def : Fonts.def option) : font option =
             let advance id = cmap.advance id *. size in
             let space = let s = advance (cmap.glyph 32) in if s <> 0. && not (Float.is_nan s) then s else 0.25 *. size *. units in
             Some { code = cmap.glyph; char = cmap.char; advance; space } in
-      if info <> None then Hashtbl.replace t.fonts def info;
+      if Option.is_some info then Defs.replace t.fonts def info;
       info
 
 let text t doc : text =
@@ -206,9 +225,9 @@ let drawn ?source t index (page : Xdv.result) =
                     n = !n; off; ch } :: !glyphs;
         incr n)
       page.ptagged;
-    Hashtbl.replace t.records index
+    Js.Ints.replace t.records index
       { bytes = source_bytes; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
-  | _ -> Hashtbl.remove t.records index
+  | _ -> Js.Ints.remove t.records index
 
 (* How much the glyphs of a page are the characters of the text at their
    places (letters and digits): the fraction of them. Not all are (in math,
@@ -264,18 +283,25 @@ let write_glyphs width dx dy ids =
 
 let round = Js.round
 
+(* Tables keyed by floats (equal as by compare) *)
+module Floats = Hashtbl.Make (struct
+    type t = float
+    let equal = Float.equal
+    let hash x = int_of_float x land max_int
+  end)
+
 (* Whether TeX keeps the spaces of the text at the line of glyph g0
    (verbatim, listings) rather than making one of each run, from the
    nearest lines of the page with glyphs of its font two spaces or more
    apart in the text (base, of the page rec): kept, they are as far apart
    as their columns. Else from the environment at offset at. *)
 let literal_spaces record base g0 at =
-  let lines = Hashtbl.create 16 and keys = ref [] in
+  let lines = Floats.create 16 and keys = ref [] in
   Array.iter (fun g ->
-      if g.off >= 0 && g.dfont = g0.dfont then begin
+      if g.off >= 0 && Option.equal equal_def g.dfont g0.dfont then begin
         let key = round (g.baseline *. 2.) in
-        if not (Hashtbl.mem lines key) then begin Hashtbl.replace lines key []; keys := key :: !keys end;
-        Hashtbl.replace lines key (Hashtbl.find lines key @ [ g ])
+        if not (Floats.mem lines key) then begin Floats.replace lines key []; keys := key :: !keys end;
+        Floats.replace lines key (Floats.find lines key @ [ g ])
       end)
     record.glyphs;
   let order = List.stable_sort (fun a b -> compare (Float.abs (a -. g0.baseline *. 2.)) (Float.abs (b -. g0.baseline *. 2.)))
@@ -285,7 +311,7 @@ let literal_spaces record base g0 at =
     | [] -> None
     | _ when i >= max_lines -> None
     | key :: rest ->
-      let glyphs = Array.of_list (List.stable_sort (fun u w -> compare u.x0 w.x0) (Hashtbl.find lines key)) in
+      let glyphs = Array.of_list (List.stable_sort (fun u w -> compare u.x0 w.x0) (Floats.find lines key)) in
       let kept = ref 0 and made = ref 0 in
       for i = 0 to Array.length glyphs - 2 do
         let u = glyphs.(i) and w = glyphs.(i + 1) in
@@ -303,7 +329,7 @@ let literal_spaces record base g0 at =
   match lines_from 0 order with
   | Some kept -> kept
   | None ->
-    let text = Js.Str.slice base.string (max 0 (at - lookback)) at in
+    let text = Js.Str.slice base.string (Int.max 0 (at - lookback)) at in
     Array.fold_left (fun _ m -> match Js.group m 1 with Some b -> Js.Str.equal b (v "begin") | None -> false)
       false (Js.match_all verbatim_re text)
 
@@ -335,7 +361,7 @@ let rec make ?only t : shown option =
     let rec go = function
       | [] -> None
       | index :: rest ->
-        match Hashtbl.find_opt t.records index with
+        match Js.Ints.find_opt t.records index with
         | Some r when Js.Str.equal r.rpath path ->
           let base = doc_at t path r.version in
           if not (Js.truthy base) then go rest
@@ -363,7 +389,7 @@ and edit t index record base_doc changes now =
   let len = Js.Str.length str in
   let at i = Js.Str.code_at str i in
   let offs = List.filter_map (fun g -> if g.off >= 0 then Some g.off else None) (Array.to_list record.glyphs) in
-  if offs = [] then Not_here
+  if List.is_empty offs then Not_here
   else try
     let lo = List.fold_left Int.min max_int offs and hi = List.fold_left Int.max min_int offs in
     (* The places changed, widened to their words, merged *)
@@ -404,7 +430,7 @@ and edit t index record base_doc changes now =
           let ligature = function Some g -> not (in_place g) && (g.ch < 33 || g.ch > 126) | None -> false in
           let abut u w = Float.abs (w.x0 -. u.x1) < 0.5 && Float.abs (w.baseline -. u.baseline) < 0.5 in
           let tagged = List.filter in_place (Array.to_list all) in
-          if tagged = [] then raise Cannot_edit;
+          if List.is_empty tagged then raise Cannot_edit;
           let first = ref (List.hd tagged).n and last = ref (List.nth tagged (List.length tagged - 1)).n in
           while ligature (get (!first - 1)) && abut all.(!first - 1) all.(!first) do decr first done;
           while ligature (get (!last + 1)) && abut all.(!last) all.(!last + 1) do incr last done;
@@ -415,7 +441,7 @@ and edit t index record base_doc changes now =
             raise Cannot_edit;
           let word = g0.dvi.word in
           let font = match font t g0.dfont with Some f -> f | None -> raise Cannot_edit in
-          if Array.exists (fun x -> x.dfont <> g0.dfont || x.dvi.word <> word) g then
+          if Array.exists (fun x -> not (Option.equal equal_def x.dfont g0.dfont) || x.dvi.word <> word) g then
             raise Cannot_edit;
           (* the characters: their codes and advances, spaces as advances *)
           let chars = Array.of_list (List.map (fun c ->
@@ -473,7 +499,7 @@ and edit t index record base_doc changes now =
             p.nops <- !count
           end else begin
             (* the operations of the words: all their glyphs replaced *)
-            let positions = List.fold_left (fun acc x -> if List.mem x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
+            let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
             let words = List.map (read_glyphs record.bytes) positions in
             if List.exists Option.is_none words then raise Cannot_edit;
             let words = List.map Option.get words in
@@ -495,7 +521,7 @@ and edit t index record base_doc changes now =
         end)
       places;
     let edited = List.rev !edited in
-    if edited = [] then Not_here
+    if List.is_empty edited then Not_here
     else begin
       (* The page edited *)
       let pages = record.rdoc.pages in

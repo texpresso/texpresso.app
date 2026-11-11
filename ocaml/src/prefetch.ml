@@ -9,17 +9,17 @@ type t = {
   jobs : int;
   mutable active : int;                         (* background downloads running *)
   queue : string Queue.t;
-  queued : (string, unit) Hashtbl.t;
-  files : (string, bytes option Fut.t) Hashtbl.t; (* name → future of the contents *)
-  done_ : (string, bytes) Hashtbl.t;            (* name → contents, once downloaded *)
+  queued : unit Js.Strings.t;
+  files : bytes option Fut.t Js.Strings.t;      (* name → future of the contents *)
+  done_ : bytes Js.Strings.t;                   (* name → contents, once downloaded *)
   mutable asked : string list;                  (* names asked for and downloading, in order *)
   mutable on_change : (name:string option -> count:int -> unit) option;
   mutable idlers : (unit -> unit) list;
 }
 
 let create ?(jobs = 8) download =
-  { download; jobs; active = 0; queue = Queue.create (); queued = Hashtbl.create 64;
-    files = Hashtbl.create 256; done_ = Hashtbl.create 256; asked = []; on_change = None; idlers = [] }
+  { download; jobs; active = 0; queue = Queue.create (); queued = Js.Strings.create 64;
+    files = Js.Strings.create 256; done_ = Js.Strings.create 256; asked = []; on_change = None; idlers = [] }
 
 let idle t =
   if t.active = 0 && Queue.is_empty t.queue then Fut.return ()
@@ -47,10 +47,10 @@ let rec start t name background =
   let p =
     Fut.map (fun data ->
         (match data with
-         | Ok (Some d) -> Hashtbl.replace t.done_ name d
+         | Ok (Some d) -> Js.Strings.replace t.done_ name d
          | _ ->
-           (match Hashtbl.find_opt t.files name, !self with
-            | Some f, Some p when f == p -> Hashtbl.remove t.files name
+           (match Js.Strings.find_opt t.files name, !self with
+            | Some f, Some p when f == p -> Js.Strings.remove t.files name
             | _ -> ()));
         if background then begin
           t.active <- t.active - 1;
@@ -60,35 +60,35 @@ let rec start t name background =
         match data with Ok d -> d | Error _ -> None)
       (try t.download name background with Jv.Error e -> Fut.return (Error e)) in
   self := Some p;
-  Hashtbl.replace t.files name p;
+  Js.Strings.replace t.files name p;
   p
 
 and pump t =
   while t.active < t.jobs && not (Queue.is_empty t.queue) do
     let name = Queue.pop t.queue in
     (* Not when asked for meanwhile (get started it) *)
-    if Hashtbl.mem t.queued name then begin
-      Hashtbl.remove t.queued name;
-      if not (Hashtbl.mem t.files name) then ignore (start t name true)
+    if Js.Strings.mem t.queued name then begin
+      Js.Strings.remove t.queued name;
+      if not (Js.Strings.mem t.files name) then ignore (start t name true)
     end
   done;
   changed t
 
 let want t names =
   List.iter (fun name ->
-      if not (Hashtbl.mem t.files name) && not (Hashtbl.mem t.queued name) then begin
+      if not (Js.Strings.mem t.files name) && not (Js.Strings.mem t.queued name) then begin
         Queue.push name t.queue;
-        Hashtbl.replace t.queued name ()
+        Js.Strings.replace t.queued name ()
       end)
     names;
   pump t
 
 let remove_first x l =
-  let rec go = function [] -> [] | y :: rest -> if y = x then rest else y :: go rest in
+  let rec go = function [] -> [] | y :: rest -> if String.equal y x then rest else y :: go rest in
   go l
 
 let get t name : bytes option Fut.t =
-  match Hashtbl.find_opt t.done_ name with
+  match Js.Strings.find_opt t.done_ name with
   | Some ready -> Fut.return (Some ready)
   | None ->
     t.asked <- t.asked @ [name];
@@ -98,25 +98,25 @@ let get t name : bytes option Fut.t =
       changed t;
       data in
     let foreground () =
-      Hashtbl.remove t.queued name;
+      Js.Strings.remove t.queued name;
       start t name false in
-    match Hashtbl.find_opt t.files name with
+    match Js.Strings.find_opt t.files name with
     | Some pending ->
       Fut.bind pending (function
           | Some _ as data -> Fut.return (finally data)
           | None ->
             (* A background download that failed: try in the foreground *)
-            Hashtbl.remove t.files name;
+            Js.Strings.remove t.files name;
             Fut.map finally (foreground ()))
     | None -> Fut.map finally (foreground ())
 
-let ready t name = Hashtbl.find_opt t.done_ name
+let ready t name = Js.Strings.find_opt t.done_ name
 
 (* Contents obtained elsewhere (synchronous downloads) *)
 let put t name data =
-  Hashtbl.remove t.queued name;
-  Hashtbl.replace t.done_ name data;
-  Hashtbl.replace t.files name (Fut.return (Some data))
+  Js.Strings.remove t.queued name;
+  Js.Strings.replace t.done_ name data;
+  Js.Strings.replace t.files name (Fut.return (Some data))
 
 (* Failures (an exception, HTTP 0, 429 or 5xx) are tried again after these
    delays (ms). *)
@@ -211,7 +211,7 @@ let fetch_retrying ?(hashed = false) ?(delays = retry_delays) url : fetched Fut.
    '~h' for files starting with their sha256 (none: as they are). '~'
    needs no encoding in addresses. *)
 type list = {
-  folders : (string, string) Hashtbl.t;
+  folders : string Js.Strings.t;
   names : string array; (* in the order of the list *)
   suffix : string;
   hashed : bool;
@@ -226,24 +226,24 @@ let parse_list text files : (list, string) result =
       String.split_on_char ' ' line
     else [] in
   let suffix = match List.nth_opt header 3 with Some s -> s | None -> "" in
-  match List.assoc_opt suffix suffixes with
+  match List.find_map (fun (s, hashed) -> if String.equal s suffix then Some hashed else None) suffixes with
   | None -> Error (Printf.sprintf "files stored as NAME%s, which this app does not read" suffix)
   | Some hashed ->
-    let folders = Hashtbl.create 4096 and names = ref [] in
+    let folders = Js.Strings.create 4096 and names = ref [] in
     let base = ref files in
     List.iter (fun line ->
         if line = "" || line.[0] = '#' then ()
         else if line.[0] = '@' then base := files ^ String.sub line 1 (String.length line - 1) ^ "/"
         else begin
-          if not (Hashtbl.mem folders line) then names := line :: !names;
-          Hashtbl.replace folders line !base
+          if not (Js.Strings.mem folders line) then names := line :: !names;
+          Js.Strings.replace folders line !base
         end)
       (String.split_on_char '\n' text);
     Ok { folders; names = Array.of_list (List.rev !names); suffix; hashed }
 
 (* The address of a file of the list: its folder, its name, the suffix *)
 let file_url list name =
-  (match Hashtbl.find_opt list.folders name with Some f -> f | None -> "undefined") ^ name ^ list.suffix
+  (match Js.Strings.find_opt list.folders name with Some f -> f | None -> "undefined") ^ name ^ list.suffix
 
 let load_list ?(delays = retry_delays) ~list ~files () : (list, string) result Fut.t =
   Fut.map (fun { data; detail } ->
@@ -256,17 +256,17 @@ let load_list ?(delays = retry_delays) ~list ~files () : (list, string) result F
     (fetch_retrying ~delays list)
 
 let parse_deps text =
-  let deps = Hashtbl.create 1024 and order = ref [] in
+  let deps = Js.Strings.create 1024 and order = ref [] in
   List.iter (fun line ->
       if line <> "" && line.[0] <> '#' then
         match String.split_on_char ' ' line with
         | name :: files ->
-          if not (Hashtbl.mem deps name) then order := name :: !order;
-          Hashtbl.replace deps name files
+          if not (Js.Strings.mem deps name) then order := name :: !order;
+          Js.Strings.replace deps name files
         | [] -> ())
     (String.split_on_char '\n' text);
   (* (in the order of the names, as a Map) *)
-  List.rev_map (fun name -> name, Hashtbl.find deps name) !order
+  List.rev_map (fun name -> name, Js.Strings.find deps name) !order
 
 let preamble_files tex =
   let end_ = Brr.Regexp.search (Js.re {|\\begin\s*\{document\}|}) tex in
