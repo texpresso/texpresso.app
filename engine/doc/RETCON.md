@@ -187,8 +187,9 @@ run lives (a beamer document with luatexja: 1.4 GB, 830 MB with them): if
 the bundle has luatexja, `deploy/luatex-format.sh` makes them with
 `deploy/luatex-ja.tex`, and those of ctex's Fandol fonts with
 `deploy/luatex-zh.tex` (a ctex document: 500 MB, 345 MB with them). The
-worker gives the caches a run writes to the next runs of the session
-(`engineFiles`). luaotfload uses a cache if the font's size and modification
+worker gives the caches a run writes to the next runs, and keeps them
+across sessions in a database of its own, by deployment (`engineFiles`,
+`Made_caches`). luaotfload uses a cache if the font's size and modification
 time are those in it: the files of the bundle have a fixed time
 (`BUNDLE_TIME`, `lio_mtime`), the one the deployed caches are made with.
 

@@ -25,6 +25,11 @@ wrong or new, and its consequences. Known problems are in
   time is fixed. The files of the bundle have a fixed time now, the one
   the caches are made with (`BUNDLE_TIME`); those of the project keep the
   compile's.
+- **LuaLaTeX keeps the caches it makes across sessions**: those of the
+  fonts not in luatex-cache.tar, in a database of the worker, by
+  deployment (`Made_caches` in `ocaml/src/worker.ml`). A document in Harano Aji
+  Mincho with the test bundle, whose archive does not have it: 3.6 s
+  in a new session, 1.2 s with its cache kept.
 
 ## 2026-11-12: public-beta7
 
