@@ -56,7 +56,11 @@
   #help:hover { border-color: var(--muted); }
 
   header { display: flex; gap: .6rem; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
-  header .brand { font-weight: 600; }
+  header .brand { font-weight: 600; white-space: nowrap; }
+  /* the deployment, by its host: beta (edit.), test (test.) */
+  #channel { margin-left: .35rem; padding: 0 .3rem; border: 1px solid var(--beta-edge); border-radius: 3px;
+             background: var(--beta); font-size: .68rem; font-weight: 600; text-transform: uppercase;
+             letter-spacing: .04em; vertical-align: .1em; cursor: default; }
   #project { display: inline-flex; align-items: center; gap: .3rem; max-width: 16rem; border-color: transparent;
              background: none; font-weight: 600; padding: .15rem .4rem; }
   #project:hover { border-color: var(--border); }
@@ -659,7 +663,7 @@
 
 <header>
   <button class="icon" id="drawer" title="Show or hide the files" aria-label="Files" aria-expanded="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/><path class="fill" d="M2.2 3.2h3.1v9.6H2.2z" fill="currentColor" stroke="none"/></svg></button>
-  <span class="brand secondary">TeXpresso</span>
+  <span class="brand secondary">TeXpresso<span id="channel" hidden></span></span>
   <span class="project"><button id="project" title="Projects in this browser: open another one, make a new one"
     aria-haspopup="dialog"><span id="project-name"></span> <span class="caret" aria-hidden="true">▾</span></button>
     <button class="icon secondary in-menu" id="new-project" title="New project">+</button>
