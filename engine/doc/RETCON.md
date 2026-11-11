@@ -172,8 +172,26 @@ them again, and its Lua tables, freed in classes of the arena no other
 request takes, keep hundreds of MB of the compartment for as long as the
 run lives (a beamer document with luatexja: 1.4 GB, 830 MB with them): if
 the bundle has luatexja, `deploy/luatex-format.sh` makes them with
-`deploy/luatex-ja.tex`. The worker gives the caches a run writes to the next
-runs of the session (`engineFiles`).
+`deploy/luatex-ja.tex`, and those of ctex's Fandol fonts with
+`deploy/luatex-zh.tex` (a ctex document: 710 MB, 490 MB with them). The
+worker gives the caches a run writes to the next runs of the session
+(`engineFiles`).
+
+Garbage and snapshots. Lua's garbage alive when a snapshot is taken is part
+of it: the snapshot keeps it, and the collector's stores to free it later
+are logged like any other. With the incremental collector of Lua 5.3, which
+finishes two to four cycles per document against tens of snapshots, most
+garbage lived through several. The engines' Lua has the collector of Lua 5.4,
+generational (`lua53-gengc.patch`), and `snapshot_push` does a minor
+collection (`lua_gcyoung`) just before each snapshot: the trick of Tardis
+(Barr and Marron, *Tardis: Affordable Time-Travel Debugging in Managed
+Runtimes*, OOPSLA 2014), snapshots taken when the young generation is empty.
+The garbage made since the last snapshot dies before the next one, and the
+collection's stores are few, as it visits only the young objects and the
+old ones they were stored in. The same beamer document without the caches
+of luatexja: 1.4 GB, 1.2 GB with it, no slower. Finalizers are not called
+there (they may raise a Lua error, out of a protected call): they wait for
+the next step of the collector.
 
 The documents are in XDV (`--output-format=xdv`, commode's
 `luatex-xdv.patch`): LuaTeX in its PDF mode, `\ifpdf` true, LaTeX's drivers
