@@ -1,0 +1,9 @@
+% The sample of deploy/luatex-format.sh for luatexja: its caches (the CID
+% tables of Adobe-Japan1, JIS X 0208, kinsoku) and those of its default
+% fonts, Harano Aji Mincho and Gothic, which it otherwise makes at each run
+% of a document, keeping hundreds of MB of the engine's memory.
+\documentclass{article}
+\usepackage{luatexja}
+\begin{document}
+日本語の文章。\textgt{ゴシック体}。\textbf{Bold} and \textsf{sans}.
+\end{document}
