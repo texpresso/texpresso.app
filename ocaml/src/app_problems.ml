@@ -18,6 +18,8 @@ let button ~cls ~text ~title =
   Dom.set_prop b "title" (Jv.of_string title);
   b
 let msg li = Option.get (Dom.query li ".msg")
+(* The number of a question to the engine *)
+let query name = snd (List.find (fun (n, _) -> String.equal n name) Complete.query)
 let stop e = Ev.stop_propagation e
 let num x = string_of_int x
 
@@ -52,7 +54,7 @@ let trace_link li (p : Diagnostics.problem) error =
       if not (Jv.is_none next) && El.class' (v "trace") (El.of_jv next) then El.remove (El.of_jv next)
       else
         ignore (
-          let question = Jv.obj [| "kind", Jv.of_int (List.assoc "trace" Complete.query);
+          let question = Jv.obj [| "kind", Jv.of_int (query "trace");
                                    "path", Jv.of_jstr (Option.value ~default:Jstr.empty p.file);
                                    "line", Jv.of_int 0; "column", Jv.of_int 0; "flag", Jv.of_int error |] in
           let* fields = ask_engine question in
@@ -130,10 +132,10 @@ let add_package name =
       | None -> if end_ < 0 then 0 else end_ in
     let insert = Jstr.concat [ v "\\usepackage{"; name; v "}\n" ] in
     let length = Jv.to_int (Jv.get doc "length") in
-    let pos = min at length in
+    let pos = Int.min at length in
     ignore (Jv.call editor "dispatch" [| Jv.obj [|
         "changes", Jv.obj [| "from", Jv.of_int pos;
-                             "insert", Jv.of_jstr (if pos = length && last <> None then Jstr.append (v "\n") insert else insert) |];
+                             "insert", Jv.of_jstr (if pos = length && Option.is_some last then Jstr.append (v "\n") insert else insert) |];
         "selection", Jv.obj [| "anchor", Jv.of_int (pos + Jstr.length insert - 1) |];
         "scrollIntoView", Jv.true' |] |]);
     ignore (Jv.call editor "focus" [||])
@@ -164,12 +166,12 @@ let suggest_packages li (p : Diagnostics.problem) =
         if (match at with Some a -> index <> a | None -> false) then each rest
         else
           let* names = Fut.map (fun n -> Ok n) (Hints.providers_of command) in
-          if names = [] || List.exists (Js.Str.equal command) !seen then each rest
+          if List.is_empty names || List.exists (Js.Str.equal command) !seen then each rest
           else begin
             seen := command :: !seen;
             let column = Jv.to_int (Jv.get (Jv.call (Jv.get Jv.global "Array") "from"
                                               [| Jv.of_jstr (Jstr.slice ~stop:(index + 1) text) |]) "length") in
-            let* def = ask_engine (Jv.obj [| "kind", Jv.of_int (List.assoc "definition" Complete.query);
+            let* def = ask_engine (Jv.obj [| "kind", Jv.of_int (query "definition");
                                              "path", Jv.of_jstr file; "line", Jv.of_int line;
                                              "column", Jv.of_int column; "arg", Jv.of_jstr text |]) in
             if Jv.is_none def || Js.truthy (Jv.Jarray.get def 1)
@@ -250,5 +252,5 @@ let update () =
            Dom.on' li Ev.click (fun _ -> open_file ?line:p.line ?column:p.column f; App_layout.reveal "edit")
          | _ -> ());
         li) all);
-  if all = [] then Dom.set_prop list "innerHTML" (Jv.of_string "<li class=\"empty\">No problems</li>");
+  if List.is_empty all then Dom.set_prop list "innerHTML" (Jv.of_string "<li class=\"empty\">No problems</li>");
   App_engine.show_fix ()

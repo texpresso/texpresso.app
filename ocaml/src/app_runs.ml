@@ -30,7 +30,7 @@ let render_outputs () =
   end
 
 let schedule_outputs () =
-  if !output_timer = None then output_timer := Some (G.set_timeout ~ms:output_delay render_outputs)
+  if Option.is_none !output_timer then output_timer := Some (G.set_timeout ~ms:output_delay render_outputs)
 
 (* The engine reached the end: forget what it did not write again *)
 let finish_outputs () =

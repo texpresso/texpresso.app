@@ -8,11 +8,11 @@ let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let query name = Jv.of_int (List.assoc name Complete.query)
+let query name = Jv.of_int (snd (List.find (fun (n, _) -> String.equal n name) Complete.query))
 let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
 
 (* The fields of the answer, null without an engine (or after 3 s) *)
-let questions : (int, Jv.t -> unit) Hashtbl.t = Hashtbl.create 8
+let questions : (Jv.t -> unit) Js.Ints.t = Js.Ints.create 8
 let question_id = ref 0
 let ask question : Jv.t Fut.t =
   let worker = !worker in
@@ -21,19 +21,19 @@ let ask question : Jv.t Fut.t =
     incr question_id;
     let qid = !question_id in
     let answer, set = Fut.create () in
-    Hashtbl.replace questions qid set;
+    Js.Ints.replace questions qid set;
     ignore (Jv.call worker "postMessage" [| Js.merge (Jv.obj [| "cmd", Jv.of_string "query"; "qid", Jv.of_int qid |]) question |]);
     ignore (G.set_timeout ~ms:3000 (fun () ->
-        if Hashtbl.mem questions qid then begin
-          Hashtbl.remove questions qid;
+        if Js.Ints.mem questions qid then begin
+          Js.Ints.remove questions qid;
           set Jv.null
         end));
     answer
   end
 let answered o =
   let qid = Jv.to_int (Jv.get o "qid") in
-  (match Hashtbl.find_opt questions qid with Some f -> f (Jv.get o "fields") | None -> ());
-  Hashtbl.remove questions qid
+  (match Js.Ints.find_opt questions qid with Some f -> f (Jv.get o "fields") | None -> ());
+  Js.Ints.remove questions qid
 
 let tex_file = Js.re ~flags:"i" {|\.(tex|sty|cls|ltx|dtx|bbx|cbx|def)$|}
 let is_tex_file path = Js.test tex_file (if Jv.is_none path then Jstr.empty else str path)
@@ -125,10 +125,10 @@ let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_erro
 let scroll_to view at =
   ignore (Jv.call view "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int at |];
                                                "effects", Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "center" |] |] |] |])
-let line_of doc n = Jv.call doc "line" [| Jv.of_int (max 1 (min n (Jv.to_int (Jv.get doc "lines")))) |]
+let line_of doc n = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min n (Jv.to_int (Jv.get doc "lines")))) |]
 (* The position of a column in bytes of a line *)
 let at_column line column =
-  Jv.to_int (Jv.get line "from") + min (Complete.from_bytes (Jv.to_jstr (Jv.get line "text")) column) (Jv.to_int (Jv.get line "length"))
+  Jv.to_int (Jv.get line "from") + Int.min (Complete.from_bytes (Jv.to_jstr (Jv.get line "text")) column) (Jv.to_int (Jv.get line "length"))
 
 (* A definition in a file of the distribution: shown read only *)
 let definition_view = ref Jv.null
@@ -170,7 +170,7 @@ let show_bundle_file ~name ~path ~line:def_line ~column =
         let vdoc = Jv.get (Jv.get !definition_view "state") "doc" in
         let line = line_of vdoc def_line in
         let at = at_column line column in
-        let end_ = min (Jv.to_int (Jv.get line "to")) (at + Jstr.length name) in
+        let end_ = Int.min (Jv.to_int (Jv.get line "to")) (at + Jstr.length name) in
         ignore (Jv.call !definition_view "dispatch" [| Jv.obj [|
             "selection", Jv.obj [| "anchor", Jv.of_int at; "head", Jv.of_int end_ |];
             "effects", Jv.call view_ "scrollIntoView" [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "center" |] |] |] |]);
@@ -213,7 +213,7 @@ let go_back () =
   else begin
     if has_file (Jv.to_jstr (Jv.get back "path")) then begin
       open_file (Jv.to_jstr (Jv.get back "path"));
-      scroll_to (editor ()) (min (Jv.to_int (Jv.get back "pos")) (Jv.to_int (Jv.get (doc ()) "length")))
+      scroll_to (editor ()) (Int.min (Jv.to_int (Jv.get back "pos")) (Jv.to_int (Jv.get (doc ()) "length")))
     end;
     true
   end
@@ -255,7 +255,7 @@ let setup () =
           | Some m ->
             ignore (Jv.call e "preventDefault" [||]);
             let text = not (Jstr.is_empty (App_tags.selected_text ())) and read_only = Js.truthy (Jv.get state "readOnly") in
-            let run action () = ignore (Jv.call ed "focus" [||]); (List.assoc action App_tags.editing) () in
+            let run action () = ignore (Jv.call ed "focus" [||]); App_tags.edit action () in
             let at = Jv.to_int (Jv.get line "from") + Jv.to_int (Jv.get m "index") + 1 in
             (* (the menu does not wait for the engine) *)
             let timeout = Fut.map (fun () -> Ok None) (Fut.tick ~ms:300) in

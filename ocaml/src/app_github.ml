@@ -27,12 +27,12 @@ let set_text id text = Dom.set_prop (el id) "textContent" (Jv.of_jstr text)
 
 let show state text =
   let box = el "github-box" in
-  Dom.set_prop box "hidden" (Jv.of_bool (!github = None));
+  Dom.set_prop box "hidden" (Jv.of_bool (Option.is_none !github));
   Jv.set (Dom.get_prop box "dataset") "state" (Jv.of_string state);
   set_text "github-status" text;
   Dom.set_prop (el "github-status") "title" (Jv.of_jstr text);
   let button = el "link-github" in
-  El.set_at (v "aria-pressed") (Some (v (string_of_bool (!github <> None)))) button;
+  El.set_at (v "aria-pressed") (Some (v (string_of_bool (Option.is_some !github)))) button;
   Dom.set_prop button "title" (Jv.of_jstr (match !github with
       | Some repo -> Jstr.concat [ v "Linked to "; where repo; v ": press to unlink (the files stay on both sides)" ]
       | None -> v title));
@@ -69,7 +69,7 @@ let refresh ?(remote = false) () : unit Fut.t =
 
 let rec poll () =
   clear_timeout !timer;
-  if !github <> None then
+  if Option.is_some !github then
     timer := set_timeout (fun () ->
         if Jv.strict_equal (Jv.get (Jv.get Jv.global "document") "visibilityState") (Jv.of_string "visible")
         then ignore (Fut.map poll (refresh ~remote:true ()))
@@ -246,7 +246,7 @@ let commit () =
   Fut.bind (Sync.guard (fun () -> Github.changes repo)) (function
       | Error err -> notify_error (message err); Fut.return ()
       | Ok changes ->
-        if changes = [] then (notify (v "Nothing to commit"); Fut.return ())
+        if List.is_empty changes then (notify (v "Nothing to commit"); Fut.return ())
         else
           let dialog = el "github-commit-dialog" in
           Fut.bind (ask_dialog dialog (fun () ->
@@ -274,7 +274,7 @@ let commit () =
                           | None -> v "Nothing to commit")
                     | _ ->
                       notify (Jstr.concat [ v "Committed "; v (string_of_int files); v " file(s) to "; where repo;
-                                            (if pulled <> None then v ", after pulling its changes" else Jstr.empty) ]));
+                                            (if Option.is_some pulled then v ", after pulling its changes" else Jstr.empty) ]));
                    ok ())))
 
 let start link =
@@ -329,7 +329,7 @@ let link_clicked () : unit Fut.or_error =
                     | Error err -> notify_error (message err); ok ()
                     | Ok there ->
                       let* go =
-                        if there <> [] && size () > 0 then
+                        if not (List.is_empty there) && size () > 0 then
                           let has_document = List.exists (fun p -> Js.Str.equal (Project.extension p) (v "tex")) there in
                           let name = Jstr.concat [ str (g "repo"); (if Js.truthy (g "dir") then Jstr.append (v "/") (str (g "dir")) else Jstr.empty);
                                                    v " ("; str (g "branch"); v ")" ] in
@@ -349,9 +349,9 @@ let link_clicked () : unit Fut.or_error =
 let setup () =
   Project.on_change (project ()) (fun _ ->
       clear_timeout !local_timer;
-      if !github <> None then local_timer := set_timeout (fun () -> ignore (refresh ())) 1000);
+      if Option.is_some !github then local_timer := set_timeout (fun () -> ignore (refresh ())) 1000);
   ignore (Jv.call Jv.global "addEventListener" [| Jv.of_string "focus"; Jv.callback ~arity:1 (fun _ ->
-      if !github <> None then ignore (refresh ~remote:true ()); Jv.undefined) |]);
+      if Option.is_some !github then ignore (refresh ~remote:true ()); Jv.undefined) |]);
   Dom.on' (el "link-github") Ev.click (fun _ -> ignore (link_clicked ()));
-  Dom.on' (el "github-pull") Ev.click (fun _ -> if !github <> None then ignore (pull ()));
-  Dom.on' (el "github-commit") Ev.click (fun _ -> if !github <> None then ignore (commit ()))
+  Dom.on' (el "github-pull") Ev.click (fun _ -> if Option.is_some !github then ignore (pull ()));
+  Dom.on' (el "github-commit") Ev.click (fun _ -> if Option.is_some !github then ignore (commit ()))

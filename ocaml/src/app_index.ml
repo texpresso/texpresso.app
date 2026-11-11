@@ -38,7 +38,7 @@ let text_of (path : Jstr.t) : Tarray.uint8 option =
     | _ ->
       let bytes =
         if Jv.instanceof source ~cons:(Jv.get Jv.global "Uint8Array") then Tarray.of_jv source
-        else Js.encode (if Jv.typeof source = v "string" then Jv.to_jstr source
+        else Js.encode (if Js.Str.equal (Jv.typeof source) (v "string") then Jv.to_jstr source
                         else Jv.to_jstr (Jv.call source "toString" [||])) in
       Js.Tbl.replace sent_bytes path (source, bytes);
       Some bytes
@@ -53,33 +53,33 @@ let glyphs_of_layout (r : Xdv.result) : Tags.glyph array =
    lays the page out, glyphs_now has the pages laid out (or drawn,
    drawn_glyphs) for the output shown *)
 let glyph_bytes : Tarray.uint8 option ref = ref None
-let glyph_cache : (int, Tags.glyph array Fut.t) Hashtbl.t = Hashtbl.create 64
-let glyphs_now : (int, Tags.glyph array) Hashtbl.t = Hashtbl.create 64
+let glyph_cache : Tags.glyph array Fut.t Js.Ints.t = Js.Ints.create 64
+let glyphs_now : Tags.glyph array Js.Ints.t = Js.Ints.create 64
 let current_glyphs () =
   let bytes = (viewer ()).bytes in
   if not (match !glyph_bytes with Some b -> b == bytes | None -> false) then begin
     glyph_bytes := Some bytes;
-    Hashtbl.reset glyph_cache;
-    Hashtbl.reset glyphs_now
+    Js.Ints.reset glyph_cache;
+    Js.Ints.reset glyphs_now
   end
 let page_glyphs index : Tags.glyph array Fut.t =
   current_glyphs ();
-  match Hashtbl.find_opt glyph_cache index with
+  match Js.Ints.find_opt glyph_cache index with
   | Some f -> f
   | None ->
     let bytes = !glyph_bytes in
     let f = Fut.map (fun r ->
         let glyphs = match r with Ok l -> glyphs_of_layout l | Error _ -> [||] in
-        (match !glyph_bytes, bytes with Some a, Some b when a == b -> Hashtbl.replace glyphs_now index glyphs | _ -> ());
+        (match !glyph_bytes, bytes with Some a, Some b when a == b -> Js.Ints.replace glyphs_now index glyphs | _ -> ());
         glyphs)
         (Render.layout (viewer ()) index) in
-    Hashtbl.replace glyph_cache index f;
+    Js.Ints.replace glyph_cache index f;
     f
 let drawn_glyphs index (page : Xdv.result) =
   current_glyphs ();
   let glyphs = glyphs_of_layout page in
-  Hashtbl.replace glyphs_now index glyphs;
-  Hashtbl.replace glyph_cache index (Fut.return glyphs)
+  Js.Ints.replace glyphs_now index glyphs;
+  Js.Ints.replace glyph_cache index (Fut.return glyphs)
 
 (* The pages showing lines line0 to line1 of a file (by the tags) *)
 let pages_showing (path : Jstr.t) line0 line1 =
@@ -93,6 +93,6 @@ let preview_at path line =
   match pages_showing path line line with
   | [] -> None
   | first :: rest ->
-    let current = max 0 (preview ()).current in
+    let current = Int.max 0 (preview ()).current in
     Some (List.fold_left (fun a b -> if abs (b - current) < abs (a - current) then b else a) first rest)
 

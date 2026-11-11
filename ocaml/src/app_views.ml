@@ -12,7 +12,7 @@ let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let meta () = (project ()).meta
 let scroll_into_view pos o = Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj o |]
-let line_of doc n = Jv.call doc "line" [| Jv.of_int (max 1 (min n (Jv.to_int (Jv.get doc "lines")))) |]
+let line_of doc n = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min n (Jv.to_int (Jv.get doc "lines")))) |]
 
 let save_view () =
   clear_timeout !view_timer;
@@ -56,7 +56,7 @@ let restore_view path fresh =
     else begin
       let top = Jv.get (line_of doc (Jv.to_int (Jv.get view "top"))) "from" in
       ignore (Jv.call ed "dispatch" [| Jv.obj [|
-          "selection", (if fresh then Jv.obj [| "anchor", Jv.of_int (min (Jv.to_int (Jv.get view "head")) (Jv.to_int (Jv.get doc "length"))) |]
+          "selection", (if fresh then Jv.obj [| "anchor", Jv.of_int (Int.min (Jv.to_int (Jv.get view "head")) (Jv.to_int (Jv.get doc "length"))) |]
                         else Jv.undefined);
           "effects", scroll_into_view (Jv.to_int top) [| "y", Jv.of_string "start"; "yMargin", Jv.of_int 0 |] |] |])
     end
@@ -74,7 +74,7 @@ let show_binary path data =
   if Js.truthy path then begin
     let p = Jv.to_jstr path in
     let ext = Jstr.to_string (Project.extension p) in
-    match List.assoc_opt ext image_types with
+    match List.find_map (fun (e, t) -> if String.equal e ext then Some t else None) image_types with
     | Some type_ ->
       let img = Dom.el "img" in
       binary_url := Jv.call (Jv.get Jv.global "URL") "createObjectURL"
@@ -135,7 +135,7 @@ let open_file path line column =
       let doc = Jv.get (Jv.get ed "state") "doc" in
       let at = line_of doc (Jv.to_int line) in
       let pos = Jv.to_int (Jv.get at "from")
-                + (if Js.truthy column then min (Complete.from_bytes (Jv.to_jstr (Jv.get at "text")) (Jv.to_int column - 1)) (Jv.to_int (Jv.get at "length")) else 0) in
+                + (if Js.truthy column then Int.min (Complete.from_bytes (Jv.to_jstr (Jv.get at "text")) (Jv.to_int column - 1)) (Jv.to_int (Jv.get at "length")) else 0) in
       ignore (Jv.call ed "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int pos |];
                                                  "effects", scroll_into_view pos [| "y", Jv.of_string "center" |] |] |])
     end else if switched || fresh then restore_view path fresh;

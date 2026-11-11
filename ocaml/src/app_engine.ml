@@ -18,7 +18,7 @@ let magic_engine text =
 
 (* A file of the project (or a value of a test) as text *)
 let text_of_data data =
-  if Jv.typeof data = v "string" then Jv.to_jstr data
+  if Js.Str.equal (Jv.typeof data) (v "string") then Jv.to_jstr data
   else if Jv.instanceof data ~cons:(Jv.get Jv.global "Uint8Array") then decode data
   else str (if Jv.is_none data then Jv.of_string "" else data)
 
@@ -61,7 +61,7 @@ let suggestion () =
 let rec show_fix () =
   let fix = suggestion () in
   let menu = el "engine-menu" in
-  El.set_class (v "suggest") (fix <> None) menu;
+  El.set_class (v "suggest") (Option.is_some fix) menu;
   Dom.set_prop menu "title" (Jv.of_jstr (match fix with
       | Some f -> Jstr.append (v "This document seems to need ") (engine_title f.engine)
       | None -> Jstr.empty));

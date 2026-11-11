@@ -33,7 +33,7 @@ val text_of : Jstr.t -> Brr.Tarray.uint8 option
     For the output shown: those laid out ({!page_glyphs}) or drawn
     ({!drawn_glyphs}), all forgotten when the output changes. *)
 
-val glyphs_now : (int, Tags.glyph array) Hashtbl.t
+val glyphs_now : Tags.glyph array Js.Ints.t
 (** page → its glyphs, for the pages laid out or drawn *)
 
 val current_glyphs : unit -> unit

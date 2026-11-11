@@ -53,7 +53,7 @@ let byte_offsets doc positions ascii =
     let result = ref [] and chars = ref 0 and bytes = ref 0 and rest = ref positions in
     let iter = Jv.call doc "iter" [||] in
     let continue = ref true in
-    while !continue && !rest <> [] do
+    while !continue && not (List.is_empty !rest) do
       if Js.truthy (Jv.get (Jv.call iter "next" [||]) "done") then continue := false
       else begin
         let str = Jv.to_jstr (Jv.get iter "value") in
@@ -187,7 +187,7 @@ let on_cursor from_preview =
   App_outline.when_idle "outline-mark" App_outline.mark;
   (* The caret follows at once, kept on screen *)
   if not from_preview then App_tags.cursor_moved := true;
-  if App_tags.show_cursor () && App_index.tag_index () <> None then App_tags.mark_cursor ();
+  if App_tags.show_cursor () && Option.is_some (App_index.tag_index ()) then App_tags.mark_cursor ();
   clear_timeout !cursor_timer;
   cursor_timer := set_timeout (fun () -> send_cursor (); on_slides_edit ~from_preview ()) 300
 
@@ -237,9 +237,9 @@ let watch_project () =
           forget path)
         remove;
       (* The engine cannot forget a file: start again *)
-      if remove <> [] || change.main_changed then need_restart := true;
+      if not (List.is_empty remove) || change.main_changed then need_restart := true;
       let open_ = open_path_js () in
-      if List.exists (Jv.strict_equal open_) remove || (not (Js.truthy open_) && put <> []) then begin
+      if List.exists (Jv.strict_equal open_) remove || (not (Js.truthy open_) && not (List.is_empty put)) then begin
         let p = project () in
         let target = match Project.main p with Some m -> Some m | None -> List.nth_opt (Project.paths p) 0 in
         App_views.open_file (Js.nullable Jv.of_jstr target) Jv.null Jv.null

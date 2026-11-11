@@ -8,7 +8,7 @@ let spell_kinds = [ "tex", "latex"; "ltx", "latex"; "txt", "prose"; "md", "prose
 let spell_mode () =
   let s = Jv.get (settings ()) "spell" in
   if Jv.strict_equal s Jv.false' then "off"
-  else match if Jv.typeof s = v "string" then Jv.to_string s else "" with
+  else match if Js.Str.equal (Jv.typeof s) (v "string") then Jv.to_string s else "" with
     | ("off" | "browser" | "custom") as m -> m
     | _ -> "browser"
 
@@ -53,7 +53,7 @@ let spell_files () : Jstr.t list Fut.t =
         let langs = let l = Jv.get s "spellLangs" in if Jv.is_none l then [] else Jv.to_list Jv.to_jstr l in
         let files = files @ List.filter (fun f -> List.exists (fun d -> Js.Str.equal (file d) f) dicts) langs in
         let files =
-          if files <> [] then files
+          if not (List.is_empty files) then files
           else
             let langs = let l = Jv.get (Jv.get Jv.global "navigator") "languages" in if Jv.is_none l then [] else Jv.to_list Jv.to_jstr l in
             match List.find_map pick (langs @ [ v "en-US" ]) with
@@ -65,19 +65,21 @@ let spell_files () : Jstr.t list Fut.t =
 let no_dictionaries = ref false
 let use_spell_languages () =
   ignore (Fut.bind (spell_files ()) (fun files ->
-      if files = [] then begin
+      if List.is_empty files then begin
         if not !no_dictionaries then notify ~is_error:true ((v "Spelling: this version has no dictionaries."));
         no_dictionaries := true;
         Fut.return ()
       end else
         Fut.map (fun missing ->
-            if missing <> [] then
+            if not (List.is_empty missing) then
               notify ~is_error:true ((Jstr.concat [ v "Spelling: could not load "; Jstr.concat ~sep:(v ", ") missing; v "." ])))
           (Spell.use (Lazy.force speller) files)))
 
 let spell_for path =
   let kind = if Jv.is_none path || not (Js.truthy path) then None
-    else List.assoc_opt (Jstr.to_string (Project.extension (Jv.to_jstr path))) spell_kinds in
+    else
+      let ext = Jstr.to_string (Project.extension (Jv.to_jstr path)) in
+      List.find_map (fun (e, kind) -> if String.equal e ext then Some kind else None) spell_kinds in
   let mode = spell_mode () in
   match kind with
   | None -> Jv.of_list Fun.id []
@@ -111,7 +113,7 @@ let setup () =
                       "changes", Jv.obj [| "from", Jv.of_int hit.from; "to", Jv.of_int hit.to_; "insert", Jv.of_jstr word |];
                       "userEvent", Jv.of_string "input.spell" |] |]) in
               App_files.open_file_menu
-                ((if words = [] then [ Some ("(no suggestions)", fun () -> ()) ]
+                ((if List.is_empty words then [ Some ("(no suggestions)", fun () -> ()) ]
                   else List.map (fun w -> Some (Jstr.to_string w, replace w)) words)
                  @ [ None;
                      Some (Printf.sprintf "Add “%s” to the dictionary" (Jstr.to_string hit.word), fun () -> Spell.add_word speller hit.word);
