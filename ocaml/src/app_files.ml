@@ -34,7 +34,7 @@ let render_main_select () =
       let selected = match main with Some m -> Js.Str.equal m path | None -> false in
       Jv.new' (Jv.get Jv.global "Option") [| Jv.of_jstr path; Jv.of_jstr path; Jv.false'; Jv.of_bool selected |])
       (Project.tex_files (p ())))));
-  if main = None then
+  if Option.is_none main then
     ignore (Jv.call (El.to_jv select) "append" [| Jv.new' (Jv.get Jv.global "Option") [| Jv.of_string "(none)"; Jv.of_string ""; Jv.true'; Jv.true' |] |])
 
 (* Folders closed in the files pane, per project, in this browser *)
@@ -105,7 +105,7 @@ let is_aux path =
     if dot <= 0 then false
     else
       let rec from i =
-        i >= 0 && (List.mem (Jstr.to_string (Js.Str.lower (Jstr.slice ~start:(i + 1) name))) aux_extensions
+        i >= 0 && (List.exists (String.equal (Jstr.to_string (Js.Str.lower (Jstr.slice ~start:(i + 1) name)))) aux_extensions
                    || from (Js.index_of ~from:(i + 1) name (v "."))) in
       from dot
       (* the PDF of the main file *)
@@ -131,9 +131,9 @@ let render_hidden () =
   let all = paths () in
   let hidden = locale_sort (List.filter is_hidden all) in
   Dom.set_prop (el "hide-aux") "checked" (Jv.of_bool (hide_aux ()));
-  Dom.set_prop (el "hidden-box") "hidden" (Jv.of_bool (hidden = [] && not (List.exists is_aux all)));
+  Dom.set_prop (el "hidden-box") "hidden" (Jv.of_bool (List.is_empty hidden && not (List.exists is_aux all)));
   set_text (Option.get (Dom.query (el "hidden-box") "summary"))
-    (if hidden <> [] then v (Printf.sprintf "Hidden files (%d)" (List.length hidden)) else v "Hidden files");
+    (if not (List.is_empty hidden) then v (Printf.sprintf "Hidden files (%d)" (List.length hidden)) else v "Hidden files");
   El.set_children (el "hidden") (List.map (fun path ->
       let li = Dom.el "li" in
       Jv.set (Dom.get_prop li "dataset") "path" (Jv.of_jstr path);
@@ -148,7 +148,7 @@ let ask_path message initial =
   if Jv.is_null answer then None
   else
     let path = Project.normalize_path (Jstr.trim (Jv.to_jstr answer)) in
-    if path = None then alert (Jstr.append (v "Invalid file name: ") (Jv.to_jstr answer));
+    if Option.is_none path then alert (Jstr.append (v "Invalid file name: ") (Jv.to_jstr answer));
     path
 
 let new_file () =
@@ -205,7 +205,7 @@ let move_dir from to_ =
     let moved p = Jstr.append to_ (Jstr.slice ~start:n p) in
     let pairs = List.filter_map (fun p -> if in_dir from p then Some (p, moved p) else None) (paths ()) in
     let clashes = List.filter (fun (_, p) -> has p && not (in_dir from p)) pairs in
-    if clashes <> [] && not (confirm (Jstr.append (Jstr.concat ~sep:(v ", ") (List.map snd clashes)) (v " exist(s), replace?"))) then false
+    if not (List.is_empty clashes) && not (confirm (Jstr.append (Jstr.concat ~sep:(v ", ") (List.map snd clashes)) (v " exist(s), replace?"))) then false
     else begin
       keep_dir from;
       set_folders (List.map (fun d -> if Js.Str.equal d from || in_dir from d then moved d else d) (folders ()));
@@ -224,7 +224,7 @@ let rename_dir dir =
 
 let delete_dir dir =
   let ps = List.filter (in_dir dir) (paths ()) in
-  if ps = [] || confirm (Jstr.concat [ v "Delete "; dir; v (Printf.sprintf "/ and its %d file(s)?" (List.length ps)) ]) then begin
+  if List.is_empty ps || confirm (Jstr.concat [ v "Delete "; dir; v (Printf.sprintf "/ and its %d file(s)?" (List.length ps)) ]) then begin
     keep_dir dir;
     set_folders (List.filter (fun d -> not (Js.Str.equal d dir) && not (in_dir dir d)) (folders ()));
     Project.remove_all (p ()) ps;
@@ -291,7 +291,7 @@ let open_file_menu (items : (string * (unit -> unit)) option list) x y =
 let close_file_menu () = Dom.set_prop (file_menu ()) "hidden" Jv.true'
 
 let open_in_editor path = open_ path; App_layout.reveal "edit"
-let archive_kind path data = Zip.archive_kind path (Tarray.of_jv data) <> None
+let archive_kind path data = Option.is_some (Zip.archive_kind path (Tarray.of_jv data))
 
 (* Archives (zip, tar, gzip: see zip.ml) *)
 let is_document (path, data) =
@@ -328,12 +328,12 @@ let ask_zip ?folder_name name files choices : (Jv.t * Jv.t) option Fut.t =
     (v (Printf.sprintf "An archive of %d file(s)%s." (List.length files) (if has_document then ", with a document" else "")));
   List.iter (fun label ->
       let c = Option.value ~default:Jstr.empty (Dom.data label "choice") in
-      Dom.set_prop label "hidden" (Jv.of_bool (not (List.mem (Jstr.to_string c) choices))))
+      Dom.set_prop label "hidden" (Jv.of_bool (not (List.exists (String.equal (Jstr.to_string c)) choices))))
     (Dom.query_all dialog "label[data-choice]");
   let elements = Dom.get_prop form "elements" in
   let folder = Jv.get elements "folder" in
   Jv.set folder "value" (Jv.of_jstr folder_name);
-  let initial = if has_document && List.mem "project" choices then "project" else "folder" in
+  let initial = if has_document && List.exists (String.equal "project") choices then "project" else "folder" in
   Jv.set (Jv.get elements "choice") "value" (Jv.of_string initial);
   Jv.set folder "onfocus" (Jv.callback ~arity:1 (fun _ -> Jv.set (Jv.get elements "choice") "value" (Jv.of_string "folder"); Jv.undefined));
   Dom.set_prop dialog "returnValue" (Jv.of_string "");
@@ -369,7 +369,7 @@ let place_zip files (choice, folder) =
 let normalized path = Project.normalize_path path
 let confirm_replace entries =
   let existing = List.filter (fun (path, _) -> match normalized path with Some p -> has p | None -> false) entries in
-  existing = [] ||
+  List.is_empty existing ||
   let n = List.length existing in
   let names = Jstr.concat ~sep:(v ", ") (List.map (fun (path, _) -> Option.get (normalized path)) (take 5 existing)) in
   confirm (Jstr.concat [ v (Printf.sprintf "Replace %d existing file(s)? " n); names; (if n > 5 then v "…" else Jstr.empty) ])
@@ -423,7 +423,7 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
   | None -> ok ()
   | Some (plain, expanded) ->
     let entries = normalize_entries (List.map (fun (path, d) -> in_folder into path, d) (project_root plain @ expanded)) in
-    if entries = [] || not (confirm_replace entries) then ok ()
+    if List.is_empty entries || not (confirm_replace entries) then ok ()
     else begin
       (* (the files of the welcome's "Open my files" replace the example,
          when untouched) *)
@@ -439,7 +439,7 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
         Project.set_main (p ()) (Project.guess_main (p ()));
         open_ (Option.value (main ()) ~default:first)
       end;
-      if open_path () = None then open_ (Option.value (main ()) ~default:first);
+      if Option.is_none (open_path ()) then open_ (Option.value (main ()) ~default:first);
       notify (v (Printf.sprintf "Added %d file(s)" (List.length entries)));
       ok ()
     end
@@ -458,7 +458,7 @@ let extract_zip path : unit Fut.t =
               | None -> ()
               | Some entries ->
                 let entries = normalize_entries entries in
-                if entries <> [] && confirm_replace entries then begin
+                if not (List.is_empty entries) && confirm_replace entries then begin
                   put_all entries;
                   notify (Jstr.concat [ v (Printf.sprintf "Extracted %d file(s) from " (List.length entries)); path ])
                 end)
@@ -594,7 +594,7 @@ let rec read_entry ?(prefix = Jstr.empty) entry : (Jstr.t * Jv.t) list Fut.t =
       ignore (Jv.call reader "readEntries" [|
           Jv.callback ~arity:1 (fun batch ->
               let batch = Jv.to_list Fun.id batch in
-              if batch <> [] then (children := !children @ batch; next ())
+              if not (List.is_empty batch) then (children := !children @ batch; next ())
               else
                 ignore (Fut.map (fun nested -> set (List.concat nested))
                           (Fut.of_list (List.map (fun e -> read_entry ~prefix:(Jstr.concat [ prefix; str (Jv.get entry "name"); v "/" ]) e) !children)));
@@ -840,7 +840,7 @@ let setup () =
         let into = if Jv.to_bool (Jv.call files_el "contains" [| Jv.get e "target" |]) then drop_dir e else Jstr.empty in
         clear_drop_target ();
         ignore (Fut.map (fun entries -> ignore (add_files ~into entries))
-                  (if items <> [] then Fut.map List.concat (Fut.of_list (List.map (fun entry -> read_entry entry) items))
+                  (if not (List.is_empty items) then Fut.map List.concat (Fut.of_list (List.map (fun entry -> read_entry entry) items))
                    else Fut.map (List.filter_map Fun.id) (Fut.of_list (List.map (fun f ->
                        Fut.map (function Ok d -> Some (str (Jv.get f "name"), d) | Error _ -> None) (read_file f)) fs))))
       end);

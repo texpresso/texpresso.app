@@ -63,7 +63,7 @@ let changes_of path text edits =
       let n = int (i + 1) in
       let field k = if Jv.is_none e then Jv.undefined else Jv.get e k in
       let old = field "old_text" and now = field "new_text" in
-      if Jv.typeof old <> v "string" || Jv.typeof now <> v "string" then
+      if not (Js.Str.equal (Jv.typeof old) (v "string") && Js.Str.equal (Jv.typeof now) (v "string")) then
         fail [ v "Edit "; n; v ": old_text and new_text are strings." ];
       let old = ref (Jv.to_jstr old) and now = ref (Jv.to_jstr now) in
       let at =
@@ -134,12 +134,12 @@ let lines_in name text ?(from_line = Jv.undefined) ?(to_line = Jv.undefined) ?(p
       cat [ name; v ": "; int n; v " lines\n"; Jstr.concat ~sep:(v "\n") (List.rev !out) ]
     end
   end else begin
-    let from = max 1 (match Js.to_int32 from_line with 0 -> 1 | f -> f) in
-    let to_ = min n (min (if Js.truthy to_line then Js.to_int32 to_line else n) (from + max_lines - 1)) in
+    let from = Int.max 1 (match Js.to_int32 from_line with 0 -> 1 | f -> f) in
+    let to_ = Int.min n (Int.min (if Js.truthy to_line then Js.to_int32 to_line else n) (from + max_lines - 1)) in
     (* (lines.slice(from - 1, to): a negative end from the end) *)
-    let stop = if to_ < 0 then max 0 (n + to_) else to_ in
-    let start = min n (from - 1) in
-    let out = ref (Array.to_list (Array.sub lines start (max 0 (stop - start)))) in
+    let stop = if to_ < 0 then Int.max 0 (n + to_) else to_ in
+    let start = Int.min n (from - 1) in
+    let out = ref (Array.to_list (Array.sub lines start (Int.max 0 (stop - start)))) in
     (* (long lines too) *)
     while List.length !out > 1 && len (Jstr.concat ~sep:(v "\n") !out) > max_chars do
       let k = (List.length !out + 1) / 2 in
@@ -218,7 +218,7 @@ let where_text w =
          add [ v "Selection: line "; int from.line; v ":"; int from.column; v " to "; int to_.line; v ":"; int to_.column;
                v ":\n\"\"\"\n"; text; v "\n\"\"\"" ]) w.selection;
      Option.iter (fun pages ->
-         add (if pages <> [] then [ v "The cursor's line is on page "; list pages; v " of the output." ]
+         add (if not (List.is_empty pages) then [ v "The cursor's line is on page "; list pages; v " of the output." ]
               else [ v "The cursor's line is on no page of the output (not typeset, or not yet)." ])) w.cursor_pages
    | None -> add [ v "Editor: no text file open." ]);
   let page, on_screen, count = w.preview in
@@ -234,8 +234,8 @@ let where_text w =
                                v " (lines "; int f.from; v "–"; int f.to_; v ")" ]
              | None -> Jstr.empty);
             (match slide with
-             | Some s -> cat [ v (if frame <> None then ", " else " The cursor is "); v "on slide "; int s; v "." ]
-             | None -> if frame <> None then v "." else Jstr.empty);
+             | Some s -> cat [ v (if Option.is_some frame then ", " else " The cursor is "); v "on slide "; int s; v "." ]
+             | None -> if Option.is_some frame then v "." else Jstr.empty);
             (match slide_window with Some s -> cat [ v " The slide window shows slide "; int s; v "." ] | None -> Jstr.empty) ])
     w.slides;
   Jstr.concat ~sep:(v "\n") (Dynarray.to_list out)
@@ -262,7 +262,7 @@ let page_index app page =
   let count = app.pages.count () in
   if count = 0 then fail [ v "The document has no pages yet." ];
   let p = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| page |]) in
-  if Jv.typeof page <> v "number" || not (Float.is_integer p) || p < 1. || p > float count then
+  if not (Js.Str.equal (Jv.typeof page) (v "number")) || not (Float.is_integer p) || p < 1. || p > float count then
     fail [ v "No page "; str page; v ": the document has "; int count; v "." ];
   int_of_float p - 1
 
@@ -319,15 +319,15 @@ let tools app = [
     input_schema = {|{"type":"object","properties":{"path":{"type":"string","description":"As listed by list_files"},"edits":{"type":"array","description":"Replacements, in any order, not overlapping","items":{"type":"object","properties":{"old_text":{"type":"string","description":"The exact text to replace, with enough of the text around it to be found once"},"new_text":{"type":"string","description":"Its replacement"}},"required":["old_text","new_text"]}}},"required":["path","edits"]}|};
     run = (fun input ->
         let path = get input "path" and edits = get input "edits" in
-        if app.text path = None then no_text path;
+        if Option.is_none (app.text path) then no_text path;
         let* ranges = app.edit path (fun t -> changes_of path t edits) in
-        if ranges = [] then text (v "Nothing to change: the new texts are the old ones.")
+        if List.is_empty ranges then text (v "Nothing to change: the new texts are the old ones.")
         else begin
           let lines = Array.of_list (lines_of (Option.value (app.text path) ~default:Jstr.empty)) in
           let n = Array.length lines in
           let shown = List.map (fun (from, to_) ->
-              let a = max 1 (from - 2) and b = min n (to_ + 2) in
-              numbered (Array.to_list (Array.sub lines (a - 1) (max 0 (b - a + 1)))) a) ranges in
+              let a = Int.max 1 (from - 2) and b = Int.min n (to_ + 2) in
+              numbered (Array.to_list (Array.sub lines (a - 1) (Int.max 0 (b - a + 1)))) a) ranges in
           let k = List.length ranges in
           text (cat [ v "Changed "; str path; v " ("; int k; v " place"; plural k; v "), for the user to keep or undo. Now:\n";
                       Jstr.concat ~sep:(v "\n   …\n") shown ])
@@ -339,7 +339,7 @@ let tools app = [
     input_schema = {|{"type":"object","properties":{"path":{"type":"string","description":"Relative to the project, folders included (chapters/intro.tex)"},"content":{"type":"string"}},"required":["path","content"]}|};
     run = (fun input ->
         let content = get input "content" in
-        if Jv.typeof content <> v "string" then fail [ v "content is a string." ];
+        if not (Js.Str.equal (Jv.typeof content) (v "string")) then fail [ v "content is a string." ];
         let content = Jv.to_jstr content in
         let* made = app.create (get input "path") content in
         let n = List.length (lines_of content) in
@@ -372,9 +372,9 @@ let tools app = [
           let lines = lines_of log in
           let total = List.length lines in
           let last = get input "last" in
-          let n = min (max 1 (if Jv.is_undefined last then 150 else Js.to_int32 last)) max_lines in
-          let k = min n total in
-          text (numbered (List.filteri (fun i _ -> i >= total - k) lines) (max 1 (total - n + 1)))
+          let n = Int.min (Int.max 1 (if Jv.is_undefined last then 150 else Js.to_int32 last)) max_lines in
+          let k = Int.min n total in
+          text (numbered (List.filteri (fun i _ -> i >= total - k) lines) (Int.max 1 (total - n + 1)))
         end) };
   { name = "render_page";
     description = Printf.sprintf "An image of a page of the output as the user sees it, %d px wide: to check the \
@@ -440,7 +440,7 @@ let tools app = [
     input_schema = {|{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer","description":"From 1"}},"required":["path","line"]}|};
     run = (fun input ->
         let path = get input "path" and line = get input "line" in
-        if app.text path = None then no_text path;
+        if Option.is_none (app.text path) then no_text path;
         let* places = app.pages.places_of path line in
         match places with
         | None -> Fut.return (Error (Jv.Error.v (v "The engine of this project does not tell the places (no tags).")))
@@ -454,7 +454,7 @@ let tools app = [
               let boxes = List.filteri (fun i _ -> i < 8) rects |> List.map (fun r ->
                   cat [ v "["; Jstr.concat ~sep:(v ", ") (List.map (fun c -> num (Js.round (c *. scale))) [ r.x0; r.y0; r.x1; r.y1 ]); v "]" ]) in
               go (cat [ v "page "; int (page + 1);
-                        (if boxes <> [] then cat [ v ": "; Jstr.concat ~sep:(v " ") boxes; (if List.length rects > 8 then v " …" else Jstr.empty) ]
+                        (if not (List.is_empty boxes) then cat [ v ": "; Jstr.concat ~sep:(v " ") boxes; (if List.length rects > 8 then v " …" else Jstr.empty) ]
                          else v " (by a macro: no box of its own)") ] :: acc) rest in
           go [] places) };
   { name = "bundle_file";
@@ -475,7 +475,7 @@ let tools app = [
           let stem = Jstr.lowercased (Js.replace binary_re ~by:"" (str name)) in
           let like = List.filteri (fun i _ -> i < 30) (List.filter (fun n -> includes (Jstr.lowercased n) stem) names) in
           Fut.return (Error (Jv.Error.v (cat [ v "No "; str name; v " in this TeX Live.";
-                                               (if like <> [] then cat [ v " Names like it: "; Jstr.concat ~sep:(v ", ") like ] else Jstr.empty) ])))) };
+                                               (if not (List.is_empty like) then cat [ v " Names like it: "; Jstr.concat ~sep:(v ", ") like ] else Jstr.empty) ])))) };
   { name = "where";
     description = "Where the user is now: the file open in the editor, the cursor and the selection, the pages \
                    of the document where the cursor's line is, the pages on screen in the preview, and for slides \

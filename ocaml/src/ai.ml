@@ -68,7 +68,7 @@ let trailing_slashes_re = Js.re {|\/+$|}
 (* The settings: the provider chosen (an id of providers, or custom), and
    for a custom endpoint its url and format *)
 let provider_config ?provider ?(url = "") ?(format = "openai") () =
-  match List.find_opt (fun (p : provider) -> Some p.id = provider) providers with
+  match List.find_opt (fun (p : provider) -> Option.equal String.equal (Some p.id) provider) providers with
   | Some p -> { url = p.url; format = p.format; needs_key = not p.local; preset = Some p }
   | None ->
     (* (a custom endpoint may need no key: a server of one's own) *)
@@ -112,7 +112,7 @@ let list_models config key : (string list, string) result Fut.t =
                 let models = if Jv.is_array data then Jv.to_list Fun.id data else [] in
                 let ids = List.filter_map (fun m ->
                     if Jv.is_none m then None
-                    else let id = Jv.get m "id" in if Jv.typeof id = Jstr.v "string" then Some (Jv.to_string id) else None)
+                    else let id = Jv.get m "id" in if Js.Str.equal (Jv.typeof id) (Jstr.v "string") then Some (Jv.to_string id) else None)
                     models in
                 Ok (sort_strings ids))
               (Js.await_js (Jv.call response "json" [||])))
@@ -130,7 +130,7 @@ let load_key provider =
     | None -> Option.value (get_item "sessionStorage" (key provider)) ~default:""
   with Jv.Error _ -> ""
 
-let key_remembered provider = try get_item "localStorage" (key provider) <> None with Jv.Error _ -> false
+let key_remembered provider = try Option.is_some (get_item "localStorage" (key provider)) with Jv.Error _ -> false
 
 let save_key provider k ~remember =
   try
