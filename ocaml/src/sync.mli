@@ -46,6 +46,9 @@ val synced_paths : Jstr.t list -> Jstr.t list
 val conflict_name : Jstr.t -> Jstr.t
 (** NAME.conflict.EXT of NAME.EXT. *)
 
+val same_bytes : Brr.Tarray.uint8 option -> Brr.Tarray.uint8 option -> bool
+(** The same contents, or both absent. *)
+
 (** {1 Remotes} *)
 
 (** A file of the remote. *)
