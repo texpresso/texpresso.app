@@ -41,7 +41,16 @@ let compare_def a b = match a, b with
 
 (* Tables of fonts and of glyphs, hashed cheaply (a font is looked up for
    each glyph drawn): definitions by their id and size, equal when equal *)
-let equal_def a b = a == b || compare_def a b = 0
+let equal_def a b =
+  a == b ||
+  match a, b with
+  | Tfm a, Tfm b ->
+    a.id = b.id && Int32.equal a.checksum b.checksum && a.scale = b.scale && a.design_size = b.design_size
+    && String.equal a.name b.name && Bool.equal a.opentype b.opentype
+  | Native a, Native b ->
+    a.id = b.id && a.size = b.size && a.flags = b.flags && String.equal a.name b.name && a.index = b.index
+    && Option.equal Int32.equal a.rgba b.rgba && a.extend = b.extend && a.slant = b.slant && a.embolden = b.embolden
+  | _ -> false
 
 module Defs = Hashtbl.Make (struct
     type t = def
