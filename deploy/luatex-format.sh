@@ -14,7 +14,8 @@
 #     the wasm engine (node): Lua bytecode depends on the size of size_t,
 #     and the format holds some too, so it is made by node as well.
 #   - if the bundle has luatexja, the caches of deploy/luatex-ja.tex: those
-#     of luatexja (luatexja/*.luc) and of its fonts, made the same way.
+#     of luatexja (luatexja/*.luc) and of its fonts, made the same way; and
+#     if it has ctex, those of deploy/luatex-zh.tex (its Fandol fonts).
 # The other fonts are cached by the app as it runs, for its session.
 
 set -eu
@@ -31,9 +32,13 @@ rm -rf "$W"; mkdir -p "$W"; W=$(cd "$W" && pwd)
 ln -s "$BDIR" "$W/bundle"
 mkdir -p "$W/native" "$W/wasm" "$W/tree"
 cp "$SAMPLE" "$W/native/sample.tex"; cp "$SAMPLE" "$W/wasm/sample.tex"
-JA=$(dirname "$0")/luatex-ja.tex
-[ -f "$BDIR/luatexja.sty" ] || JA=
-[ -z "$JA" ] || cp "$JA" "$W/wasm/ja.tex"
+# The samples of luatexja: NAME, the package the bundle needs for it
+SAMPLES=
+for s in ja:luatexja zh:ctex; do
+  [ -f "$BDIR/${s#*:}.sty" ] || continue
+  SAMPLES="$SAMPLES ${s%%:*}"
+  cp "$(dirname "$0")/luatex-${s%%:*}.tex" "$W/wasm/${s%%:*}.tex"
+done
 
 # step DIR LOG COMMAND...: in DIR, its output in LOG; the end of it if it fails
 step() {
@@ -79,15 +84,15 @@ mkdir "$W/wasm/out"
 step "$W/wasm" run.log env TEXPRESSO_OUTPUTS="$W/wasm/out" $NODE "$E/dluatex-node.js" texpresso.fmt sample.tex
 finished "$W/wasm/run.log"
 put_outputs "$W/wasm/out" "$W/tree"
-if [ -n "$JA" ]; then
-  echo "LuaTeX format of $BDIR: the caches of luatexja (wasm)"
-  mkdir "$W/wasm/out-ja"
-  step "$W/wasm" run-ja.log env TEXPRESSO_OUTPUTS="$W/wasm/out-ja" $NODE "$E/dluatex-node.js" texpresso.fmt ja.tex
-  finished "$W/wasm/run-ja.log"
-  put_outputs "$W/wasm/out-ja" "$W/tree"
-  [ -n "$(cd "$W/tree" && find luatex-cache/luatexja -name '*.luc' 2>/dev/null)" ] ||
-    { echo "$0: luatexja wrote no caches (see $W/wasm/run-ja.log)" >&2; exit 1; }
-fi
+for s in $SAMPLES; do
+  echo "LuaTeX format of $BDIR: the caches of luatexja, $s.tex (wasm)"
+  mkdir "$W/wasm/out-$s"
+  step "$W/wasm" "run-$s.log" env TEXPRESSO_OUTPUTS="$W/wasm/out-$s" $NODE "$E/dluatex-node.js" texpresso.fmt "$s.tex"
+  finished "$W/wasm/run-$s.log"
+  [ -n "$(cd "$W/wasm/out-$s" && ls | grep '^luatex-cache%2Fluatexja%2F.*\.luc\.')" ] ||
+    { echo "$0: luatexja wrote no caches (see $W/wasm/run-$s.log)" >&2; exit 1; }
+  put_outputs "$W/wasm/out-$s" "$W/tree"
+done
 # Each .lua of the caches needs its .luc, or luaotfload compiles it at every run
 missing=$(cd "$W/tree" && find luatex-cache -name '*.lua' | while read -r f; do
   [ -f "${f%.lua}.luc" ] || echo "$f"; done)

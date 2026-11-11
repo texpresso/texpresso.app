@@ -3092,8 +3092,22 @@ static bool snapshot_merge_one(void)
   return true;
 }
 
+#ifdef RETCON_LUATEX
+// Lua's minor collection (lua53-gengc.patch of the engines)
+struct lua_State;
+extern struct lua_State *Luas;
+void lua_gcyoung(struct lua_State *L);
+#endif
+
 static void snapshot_push(void)
 {
+#ifdef RETCON_LUATEX
+  // The garbage Lua made since the last snapshot dies before this one keeps
+  // it: snapshots are taken when the young generation is empty (Tardis, see
+  // doc/RETCON.md)
+  if (Luas)
+    lua_gcyoung(Luas);
+#endif
   size_t before = memory_limit && state.snapshot_count > 0 ? retcon_trail_footprint() : 0;
   int merged = 0;
   while (before > memory_limit && retcon_trail_footprint() > memory_limit &&

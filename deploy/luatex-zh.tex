@@ -1,0 +1,9 @@
+% The sample of deploy/luatex-format.sh for ctex: the caches of its default
+% fonts, Fandol Song, Hei, Kai and Fang, and of luatexja for them (with the
+% CID table of Adobe-GB1), which ctex otherwise makes at each run of a
+% document, keeping hundreds of MB of the engine's memory.
+\documentclass{ctexart}
+\begin{document}
+中文文本。\textbf{粗体}，\emph{强调}，{\heiti 黑体}，{\kaishu 楷书}，{\fangsong 仿宋}。
+\textbf{Bold} and \textsf{sans}.
+\end{document}
