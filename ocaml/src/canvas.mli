@@ -44,7 +44,8 @@ val clip : ?path:path -> ?rule:string -> ctx -> unit
 val fill_rect : ctx -> float -> float -> float -> float -> unit
 
 (** [set_transform c a b c d e f] *)
-val set_transform : ctx -> float -> float -> float -> float -> float -> float -> unit
+external set_transform : ctx -> float -> float -> float -> float -> float -> float -> unit
+  = "texpresso_ctx_set_transform"
 
 (** The transform of a matrix [| a; b; c; d; e; f |]. *)
 external transform : ctx -> float array -> unit = "texpresso_ctx_transform"

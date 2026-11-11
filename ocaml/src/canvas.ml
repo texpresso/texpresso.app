@@ -30,7 +30,8 @@ let clip ?path ?rule c =
   let rule = Option.map Jv.of_string rule in
   call c "clip" (Array.of_list (List.filter_map Fun.id [path; rule]))
 let fill_rect c x y w h = call c "fillRect" [| f x; f y; f w; f h |]
-let set_transform c a b cc d e ff = call c "setTransform" [| f a; f b; f cc; f d; f e; f ff |]
+external set_transform : ctx -> float -> float -> float -> float -> float -> float -> unit
+  = "texpresso_ctx_set_transform"
 (* The transform of a matrix [| a; b; c; d; e; f |] *)
 external transform : ctx -> float array -> unit = "texpresso_ctx_transform"
 (* The path filled with the non-zero rule *)

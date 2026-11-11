@@ -76,14 +76,18 @@ type registers = {
     DVI contents have the registers, the font and the origin (see xdv.ml). *)
 type state = {
   mutable gs : gs;
-  mutable gs_stack : gs list;  (** q/Q, pdf:btrans/etrans... *)
+  gs_stack : gs Dynarray.t;
+  (** q/Q, pdf:btrans/etrans...: its records are reused, those below
+      gs_depth are saved (see {!gs_push}, {!gs_pop}) *)
+  mutable gs_depth : int;
   base : matrix;  (** the default coordinate space, for patterns *)
   resources : Pdfobj.value;  (** the resource dictionary of the content (Null for pages) *)
   regs : registers;
+  reg_stack : registers Dynarray.t;  (** DVI push/pop, as gs_stack *)
+  mutable reg_depth : int;
   mutable font : Fonts.def option;
   mutable origin : point;
   mutable origin_stack : point list;
-  mutable reg_stack : (float * float * float * float * float * float) list;
 }
 
 (** Items of the display list (paths in the coordinates their ctm maps).
@@ -154,8 +158,18 @@ val emit : context -> item -> unit
 (** q: false on overflow (256). *)
 val gs_push : state -> bool
 
-(** Q, popping the clips of the state: false on underflow. *)
+(** Q, popping the clips of the state: false on underflow. The state
+    saved is copied into the current one, in place. *)
 val gs_pop : context -> state -> bool
+
+(** The stack of graphic states, copied, and set back (around a form
+    recorded, which may change it). *)
+val save_gs_stack : state -> gs array
+val restore_gs_stack : state -> gs array -> unit
+
+(** DVI push and pop (nothing popped when the stack is empty). *)
+val push_registers : state -> unit
+val pop_registers : state -> unit
 
 (** [rect_path x0 y0 x1 y1] *)
 val rect_path : float -> float -> float -> float -> cmd array

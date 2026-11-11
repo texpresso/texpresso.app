@@ -79,10 +79,10 @@ type dest = { dx : float; dy : float }
 
 (** Where a tagged glyph comes from: the operation at [pos, dend) of the
     bytes; code (the character, or the glyph id), font; width for TFM
-    characters, index (in the word) for native words; word: of a native
-    word (XDV glyphs). *)
-type dvi_ref = { pos : int; dend : int; code : int; dfont : Fonts.def option; dwidth : float option;
-                 index : int option; word : bool }
+    characters (nan for native words), index in the word for native words
+    (0 for TFM characters); word: of a native word (XDV glyphs). *)
+type dvi_ref = { pos : int; dend : int; code : int; dfont : Fonts.def option; dwidth : float;
+                 index : int; word : bool }
 
 (** A glyph of the page with the tag of its character, in bp, y down: its
     context (of macro call), its word and glyph in it, the character of the
