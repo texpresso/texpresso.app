@@ -26,9 +26,6 @@ type def = Tfm of tfm_def | Native of native_def
 
 val def_name : def -> string
 
-(** A table of ints, hashed cheaply (for the hot paths). *)
-module Ints : Hashtbl.S with type key = int
-
 (** {1 Loading} *)
 
 (** The fonts loaded. *)

@@ -125,6 +125,12 @@ module Tbl : sig
   val fold : (Jstr.t -> 'a -> 'b -> 'b) -> 'a t -> 'b -> 'b
 end
 
+(** Tables keyed by ints, hashed cheaply. *)
+module Ints : Hashtbl.S with type key = int
+
+(** Tables keyed by strings of OCaml. *)
+module Strings : Hashtbl.S with type key = string
+
 (** {1 Numbers} *)
 
 val int_of : Jstr.t -> int

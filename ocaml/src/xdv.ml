@@ -477,7 +477,7 @@ let scan s pos state =
       let page_size = ref !size in
       let specials = Dynarray.create () and dests = ref [] in
       n_runs := 0;
-      let contexts = Dynarray.create () and seen = Fonts.Ints.create 8 and last_context = ref 0 in
+      let contexts = Dynarray.create () and seen = Js.Ints.create 8 and last_context = ref 0 in
       let tfm = ref (-1) in
       let add_run first end_ =
         let n = !n_runs and a = !runs in
@@ -496,7 +496,7 @@ let scan s pos state =
           let n = u16 r in
           if context <> 0 && context <> !last_context then begin
             last_context := context;
-            if not (Fonts.Ints.mem seen context) then (Fonts.Ints.replace seen context (); Dynarray.add_last contexts context)
+            if not (Js.Ints.mem seen context) then (Js.Ints.replace seen context (); Dynarray.add_last contexts context)
           end;
           tfm := -1;
           for _ = 1 to n do
