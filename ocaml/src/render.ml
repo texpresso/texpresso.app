@@ -500,7 +500,7 @@ let metrics v def = Fonts.metrics v.fonts def
 
 (* The page interpreted, without drawing *)
 let layout v index =
-  Fut.map (fun () -> try Ok (Xdv.interpret_page v.bytes v.doc index (metrics v)) with e -> Stdlib.Error e)
+  Fut.map (fun () -> try Ok (Xdv.interpret_page ~draw:false v.bytes v.doc index (metrics v)) with e -> Stdlib.Error e)
     (Fonts.prepare_metrics v.fonts (all_defs v.doc))
 
 (* The page of a destination (hyperref), or -1 *)

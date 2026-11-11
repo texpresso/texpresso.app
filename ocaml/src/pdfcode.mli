@@ -123,12 +123,26 @@ and item =
   | Mask of { items : item Dynarray.t; luminosity : bool; backdrop : rgb; }  (** pushes a soft mask *)
   | Pop  (** pops the last clip, group or mask *)
 
+(** Where the items drawn go: a display list ({!into}), or nowhere (a
+    layout: only the glyphs' tags, the links...). glyph: a Glyph, its fields
+    given, so that none is made when it goes nowhere. *)
+type sink = {
+  emit : item -> unit;
+  glyph : Fonts.def -> int -> float array -> float -> float -> rgb -> float -> string -> unit;
+}
+
+(** The items, added to a display list. *)
+val into : item Dynarray.t -> sink
+
+(** The items, dropped. *)
+val nowhere : sink
+
 (** The context of interpretation, shared by a page and its sub-contents. *)
 type context = {
   store : Pdfobj.store;
-  mutable out : item Dynarray.t option;
-    (** the display list being produced, None when nothing is drawn (the
-        content of a form being recorded) *)
+  mutable out : sink option;
+    (** where the items drawn go, None when nothing is drawn (the content
+        of a form being recorded) *)
   mutable path : cmd Dynarray.t;
   mutable path_clip : int;  (** the current path, and pending clipping (W / W* ) *)
   mutable replay_depth : int;  (** nesting of forms and patterns *)

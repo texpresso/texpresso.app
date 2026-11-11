@@ -99,8 +99,9 @@ type result = {
 
 (** [interpret_page bytes doc index metrics]: interpret one page. metrics
     def: the metrics of a TFM font, or None if unknown (characters then
-    have zero width). Raises on malformed DVI (see error_message). *)
-val interpret_page : bytes -> doc -> int -> (Fonts.def -> Fonts.metrics option) -> result
+    have zero width). Not draw: items empty (a layout: the rest is the
+    same). Raises on malformed DVI (see error_message). *)
+val interpret_page : ?draw:bool -> bytes -> doc -> int -> (Fonts.def -> Fonts.metrics option) -> result
 
 (** The message of an error of the scan or the interpretation, if it is
     one. *)
