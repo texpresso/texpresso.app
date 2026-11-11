@@ -400,19 +400,27 @@ let flag_names t =
   end;
   t.names
 
-let find t ?mode word =
-  let key = match mode with
-    | None -> word
-    | Some m ->
-      let names = flag_names t in
-      Jstr.concat ~sep:s_nul (word :: List.map (fun f -> if f >= 0 then names.(f) else s_undefined_) m) in
-  match Tbl.find_opt t.cache key with
-  | Some r -> r
-  | None ->
-    if Tbl.length t.cache > 50000 then Tbl.reset t.cache;
-    let found = find_new t word mode in
-    Tbl.replace t.cache key found;
-    found
+(* A mode of find: its flags, and the end of their key in the cache *)
+type mode = { flags : int list; suffix : Jstr.t }
+
+let mode t flags =
+  let names = flag_names t in
+  { flags; suffix = Jstr.concat (List.map (fun f -> s_nul ^^ (if f >= 0 then names.(f) else s_undefined_)) flags) }
+
+(* found, cached for key *)
+let store t key found =
+  if Tbl.length t.cache > 50000 then Tbl.reset t.cache;
+  Tbl.replace t.cache key found;
+  found
+
+(* (find_new called from two places: called from one, js_of_ocaml inlines
+   it, and its closures are made at each call, found in the cache or not) *)
+let find t word =
+  match Tbl.find_opt t.cache word with Some r -> r | None -> store t word (find_new t word None)
+
+let find_mode t m word =
+  let key = word ^^ m.suffix in
+  match Tbl.find_opt t.cache key with Some r -> r | None -> store t key (find_new t word (Some m.flags))
 
 (* The word made of words that compound (COMPOUNDFLAG, or BEGIN, MIDDLE and
    END), from its part number index *)
@@ -421,19 +429,20 @@ let rec compound_of t word index depth =
   else begin
     let min_ = t.compound_min and n = len word in
     let defined = List.filter (fun f -> f <> undefined) in
+    let modes = defined [ t.any; (if index = 0 then t.begin_ else t.middle) ]
+    and last = defined [ t.any; t.end_ ] in
+    let modes = mode t modes and last = mode t last in
     let rec go i =
       if i > n - min_ then false
       else begin
         let head = slice ~stop:i word and rest = slice ~start:i word in
-        let modes = defined [ t.any; (if index = 0 then t.begin_ else t.middle) ] in
-        if List.is_empty modes || Option.is_none (find t ~mode:modes head) then go (i + 1)
+        if List.is_empty modes.flags || Option.is_none (find_mode t modes head) then go (i + 1)
         else begin
-          let last = defined [ t.any; t.end_ ] in
-          if not (List.is_empty last) && Option.is_some (find t ~mode:last rest) then true
+          if not (List.is_empty last.flags) && Option.is_some (find_mode t last rest) then true
           else begin
             (* (the rest capitalized in the dictionary: German nouns) *)
             let cap = upper (ch rest 0) ^^ slice ~start:1 rest in
-            if not (List.is_empty last) && not (Js.Str.equal cap rest) && Option.is_some (find t ~mode:last cap) then true
+            if not (List.is_empty last.flags) && not (Js.Str.equal cap rest) && Option.is_some (find_mode t last cap) then true
             else if compound_of t rest (index + 1) (depth + 1) then true
             else if not (Js.Str.equal cap rest) && compound_of t cap (index + 1) (depth + 1) then true
             else go (i + 1)
