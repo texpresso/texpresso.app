@@ -361,7 +361,7 @@ luatex_names() {
 # What they are made from: the engines, the script, the sample, the bundle
 luatex_key() {
   printf '%s %s\n' "$( (cd "$ENGINE_BUILD" && cat dluatex-bin.exe dluatex-node.js dluatex-node.wasm;
-    cat "$DEPLOY/luatex-format.sh" "$APP/manual.tex") | sha256sum | cut -c1-64)" "$(bundle_sum)"
+    cat "$DEPLOY/luatex-format.sh" "$DEPLOY/luatex-ja.tex" "$APP/manual.tex") | sha256sum | cut -c1-64)" "$(bundle_sum)"
 }
 luatex_fresh() {
   [ -f "$LFMT" ] && [ -f "$LTAR" ] && [ -f "$LDIR.stamp" ] && [ "$(cat "$LDIR.stamp")" = "$(luatex_key)" ]

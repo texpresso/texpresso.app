@@ -166,6 +166,15 @@ from the bundle (`luatexCache` in `app/config.js`). Each `.lua`
 of the bundle needs its `.luc`: otherwise luaotfload compiles it at every
 run, and the run writes it.
 
+luatexja keeps caches too (`luatex-cache/luatexja/*.luc`: the CID tables of
+Adobe-Japan1, JIS X 0208, kinsoku, its fonts). Without them, each run makes
+them again, and its Lua tables, freed in classes of the arena no other
+request takes, keep hundreds of MB of the compartment for as long as the
+run lives (a beamer document with luatexja: 1.4 GB, 830 MB with them): if
+the bundle has luatexja, `deploy/luatex-format.sh` makes them with
+`deploy/luatex-ja.tex`. The worker gives the caches a run writes to the next
+runs of the session (`engineFiles`).
+
 The documents are in XDV (`--output-format=xdv`, commode's
 `luatex-xdv.patch`): LuaTeX in its PDF mode, `\ifpdf` true, LaTeX's drivers
 those of LuaTeX (`luatex.def`, `l3backend-luatex`, hyperref's `hluatex`,

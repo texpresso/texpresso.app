@@ -13,6 +13,8 @@
 #   - the caches of the fonts SAMPLE.tex uses (fonts/otl/*.luc), made by
 #     the wasm engine (node): Lua bytecode depends on the size of size_t,
 #     and the format holds some too, so it is made by node as well.
+#   - if the bundle has luatexja, the caches of deploy/luatex-ja.tex: those
+#     of luatexja (luatexja/*.luc) and of its fonts, made the same way.
 # The other fonts are cached by the app as it runs, for its session.
 
 set -eu
@@ -29,6 +31,9 @@ rm -rf "$W"; mkdir -p "$W"; W=$(cd "$W" && pwd)
 ln -s "$BDIR" "$W/bundle"
 mkdir -p "$W/native" "$W/wasm" "$W/tree"
 cp "$SAMPLE" "$W/native/sample.tex"; cp "$SAMPLE" "$W/wasm/sample.tex"
+JA=$(dirname "$0")/luatex-ja.tex
+[ -f "$BDIR/luatexja.sty" ] || JA=
+[ -z "$JA" ] || cp "$JA" "$W/wasm/ja.tex"
 
 # step DIR LOG COMMAND...: in DIR, its output in LOG; the end of it if it fails
 step() {
@@ -74,12 +79,24 @@ mkdir "$W/wasm/out"
 step "$W/wasm" run.log env TEXPRESSO_OUTPUTS="$W/wasm/out" $NODE "$E/dluatex-node.js" texpresso.fmt sample.tex
 finished "$W/wasm/run.log"
 put_outputs "$W/wasm/out" "$W/tree"
+if [ -n "$JA" ]; then
+  echo "LuaTeX format of $BDIR: the caches of luatexja (wasm)"
+  mkdir "$W/wasm/out-ja"
+  step "$W/wasm" run-ja.log env TEXPRESSO_OUTPUTS="$W/wasm/out-ja" $NODE "$E/dluatex-node.js" texpresso.fmt ja.tex
+  finished "$W/wasm/run-ja.log"
+  put_outputs "$W/wasm/out-ja" "$W/tree"
+  [ -n "$(cd "$W/tree" && find luatex-cache/luatexja -name '*.luc' 2>/dev/null)" ] ||
+    { echo "$0: luatexja wrote no caches (see $W/wasm/run-ja.log)" >&2; exit 1; }
+fi
 # Each .lua of the caches needs its .luc, or luaotfload compiles it at every run
 missing=$(cd "$W/tree" && find luatex-cache -name '*.lua' | while read -r f; do
   [ -f "${f%.lua}.luc" ] || echo "$f"; done)
 [ -z "$missing" ] || { echo "$0: caches without their .luc: $missing" >&2; exit 1; }
-# luaotfload reads the .luc of a cache when there is one: its .lua is not sent
+# luaotfload reads the .luc of a cache when there is one: its .lua is not sent;
+# nor the .lua.gz of luatexja, which reads it when there is no .luc
 (cd "$W/tree" && find luatex-cache -name '*.lua' -exec rm {} +)
+(cd "$W/tree" && find luatex-cache -name '*.lua.gz' ! -path '*/names/*' | while read -r f; do
+  [ ! -f "${f%.lua.gz}.luc" ] || rm "$f"; done)
 
 # The same archive from the same files: sorted, no dates nor owners
 (cd "$W/tree" && find luatex-cache -type f | LC_ALL=C sort |

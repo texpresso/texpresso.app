@@ -296,10 +296,14 @@ let same (a : bytes) (b : bytes) =
   n = Brr.Tarray.length b && (let rec go i = i = n || (Js.byte a i = Js.byte b i && go (i + 1)) in go 0)
 
 (* The files TeX wrote (.aux, .toc...), to the page each time the document
-   is finished: those that changed, all of them the first time *)
-let post_outputs s =
+   is finished: those that changed, all of them the first time. The caches
+   luaotfload and luatexja made go to [engine_files], for the next runs of
+   the session, which would make them again. *)
+let post_outputs engine_files s =
   let first = Option.is_none s.outputs and outputs = Ordered.create () and put = ref [] in
   read_outputs s (fun path data ->
+      if String.starts_with ~prefix:"luatex-cache/" path && not (Js.Strings.mem engine_files path) then
+        Js.Strings.replace engine_files path (Brr.Tarray.slice data);
       match Option.bind s.outputs (fun o -> Ordered.find o path) with
       | Some old when same old data -> Ordered.set outputs path old
       | _ ->
@@ -679,8 +683,9 @@ let main bundles default_bundle =
     Prefetch.get prefetcher name in
 
   (* name → contents: the files given to the engine before those of the
-     bundle, the caches of luaotfload made with the LuaTeX format
-     (luatex_cache, an ustar archive: see deploy/luatex-format.sh) *)
+     bundle, the caches of luaotfload and luatexja made with the LuaTeX
+     format (luatex_cache, an ustar archive: see deploy/luatex-format.sh),
+     and those the runs of the session made (see post_outputs) *)
   let engine_files : bytes Js.Strings.t = Js.Strings.create 16 in
 
   (* -------------------------------------------------------------
@@ -706,7 +711,7 @@ let main bundles default_bundle =
   (* Called by the engine (host_poll): non-zero to stop it, or a promise of
      that with JSPI. *)
   let poll s reason cycle =
-    if reason = poll_done then post_outputs s;
+    if reason = poll_done then post_outputs engine_files s;
     if backend <> "jspi" then begin
       (* No way to receive changes: stop at the end of the document. *)
       if reason = poll_done then post [| "cmd", Jv.of_string "done"; "id", s.id |];
@@ -1131,7 +1136,7 @@ let main bundles default_bundle =
               let version = !files_version in
               if passes > max_restarts then begin
                 console_log "Worker: the outputs do not settle, stopping";
-                post_outputs s;
+                post_outputs engine_files s;
                 Fut.return (Ok (true, None))
               end else begin
                 console_log "Worker: restarting from scratch";
