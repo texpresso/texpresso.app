@@ -1,0 +1,163 @@
+(** What the extension (vscode_extension.ml) uses of the API of VS Code,
+    typed. Positions as VS Code has them: lines from 0, characters in
+    UTF-16 units. *)
+
+type uri
+type document
+type editor
+type folder
+type column
+type context
+type disposable
+
+type position = { line : int; character : int }
+type range = { start : position; stop : position }
+
+(** {1 Text} (columns: VS Code counts UTF-16 units, the tags code points,
+    the engine bytes) *)
+
+val code_points : Jstr.t -> int -> int
+(** The code points of the first units of a text *)
+
+val units : Jstr.t -> int -> int
+(** The units of the first code points of a text *)
+
+val utf8_length : Jstr.t -> int
+val units_of_bytes : Jstr.t -> int -> int
+(** The units of the first bytes (UTF-8) of a text *)
+
+(** {1 The workspace} *)
+
+val join : uri -> string -> uri
+val uri_key : uri -> string
+val parse_uri : string -> uri
+
+val config_string : string -> string
+(** A setting of texpresso. *)
+
+val config_bool : string -> bool
+
+val folder_of : uri -> folder option
+val same_folder : folder -> folder -> bool
+val folder_uri : folder -> uri
+val relative : uri -> Jstr.t
+(** The path of a file in its folder *)
+
+val documents : unit -> document list
+(** Those open *)
+
+val open_document : uri -> (document, Jv.Error.t) result Fut.t
+val find_files : folder -> exclude:string -> uri list Fut.t
+val read_file : uri -> Brr.Tarray.uint8 option Fut.t
+val write_file : uri -> string -> unit
+val insert : uri -> (position * string) list -> bool Fut.t
+(** Texts inserted in a document, as an edit of the workspace *)
+
+val on_change : (document -> unit) -> disposable
+val on_selection : (editor -> unit) -> disposable
+val on_active_editor : (editor option -> unit) -> disposable
+
+(** {1 Documents and editors} *)
+
+val uri : document -> uri
+val text : document -> Jstr.t
+val text_to : document -> position -> Jstr.t
+(** From the start *)
+
+val text_in : document -> range -> Jstr.t
+
+val line_count : document -> int
+val line_text : document -> int -> Jstr.t
+val position_at : document -> int -> position
+val word_at : document -> position -> range option
+val same_document : document -> document -> bool
+
+val active_editor : unit -> editor option
+(** (None while a webview has the focus) *)
+
+val visible_editors : unit -> editor list
+val document : editor -> document
+val selection : editor -> position * position
+(** anchor, head *)
+
+val set_selection : editor -> position -> position -> unit
+val reveal : editor -> range -> unit
+(** In the center if not on screen *)
+
+val column : editor -> column
+val show : ?column:column -> document -> (editor, Jv.Error.t) result Fut.t
+(** Shown, focused *)
+
+val replace_selection : editor -> Jstr.t -> unit
+val command : string -> unit
+(** Run, without arguments *)
+
+val symbols_text : uri -> string Fut.t
+(** The names of the symbols of a document, those nested in each in
+    parentheses: "A (b, c), D" (the tests) *)
+
+val error_message : string -> unit
+val open_external : Jstr.t -> unit
+
+(** {1 Problems} *)
+
+type severity = Error | Warning | Information
+type diagnostics
+
+val diagnostics : string -> diagnostics
+val set_diagnostics : diagnostics -> (uri * (range * Jstr.t * severity) list) list -> unit
+(** Those of each file, replacing all *)
+
+val disposable_of_diagnostics : diagnostics -> disposable
+
+(** {1 The status bar} *)
+
+type status
+val status_item : command:string -> status
+val set_status : status -> string option -> unit
+(** Shown with this text, or hidden *)
+
+val disposable_of_status : status -> disposable
+
+(** {1 Symbols} *)
+
+type symbol_kind = Module | Object
+type symbol = { name : Jstr.t; detail : string; kind : symbol_kind; range : range; head : range; children : symbol list }
+
+val document_symbols : language:string -> (document -> symbol list Fut.t) -> disposable
+
+(** {1 A webview panel, beside} *)
+
+type panel
+
+val panel : string -> title:string -> resources:uri list -> panel
+val webview_uri : panel -> uri -> string
+val csp_source : panel -> string
+val set_html : panel -> string -> unit
+val post : panel -> Jv.t -> unit
+val on_message : panel -> (Jv.t -> unit) -> unit
+val on_dispose : panel -> (unit -> unit) -> unit
+val reveal_panel : panel -> unit
+
+(** {1 The bundle of the extension} *)
+
+type bundle = { json : Jv.t; luatex : bool; origins : string list }
+(** As the BUNDLES of config.js (for the view), whether it has a LuaTeX
+    format, the origins of its addresses *)
+
+val read_bundle : uri -> (bundle, Jv.Error.t) result Fut.t
+
+(** {1 The extension} *)
+
+val extension_uri : context -> uri
+val subscribe : context -> disposable -> unit
+val command_handler : string -> (unit -> unit) -> disposable
+
+val activate : (context -> unit) -> unit
+(** The function VS Code calls *)
+
+(** {1 Timers} *)
+
+type timer
+val set_timeout : int -> (unit -> unit) -> timer
+val clear_timeout : timer -> unit

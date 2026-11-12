@@ -33,6 +33,7 @@ type drag = {
 type t = {
   preview : Preview.t; index : Page_index.t; editor : E.t; pages : El.t;
   resolve : Jstr.t -> Jstr.t; stale : unit -> bool; pending : unit -> bool;
+  on_mark : (int * string) option -> unit;
   (* where the caret was drawn, or where the pages were clicked last: of
      the places of a text written several times, the caret takes the one
      nearest it *)
@@ -138,7 +139,7 @@ let pressed t d =
 (* ----------------------------------------------------------------
    The mark *)
 
-let unmark t = Preview.mark t.preview None []
+let unmark t = Preview.mark t.preview None []; t.on_mark None
 let cursor_moved t = t.moved <- true
 
 (* The mark with the pages laid out, or the pages it needs *)
@@ -190,6 +191,7 @@ let mark_now t scroll =
               end;
               Preview.mark ~scroll:(scroll || t.moved) ~kind:!kind ~focus:(List.map xdv_rect caret.rects)
                 preview (Some caret.page) (List.map xdv_rect !rects);
+              t.on_mark (Some (caret.page, !kind));
               (match caret.rects with
                | c :: _ -> t.hint <- Some { page = caret.page; x = c.x0; y = (c.y0 +. c.y1) /. 2. }
                | [] -> ());
@@ -414,8 +416,8 @@ let listen t =
   List.iter (fun (target, name) -> D.on ~passive:true target name (fun _ -> close_menu t))
     [ D.window, "blur"; D.window, "resize"; pages, "scroll" ]
 
-let create ~preview ~index ~editor ~pages ~resolve ~stale ~pending ~menu () =
-  let t = { preview; index; editor; pages; resolve; stale; pending; hint = None; drag = None; moved = false;
+let create ~preview ~index ~editor ~pages ~resolve ~stale ~pending ~menu ?(on_mark = ignore) () =
+  let t = { preview; index; editor; pages; resolve; stale; pending; on_mark; hint = None; drag = None; moved = false;
             request = 0; hover = (0., 0.); hover_frame = D.no_frame;
             menu = El.div []; menu_items = []; menu_page = 0 } in
   build_menu t menu;

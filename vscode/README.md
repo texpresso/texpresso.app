@@ -26,8 +26,13 @@ sessions.
 - The extension sends the files of the workspace folder, then the texts
   as they are edited; the webview shows the pages (`TeXpresso: Show the
   pages`).
-- The cursor of the editor is marked on the pages; a click on the pages
-  puts the cursor at its source.
+- The pages are shown as in the app, with the same code (`page_bar.ml`,
+  `page_select.ml`): the bar (page, zoom), links, Ctrl + wheel and pinch;
+  the cursor and the selection of the editor marked on the pages; the
+  selection made from them (a click puts the caret at the character
+  clicked, a double-click selects the word, a triple-click the line, a
+  drag extends it, Shift extends the editor's), Ctrl+C there, their menu
+  (cut, copy, paste, undo, redo, select all, done by VS Code's editor).
 - The errors and warnings of a run are VS Code's problems; its sections
   and frames the outline (the document's symbols).
 - LuaLaTeX when the main file asks for it (`% !TEX program = lualatex` in
@@ -42,11 +47,16 @@ sessions.
   `app/config.js` served by `app/server.py` (it allows any origin), on an
   address other than localhost or 127.0.0.1, which VS Code's webview
   delays by 30 s for the requests of workers (its port mapping).
+- The code: the view (`vscode_view.ml`) and the extension
+  (`vscode_extension.ml`) handle typed values only; their messages are
+  `common/vscode_protocol.ml`, the webview's JavaScript
+  `vscode_webview.ml`, VS Code's API `vscode_api.ml`.
 - `test.sh`: VS Code and xvfb-run from nixpkgs, the extension in web mode
   (packed with the local app), a document shown, the cursor marked, an
-  edit with an error, the outline, the cache, a click on the pages
-  (`click.mjs`, through DevTools), a listing of minted, then LuaLaTeX
-  asked for (with the
+  edit with an error, the outline, the cache, a click and a double-click
+  on the pages (`click.mjs`, mouse events through DevTools: the caret, the
+  word, the selection marked), a listing of minted, then LuaLaTeX asked
+  for (with the
   LuaTeX format of a deployment's build, `build/deploy/formats/`, if
   there is one); no script from the server.
 
