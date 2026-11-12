@@ -103,14 +103,12 @@ let ai_status ?(error = false) text =
   Dom.set_text (el "ai-status") text;
   El.set_class (v "error") error (el "ai-status")
 
-(* AI assistance on or off (Settings): its tab in the panel, its button in
-   the sidebar *)
+(* AI assistance on or off (Settings): its tab in the panel (and the
+   buttons of the panel, see app_assistance.ml) *)
 let enable_ai () =
   let enabled = Js.truthy (Jv.get (Jv.get (settings ()) "ai") "enabled") in
   Option.iter (fun (p : Feedback.panel) -> p.enable "ai" enabled) !the_panel;
   El.set_class (v "ai") enabled (Document.body G.document);
-  Dom.set_prop (el "ai-sidebar") "hidden" (Jv.of_bool (not enabled));
-  Dom.set_prop (el "feedback-box") "hidden" (Jv.of_bool (not (Js.truthy (Config.get "FEEDBACK_URL")) && not enabled));
   Option.iter (fun (a : Assist.t) -> a.configured ()) !the_assist
 
 let fill_ai_provider () =

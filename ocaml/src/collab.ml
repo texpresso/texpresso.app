@@ -99,8 +99,10 @@ let get_user () =
     user
   end else user
 
+(* (uid: the browser's, as in the messages of the chat, see app_chat.ml) *)
 let user_state name color =
-  Jv.obj [| "name", name; "color", color; "colorLight", Jv.of_jstr (Jstr.append (str color) (v "33")) |]
+  Jv.obj [| "name", name; "color", color; "colorLight", Jv.of_jstr (Jstr.append (str color) (v "33"));
+            "uid", Jv.of_jstr (Feedback.browser_uid ()) |]
 
 (* -----------------------------------------------------------
    Signalling: a WebSocket per room, messages encrypted with AES-GCM
