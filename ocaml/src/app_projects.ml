@@ -41,7 +41,7 @@ let join_of text =
     | Some m -> Option.get (Js.group m 1)
     | None -> text in
   let code = Jv.to_jstr (Jv.call Jv.global "decodeURIComponent" [| Jv.of_jstr code |]) in
-  if Js.truthy (Collab.parse_join (Jv.of_jstr code)) then Some code else None
+  if Option.is_some (Collab.parse_join code) then Some code else None
 let join code = Jv.set (Jv.get Jv.global "location") "hash" (Jv.of_jstr (Jstr.append (v "#join=") code)) (* see hashchange *)
 let ask_join () =
   match prompt "Paste the link of the shared project:" Jstr.empty with
@@ -131,7 +131,8 @@ and delete p : unit Fut.or_error =
   else begin
     (try ignore (Jv.call (Local_storage.storage ()) "removeItem" [| Jv.of_jstr (ai_conversation_key (id_of p)) |])
      with Jv.Error _ -> ());
-    let forget share = if Js.truthy share then Fut.map (fun () -> Ok ()) (Collab.forget_share share) else ok () in
+    let forget share = match Collab_protocol.Share.of_jv share with
+      | Some share -> Fut.map (fun () -> Ok ()) (Collab.forget_share share) | None -> ok () in
     if not (is_current p) then begin
       let* () = forget (Jv.get p "share") in
       let* () = Project.delete_project (id_of p) in

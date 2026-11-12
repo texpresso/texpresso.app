@@ -69,14 +69,14 @@ let console_api () =
     "setKeyboard", Jv.callback ~arity:1 (fun h -> App_layout.set_keyboard (Jv.to_float h); Jv.undefined);
     "settings", App.settings ();
     "shared", thunk (fun () -> match App.shared () with
-      | Some sh -> Jv.obj [| "peers", Jv.of_int (Collab.peers sh); "users", Jv.of_list Fun.id (Collab.users sh);
-                             "kept", Collab.kept sh |]
+      | Some sh -> Jv.obj [| "peers", Jv.of_int (Collab.peers sh); "users", Jv.of_list Collab_protocol.User.to_jv (Collab.users sh);
+                             "kept", Js.nullable Collab_protocol.Room.to_jv (Collab.kept sh) |]
       | None -> Jv.null);
     "startSharing", thunk (fun () -> unit_promise App_sharing.start_sharing);
     "stopSharing", thunk (fun () -> unit_promise App_sharing.stop_sharing);
     "shareLink", thunk (fun () ->
         let share = Jv.get project "share" in
-        if Js.truthy share then Jv.of_jstr (Collab.share_link share) else share);
+        match Collab_protocol.Share.of_jv share with Some s -> Jv.of_jstr (Collab.share_link s) | None -> share);
     "dvi", thunk (fun () -> Brr.Tarray.to_jv (Output.data App.dvi));
     "outputs", thunk (fun () -> Jv.obj [| "log", output_js App.log; "terminal", output_js App.terminal;
                                         "diag", output_js App.diag |]);
