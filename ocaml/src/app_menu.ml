@@ -90,13 +90,14 @@ let menus () =
       item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:(click "toggle-bottom");
       item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> open_panel "ai");
       Menubar.Separator;
-      item "Zoom in" ~action:(click "zoom-in");
-      item "Zoom out" ~action:(click "zoom-out");
-      item "Fit width" ~action:(set_zoom "fit-width");
-      item "Fit page" ~action:(set_zoom "fit-page");
+      (* the preview *)
+      item "Zoom" ~submenu:[ item "Zoom in" ~action:(click "zoom-in");
+                             item "Zoom out" ~action:(click "zoom-out");
+                             item "Fit width" ~action:(set_zoom "fit-width");
+                             item "Fit page" ~action:(set_zoom "fit-page") ];
       item "Slides (one at a time)" ~checked:(pressed "slides") ~action:(click "slides");
-      Menubar.Separator;
       item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_bool "cursor" (not (cursor ())));
+      Menubar.Separator;
       item "Theme" ~submenu:(List.map (fun (value, label) ->
           item label ~checked:(Js.Str.equal theme (v value)) ~action:(fun () -> change_setting "theme" (App_settings.Value (v value))))
           [ "auto", "Auto (as the system)"; "light", "Light"; "dark", "Dark" ]);
