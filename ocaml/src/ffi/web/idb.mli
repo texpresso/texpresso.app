@@ -87,10 +87,10 @@ module Value : sig
   val of_json : Json_value.t -> t
   val to_json : t -> Json_value.t
 
-  (** {2 Bridges}
+  (** {2 For the bindings}
 
-      For the sections that still handle values as JavaScript (until
-      they are typed). *)
+      The values as JavaScript has them (in the objects of Project_api,
+      Collab_protocol, Sync_link, Fs_access, Console_api). *)
 
   val of_jv : Jv.t -> t
   val to_jv : t -> Jv.t

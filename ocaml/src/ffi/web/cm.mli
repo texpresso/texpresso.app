@@ -2,8 +2,7 @@
     as abstract types, and what the app does with them (the editor, its
     states and texts, transactions and their changes, extensions,
     decorations, plugins). index.html imports the bundle and gives it once
-    ({!set_bundle}, as texpresso_ocaml.codemirror(cm)). (Cm_jv converts
-    them for the sections not typed yet.) *)
+    ({!set_bundle}, as texpresso_ocaml.codemirror(cm)). *)
 
 val set_bundle : Exports.t
 (** The function of JavaScript that sets the bundle. *)
