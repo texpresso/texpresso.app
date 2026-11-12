@@ -7,6 +7,13 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Joining a shared project without an address bar**: the installed app
+  (display standalone) has none to paste a link in. Project ▸ Join a
+  shared project… takes the link (or its code); the manifest asks for
+  links to open in the app (`handle_links`, Chrome and Edge), in its
+  window (`launch_handler` focus-existing, the link read from
+  `launchQueue`); and the share dialog has Send… (the system's share
+  sheet) where there is one.
 - **A chat for shared projects**: a Chat tab in the panel (with Feedback
   and AI), and a button below the files, while the project is shared.
   Messages are in the project's Yjs document (an array `chat`, the last

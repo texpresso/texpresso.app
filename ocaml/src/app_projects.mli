@@ -26,4 +26,8 @@ val use_bundle : Jstr.t -> Jstr.t -> unit Fut.or_error
 val use_engine : Jstr.t -> Jstr.t -> unit Fut.or_error
 (** [use_engine name why]: the same with another engine *)
 
+val ask_join : unit -> unit
+(** Join a shared project from its link, pasted (the installed app has no
+    address bar) *)
+
 val setup : unit -> unit
