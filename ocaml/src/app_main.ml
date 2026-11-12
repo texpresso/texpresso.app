@@ -130,6 +130,8 @@ let main () : unit Fut.or_error =
   let* () = App_lock.setup () in
   App_settings.setup ();
   App_sharing.setup ();
+  (* The chat of the panel, while the project is shared *)
+  App_chat.setup ();
   App_outputs.setup ();
   App_outline.setup ();
   App_engine.setup ();

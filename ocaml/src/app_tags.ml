@@ -425,6 +425,8 @@ let open_preview_menu e =
               | _ -> (match Dom.data b "ai" with Some a when Js.Str.equal a (v "selection") -> not text | _ -> false) in
             Dom.set_prop b "disabled" (Jv.of_bool disabled))
           (Dom.query_all menu "button");
+        List.iter (fun e -> Dom.set_prop e "hidden" (Jv.of_bool (Option.is_none (shared ()) || Option.is_none !chat_place)))
+          (Dom.query_all menu ".chat-only");
         Dom.set_prop menu "hidden" Jv.false';
         let w = num (Dom.get_prop menu "offsetWidth") and h = num (Dom.get_prop menu "offsetHeight") in
         let iw = num (Jv.get win "innerWidth") and ih = num (Jv.get win "innerHeight") in
@@ -611,6 +613,13 @@ let setup () =
     [ "Check the layout of this page with AI", (fun () ->
           Printf.sprintf "Check the layout of page %d: is anything wrong (overfull lines, overflowing content, bad breaks, misplaced figures)? Say what, and how to fix it." (!menu_page + 1));
       "Explain the selection with AI", (fun () -> "Explain the selected text.") ];
+  (* (shared: the place to the chat) *)
+  let chat = Dom.el "button" in
+  El.set_at (v "role") (Some (v "menuitem")) chat;
+  Dom.set_prop chat "className" (Jv.of_string "chat-only");
+  ignore (Jv.call (El.to_jv chat) "append" [| Jv.of_string "Send this place to the chat" |]);
+  Dom.on' chat Ev.click (fun _ -> close_preview_menu (); Option.iter (fun f -> f ()) !chat_place);
+  El.prepend_children menu [ chat; (let hr = Dom.el "hr" in Dom.set_prop hr "className" (Jv.of_string "chat-only"); hr) ];
   let in_document doc =
     if not (Jv.strict_equal (Jv.get (El.to_jv menu) "ownerDocument") doc) then ignore (Jv.call (Jv.get doc "body") "append" [| El.to_jv menu |]);
     let documents = Lazy.force menu_documents in

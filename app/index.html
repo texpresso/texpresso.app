@@ -299,7 +299,7 @@
   #output-dialog { max-width: min(48rem, calc(100vw - 3rem)); }
   #output-text { max-height: 60vh; overflow: auto; margin: 0; padding: .5rem; font-size: .8rem; background: var(--hover);
                  border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  #ai-sidebar { width: 100%; padding: .3rem; margin-top: .3rem; }
+  #ai-sidebar, #chat-sidebar { width: 100%; padding: .3rem; margin-top: .3rem; }
   #feedback-sidebar { width: 100%; padding: .3rem; background: var(--beta); border-color: var(--beta-edge); }
   #feedback-sidebar:hover { filter: brightness(.96); }
   /* Once the chat is closed: where it is still */
@@ -343,6 +343,17 @@
     background: var(--info); border-color: var(--info); color: white; }
   #feedback-dialog .compose .send:disabled { opacity: .4; }
   #feedback-dialog .foot { margin: 0; padding: 0 .8rem .45rem; color: var(--muted); font-size: .72rem; }
+  /* The chat (ocaml/src/app_chat.ml): who wrote, the place pointed to */
+  #feedback-dialog .msg .who { display: block; font-size: .75rem; font-weight: 600; color: var(--color); }
+  #feedback-dialog .msg .place, #feedback-dialog .attached span { display: block; margin-top: .25rem; padding: .1rem .4rem;
+    border: 1px solid currentColor; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: .78rem;
+    text-align: left; cursor: pointer; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  #feedback-dialog .msg .place:hover, #feedback-dialog .attached span:hover { opacity: 1; }
+  #feedback-dialog .attached { display: flex; align-items: center; gap: .3rem; padding: .3rem .5rem 0; color: var(--info); }
+  #feedback-dialog .attached[hidden] { display: none; }
+  #feedback-dialog .attached span { flex: 1; margin: 0; }
+  #feedback-dialog .compose .attach { border: none; background: none; padding: .3rem; flex: none; }
+  #preview-menu [hidden] { display: none; }
   #feedback-dialog .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
   @media (max-width: 600px) { #feedback-dialog { inset: auto .5rem .5rem .5rem; width: auto; } }
   /* Moved by the header, resized by the grips at its corners (ocaml/src/feedback.ml,
@@ -368,7 +379,7 @@
   #feedback-dialog > header .tabs button { font-size: .8rem; padding: .15rem .5rem; border-radius: 4px; color: inherit; }
   #feedback-dialog > header .tabs button[aria-selected=true] { background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
   #feedback-dialog[data-tab=ai] { width: min(30rem, calc(100vw - 2rem)); height: min(40rem, calc(100vh - 5rem)); }
-  #feedback-dialog[data-tab=ai] > header { background: var(--hover); }
+  #feedback-dialog[data-tab=ai] > header, #feedback-dialog[data-tab=chat] > header { background: var(--hover); }
   /* (ocaml/src/assist.ml) the answers as markdown, the tools called */
   #feedback-dialog .answer { max-width: 100%; box-sizing: border-box; }
   #feedback-dialog .answer pre { margin: .3rem 0; padding: .35rem .5rem; background: var(--bg); border-radius: 4px;
@@ -718,6 +729,7 @@
     <div id="feedback-box" hidden>
       <button id="feedback-sidebar" title="TeXpresso is in beta: tell us what works and what does not" hidden>Send feedback</button>
       <button id="ai-sidebar" title="Ask the model of your provider about the document (Settings, AI assistance)" hidden>AI assistance</button>
+      <button id="chat-sidebar" title="Write to the people editing this project" hidden>Chat</button>
     </div>
     <div class="hint">Drop files, folders or a .zip (or arXiv's .tar.gz) anywhere to add them.
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>
@@ -920,10 +932,20 @@
 <dialog id="feedback-dialog" aria-label="Feedback and AI assistance">
   <header title="Show or hide the conversation"><div><strong></strong><small></small></div>
     <nav class="tabs" role="tablist" hidden>
+      <button type="button" role="tab" data-tab="chat" title="Write to the people editing this project">Chat</button>
       <button type="button" role="tab" data-tab="feedback" title="Tell us what works and what does not">Feedback</button>
       <button type="button" role="tab" data-tab="ai" title="Ask the model of your provider about the document">AI</button>
     </nav>
     <button class="close" title="Close (Esc)" aria-label="Close">×</button></header>
+  <section class="pane" data-tab="chat" data-title="Chat" data-subtitle="with the people editing this project" hidden>
+    <div class="log" role="log" aria-live="polite"></div>
+    <div class="attached" hidden><span title="Show this place in the editor"></span><button type="button" class="drop" title="Remove" aria-label="Remove">×</button></div>
+    <form class="compose">
+      <button type="button" class="attach" title="Point to the cursor or the selection of the editor (also in the menu of the editor and of the preview)" aria-label="Attach the place of the cursor">📍</button>
+      <textarea name="message" rows="1" maxlength="4000" placeholder="Write to the others…" aria-label="Message"></textarea>
+      <button class="send" title="Send (Enter; Shift+Enter: new line)" aria-label="Send" disabled>➤</button>
+    </form>
+  </section>
   <section class="pane" data-tab="feedback" data-title="TeXpresso" data-subtitle="beta · we read every message" hidden>
     <div class="log" role="log" aria-live="polite"></div>
     <form class="compose">
