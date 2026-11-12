@@ -46,8 +46,8 @@
   /* The preview detached (app_preview.ml): its pane alone in a window of
      its own; here, the editor alone */
   body.preview-window #preview { flex: 1; }
-  body.preview-detached #panes, body.preview-detached #views [data-view=both],
-  body.preview-detached #views [data-view=pdf], body[data-layout=single] #detach { display: none; }
+  body.preview-detached #views [data-view=both], body.preview-detached #views [data-view=pdf],
+  body:not(.preview-window) #detach { display: none; }
   button, select, input { font: inherit; }
   button { border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
   button:hover:not(:disabled) { background: var(--hover); }
@@ -687,7 +687,9 @@
   <span id="notice" aria-live="polite"></span>
   <!-- (right of the notice, which takes the room left: at the right) -->
   <span id="panes" role="group" aria-label="Panes"><button data-panes="edit" title="The editor only">Edit</button><button
-    data-panes="both" title="The editor and the preview">Both</button><button data-panes="pdf" title="The preview only">PDF</button></span>
+    data-panes="both" title="The editor and the preview">Both</button><button
+    data-panes="window" title="The preview in a window of its own (for another screen or a projector), the editor here">Window</button><button
+    data-panes="pdf" title="The preview only">PDF</button></span>
   <button class="secondary" id="feedback-open" title="TeXpresso is in beta: tell us what works and what does not" hidden>Feedback</button>
   <button class="icon secondary in-menu" id="settings" title="Settings" aria-label="Settings">⚙</button>
   <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
@@ -766,7 +768,7 @@
       <span class="title"></span>
       <button class="icon" id="slides" aria-pressed="false" title="Slides: one slide at a time, following the frame being edited (for beamer)">▭</button>
       <button class="icon" id="present" title="Present: slides in full screen (arrows to move, Esc to leave)" hidden>⛶</button>
-      <button class="icon" id="detach" title="Detach the preview: in a window of its own (to move to another screen or a projector)" aria-pressed="false">⧉</button>
+      <button class="icon" id="detach" title="Put the preview back in the main window" aria-pressed="false">⧉</button>
       <button class="icon" id="zoom-out" title="Zoom out">−</button>
       <select id="zoom" aria-label="Zoom">
         <option value="fit-width">Fit width</option>

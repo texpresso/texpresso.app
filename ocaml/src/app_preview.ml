@@ -82,7 +82,8 @@ let project_name () = (project ()).name
    window of its own (another screen, a projector), the editor alone here.
    The pane moves with its listeners; the stylesheets of the page are
    copied there and the theme follows. Its button, in the bar, puts it back,
-   as closing the window does. Keys the pane does not take go to the page
+   as closing the window does, or another choice of Edit · Both · PDF ·
+   Window (app_layout.ml). Keys the pane does not take go to the page
    (its shortcuts). *)
 module Detach = struct
   let win = ref Jv.null
@@ -91,11 +92,9 @@ module Detach = struct
 
   let is_open () = Js.truthy !win && not (Js.truthy (Jv.get !win "closed"))
 
+  (* (its button, in the bar there, puts it back) *)
   let show_state () =
-    let b = el "detach" in
-    El.set_at (v "aria-pressed") (Some (v (if !preview_detached then "true" else "false"))) b;
-    Dom.set_prop b "title" (Jv.of_string (if !preview_detached then "Put the preview back in this window"
-                                          else "Detach the preview: in a window of its own (to move to another screen or a projector)"))
+    El.set_at (v "aria-pressed") (Some (v (if !preview_detached then "true" else "false"))) (el "detach")
 
   let layout_changed () =
     App_layout.apply_layout ();
@@ -223,6 +222,7 @@ let setup () =
   the_viewer := Some viewer;
   Dom.on' (el "detach") Ev.click (fun _ -> Detach.toggle ());
   focus_preview_window := Detach.focus;
+  detach_preview := (fun on -> if on then Detach.detach () else Detach.attach ());
   ignore (Ev.listen (Ev.Type.void (v "pagehide"))
             (fun _ -> if Detach.is_open () then ignore (Jv.call !Detach.win "close" [||]))
             (Window.as_target G.window));

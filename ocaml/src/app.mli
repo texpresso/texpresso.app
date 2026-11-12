@@ -192,6 +192,9 @@ val preview_detached : bool ref
 val focus_preview_window : (unit -> unit) ref
 (** That window brought to the front *)
 
+val detach_preview : (bool -> unit) ref
+(** The preview put in its window (true), or back (false) *)
+
 val mark_state : string ref
 (** The state of the document shown in the header: "busy", "ok" or
     "error" *)

@@ -109,7 +109,8 @@ let apply_layout () =
             [| Jv.of_string "--header"; Jv.of_string (Js.num_str (Jv.to_float (Jv.get header "offsetHeight")) ^ "px") |]);
   let sidebar = if Jv.is_null (lget "sidebar") then "13rem" else Dom.px (limit_sidebar (Jv.to_float (lget "sidebar"))) in
   let both = if !mode = "wide" then panes = "both" else view_is "both" in
-  List.iter (fun b -> pressed b (some_is panes (Option.map Jstr.to_string (Dom.data b "panes")))) (Dom.query_all body "#panes button");
+  List.iter (fun b -> pressed b (some_is (if !preview_detached then "window" else panes) (Option.map Jstr.to_string (Dom.data b "panes"))))
+    (Dom.query_all body "#panes button");
   let files = !mode = "wide" && not (Js.truthy (lget "filesHidden")) in
   El.set_class (v "files-hidden") (not files) body;
   place_drawer both (if !mode = "wide" then panes else Option.value ~default:"" !view);
@@ -146,13 +147,18 @@ let set_view v' =
     if v' = "edit" || v' = "both" then request_measure ()
   end
 
-(* The panes of the wide layout: 'edit', 'both' or 'pdf' *)
+(* The panes of the wide layout: 'edit', 'both' or 'pdf'; or 'window', the
+   preview in a window of its own (not kept: opening a window needs a
+   click), the editor here *)
 let set_panes panes =
+  if panes = "window" then (if not !preview_detached then !detach_preview true)
+  else begin
   lset "panes" (Jv.of_string panes);
   save_layout ();
-  apply_layout ();
+  if !preview_detached then !detach_preview false else apply_layout ();
   if panes <> "pdf" then request_measure ();
   if panes = "edit" then ignore (Jv.call (editor ()) "focus" [||])
+  end
 
 (* Show the editor or the preview, if hidden *)
 let reveal pane =
