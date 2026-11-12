@@ -35,7 +35,7 @@ let shown () =
   Js.truthy (Dom.get_prop dialog "open") && not (El.class' (v "collapsed") dialog)
   && Jv.strict_equal (Jv.get (Dom.get_prop dialog "dataset") "tab") (Jv.of_string "chat")
 
-let me m = Js.Str.equal (str (Jv.get m "uid")) (Feedback.browser_uid ())
+let me_in sh m = Js.Str.equal (str (Jv.get m "uid")) (Collab.member_id sh.Collab.share)
 let messages c = Jv.to_list Fun.id (Jv.call c.messages "toArray" [||])
 let at m = Jv.to_float (Jv.get m "at")
 
@@ -43,7 +43,7 @@ let at m = Jv.to_float (Jv.get m "at")
    (messages loaded again from the browser's copy are not new) *)
 let read_key c = "texpresso.chat.read." ^ Jv.to_string (Jv.get c.sh.share "room")
 let read_upto c = match Dom.get_item (read_key c) with Some s -> Js.number s | None -> 0.
-let is_new c m = not (me m) && at m > read_upto c
+let is_new c m = not (me_in c.sh m) && at m > read_upto c
 let unread c = List.length (List.filter (is_new c) (messages c))
 
 let show_unread () =
@@ -67,7 +67,7 @@ let mark_read () =
     end
   | _ -> ()
 
-(* The people, by the uid of their browser: their name and color now, as
+(* The people, by their id in the project (Collab.member_id): their name and color now, as
    those online show them, else as their last message *)
 let people c =
   let t = Hashtbl.create 8 in
@@ -180,7 +180,7 @@ let render () =
             last_day := Some d;
             [ Dom.el ~cls:"day" ~text:(if Js.Str.equal d (day (now ())) then v "Today" else d) "div" ]
           end in
-        let mine = me m in
+        let mine = me_in c.sh m in
         let b = Dom.el ~cls:(if mine then "msg me" else "msg them") "div" in
         if not mine && at > fresh then El.set_class (v "fresh") true b;
         let user = user_of people m in
@@ -214,7 +214,7 @@ let send text =
     let user = Collab.get_user () in
     let m = Jv.obj [|
         "id", Jv.call (Jv.get Jv.global "crypto") "randomUUID" [||];
-        "at", Jv.of_float (now ()); "uid", Jv.of_jstr (Feedback.browser_uid ());
+        "at", Jv.of_float (now ()); "uid", Jv.of_jstr (Collab.member_id c.sh.share);
         "user", Jv.obj [| "name", Jv.get user "name"; "color", Jv.get user "color" |];
         "text", Jv.of_jstr text;
         "place", (match !attached with Some p -> p | None -> Jv.null) |] in

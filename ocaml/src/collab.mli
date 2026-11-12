@@ -34,6 +34,11 @@ val parse_join : Jv.t -> Jv.t
 val forget_share : Jv.t -> unit Fut.t
 (** Forget the document of a share kept in this browser. *)
 
+val member_id : Jv.t -> Jstr.t
+(** The id of this browser in a share, its own (random, kept per room): in
+    the awareness and the messages of the chat; not linked to other
+    projects nor to the id of feedback (Feedback.browser_uid). *)
+
 val get_user : unit -> Jv.t
 (** The user of this browser, as other peers see them: [{ name, color }] (a
     guest with a random color the first time). *)
