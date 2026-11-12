@@ -38,6 +38,43 @@ type change = { put : Jstr.t list; remove : Jstr.t list; main_changed : bool }
 
 val change : ?put:Jstr.t list -> ?remove:Jstr.t list -> ?main_changed:bool -> unit -> change
 
+(** {2 The meta}
+
+    The state of the page kept with a project (its fields, in the order
+    they came: the console and the tests read it as such). *)
+
+(** The zoom of the preview: fit-width, fit-page (names), or a scale. *)
+type zoom = Zoom_name of Jstr.t | Zoom_scale of float
+
+(** The place of the editor in a file: the line at the top, the cursor. *)
+type view = { top : int; head : int }
+
+type meta = private {
+  mutable main : Jstr.t option;                  (** the main file (null: None) *)
+  mutable open_ : Jstr.t option;                 (** the file open *)
+  mutable folders : Jstr.t list option;          (** the empty folders *)
+  mutable zoom : zoom option;
+  mutable slides : bool option;                  (** slides shown or not (None: by the document) *)
+  mutable views : (Jstr.t * view) list option;   (** path → its place *)
+  mutable hidden : (Jstr.t * bool) list option;  (** path → hidden or shown in the files pane *)
+  mutable hide_aux : bool option;                (** the auxiliary files hidden *)
+  mutable other : (Jstr.t * Idb.value) list;     (** the fields not known (or of another type), as they are *)
+  mutable keys : Jstr.t list;                    (** the names of the fields, in their order *)
+}
+
+(** A field of the meta, set. *)
+type meta_field =
+  | Open of Jstr.t option
+  | Folders of Jstr.t list
+  | Zoom of zoom
+  | Slides of bool
+  | Views of (Jstr.t * view) list
+  | Hidden of (Jstr.t * bool) list
+  | Hide_aux of bool
+
+val encode_meta : meta -> Idb.value
+(** The meta as JavaScript, as IndexedDB keeps it ([{ main, open, ... }]). *)
+
 (** An open project (read only outside: changed through the functions
     below). *)
 type t = private {
@@ -49,7 +86,7 @@ type t = private {
   mutable engine : Jstr.t;           (** its engine (ENGINES of config.js) *)
   mutable record : Idb.value;
   files : Brr.Tarray.uint8 Js_map.t; (** path → bytes, in the order they came *)
-  mutable meta : Idb.value;          (** [{ main, open, folders, zoom... }] *)
+  mutable meta : meta;
   listeners : (change -> unit) Dynarray.t;
   unsaved : Brr.Tarray.uint8 option Js.Tbl.t;
   mutable meta_unsaved : bool;
@@ -127,8 +164,8 @@ val rename_all : t -> (Jstr.t * Jstr.t) list -> unit
 
 val set_main : ?silent:bool -> t -> Jstr.t option -> unit
 
-val set_meta : t -> Idb.value -> unit
-(** Fields of the meta, set ([Object.assign]). *)
+val set_meta : t -> meta_field list -> unit
+(** Fields of the meta, set in this order ([Object.assign]). *)
 
 val set_folders : t -> Jstr.t list -> unit
 (** The empty folders (see {!folders}). *)
@@ -175,11 +212,11 @@ val set_name_of : Jstr.t -> Jstr.t -> unit Fut.or_error
 val delete_project : Jstr.t -> unit Fut.or_error
 (** The project of this id, with its entries of the state store. *)
 
-val bundle_name : Idb.value -> Jstr.t
+val bundle_name : Jstr.t option -> Jstr.t
 (** The bundle of a record: recorded under a former name, or none (the
     projects made before bundles had names). *)
 
-val engine_name : Idb.value -> Jstr.t
+val engine_name : Jstr.t option -> Jstr.t
 (** The engine of a record: XeLaTeX (DEFAULT_ENGINE) for those made before
     there was a choice, and for an engine this version does not know. *)
 

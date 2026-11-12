@@ -8,6 +8,7 @@
 (** A bundle of config.js, its addresses resolved. *)
 type bundle = {
   name : string;
+  title : string;  (** (its name if it has none) *)
   files : string;
   list : string;
   deps : string option;
@@ -21,6 +22,12 @@ type bundles
 
 val bundle : bundles -> string option -> bundle option
 (** [bundles.get(name)] (None: [get(null)]). *)
+
+val bundle_list : bundles -> bundle list
+(** [bundles.values()], in their order. *)
+
+val bundles_of_jv : Jv.t -> bundles
+(** The Map of config.js (BUNDLES), for {!Config}. *)
 
 val set_main : (bundles -> string -> unit) -> unit
 (** [texpresso_ocaml.worker.main(bundles, default)], which worker.js (or

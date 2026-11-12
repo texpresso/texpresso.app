@@ -554,7 +554,7 @@ let start_worker () =
   ready := false;
   Option.iter (fun f -> f (Jv.obj [| "pdf", Jv.null; "log", Jv.of_string ""; "message", Jv.of_string "the engine was restarted" |])) !exported;
   let params = Jv.new' (Jv.get Jv.global "URLSearchParams") [| Jv.get (Jv.get Jv.global "location") "search" |] in
-  ignore (Jv.call params "set" [| Jv.of_string "bundle"; Jv.get ((bundle ())) "name" |]);
+  ignore (Jv.call params "set" [| Jv.of_string "bundle"; Jv.of_string (bundle ()).name |]);
   let engine = (Jv.of_jstr (engine ())) in
   if not (strict engine (Jv.of_string "xetex")) then ignore (Jv.call params "set" [| Jv.of_string "engine"; engine |]);
   worker := Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_jstr (Jstr.append (v "worker.js?") (str params));

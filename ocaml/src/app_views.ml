@@ -10,7 +10,8 @@ let scrolls = Jv.new' (Jv.get Jv.global "Map") [||] (* path → { effect, doc } 
 let view_timer = ref Jv.null
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
-let meta () = Untyped.jv (project ()).meta
+let views () = Option.value ~default:[] (project ()).meta.views
+let view_of path = List.find_map (fun (p, w) -> if Js.Str.equal p path then Some w else None) (views ())
 let scroll_into_view pos o = Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj o |]
 let line_of doc n = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min n (Jv.to_int (Jv.get doc "lines")))) |]
 
@@ -27,17 +28,15 @@ let save_view () =
     let block = Jv.call ed "lineBlockAtHeight" [| Jv.of_float height |] in
     let top = Jv.to_int (Jv.get (Jv.call doc "lineAt" [| Jv.get block "from" |]) "number") in
     let head = Jv.to_int (Jv.get (Jv.get (Jv.get state "selection") "main") "head") in
-    let views = Jv.get (meta ()) "views" in
-    let old = if Jv.is_none views then Jv.undefined else Jv.get' views (Jv.to_jstr path) in
-    if not (Js.truthy old && Jv.strict_equal (Jv.get old "top") (Jv.of_int top) && Jv.strict_equal (Jv.get old "head") (Jv.of_int head)) then begin
-      let fresh = Jv.obj [||] in
-      if not (Jv.is_none views) then
-        List.iter (fun e ->
-            let p = Jv.Jarray.get e 0 in
-            if has_file (Jv.to_jstr p) then Jv.set' fresh (Jv.to_jstr p) (Jv.Jarray.get e 1))
-          (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| views |]));
-      Jv.set' fresh (Jv.to_jstr path) (Jv.obj [| "top", Jv.of_int top; "head", Jv.of_int head |]);
-      Project.set_meta (project ()) (Untyped.value (Jv.obj [| "views", fresh |]))
+    let path = Jv.to_jstr path in
+    if not (match view_of path with Some w -> w.top = top && w.head = head | None -> false) then begin
+      let fresh = List.filter (fun (p, _) -> has_file p) (views ()) in
+      let view = { Project.top; head } in
+      let fresh =
+        if List.exists (fun (p, _) -> Js.Str.equal p path) fresh
+        then List.map (fun (p, w) -> p, if Js.Str.equal p path then view else w) fresh
+        else fresh @ [ path, view ] in
+      Project.set_meta (project ()) [ Views fresh ]
     end
   end
 
@@ -49,17 +48,15 @@ let restore_view path fresh =
   if not (Jv.is_none scroll) && Jv.strict_equal (Jv.get scroll "doc") doc then
     ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", Jv.get scroll "effect" |] |])
   else
-    let views = Jv.get (meta ()) "views" in
-    let view = if Jv.is_none views then Jv.undefined else Jv.get' views (Jv.to_jstr path) in
-    if not (Js.truthy view) then
+    match view_of (Jv.to_jstr path) with
+    | None ->
       ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", scroll_into_view 0 [| "y", Jv.of_string "start" |] |] |])
-    else begin
-      let top = Jv.get (line_of doc (Jv.to_int (Jv.get view "top"))) "from" in
+    | Some view ->
+      let top = Jv.get (line_of doc view.top) "from" in
       ignore (Jv.call ed "dispatch" [| Jv.obj [|
-          "selection", (if fresh then Jv.obj [| "anchor", Jv.of_int (Int.min (Jv.to_int (Jv.get view "head")) (Jv.to_int (Jv.get doc "length"))) |]
+          "selection", (if fresh then Jv.obj [| "anchor", Jv.of_int (Int.min view.head (Jv.to_int (Jv.get doc "length"))) |]
                         else Jv.undefined);
           "effects", scroll_into_view (Jv.to_int top) [| "y", Jv.of_string "start"; "yMargin", Jv.of_int 0 |] |] |])
-    end
 
 (* Preview of files that are not text *)
 let binary_url = ref Jv.null
@@ -118,7 +115,7 @@ let open_file path line column =
   if Js.truthy current && Jv.to_bool (Jv.call states "has" [| current |]) then
     ignore (Jv.call states "set" [| current; Jv.get ed "state" |]);
   the_open_path := (let p = path in if Jv.is_none p then None else Some (Jv.to_jstr p));
-  Project.set_meta (project ()) (Untyped.value (Jv.obj [| "open", path |]));
+  Project.set_meta (project ()) [ Open (if Jv.is_none path then None else Some (Jv.to_jstr path)) ];
   Dom.set_text (el "file-title") (if Jv.is_none path then v "No file" else str path);
   let data = if Js.truthy path then file (Jv.to_jstr path) else None in
   let text = Js.truthy path && Project.is_text (Jv.to_jstr path) data in

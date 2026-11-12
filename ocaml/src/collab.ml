@@ -550,11 +550,11 @@ let on_remote_meta t =
       (match name with Some name when not (Js.Str.equal name project.name) -> t.on_name name | _ -> ());
       (* Once the document has come (with a name): shared before bundles
          had names, it has none *)
-      let bundle = Project.bundle_name (Untyped.meta_string (Yjs.Map.string t.meta "bundle")) in
+      let bundle = Project.bundle_name (match Yjs.Map.string t.meta "bundle" with Yjs.Map.String s -> Some s | _ -> None) in
       let same_bundle = Js.Str.equal bundle project.bundle in
       if named && not same_bundle then t.on_bundle bundle;
       (* (none: shared before there was a choice, XeLaTeX) *)
-      let engine = Project.engine_name (Untyped.meta_string (Yjs.Map.string t.meta "engine")) in
+      let engine = Project.engine_name (match Yjs.Map.string t.meta "engine" with Yjs.Map.String s -> Some s | _ -> None) in
       if named && same_bundle && not (Js.Str.equal engine project.engine) then t.on_engine engine)
 
 let apply t paths =

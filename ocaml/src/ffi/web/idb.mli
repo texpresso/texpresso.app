@@ -66,8 +66,40 @@ module Value : sig
   val values : t -> t list
   (** [Object.values(o)] (raises for null and undefined) *)
 
+  val entries : t -> (Jstr.t * t) list
+  (** [Object.entries(o)] (raises for null and undefined) *)
+
+  val obj' : (Jstr.t * t) list -> t
+  (** An object, its keys set in this order (keys of array indices first,
+      as always in JavaScript). *)
+
+  val is_array : t -> bool
+
+  val string : t -> Jstr.t option
+  (** The string, if it is one. *)
+
+  val number : t -> float option
+  (** The number, if it is one. *)
+
+  val bool : t -> bool option
+  (** The boolean, if it is one. *)
+
+  val of_json : Json_value.t -> t
+  val to_json : t -> Json_value.t
+
+  (** {2 Bridges}
+
+      For the sections that still handle values as JavaScript (until
+      they are typed). *)
+
   val of_jv : Jv.t -> t
   val to_jv : t -> Jv.t
+
+  val option_of_jv : Jv.t -> t option
+  (** None for null and undefined. *)
+
+  val nullable_to_jv : t option -> Jv.t
+  (** null for None. *)
 end
 
 (** {1 Requests} *)

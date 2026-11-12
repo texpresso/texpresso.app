@@ -19,13 +19,12 @@ let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 (* (config.js without the entry, older or written by hand, is fine) *)
-let dropbox () = let d = Untyped.value (Config.get "DROPBOX") in if V.is_none d then V.null else d
-let setting k default = let d = dropbox () in
-  let x = if V.equal d V.null then V.undefined else V.get d k in if V.is_none x then v default else V.to_jstr x
-let api () = setting "api" "https://api.dropboxapi.com"
-let content () = setting "content" "https://content.dropboxapi.com"
-let notify () = setting "notify" "https://notify.dropboxapi.com"
-let authorize () = setting "authorize" "https://www.dropbox.com/oauth2/authorize"
+let setting k default =
+  match Option.bind (Config.dropbox ()) k with Some x -> x | None -> v default
+let api () = setting (fun d -> d.api) "https://api.dropboxapi.com"
+let content () = setting (fun d -> d.content) "https://content.dropboxapi.com"
+let notify () = setting (fun d -> d.notify) "https://notify.dropboxapi.com"
+let authorize () = setting (fun d -> d.authorize) "https://www.dropbox.com/oauth2/authorize"
 let redirect () = v (Js.url "dropbox.html")
 let channel_name = "texpresso-dropbox"
 
@@ -33,7 +32,7 @@ let poll_ms = 60000. (* the long poll says sooner *)
 let longpoll_s = 120
 
 (* (as the parameters of a request write it) *)
-let app_key () = V.text (V.get (dropbox ()) "appKey")
+let app_key () = match Option.bind (Config.dropbox ()) (fun d -> d.app_key) with Some k -> k | None -> v "undefined"
 
 let fail ?retry status summary = Fut.return (Error (Api.error ?retry status summary))
 

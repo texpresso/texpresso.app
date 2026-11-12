@@ -168,22 +168,22 @@ let fill_ai () =
   Jv.set (field "aiUrl") "value" (or_ "url" "");
   fill_ai_provider ()
 
-let engine_title name = Jv.call (Config.get "ENGINES") "get" [| name |]
+let engine_title name = match Config.engine_title (Jv.to_jstr name) with Some t -> Jv.of_jstr t | None -> Jv.undefined
 
 (* The bundle of the project: compiling with another one may change the
    document, so it is asked first, and can be undone the same way *)
 let render_bundles () =
-  let bundles = Config.get "BUNDLES" in
-  let size = Jv.to_int (Jv.get bundles "size") in
+  let bundles = Config.bundles () in
+  let size = List.length bundles in
   let bundle = (bundle ()) and project = project () and shared = Option.is_some (shared ()) in
   let select = field "bundle" in
-  ignore (Jv.call select "replaceChildren" (Array.of_list (List.map (fun b -> option (Jv.get b "title") ~value:(Jv.get b "name"))
-      (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call bundles "values" [||] |])))));
-  Jv.set select "value" (Jv.get bundle "name");
+  ignore (Jv.call select "replaceChildren" (Array.of_list (List.map (fun (b : Engine_messages.bundle) ->
+      option (Jv.of_string b.title) ~value:(Jv.of_string b.name)) bundles)));
+  Jv.set select "value" (Jv.of_string bundle.name);
   Jv.set select "disabled" (Jv.of_bool (size < 2));
   let everyone = if shared then v " Changed for everyone editing the project." else Jstr.empty in
   Dom.set_text (el "bundle-hint")
-    (if not (strict (Jv.get bundle "name") (Jv.of_jstr project.bundle)) then
+    (if not (Js.Str.equal (v bundle.name) project.bundle) then
        Jstr.concat [ v "This project used "; project.bundle; v ", which this version of the app does not have." ]
      else if size < 2 then v "The only version of TeX Live of this version of the app."
      else Jstr.append (v "Another version of TeX Live may typeset the document differently.") everyone);
@@ -194,7 +194,7 @@ let render_bundles () =
       (Jv.to_list Fun.id engines))));
   Jv.set select "value" engine;
   Jv.set select "disabled" (Jv.of_bool (n < 2));
-  let title = str (Jv.get bundle "title") in
+  let title = v bundle.title in
   Dom.set_text (el "engine-hint")
     (if not (strict engine (Jv.of_jstr project.engine)) then
        Jstr.concat [ v "This project used "; str (engine_title (Jv.of_jstr project.engine)); v ", which "; title; v " does not have here." ]
@@ -242,7 +242,7 @@ let fill_form () =
       Jv.undefined) |]);
   Jv.set (f "crashes") "checked" (setting "crashes");
   Jv.set (f "lowPower") "checked" (setting "lowPower");
-  let no_crashes = Jv.of_bool (not (Js.truthy (Config.get "CRASH_URL"))) in
+  let no_crashes = Jv.of_bool (Option.is_none (Config.crash_url ())) in
   Dom.set_prop (el "crashes-hint") "hidden" no_crashes;
   Jv.set (Jv.call (f "crashes") "closest" [| Jv.of_string "label" |]) "hidden" no_crashes;
   Jv.set (f "theme") "value" (setting "theme");
@@ -309,7 +309,7 @@ let change_engine name : unit Fut.or_error =
 let change_bundle name : unit Fut.or_error =
   let title = bundle_title (str name) in
   if not (confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; title;
-                                 v "? The document may change; you can come back to "; str (Jv.get ((bundle ())) "title"); v " here." ]))
+                                 v "? The document may change; you can come back to "; v (bundle ()).title; v " here." ]))
   then (render_bundles (); ok ())
   else begin
     Option.iter (fun sh -> Collab.set_bundle sh (str name)) (shared ());

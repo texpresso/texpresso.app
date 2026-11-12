@@ -79,8 +79,8 @@ let menus () =
     let cursor () = let c = s "cursor" in if Jv.is_none c then true else flag c in
     let theme = let t = s "theme" in if Jv.is_none t then Jv.of_string "auto" else t in
     let set_zoom z () =
-      Preview.set_zoom (preview ()) (Preview.mode_of (Jv.of_string z));
-      Project.set_meta (project ()) (Untyped.value (Jv.obj [| "zoom", Jv.of_string z |])) in
+      Preview.set_zoom (preview ()) (zoom_mode (Zoom_name (v z)));
+      Project.set_meta (project ()) [ Zoom (Zoom_name (v z)) ] in
     [ item "Files" ~checked:(if wide then not (flag (Jv.get layout "filesHidden"))
                              else El.class' (v "drawer") (Document.body G.document))
         ~action:(fun () -> App_layout.toggle_files ());
@@ -109,7 +109,7 @@ let menus () =
     let main = el "main" in
     let options = Jv.to_list El.of_jv (Jv.call (Jv.get Jv.global "Array") "from" [| Dom.get_prop main "options" |]) in
     let bundle = (bundle ()) in
-    let bundles = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (Config.get "BUNDLES") "values" [||] |]) in
+    let bundles = Config.bundles () in
     [ item "Main file" ~disabled:(List.is_empty options) ~submenu:(List.map (fun o ->
           item' (Jv.to_jstr (Dom.get_prop o "textContent"))
             ~checked:(Jv.strict_equal (Dom.get_prop o "value") (Dom.get_prop main "value"))
@@ -119,10 +119,10 @@ let menus () =
                           [| Jv.new' (Jv.get Jv.global "Event") [| Jv.of_string "change"; Jv.obj [| "bubbles", Jv.true' |] |] |])))
           options);
       item "Engine" ~submenu:(App_engine.items ());
-      item "TeX Live" ~submenu:(List.map (fun b ->
-          let same = Jv.strict_equal (Jv.get b "name") (Jv.get bundle "name") in
-          item' (str (Jv.get b "title")) ~checked:same
-            ~action:(fun () -> if not same then ignore (App_settings.change_bundle (Jv.get b "name")))) bundles);
+      item "TeX Live" ~submenu:(List.map (fun (b : Engine_messages.bundle) ->
+          let same = String.equal b.name bundle.name in
+          item' (v b.title) ~checked:same
+            ~action:(fun () -> if not same then ignore (App_settings.change_bundle (Jv.of_string b.name)))) bundles);
       Menubar.Separator;
       item "Rebuild from scratch" ~action:(click "run") ~disabled:(flag (Dom.get_prop (el "run") "disabled")) ] in
   [ { Menubar.label = v "Project"; title = None; items = project_menu };
@@ -132,8 +132,8 @@ let menus () =
 
 let setup () =
   (* (the manual: the ? at the right, with the version) *)
-  let version = Config.get "VERSION" in
-  if Js.truthy version then Dom.set_prop (el "help") "title" (Jv.of_jstr (Jstr.concat [ v "Manual (TeXpresso "; str version; v ")" ]));
+  if Config.has_version () then
+    Dom.set_prop (el "help") "title" (Jv.of_jstr (Jstr.concat [ v "Manual (TeXpresso "; Config.version (); v ")" ]));
   let compact () = !App_layout.mode <> "wide" in
   let bar = Menubar.create ~compact (el "menubar") (menus ()) in
   let menu_compact = ref (compact ()) in

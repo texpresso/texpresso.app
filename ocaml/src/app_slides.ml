@@ -18,7 +18,6 @@ let current () = (preview ()).current
 let count () = Preview.count (preview ())
 let goto page = Preview.goto (preview ()) page
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
-let meta () = Untyped.jv (project ()).meta
 
 let main_text () =
   match main () with
@@ -119,16 +118,15 @@ let update_frames () =
   end
 
 let update_slides () =
-  let s = Jv.get (meta ()) "slides" in
-  let on = if Jv.is_none s then Beamer.is_beamer (main_text ()) else Js.truthy s in
+  let on = match (project ()).meta.slides with None -> Beamer.is_beamer (main_text ()) | Some s -> s in
   if on <> !slides then begin
     slides := on;
     El.set_at (v "aria-pressed") (Some (v (if on then "true" else "false"))) (el "slides");
     Dom.set_prop (el "present") "hidden" (Jv.of_bool (not on));
     let preview = preview () in
     Preview.set_single preview on;
-    let zoom = Jv.get (meta ()) "zoom" in
-    Preview.set_zoom preview (if on then Fit_page else if Jv.is_none zoom then Fit_width else Preview.mode_of zoom);
+    Preview.set_zoom preview (if on then Fit_page else match (project ()).meta.zoom with
+      | None -> Fit_width | Some z -> zoom_mode z);
     update_frames ();
     if on then follow ()
   end
@@ -160,7 +158,7 @@ let scroll_into_view pos =
 
 let setup () =
   Dom.on' (el "slides") Ev.click (fun _ ->
-      Project.set_meta (project ()) (Untyped.value (Jv.obj [| "slides", Jv.of_bool (not !slides) |]));
+      Project.set_meta (project ()) [ Slides (not !slides) ];
       update_slides ());
   Dom.on' (el "present") Ev.click (fun _ ->
       let pages = El.to_jv (el "pages") in
