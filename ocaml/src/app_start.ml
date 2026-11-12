@@ -49,9 +49,7 @@ let open_project () : unit Fut.or_error =
   Dom.set_prop (el "lock") "hidden" Jv.true';
   Dom.set_prop (el "lock-claim") "hidden" Jv.false';
   (* Files written by TeX kept for the next visit (see the outputs pane) *)
-  let* kept = Fut.map (Result.map Idb.Value.nullable_to_jv) (Project.outputs t.id) in
-  let kept = if Jv.is_none kept then Jv.obj [| "keep", Jv.obj [||]; "files", Jv.obj [||]; "over", Jv.obj [||] |] else kept in
-  if Jv.is_none (Jv.get kept "over") then Jv.set kept "over" (Jv.obj [||]);
+  let* kept = Project.kept t.id in
   let params = hash_params () in
   if not (Jv.strict_equal (param params "project") (Jv.of_jstr t.id))
   || Js.truthy (Jv.call params "has" [| Jv.of_string "join" |]) then begin
@@ -71,7 +69,7 @@ let open_project () : unit Fut.or_error =
     | None -> raise (Jv.Error (Jv.Error.v (v "no bundle"))) in
   let engines = List.filter (fun name -> not (Js.Str.equal name (v "luatex")) || has_luatex) (engine_names ()) in
   let engine = if List.exists (Js.Str.equal t.engine) engines then t.engine else v "xetex" in
-  the_kept := Idb.Value.of_jv kept;
+  the_kept := Some kept;
   the_bundle := bundle;
   the_engines := engines;
   the_engine := engine;

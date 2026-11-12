@@ -241,6 +241,16 @@ val outputs : Jstr.t -> Idb.value option Fut.or_error
 
 val set_outputs : Jstr.t -> Idb.value option -> unit Fut.or_error
 
+(** Those files: path → kept or not (as chosen; else by extension), path
+    → bytes kept, path → the bytes of the project's file they were written
+    over (TeX's version newer than it). *)
+type kept = { keep : bool Js_map.t; files : Brr.Tarray.uint8 Js_map.t; over : Brr.Tarray.uint8 Js_map.t }
+
+val kept : Jstr.t -> kept Fut.or_error
+(** {!outputs}, decoded (empty when none). *)
+
+val set_kept : Jstr.t -> kept -> unit Fut.or_error
+
 (** {1 Other versions of the app} *)
 
 val on_replaced : (unit -> unit) -> unit

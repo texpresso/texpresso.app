@@ -413,6 +413,22 @@ let set_folder id value = set_state ("folder:" ^ Jstr.to_string id) value
 let outputs id = state ("outputs:" ^ Jstr.to_string id)
 let set_outputs id value = set_state ("outputs:" ^ Jstr.to_string id) value
 
+(* The files written by TeX kept for the next visit: { keep, files, over } *)
+type kept = { keep : bool Js_map.t; files : Tarray.uint8 Js_map.t; over : Tarray.uint8 Js_map.t }
+let map_of f x =
+  let m = Js_map.create () in
+  if V.truthy x then List.iter (fun (k, x) -> Js_map.replace m k (f x)) (V.entries x);
+  m
+let kept id =
+  Fut.map (Result.map (fun x ->
+      let field k = match x with Some x when V.truthy x -> V.get x k | _ -> V.undefined in
+      { keep = map_of V.truthy (field "keep"); files = map_of V.to_bytes (field "files");
+        over = map_of V.to_bytes (field "over") }))
+    (outputs id)
+let set_kept id k =
+  let obj f m = V.obj' (List.map (fun (p, x) -> p, f x) (Js_map.bindings m)) in
+  set_outputs id (Some (V.obj [| "keep", obj V.of_bool k.keep; "files", obj V.of_bytes k.files; "over", obj V.of_bytes k.over |]))
+
 let update id values : unit Fut.or_error =
   let* tx = transaction ~mode:"readwrite" [ "projects" ] in
   match tx with

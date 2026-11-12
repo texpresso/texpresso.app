@@ -23,7 +23,6 @@ val log_shown : unit -> Jv.t
 val diag_shown : unit -> Jv.t
 val hash_params : unit -> Jv.t
 val outputs : unit -> Jv.t
-val kept : unit -> Jv.t
 val worker_jv : unit -> Jv.t
 (** The worker, or null *)
 

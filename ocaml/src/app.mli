@@ -135,11 +135,11 @@ val sent_edits : Edits.t
 val outputs : unit -> Brr.Tarray.uint8 Js_map.t
 (** Files written by TeX in the current run (path → bytes) *)
 
-val the_kept : Idb.value ref
-(** Files written by TeX kept for the next visit ([{ keep, files, over }],
-    as the state store keeps it; see app_outputs.ml) *)
+val the_kept : Project.kept option ref
+(** Files written by TeX kept for the next visit (see app_outputs.ml), set
+    by app_start.ml *)
 
-val kept : unit -> Idb.value
+val kept : unit -> Project.kept
 
 (** {1 The compilation} (app_compile.ml) *)
 
