@@ -137,7 +137,7 @@ let skip_operands r op version on_font_def =
 let bp_per = [ "pt", 72. /. 72.27; "bp", 1.; "in", 72.; "cm", 72. /. 2.54; "mm", 72. /. 25.4;
                "pc", 12. *. 72. /. 72.27; "dd", 1238. /. 1157. *. 72. /. 72.27;
                "cc", 12. *. 1238. /. 1157. *. 72. /. 72.27; "sp", 72. /. 72.27 /. 65536. ]
-let parse_float s = Jv.to_float (Jv.apply (Jv.get Jv.global "parseFloat") [| Jv.of_jstr s |])
+let parse_float = Js_lib.parse_float
 let true_re = Js.re "^true"
 let to_bp value unit =
   let unit = Jstr.to_string (Js.replace true_re ~by:"" unit) in
@@ -272,8 +272,11 @@ let pdf_string_at text =
         end
       end else (add (Char.code s.[!i]); incr i)
     done;
-    let value = Jv.to_jstr (Jv.call (Jv.get (Jv.get Jv.global "String") "fromCharCode") "apply"
-                              [| Jv.null; Jv.of_array Jv.of_int (Dynarray.to_array out) |]) in
+    (* (String.fromCharCode of the codes: below 512) *)
+    let value =
+      let b = Buffer.create (Dynarray.length out) in
+      Dynarray.iter (fun c -> Buffer.add_utf_8_uchar b (Uchar.of_int c)) out;
+      Jstr.v (Buffer.contents b) in
     Some (value, rest m)
   | None ->
     match Js.exec hex_string_re jt with
@@ -347,11 +350,9 @@ let common_prefix (a : bytes) (b : bytes) =
   let i = ref 0 in
   (* Compare 4 bytes at a time when the arrays allow it *)
   if Brr.Tarray.byte_offset a mod 4 = 0 && Brr.Tarray.byte_offset b mod 4 = 0 then begin
-    let words t = Jv.new' (Jv.get Jv.global "Uint32Array")
-        [| Brr.Tarray.Buffer.to_jv (Brr.Tarray.buffer t); Jv.of_int (Brr.Tarray.byte_offset t); Jv.of_int (n lsr 2) |] in
-    let a32 = words a and b32 = words b in
+    let a32 = Js_lib.Words.of_bytes a (n lsr 2) and b32 = Js_lib.Words.of_bytes b (n lsr 2) in
     let m = n lsr 2 in
-    while !i < m && Jv.strict_equal (Jv.Jarray.get a32 !i) (Jv.Jarray.get b32 !i) do incr i done;
+    while !i < m && Js_lib.Words.get a32 !i = Js_lib.Words.get b32 !i do incr i done;
     i := !i lsl 2
   end;
   while !i < n && get_u8 a !i = get_u8 b !i do incr i done;
@@ -1095,8 +1096,7 @@ let rec run it st start end_ =
       | e ->
         let message = match e with
           | Error m | Pdfcode.Error m -> m
-          | Jv.Error e -> Jstr.to_string (Jv.Error.message e)
-          | e -> Printexc.to_string e in
+          | e -> match Js_error.exn_message e with Some m -> m | None -> Printexc.to_string e in
         warn_once (Printf.sprintf "error in special \"%s\": %s" (shown text 60) message)
     end
     else if op >= fnt_def1 && op < fnt_def1 + 4 then begin

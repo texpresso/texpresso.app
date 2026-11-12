@@ -4,26 +4,12 @@ type bytes = Brr.Tarray.uint8
 
 (* A drawable (ImageBitmap, canvas) covering the rectangle (x, y, width,
    height) of the image space *)
-type drawable = { source : Jv.t; x : float; y : float; width : float; height : float }
+type drawable = { source : Canvas.image; x : float; y : float; width : float; height : float }
 
 type kind = Raster | Pdf
 type box = { kind : kind; bx : float; by : float; bwidth : float; bheight : float }
 
-type opened = Raster_image of drawable | Pdf_document of Jv.t
-
-let pdfjs_dir () = Js.url "vendor/pdfjs/"
-
-let pdfjs = ref None
-let pdfjs_module () =
-  match !pdfjs with
-  | Some m -> m
-  | None ->
-    let m = Fut.map (Result.map (fun m ->
-        Jv.set (Jv.get m "GlobalWorkerOptions") "workerSrc" (Jv.of_string (pdfjs_dir () ^ "pdf.worker.min.mjs"));
-        m))
-        (Js.await_js (Js.import "vendor/pdfjs/pdf.min.mjs")) in
-    pdfjs := Some m;
-    m
+type opened = Raster_image of drawable | Pdf_document of Pdfjs.document
 
 (* Resolution in bp per pixel along x and y, from PNG pHYs or JPEG JFIF. *)
 let raster_density bytes =
@@ -79,34 +65,26 @@ let open_ t file : opened option Fut.t =
     let f = Fut.bind (t.load_file file) (function
         | None -> warn [Jstr.v ("renderer: missing image " ^ file)]; Fut.return None
         | Some bytes ->
-          let fail err = warn [Jv.of_string ("renderer: cannot load image " ^ file ^ ":"); err]; None in
+          let fail err = warn [Jstr.v ("renderer: cannot load image " ^ file ^ ":"); err]; None in
           let b i = Js.byte bytes i in
           (* The contents decide: a PNG can be named .pdf (as in the engine) *)
           let raster = (b 0 = 0x89 && b 1 = 0x50) || (b 0 = 0xff && b 1 = 0xd8) || (b 0 = 0x42 && b 1 = 0x4d) in
-          try
-            if not raster && (Js.test (Js.re ~flags:"i" {|\.pdf$|}) (Jstr.v file) || b 0 = 0x25) then
-              Fut.bind (pdfjs_module ()) (function
-                  | Error e -> Fut.return (fail (Jv.repr e))
-                  | Ok pdfjs ->
-                    let dir = pdfjs_dir () in
-                    let task = Jv.call pdfjs "getDocument" [| Jv.obj [|
-                        "data", Brr.Tarray.to_jv (Brr.Tarray.slice bytes); (* transferred to the pdf.js worker *)
-                        "cMapUrl", Jv.of_string (dir ^ "cmaps/"); "cMapPacked", Jv.true';
-                        "standardFontDataUrl", Jv.of_string (dir ^ "standard_fonts/");
-                        "wasmUrl", Jv.of_string (dir ^ "wasm/"); "iccUrl", Jv.of_string (dir ^ "iccs/") |] |] in
-                    Fut.map (function Ok pdf -> Some (Pdf_document pdf) | Error e -> fail (Jv.repr e))
-                      (Js.await_js (Jv.get task "promise")))
-            else begin
-              let dx, dy = raster_density bytes in
-              let blob = Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_array Brr.Tarray.to_jv [| bytes |] |] in
-              Fut.map (function
-                  | Ok bitmap ->
-                    let w k = Jv.to_float (Jv.get bitmap k) in
-                    Some (Raster_image { source = bitmap; x = 0.; y = 0.; width = w "width" *. dx; height = w "height" *. dy })
-                  | Error e -> fail (Jv.repr e))
-                (Js.await_js (Jv.apply (Jv.get Jv.global "createImageBitmap") [| blob |]))
-            end
-          with Jv.Error e -> Fut.return (fail (Jv.repr e))) in
+          match Js_error.catch (fun () ->
+              if not raster && (Js.test (Js.re ~flags:"i" {|\.pdf$|}) (Jstr.v file) || b 0 = 0x25) then
+                (* (the bytes transferred to the pdf.js worker: a copy) *)
+                Fut.map (function Ok pdf -> Some (Pdf_document pdf) | Error e -> fail e)
+                  (Pdfjs.get_document (Brr.Tarray.slice bytes))
+              else begin
+                let dx, dy = raster_density bytes in
+                Fut.map (function
+                    | Ok bitmap ->
+                      Some (Raster_image { source = bitmap; x = 0.; y = 0.;
+                                           width = Canvas.image_width bitmap *. dx; height = Canvas.image_height bitmap *. dy })
+                    | Error e -> fail e)
+                  (Canvas.image_bitmap bytes)
+              end) with
+          | Ok f -> f
+          | Error e -> Fut.return (fail e)) in
     Js.Strings.replace t.files file f;
     f
 
@@ -122,12 +100,12 @@ let forget t file =
       if same name then Js.Strings.remove t.renders key)
     (Js.Strings.fold (fun k _ acc -> k :: acc) t.renders [])
 
-let page_view page = Jv.to_array Jv.to_float (Jv.get page "view")
-let rotated page = Float.rem (Jv.to_float (Jv.get page "rotate")) 180. <> 0.
+let page_view = Pdfjs.view
+let rotated page = Float.rem (Pdfjs.rotate page) 180. <> 0.
 
 let get_page pdf number =
-  let n = Jv.to_int (Jv.get pdf "numPages") in
-  Js.await_js (Jv.call pdf "getPage" [| Jv.of_int (Int.min (Int.max 1 number) n) |])
+  let n = Pdfjs.num_pages pdf in
+  Pdfjs.get_page pdf (Int.min (Int.max 1 number) n)
 
 (* The rectangle covered by a picture in its image space (bp, y up): the
    crop box of a PDF page, rotated, or the natural size of a raster image.
@@ -144,25 +122,22 @@ let box t file page_number =
                      bwidth = (if rot then v.(3) -. v.(1) else v.(2) -. v.(0));
                      bheight = (if rot then v.(2) -. v.(0) else v.(3) -. v.(1)) }
             | Error e ->
-              warn [Jv.of_string (Printf.sprintf "renderer: cannot load %s page %d:" file page_number); Jv.repr e];
+              warn [Jstr.v (Printf.sprintf "renderer: cannot load %s page %d:" file page_number); e];
               None)
-          (try get_page pdf page_number with Jv.Error e -> Fut.return (Error e)))
+          (match Js_error.catch (fun () -> get_page pdf page_number) with Ok f -> f | Error e -> Fut.return (Error e)))
 
 let render_pdf_page pdf page_number scale : drawable Fut.or_error =
   let open Fut.Result_syntax in
   let* page = get_page pdf page_number in
-  let viewport = Jv.call page "getViewport" [| Jv.obj [| "scale", Jv.of_float scale |] |] in
-  let canvas = Jv.call (Jv.get Jv.global "document") "createElement" [| Jv.of_string "canvas" |] in
-  Jv.set canvas "width" (Jv.of_float (Float.ceil (Jv.to_float (Jv.get viewport "width"))));
-  Jv.set canvas "height" (Jv.of_float (Float.ceil (Jv.to_float (Jv.get viewport "height"))));
-  let task = Jv.call page "render" [| Jv.obj [| "canvas", canvas;
-                                                "canvasContext", Jv.call canvas "getContext" [| Jv.of_string "2d" |];
-                                                "viewport", viewport |] |] in
-  let+ _ = Js.await_js (Jv.get task "promise") in
+  let viewport = Pdfjs.viewport page ~scale in
+  let canvas = Canvas.create_canvas () in
+  Canvas.set_width canvas (Float.ceil (Pdfjs.viewport_width viewport));
+  Canvas.set_height canvas (Float.ceil (Pdfjs.viewport_height viewport));
+  let+ () = Pdfjs.render page canvas viewport in
   (* Crop box in user space, rotated like the displayed page: like the
      /Rotate matrix of dvipdfmx, the lower-left corner stays in place. *)
   let v = page_view page and rot = rotated page in
-  { source = canvas; x = v.(0); y = v.(1);
+  { source = Canvas.image_of_canvas canvas; x = v.(0); y = v.(1);
     width = (if rot then v.(3) -. v.(1) else v.(2) -. v.(0));
     height = (if rot then v.(2) -. v.(0) else v.(3) -. v.(1)) }
 
@@ -182,8 +157,10 @@ let get t file page_number px_per_bp =
           let f = Fut.map (function
               | Ok d -> Some d
               | Error e ->
-                warn [Jv.of_string (Printf.sprintf "renderer: cannot render %s page %d:" file page_number); Jv.repr e];
+                warn [Jstr.v (Printf.sprintf "renderer: cannot render %s page %d:" file page_number); e];
                 None)
-              (try render_pdf_page pdf page_number scale with Jv.Error e -> Fut.return (Error e)) in
+              (match Js_error.catch (fun () -> render_pdf_page pdf page_number scale) with
+               | Ok f -> f
+               | Error e -> Fut.return (Error e)) in
           Js.Strings.replace t.renders key f;
           f)

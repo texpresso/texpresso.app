@@ -102,7 +102,7 @@ and eval_function store fn (x : float array) : float array =
         let t = Float.pow x0 n in
         (match c0 with
          | Array c0 -> Array.mapi (fun i v -> let v = to_number v in v +. t *. (num (nth c1 i) -. v)) (Dynarray.to_array c0)
-         | _ -> Jv.throw ~name:(Jstr.v "TypeError") (Jstr.v "c0.map is not a function"))
+         | _ -> Js_error.throw ~name:"TypeError" "c0.map is not a function")
       | Num 3. ->
         let fns = or_ (get "Functions") (floats []) and bounds = or_ (get "Bounds") (floats []) in
         let encode = or_ (get "Encode") (floats []) in
@@ -188,7 +188,7 @@ let paint_shading ?(recolor = Fun.id) ctx store shading =
     else begin
       let cs = load_color_space store (match get "ColorSpace" with Null -> Name "DeviceRGB" | v -> v) in
       let floats_or v d = match v with Null -> d | Array a -> Array.map (fun v -> num (Some v)) (Dynarray.to_array a)
-                                     | _ -> Jv.throw ~name:(Jstr.v "TypeError") (Jstr.v "map is not a function") in
+                                     | _ -> Js_error.throw ~name:"TypeError" "map is not a function" in
       let coords = floats_or (get "Coords") [||] in
       let domain = floats_or (get "Domain") [| 0.; 1. |] in
       let at a i = if i < Array.length a then a.(i) else nan in
@@ -243,7 +243,7 @@ let paint_shading ?(recolor = Fun.id) ctx store shading =
       for i = 0 to samples do
         Canvas.add_color_stop gradient (float i /. float samples) (color (t0 +. (t1 -. t0) *. float i /. float samples))
       done;
-      Canvas.set_fill_style ctx gradient;
+      Canvas.set_fill_style ctx (Canvas.gradient_style gradient);
       Canvas.fill ~rule:"evenodd" ctx;
       Canvas.restore ctx
     end

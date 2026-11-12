@@ -18,22 +18,17 @@ let rec visit items f =
     items
 
 (* Path2D of the paths of the items, once per path *)
-let paths = lazy (Jv.new' (Jv.get Jv.global "WeakMap") [||])
-let path2d (path : cmd array) : Canvas.path =
-  let cache = Lazy.force paths in
-  let p = Jv.call cache "get" [| Jv.repr path |] in
-  if not (Jv.is_undefined p) then p
-  else begin
-    let p = Canvas.path () in
-    Array.iter (function
-        | Type1.M (x, y) -> Canvas.path_move_to p x y
-        | L (x, y) -> Canvas.path_line_to p x y
-        | C (a, b, c, d, e, f) -> Canvas.path_bezier_curve_to p a b c d e f
-        | Q _ | Z -> Canvas.path_close p)
-      path;
-    ignore (Jv.call cache "set" [| Jv.repr path; p |]);
-    p
-  end
+let paths : (cmd array, Canvas.path) Weak_map.t Lazy.t = lazy (Weak_map.create ())
+let make_path2d (path : cmd array) =
+  let p = Canvas.path () in
+  Array.iter (function
+      | Type1.M (x, y) -> Canvas.path_move_to p x y
+      | L (x, y) -> Canvas.path_line_to p x y
+      | C (a, b, c, d, e, f) -> Canvas.path_bezier_curve_to p a b c d e f
+      | Q _ | Z -> Canvas.path_close p)
+    path;
+  p
+let path2d (path : cmd array) : Canvas.path = Weak_map.find_or_add (Lazy.force paths) path make_path2d
 
 let det (m : matrix) = Float.abs (m.(0) *. m.(3) -. m.(1) *. m.(2))
 
@@ -199,16 +194,16 @@ let damage before after fonts =
 
 let meets (a : float array) (b : float array) = a.(0) < b.(2) && b.(0) < a.(2) && a.(1) < b.(3) && b.(1) < a.(3)
 
-let create_canvas () = Jv.call (Jv.get Jv.global "document") "createElement" [| Jv.of_string "canvas" |]
-let context canvas : Canvas.ctx = Jv.call canvas "getContext" [| Jv.of_string "2d" |]
-let canvas_width c = Jv.to_float (Jv.get c "width") and canvas_height c = Jv.to_float (Jv.get c "height")
+let create_canvas = Canvas.create_canvas
+let context = Canvas.context
+let canvas_width = Canvas.width and canvas_height = Canvas.height
 
 (* An image placed: the drawable, its matrix and clip *)
 type placed = { drawable : Images.drawable; matrix : matrix; clip : float array option }
 
 type env = {
   fonts : Fonts.t; store : Pdfobj.store;
-  images : Jv.t;   (* Map: image item → placed *)
+  images : (item, placed) Weak_map.t;   (* image item → placed *)
   recolor : (Jstr.t -> Jstr.t) option;  (* the colors of the dark pages (darkPalette), of all but the images *)
 }
 
@@ -218,15 +213,15 @@ type layer = { kind : layer_kind; lctx : Canvas.ctx; litem : item option; lalpha
 (* Draws display lists on a canvas. device maps the page (bp) to the pixels
    of the canvas. *)
 type painter = {
-  canvas : Jv.t; mutable ctx : Canvas.ctx; device : matrix; env : env; mutable stack : layer list;
+  canvas : Canvas.canvas; mutable ctx : Canvas.ctx; device : matrix; env : env; mutable stack : layer list;
   (* The style of the glyph drawn last, and its colors (the glyphs of a
      run share them) *)
-  mutable glyph_rgb : float array; mutable glyph_face_color : string option; mutable glyph_style : Jv.t;
+  mutable glyph_rgb : float array; mutable glyph_face_color : string option; mutable glyph_style : Canvas.style option;
 }
 
 let new_painter canvas device env =
   { canvas; ctx = context canvas; device; env; stack = [];
-    glyph_rgb = [||]; glyph_face_color = None; glyph_style = Jv.undefined }
+    glyph_rgb = [||]; glyph_face_color = None; glyph_style = None }
 
 let recolor p css = match p.env.recolor with Some f -> f css | None -> css
 
@@ -249,8 +244,8 @@ let transform_linear p a b c d (lin : float array) e2 f2 =
 
 let new_layer p =
   let canvas = create_canvas () in
-  Jv.set canvas "width" (Jv.get p.canvas "width");
-  Jv.set canvas "height" (Jv.get p.canvas "height");
+  Canvas.set_width canvas (Canvas.width p.canvas);
+  Canvas.set_height canvas (Canvas.height p.canvas);
   canvas
 
 (* (the blend of the item drawn last, made a text of JavaScript once) *)
@@ -267,7 +262,7 @@ let composite p alpha blend =
 let rec draw p items =
   Dynarray.iter (fun item ->
       try draw_item p item with e ->
-        let message = match e with Jv.Error e -> Jstr.to_string (Jv.Error.message e) | e -> Printexc.to_string e in
+        let message = match Js_error.exn_message e with Some m -> m | None -> Printexc.to_string e in
         let kind = match item with
           | Fill _ -> "fill" | Stroke _ -> "stroke" | Glyph _ -> "glyph" | Image _ -> "image" | Shade _ -> "shade"
           | Clip _ -> "clip" | Group _ -> "group" | Mask _ -> "mask" | Pop -> "pop" in
@@ -284,7 +279,7 @@ and pop p =
     p.stack <- rest;
     if top.kind = Clip_layer then Canvas.restore top.lctx
     else begin
-      let layer = Jv.get p.ctx "canvas" in
+      let layer = Canvas.ctx_canvas p.ctx in
       p.ctx <- top.lctx;
       let ctx = p.ctx in
       (match top.kind, top.litem with
@@ -294,13 +289,13 @@ and pop p =
          Canvas.set_transform lctx 1. 0. 0. 1. 0. 0.;
          Canvas.set_global_alpha lctx 1.;
          Canvas.set_composite lctx "destination-in";
-         ignore (Jv.call lctx "drawImage" [| mask; Jv.of_int 0; Jv.of_int 0 |])
+         Canvas.draw_image lctx (Canvas.image_of_canvas mask) 0. 0.
        | _ -> ());
       Canvas.save ctx;
       Canvas.set_transform ctx 1. 0. 0. 1. 0. 0.;
       Canvas.set_global_alpha ctx top.lalpha;
       Canvas.set_composite ctx top.lblend;
-      ignore (Jv.call ctx "drawImage" [| layer; Jv.of_int 0; Jv.of_int 0 |]);
+      Canvas.draw_image ctx (Canvas.image_of_canvas layer) 0. 0.;
       Canvas.restore ctx
     end
 
@@ -311,7 +306,7 @@ and render_mask p items luminosity backdrop =
   let painter = new_painter canvas p.device { p.env with recolor = None } in
   let width = canvas_width canvas and height = canvas_height canvas in
   if luminosity then begin
-    Canvas.set_fill_style painter.ctx (Jv.of_string (Color.css_color backdrop));
+    Canvas.set_fill_style painter.ctx (Canvas.color (Jstr.v (Color.css_color backdrop)));
     Canvas.fill_rect painter.ctx 0. 0. width height
   end;
   draw painter items;
@@ -319,28 +314,25 @@ and render_mask p items luminosity backdrop =
   if luminosity && width > 0. && height > 0. then begin
     let ctx = painter.ctx in
     Canvas.set_transform ctx 1. 0. 0. 1. 0. 0.;
-    let image = Jv.call ctx "getImageData" [| Jv.of_int 0; Jv.of_int 0; Jv.of_float width; Jv.of_float height |] in
-    let d = Brr.Tarray.of_jv (Jv.get image "data") in
+    let image = Canvas.get_image_data ctx 0. 0. width height in
+    let d = Canvas.image_data_pixels image in
     let n = Brr.Tarray.length d in
-    let dj = Brr.Tarray.to_jv d in
     let i = ref 0 in
     while !i < n do
       let c k = float (Js.byte d (!i + k)) in
       (* (a Uint8ClampedArray: rounded, clamped) *)
-      Jv.Jarray.set dj (!i + 3) (Jv.of_float (0.3 *. c 0 +. 0.59 *. c 1 +. 0.11 *. c 2));
-      Jv.Jarray.set dj !i (Jv.of_int 0); Jv.Jarray.set dj (!i + 1) (Jv.of_int 0); Jv.Jarray.set dj (!i + 2) (Jv.of_int 0);
+      Canvas.set_clamped d (!i + 3) (0.3 *. c 0 +. 0.59 *. c 1 +. 0.11 *. c 2);
+      Js_lib.set_byte d !i 0; Js_lib.set_byte d (!i + 1) 0; Js_lib.set_byte d (!i + 2) 0;
       i := !i + 4
     done;
-    ignore (Jv.call ctx "putImageData" [| image; Jv.of_int 0; Jv.of_int 0 |])
+    Canvas.put_image_data ctx image 0. 0.
   end;
   canvas
 
-(* Set the fill or stroke style; m is the transformation of the item *)
-and style p (paint : paint) m key =
+(* The fill or stroke style; m is the transformation of the item *)
+and style p (paint : paint) m =
   let pattern = match paint.pattern with Some pat -> pattern p pat m | None -> None in
-  Canvas.set p.ctx key (match pattern with Some pat -> pat | None -> Jv.of_jstr (recolor p (Jstr.v paint.color)))
-
-and dom_matrix (m : matrix) = Jv.new' (Jv.get Jv.global "DOMMatrix") [| Jv.of_array Jv.of_float m |]
+  match pattern with Some pat -> Canvas.pattern_style pat | None -> Canvas.color (recolor p (Jstr.v paint.color))
 
 (* A canvas pattern, mapped to the current transformation m *)
 and pattern p pat m =
@@ -355,8 +347,8 @@ and pattern p pat m =
       let t = compose ptm p.device in
       Canvas.set_transform ctx t.(0) t.(1) t.(2) t.(3) t.(4) t.(5);
       Shading.paint_shading ?recolor:p.env.recolor ctx p.env.store shading;
-      let pattern = Jv.call p.ctx "createPattern" [| canvas; Jv.of_string "no-repeat" |] in
-      ignore (Jv.call pattern "setTransform" [| dom_matrix inv |]);
+      let pattern = Canvas.create_pattern p.ctx canvas "no-repeat" in
+      Canvas.set_pattern_matrix pattern inv;
       Some pattern
     | Tiling { items; bbox; xstep; ystep; ptm } ->
       (* Tiling pattern: one tile at device resolution *)
@@ -364,8 +356,8 @@ and pattern p pat m =
       let tw = Float.max 1. (Float.min 2048. (Float.ceil (xstep *. Float.hypot t.(0) t.(1)))) in
       let th = Float.max 1. (Float.min 2048. (Float.ceil (ystep *. Float.hypot t.(2) t.(3)))) in
       let tile = create_canvas () in
-      Jv.set tile "width" (Jv.of_float tw);
-      Jv.set tile "height" (Jv.of_float th);
+      Canvas.set_width tile tw;
+      Canvas.set_height tile th;
       let tile_scale = scale (tw /. xstep) (th /. ystep) in
       (* Copies of the cell overlapping the tile *)
       let i0 = Float.floor (-. bbox.(2) /. xstep) and i1 = Float.ceil ((xstep -. bbox.(0)) /. xstep) in
@@ -387,9 +379,9 @@ and pattern p pat m =
         done;
         i := !i +. 1.
       done;
-      let pattern = Jv.call p.ctx "createPattern" [| tile; Jv.of_string "repeat" |] in
+      let pattern = Canvas.create_pattern p.ctx tile "repeat" in
       (* Tile pixels → pattern space → device → current user space *)
-      ignore (Jv.call pattern "setTransform" [| dom_matrix (compose (compose (scale (xstep /. tw) (ystep /. th)) t) inv) |]);
+      Canvas.set_pattern_matrix pattern (compose (compose (scale (xstep /. tw) (ystep /. th)) t) inv);
       Some pattern
 
 and draw_item p item =
@@ -398,17 +390,17 @@ and draw_item p item =
   | Fill f ->
     let m = transform p f.ctm in
     composite p f.alpha f.blend;
-    style p f.paint m "fillStyle";
+    Canvas.set_fill_style ctx (style p f.paint m);
     Canvas.fill ~path:(path2d f.path) ~rule:(if f.even_odd then "evenodd" else "nonzero") ctx
   | Stroke s ->
     let m = transform p s.ctm in
     composite p s.alpha s.blend;
-    style p s.paint m "strokeStyle";
+    Canvas.set_stroke_style ctx (style p s.paint m);
     (* A width of 0 is the thinnest line: one pixel *)
     Canvas.set_line_width ctx (if s.width > 0. then s.width else 1. /. Float.sqrt (let d = det m in if d = 0. || Float.is_nan d then 1. else d));
     let name names v = if Float.is_integer v && v >= 0. && v < float (Array.length names) then Some names.(int_of_float v) else None in
-    Canvas.set ctx "lineCap" (Jv.of_string (Option.value (name caps s.cap) ~default:"butt"));
-    Canvas.set ctx "lineJoin" (Jv.of_string (Option.value (name joins s.join) ~default:"miter"));
+    Canvas.set_line_cap ctx (Option.value (name caps s.cap) ~default:"butt");
+    Canvas.set_line_join ctx (Option.value (name joins s.join) ~default:"miter");
     Canvas.set_miter_limit ctx s.miter;
     Canvas.set_line_dash ctx (if Array.exists (fun d -> d > 0.) s.dash then s.dash else [||]);
     Canvas.set_line_dash_offset ctx s.phase;
@@ -420,19 +412,21 @@ and draw_item p item =
        let mt = gl.matrix in
        transform_linear p mt.(0) mt.(1) mt.(2) mt.(3) g.lin g.x g.y;
        composite p g.alpha g.blend;
-       if not (p.glyph_rgb == g.color && p.glyph_face_color == gl.gcolor && not (Jv.is_undefined p.glyph_style))
-       then begin
-         let color = match gl.gcolor with Some c -> c | None -> Color.css_color g.color in
-         p.glyph_rgb <- g.color;
-         p.glyph_face_color <- gl.gcolor;
-         p.glyph_style <- Jv.of_jstr (recolor p (Jstr.v color))
-       end;
-       Canvas.set_fill_style ctx p.glyph_style;
+       let style = match p.glyph_style with
+         | Some s when p.glyph_rgb == g.color && p.glyph_face_color == gl.gcolor -> s
+         | _ ->
+           let color = match gl.gcolor with Some c -> c | None -> Color.css_color g.color in
+           let s = Canvas.color (recolor p (Jstr.v color)) in
+           p.glyph_rgb <- g.color;
+           p.glyph_face_color <- gl.gcolor;
+           p.glyph_style <- Some s;
+           s in
+       Canvas.set_fill_style ctx style;
        Canvas.fill_path ctx gl.gpath)
   | Image i ->
-    let placed = Jv.call p.env.images "get" [| Jv.repr item |] in
-    if not (Jv.is_undefined placed) then begin
-      let ({ drawable = d; matrix; clip } : placed) = Obj.magic placed in
+    (match Weak_map.find_opt p.env.images item with
+     | None -> ()
+     | Some { drawable = d; matrix; clip } ->
       Canvas.save ctx;
       ignore (transform p (compose matrix i.ctm));
       composite p i.alpha "source-over";
@@ -443,10 +437,9 @@ and draw_item p item =
          Canvas.clip ctx
        | None -> ());
       Canvas.translate ctx d.x (d.y +. d.height);
-      Canvas.scale ctx (d.width /. Jv.to_float (Jv.get d.source "width")) (-. d.height /. Jv.to_float (Jv.get d.source "height"));
-      ignore (Jv.call ctx "drawImage" [| d.source; Jv.of_int 0; Jv.of_int 0 |]);
-      Canvas.restore ctx
-    end
+      Canvas.scale ctx (d.width /. Canvas.image_width d.source) (-. d.height /. Canvas.image_height d.source);
+      Canvas.draw_image ctx d.source 0. 0.;
+      Canvas.restore ctx)
   | Shade s ->
     Canvas.save ctx;
     ignore (transform p s.ctm);
@@ -475,8 +468,8 @@ type viewer = {
   fonts : Fonts.t; images : Images.t; scanner : Xdv.scanner;
   mutable bytes : Brr.Tarray.uint8; mutable doc : Xdv.doc;
   mutable partial_redraw : bool;
-  drawn : Jv.t;  (* WeakMap: canvas → drawn *)
-  mutable patch : Jv.t option;
+  drawn : (Canvas.canvas, drawn) Weak_map.t;  (* canvas → drawn *)
+  mutable patch : Canvas.canvas option;
 }
 
 let create load_file =
@@ -484,7 +477,7 @@ let create load_file =
   let bytes = Brr.Tarray.create Brr.Tarray.Uint8 0 in
   { fonts = Fonts.create load_file; images = Images.create load_file; scanner; bytes;
     doc = Xdv.update scanner bytes; partial_redraw = true;
-    drawn = Jv.new' (Jv.get Jv.global "WeakMap") [||]; patch = None }
+    drawn = Weak_map.create (); patch = None }
 
 (* changed_from: the offset of the first byte that may differ from the
    previous update (by default, found by comparing them) *)
@@ -530,7 +523,7 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
       | page ->
       let zoom = match zoom with Zoom z -> z | Fit f -> f page.pwidth in
       (* Canvas pixels per bp *)
-      let dpr = let d = Jv.get Jv.global "devicePixelRatio" in if Jv.is_none d then 1. else Jv.to_float d in
+      let dpr = Dom_window.device_pixel_ratio Dom_window.global in
       let width, height = match pixels with
         | Some (w, h) -> w, h
         | None -> Float.ceil (page.pwidth *. css_px_per_bp *. zoom *. dpr), Float.ceil (page.pheight *. css_px_per_bp *. zoom *. dpr) in
@@ -541,7 +534,7 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
           | Glyph g -> faces := g.font :: !faces
           | Image _ -> pictures := item :: !pictures
           | _ -> ());
-      let placed = Jv.new' (Jv.get Jv.global "Map") [||] in
+      let placed = Weak_map.create () in
       let place item = match item with
         | Image i ->
           (match i.xf.pagebox with
@@ -554,7 +547,7 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
                 let matrix, clip = place_image i.xf box in
                 let px_per_bp = k *. Float.sqrt (det (compose matrix i.ctm)) in
                 Fut.map (function
-                    | Some drawable -> ignore (Jv.call placed "set" [| Jv.repr item; Jv.repr { drawable; matrix; clip } |])
+                    | Some drawable -> Weak_map.replace placed item { drawable; matrix; clip }
                     | None -> ())
                   (Images.get images i.file pg px_per_bp))
         | _ -> Fut.return () in
@@ -562,11 +555,11 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
           (* The region to paint again, in pixels (None: all) *)
           let colors = Option.map snd recolor in
           let region = ref None in
-          let last = Jv.call v.drawn "get" [| canvas |] in
-          ignore (Jv.call v.drawn "delete" [| canvas |]);
+          let last = Weak_map.find_opt v.drawn canvas in
+          Weak_map.remove v.drawn canvas;
           (* (drawn with objects then missing: all again) *)
-          if v.partial_redraw && not (Jv.is_undefined last) then begin
-            let (last : drawn) = Obj.magic last in
+          (match last with
+           | Some last when v.partial_redraw -> begin
             if Pdfobj.Refs.length last.dmissing = 0 && last.dwidth = width && last.dheight = height
                && Option.equal String.equal last.dcolors colors && canvas_width canvas = width && canvas_height canvas = height then
               match damage last.ditems page.items fonts with
@@ -578,26 +571,27 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
                 if (x1 -. x0) *. (y1 -. y0) < width *. height /. 2. then
                   region := Some (if x0 < x1 && y0 < y1 then [| x0; y0; x1; y1 |] else [| 0.; 0.; 0.; 0. |])
               | Unknown -> ()
-          end;
+            end
+           | _ -> ());
           let region = !region in
           if Option.is_none region then begin
-            Jv.set canvas "width" (Jv.of_float width);
-            Jv.set canvas "height" (Jv.of_float height);
-            let st = Jv.get canvas "style" in
-            Jv.set st "width" (Jv.of_string (Js.num_str (canvas_width canvas /. dpr) ^ "px"));
-            Jv.set st "height" (Jv.of_string (Js.num_str (canvas_height canvas /. dpr) ^ "px"))
+            Canvas.set_width canvas width;
+            Canvas.set_height canvas height;
+            let el = Brr_canvas.Canvas.to_el canvas in
+            Dom.style el "width" (Js.num_str (canvas_width canvas /. dpr) ^ "px");
+            Dom.style el "height" (Js.num_str (canvas_height canvas /. dpr) ^ "px")
           end;
           let missing_list () = Pdfobj.Refs.fold (fun key () acc -> key :: acc) missing [] in
           let remember () =
-            Jv.call v.drawn "set" [| canvas; Jv.repr { ditems = page.items; dwidth = width; dheight = height;
-                                                         dmissing = missing; dcolors = colors } |] |> ignore in
+            Weak_map.replace v.drawn canvas { ditems = page.items; dwidth = width; dheight = height;
+                                              dmissing = missing; dcolors = colors } in
           match region with
           | Some r when r.(0) = r.(2) -> (* nothing changed *)
             remember ();
             Stdlib.Ok { page; damage = region; missing = missing_list () }
           | _ ->
             let env = { fonts; store = doc.store; images = placed; recolor = Option.map fst recolor } in
-            let paper = match recolor with Some (f, _) -> Jv.of_jstr (f (Jstr.v "rgb(255,255,255)")) | None -> Jv.of_string "white" in
+            let paper = match recolor with Some (f, _) -> Canvas.color (f (Jstr.v "rgb(255,255,255)")) | None -> Canvas.color (Jstr.v "white") in
             (match region with
              | None ->
                let ctx = context canvas in
@@ -619,8 +613,8 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
                let w = x1 -. x0 and h = y1 -. y0 in
                let patch = match v.patch with Some p -> p | None -> let p = create_canvas () in v.patch <- Some p; p in
                if canvas_width patch < width || canvas_height patch < height then begin
-                 Jv.set patch "width" (Jv.of_float (Float.max (canvas_width patch) width));
-                 Jv.set patch "height" (Jv.of_float (Float.max (canvas_height patch) height))
+                 Canvas.set_width patch (Float.max (canvas_width patch) width);
+                 Canvas.set_height patch (Float.max (canvas_height patch) height)
                end;
                let pctx = context patch in
                Canvas.set_transform pctx 1. 0. 0. 1. 0. 0.;
@@ -645,13 +639,14 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
                Canvas.set_transform ctx 1. 0. 0. 1. 0. 0.;
                Canvas.set_global_alpha ctx 1.;
                Canvas.set_composite ctx "source-over"; (* (opaque: a copy) *)
-               ignore (Jv.call ctx "drawImage" (Array.map Jv.of_float [| x0; y0; w; h; x0; y0; w; h |] |> Array.append [| patch |])));
+               Canvas.draw_image_part ctx (Canvas.image_of_canvas patch) x0 y0 w h x0 y0 w h);
             (match doc.store.missing with Some m when m == missing -> doc.store.missing <- None | _ -> ());
             remember ();
             Stdlib.Ok { page; damage = region; missing = missing_list () })
         (Fut.of_list (Fonts.prepare_faces fonts !faces :: List.map place (List.rev !pictures))))
 
 (* An error of the renderer, for the console *)
-let error_value = function
-  | Jv.Error e -> Jv.repr e
-  | e -> Jv.repr (Jv.Error.v (Jstr.v (match Xdv.error_message e with Some m -> m | None -> Printexc.to_string e)))
+let error_value e =
+  match Js_error.of_exn e with
+  | Some e -> e
+  | None -> Js_error.v (match Xdv.error_message e with Some m -> m | None -> Printexc.to_string e)

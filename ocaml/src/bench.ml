@@ -16,7 +16,7 @@ let () =
       "layout", Jv.callback ~arity:2 (fun v i -> promise (Fut.map (fun _ -> Jv.undefined) (Render.layout (Obj.magic v) (Jv.to_int i))));
       "renderPage", Jv.callback ~arity:4 (fun v i canvas scale ->
           promise (Fut.map (fun _ -> Jv.undefined)
-                     (Render.render_page ~zoom:(Render.Zoom (Jv.to_float scale)) (Obj.magic v) (Jv.to_int i) canvas)));
+                     (Render.render_page ~zoom:(Render.Zoom (Jv.to_float scale)) (Obj.magic v) (Jv.to_int i) (Brr_canvas.Canvas.of_jv canvas))));
       (* The tags of the app's run: the glyphs of the pages, the source at
          points, the caret of lines *)
       "glyphPages", Jv.callback ~arity:1 (fun _ ->

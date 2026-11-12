@@ -233,8 +233,8 @@ let setup () =
       ~tags:(fun () -> if App_tags.show_cursor () then App_index.tag_index () else None)
       ~path:open_path
       ~doc:(fun () ->
-          if Option.is_none (open_path ()) || Js.truthy (Dom.get_prop (el "source") "hidden") then Jv.null
-          else Jv.get (editor_state ()) "doc")
+          if Option.is_none (open_path ()) || Js.truthy (Dom.get_prop (el "source") "hidden") then None
+          else Some (Jv.get (editor_state ()) "doc"))
       ~head:(fun () -> Jv.to_int (Jv.get (Jv.get (Jv.get (editor_state ()) "selection") "main") "head"))
       ~version_of:(fun bytes ->
           let v = Jv.call (text_version_of) "get" [| Tarray.to_jv bytes |] in

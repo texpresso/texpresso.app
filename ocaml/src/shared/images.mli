@@ -18,7 +18,7 @@ val create : (string -> Brr.Tarray.uint8 option Fut.t) -> t
 
 (** A drawable (ImageBitmap, canvas) covering the rectangle (x, y, width,
     height) of the image space. *)
-type drawable = { source : Jv.t; x : float; y : float; width : float; height : float }
+type drawable = { source : Canvas.image; x : float; y : float; width : float; height : float }
 
 type kind = Raster | Pdf
 

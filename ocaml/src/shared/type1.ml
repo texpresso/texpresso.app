@@ -56,7 +56,7 @@ let decrypt bytes key skip =
   let r = ref key in
   for i = 0 to n - 1 do
     let c = get bytes i in
-    if i >= skip then Jv.Jarray.set (Brr.Tarray.to_jv out) (i - skip) (Jv.of_int ((c lxor (!r lsr 8)) land 0xff));
+    if i >= skip then Js_lib.set_byte out (i - skip) ((c lxor (!r lsr 8)) land 0xff);
     r := ((c + !r) * 52845 + 22719) land 0xffff
   done;
   out
@@ -102,7 +102,7 @@ let split_font bytes : (Jstr.t * bytes, string) result =
         let v = match digit (2 * i) with
           | None -> 0
           | Some a -> (match digit (2 * i + 1) with Some b -> 16 * a + b | None -> a) in
-        Jv.Jarray.set (Brr.Tarray.to_jv encrypted) i (Jv.of_int v)
+        Js_lib.set_byte encrypted i v
       done;
       Ok (Jstr.slice ~stop:at text, encrypted)
   end
@@ -131,7 +131,7 @@ let read_binary_entries text bytes pos count prefix =
     (match Js.exec re text with
      | None -> stop := true
      | Some m ->
-       let groups = Jv.Jarray.length (Jv.repr m) in
+       let groups = 1 + Brr.Regexp.Result.fold_groups (fun _ n -> n + 1) m 0 in
        let start = Brr.Regexp.Result.stop_index m in
        let len = int_of_float (Js.number (Option.get (Js.group m (groups - 1)))) in
        entries := (Option.get (Js.group m 1), Brr.Tarray.sub ~start ~stop:(start + len) bytes) :: !entries;
