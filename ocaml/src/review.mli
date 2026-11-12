@@ -28,7 +28,7 @@ type t = private {
   restore : Jstr.t -> int -> int -> Jstr.t -> int * Jstr.t;
   remove : Jstr.t -> unit;
   changed : unit -> unit;
-  mutable extension : Jv.t;
+  mutable extension : Cm_extension.t;
 }
 
 val create :

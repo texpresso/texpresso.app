@@ -35,12 +35,19 @@ val custom : string
 (** The endpoint of the settings, preset or custom *)
 type config = { url : string; format : string; needs_key : bool; preset : provider option }
 
-val settings_config : Jv.t -> config
+val settings_config : Brr.Json.t -> config
 (** The config of the settings of AI assistance (JSON: provider, url,
     format; null: the default). *)
 
 val auth_headers : config -> string -> (string * string) list
 (** The headers of a request to the endpoint, with a key ("": none). *)
+
+val url_host : string -> string option
+(** The host of a url ([new URL(url).host]: with its port), None when it
+    is not a url. *)
+
+val host : string -> string
+(** {!url_host}, or the url when it is not one. *)
 
 val no_answer : string -> string
 (** Why the endpoint at a url did not answer (the browser does not say: no

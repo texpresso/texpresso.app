@@ -9,7 +9,7 @@ type provider = Missing of Jstr.t | Ready of { config : Ai.config; key : string;
 
 (** The conversation of the project kept in this browser: load () → its
     JSON ({ history, used }) or null; save data (null: none) *)
-type store = { load : unit -> Jv.t; save : Jv.t -> unit }
+type store = { load : unit -> Json_value.t; save : Json_value.t -> unit }
 
 (** The assistant *)
 type t = {

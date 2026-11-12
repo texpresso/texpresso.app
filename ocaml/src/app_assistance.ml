@@ -48,6 +48,7 @@ let wait_idle () =
 (* A file created by AI assistance: made empty (as New file), then its text
    typed in the editor, marked for review as a whole; → its path *)
 let ai_create path text : Jstr.t Fut.or_error =
+  let path = Json_value.to_json path in
   let made = Project.normalize_path (Jstr.trim (if Jv.is_none path then Jstr.empty else str path)) in
   match made with
   | None -> Fut.return (Error (error (Jstr.append (str path) (v ": not a path in the project (relative, without ..)."))))
@@ -73,6 +74,7 @@ let ai_create path text : Jstr.t Fut.or_error =
 (* A change of AI assistance: made once the user does not type, in the
    editor, marked for review; → the lines changed *)
 let ai_edit path changes_of : (int * int) list Fut.or_error =
+  let path = Json_value.to_json path in
   let* () = wait_typing () in
   let* () = wait_idle () in
   if not (has_file path) then Fut.return (Error (error (Jstr.append (str path) (v " is no longer in the project."))))
@@ -206,7 +208,7 @@ let places_of path line =
   match App_index.tag_index () with
   | None -> ok None
   | Some tags ->
-    let line = Jv.to_int line and path = Jv.to_jstr path in
+    let line = Jv.to_int (Json_value.to_json line) and path = Jv.to_jstr (Json_value.to_json path) in
     let text = Project.decode_text (match App_index.text_of path with
         | Some b -> b | None -> Tarray.create Tarray.Uint8 0) in
     let text = match List.nth_opt (Jstr.cuts ~sep:(v "\n") text) (line - 1) with Some t -> t | None -> Jstr.empty in
@@ -230,7 +232,7 @@ let tools_app : Assist_tools.app = {
             text = Project.is_text path data })
         (Project.paths (project ())));
   main;
-  text = (fun path ->
+  text = (fun path -> let path = Json_value.to_json path in
       match file (str path) with
       | Some data when Project.is_text (str path) (Some data) ->
         if Jv.strict_equal path (open_path_js ()) then Some (Jv.to_jstr (Jv.call (doc ()) "toString" [||]))
@@ -260,7 +262,7 @@ let tools_app : Assist_tools.app = {
     source_at;
     places_of;
   };
-  bundle_text = (fun name ->
+  bundle_text = (fun name -> let name = Json_value.to_json name in
       if Js.test bundle_binary (str name) then Fut.return (Error (error (Jstr.append (str name) (v " is not a text file."))))
       else Fut.map (fun data -> Ok (Option.map Project.decode_text data))
           (Prefetch.get App_preview.bundle_files (Jv.to_string name)));
@@ -273,9 +275,9 @@ let conversation_store : Assist.store =
   let key () = Jv.of_jstr (ai_conversation_key (project ()).id) in
   let storage () = Jv.get Jv.global "localStorage" in
   { load = (fun () ->
-        try Jv.call (Jv.get Jv.global "JSON") "parse" [| Jv.call (storage ()) "getItem" [| key () |] |]
-        with Jv.Error _ -> Jv.null);
-    save = (fun data ->
+        Json_value.of_json (try Jv.call (Jv.get Jv.global "JSON") "parse" [| Jv.call (storage ()) "getItem" [| key () |] |]
+        with Jv.Error _ -> Jv.null));
+    save = (fun data -> let data = Json_value.to_json data in
         try
           if Js.truthy data && Jv.to_int (Jv.get (Jv.get data "history") "length") > 0 then
             ignore (Jv.call (storage ()) "setItem" [| key (); Jv.call (Jv.get Jv.global "JSON") "stringify" [| data |] |])
