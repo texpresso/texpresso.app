@@ -8,9 +8,10 @@ let shown id = not (El.prop El.Prop.hidden (el id))
 let disabled id = El.prop (El.Prop.bool (v "disabled")) (el id)
 let pressed id = match El.at (v "aria-pressed") (el id) with Some p -> Js.Str.equal p (v "true") | None -> false
 
-let item ?action ?shortcut ?checked ?(disabled = false) ?(hidden = false) ?submenu label =
-  Menubar.Item { label = v label; action; shortcut = Option.map v shortcut; checked; disabled; hidden; submenu }
-let item' ?action ?checked label = Menubar.Item { label; action; shortcut = None; checked; disabled = false; hidden = false; submenu = None }
+let item ?action ?shortcut ?checked ?(radio = false) ?(disabled = false) ?(hidden = false) ?submenu label =
+  Menubar.Item { label = v label; action; shortcut = Option.map v shortcut; checked; radio; disabled; hidden; submenu }
+let item' ?action ?checked ?(radio = false) label =
+  Menubar.Item { label; action; shortcut = None; checked; radio; disabled = false; hidden = false; submenu = None }
 
 let flag = Option.value ~default:false
 let ai_enabled () = match (settings ()).ai with Some ai -> flag ai.enabled | None -> false
@@ -81,11 +82,16 @@ let menus () =
     [ item "Files" ~checked:(if wide then not (App_layout.files_hidden ())
                              else El.class' (v "drawer") (Document.body G.document))
         ~action:(fun () -> App_layout.toggle_files ());
-      item "Editor only" ~checked:(panes "edit" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "edit");
-      item "Editor and preview" ~checked:(panes "both" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "both");
-      item "Preview in a window" ~checked:!preview_detached ~hidden:(!App_layout.mode = "single")
-        ~action:(fun () -> if wide then App_layout.set_panes "window" else App_layout.set_view "window");
-      item "Preview only" ~checked:(panes "pdf" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "pdf");
+      (* (one of them: as Edit · Both · Window · PDF at the top) *)
+      item "Panes" ~hidden:(not wide && !App_layout.mode = "single") ~submenu:[
+        item "Editor only" ~radio:true ~checked:(panes "edit" && not !preview_detached) ~hidden:(not wide)
+          ~action:(fun () -> App_layout.set_panes "edit");
+        item "Editor and preview" ~radio:true ~checked:(panes "both" && not !preview_detached) ~hidden:(not wide)
+          ~action:(fun () -> App_layout.set_panes "both");
+        item "Preview in a window" ~radio:true ~checked:!preview_detached ~hidden:(!App_layout.mode = "single")
+          ~action:(fun () -> if wide then App_layout.set_panes "window" else App_layout.set_view "window");
+        item "Preview only" ~radio:true ~checked:(panes "pdf" && not !preview_detached) ~hidden:(not wide)
+          ~action:(fun () -> App_layout.set_panes "pdf") ];
       item "Preview on the left" ~checked:(swap ()) ~action:(fun () -> change_bool "swap" (not (swap ())));
       item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:(click "toggle-bottom");
       item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> open_panel "ai");
@@ -99,7 +105,7 @@ let menus () =
       item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_bool "cursor" (not (cursor ())));
       Menubar.Separator;
       item "Theme" ~submenu:(List.map (fun (value, label) ->
-          item label ~checked:(Js.Str.equal theme (v value)) ~action:(fun () -> change_setting "theme" (App_settings.Value (v value))))
+          item label ~radio:true ~checked:(Js.Str.equal theme (v value)) ~action:(fun () -> change_setting "theme" (App_settings.Value (v value))))
           [ "auto", "Auto (as the system)"; "light", "Light"; "dark", "Dark" ]);
       item "Theme applies to the preview" ~checked:(dark_pages ())
         ~action:(fun () -> change_bool "darkPages" (not (dark_pages ()))) ] in
@@ -110,7 +116,7 @@ let menus () =
     let bundles = Config.bundles () in
     [ item "Main file" ~disabled:(List.is_empty options) ~submenu:(List.map (fun o ->
           let value () = El.prop El.Prop.value o in
-          item' (El.prop (El.Prop.jstr (v "textContent")) o)
+          item' (El.prop (El.Prop.jstr (v "textContent")) o) ~radio:true
             ~checked:(Js.Str.equal (value ()) (El.prop El.Prop.value main))
             ~action:(fun () ->
                 El.set_prop El.Prop.value (value ()) main;
@@ -119,7 +125,7 @@ let menus () =
       item "Engine" ~submenu:(App_engine.items ());
       item "TeX Live" ~submenu:(List.map (fun (b : Engine_messages.bundle) ->
           let same = String.equal b.name bundle.name in
-          item' (v b.title) ~checked:same
+          item' (v b.title) ~radio:true ~checked:same
             ~action:(fun () -> if not same then ignore (App_settings.change_bundle (v b.name)))) bundles);
       Menubar.Separator;
       item "Rebuild from scratch" ~action:(click "run") ~disabled:(disabled "run") ] in
