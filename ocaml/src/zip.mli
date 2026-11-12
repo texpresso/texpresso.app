@@ -10,8 +10,8 @@
 (** Files: path, bytes. *)
 type entries = (Jstr.t * Brr.Tarray.uint8) list
 
-(** The zip of the files, dated [date] (a JavaScript Date, now by default). *)
-val make_zip : ?date:Jv.t -> entries -> Brr.Blob.t Fut.or_error
+(** The zip of the files, dated now. *)
+val make_zip : entries -> Brr.Blob.t Fut.or_error
 
 (** The files of a zip. *)
 val read_zip : Brr.Tarray.uint8 -> entries Fut.or_error

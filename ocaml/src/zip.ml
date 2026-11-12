@@ -7,52 +7,37 @@ type entries = (Jstr.t * bytes) list
 
 let get = Js.byte
 let length = Tarray.length
-let fail msg = Error (Jv.Error.v (Jstr.v msg))
+let fail msg = Error (Js_more.error msg)
 
 (* CRC-32 on ints (32 bits in js_of_ocaml), its table in an Int32Array
    (words over 2^30 in arrays are boxed numbers in V8) *)
 let crc_polynomial = Int32.to_int 0xedb88320l
-let crc_table = lazy (Tarray.to_jv (Tarray.of_int_array Tarray.Int32 (Array.init 256 (fun n ->
+let crc_table = lazy (Tarray.of_int_array Tarray.Int32 (Array.init 256 (fun n ->
     let c = ref n in
     for _ = 0 to 7 do
       c := if !c land 1 <> 0 then crc_polynomial lxor (!c lsr 1) else !c lsr 1
     done;
-    !c))))
+    !c)))
 
 let crc32 bytes =
   let table = Lazy.force crc_table in
   let c = ref (-1) in
   for i = 0 to length bytes - 1 do
-    c := Jv.to_int (Jv.Jarray.get table ((!c lxor get bytes i) land 0xff)) lxor (!c lsr 8)
+    c := Js_more.int32_get table ((!c lxor get bytes i) land 0xff) lxor (!c lsr 8)
   done;
   Int32.of_int (!c lxor -1)
 
-(* new Uint8Array(await new Response(stream).arrayBuffer()) *)
-let read_stream stream : bytes Fut.or_error =
-  let response = Jv.new' (Jv.get Jv.global "Response") [| stream |] in
-  Fut.of_promise ~ok:(fun b -> Tarray.of_buffer Tarray.Uint8 (Tarray.Buffer.of_jv b))
-    (Jv.call response "arrayBuffer" [||])
-
-let blob_stream (bytes : bytes) =
-  Jv.call (Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_array Tarray.to_jv [| bytes |] |]) "stream" [||]
-
-(* stream.pipeThrough(new (CompressionStream|DecompressionStream)(format)) *)
-let pipe stream cls format =
-  Jv.call stream "pipeThrough" [| Jv.new' (Jv.get Jv.global cls) [| Jv.of_string format |] |]
-
 let deflate bytes : bytes option Fut.or_error =
-  if Jv.is_undefined (Jv.get Jv.global "CompressionStream") then Fut.return (Ok None)
-  else Fut.map (Result.map Option.some) (read_stream (pipe (blob_stream bytes) "CompressionStream" "deflate-raw"))
+  if not (Compression_streams.compression_supported ()) then Fut.return (Ok None)
+  else Fut.map (Result.map Option.some) (Compression_streams.compress Deflate_raw bytes)
 
 (* MS-DOS date and time *)
-let dos_time (date : Jv.t) =
-  let f m = Jv.to_int (Jv.call date m [||]) in
-  (f "getHours" lsl 11 lor f "getMinutes" lsl 5 lor f "getSeconds" asr 1,
-   (f "getFullYear" - 1980) lsl 9 lor (f "getMonth" + 1) lsl 5 lor f "getDate")
+let dos_time (d : Js_more.local_time) =
+  (d.hours lsl 11 lor d.minutes lsl 5 lor d.seconds asr 1,
+   (d.year - 1980) lsl 9 lor (d.month + 1) lsl 5 lor d.day)
 
-let make_zip ?date (entries : entries) : Blob.t Fut.or_error =
-  let date = match date with Some d -> d | None -> Jv.new' (Jv.get Jv.global "Date") [||] in
-  let time, day = dos_time date in
+let make_zip (entries : entries) : Blob.t Fut.or_error =
+  let time, day = dos_time (Js_more.local_time ()) in
   let open Fut.Result_syntax in
   let rec loop entries parts central offset =
     match entries with
@@ -101,29 +86,27 @@ let make_zip ?date (entries : entries) : Blob.t Fut.or_error =
   Tarray.Data_view.set_uint16_le view 10 n;
   Tarray.Data_view.set_uint32_le view 12 (Int32.of_int size);
   Tarray.Data_view.set_uint32_le view 16 (Int32.of_int offset);
-  Blob.of_jv (Jv.new' (Jv.get Jv.global "Blob")
-                [| Jv.of_list Tarray.to_jv (parts @ central @ [end_]);
-                   Jv.obj [| "type", Jv.of_string "application/zip" |] |])
+  Js_more.blob ~type':(Jstr.v "application/zip") (parts @ central @ [end_])
 
-let decompress format bytes = read_stream (pipe (blob_stream bytes) "DecompressionStream" format)
-let inflate = decompress "deflate-raw"
+let decompress = Compression_streams.decompress
+let inflate = decompress Deflate_raw
 
 (* Zstandard (method 93, as written by recent 7-Zip forks, Python 3.14...):
    the browser's when it has it, or fzstd (vendor/, loaded when first
    needed) *)
 let fzstd = ref None
 let unzstd bytes : bytes Fut.or_error =
-  match Jv.new' (Jv.get Jv.global "DecompressionStream") [| Jv.of_string "zstd" |] with
-  | _ -> decompress "zstd" bytes
-  | exception Jv.Error _ ->
+  if Compression_streams.decompression_supported Zstd then decompress Zstd bytes
+  else begin
     let m = match !fzstd with
       | Some m -> m
       | None ->
-        let m = Fut.of_promise ~ok:Fun.id (Js.import "vendor/fzstd.mjs") in
+        let m = Fzstd.load () in
         fzstd := Some m;
         Fut.await m (function Error _ -> fzstd := None | Ok _ -> ());
         m in
-    Fut.map (Result.map (fun m -> Tarray.of_jv (Jv.call m "decompress" [| Tarray.to_jv bytes |]))) m
+    Fut.map (Result.map (fun m -> Fzstd.decompress m bytes)) m
+  end
 
 let is_zip bytes = length bytes >= 4 && get bytes 0 = 0x50 && get bytes 1 = 0x4b
                    && (get bytes 2 = 3 || get bytes 2 = 5)
@@ -186,11 +169,17 @@ let is_gzip bytes = length bytes >= 18 && get bytes 0 = 0x1f && get bytes 1 = 0x
 (* A NUL-terminated string of a field *)
 let text bytes at len =
   let end_ = ref at in
-  while !end_ < at + len && Js.truthy (Jv.of_int (get bytes !end_)) do incr end_ done;
+  while !end_ < at + len && get bytes !end_ <> 0 do incr end_ done;
   Js.decode (Tarray.sub ~start:at ~stop:!end_ bytes)
 
-(* parseInt(s, radix) *)
-let parse_int s radix = Jv.to_float (Jv.apply (Jv.get Jv.global "parseInt") [| Jv.of_jstr s; Jv.of_int radix |])
+let parse_int s radix = Js.parse_int ~radix s
+
+(* bytes.indexOf(byte, from) *)
+let index_of bytes byte from =
+  let n = length bytes in
+  let i = ref (Int.max from 0) in
+  while !i < n && get bytes !i <> byte do incr i done;
+  if !i < n then !i else -1
 
 (* A tar header at offset at: its checksum (the sum of its bytes, the field
    counted as spaces) is right *)
@@ -222,7 +211,7 @@ let pax_records data =
   let at = ref 0 and stop = ref false in
   let n = length data in
   while not !stop && !at < n do
-    let space = Jv.to_int (Jv.call (Tarray.to_jv data) "indexOf" [| Jv.of_int 0x20; Jv.of_int !at |]) in
+    let space = index_of data 0x20 !at in
     let len = parse_int (Js.decode (Tarray.sub ~start:!at ~stop:(if space < 0 then n + space else space) data)) 10 in
     if space < 0 || not (len > 0.) then stop := true
     else begin
@@ -239,7 +228,7 @@ let pax_records data =
 
 (* The files of a tar archive (regular files; links and devices left out).
    Long names: ustar's prefix, pax headers (path), GNU's ././@LongLink. *)
-let read_tar bytes : (entries, Jv.Error.t) result =
+let read_tar bytes : (entries, _) result =
   let n = length bytes in
   let rec loop at long_name pax acc =
     if at + 512 > n then Ok (List.rev acc)
@@ -277,20 +266,18 @@ let read_tar bytes : (entries, Jv.Error.t) result =
     end in
   loop 0 None (Js.Strings.create 1) []
 
-let gunzip = decompress "gzip"
+let gunzip = decompress Gzip
 
 (* The name a gzip member was made from (FNAME), if it says *)
 let gzip_name bytes =
   if get bytes 3 land 8 = 0 then None
   else begin
     let at = if get bytes 3 land 4 <> 0 then 10 + 2 + (get bytes 10 lor (get bytes 11 lsl 8)) else 10 in (* FEXTRA *)
-    let end_ = Jv.to_int (Jv.call (Tarray.to_jv bytes) "indexOf" [| Jv.of_int 0; Jv.of_int at |]) in
+    let end_ = index_of bytes 0 at in
     if end_ < 0 then None
     else begin
       (* (latin-1, by the format) *)
-      let codes = Jv.to_array Fun.id (Jv.call (Jv.get Jv.global "Array") "from"
-                                        [| Tarray.to_jv (Tarray.sub ~start:at ~stop:(Int.min end_ (at + 255)) bytes) |]) in
-      let name = Jv.to_jstr (Jv.apply (Jv.get (Jv.get Jv.global "String") "fromCharCode") codes) in
+      let name = Js.latin1 (Tarray.sub ~start:at ~stop:(Int.min end_ (at + 255)) bytes) in
       let last = Array.to_list (Brr.Regexp.split (Js.re {|[\\/]|}) name) |> List.rev |> List.hd in
       if Jstr.is_empty last then None else Some last
     end

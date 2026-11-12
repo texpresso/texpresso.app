@@ -6,25 +6,21 @@ let v = Jstr.v
 let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let await_js = Js_error.await
 
-let folder_supported () = Js.Str.equal (Jv.typeof (Jv.get Jv.global "showDirectoryPicker")) (v "function")
+let folder_supported = Fs_access.supported
 
 (* path → FileSystemFileHandle of the files under dir, in the order listed *)
-let rec walk ?(prefix = Jstr.empty) dir : (Jstr.t * Jv.t) list Fut.or_error =
-  let entries = Jv.call dir "entries" [||] in
+let rec walk ?(prefix = Jstr.empty) dir : (Jstr.t * Fs_access.file_handle) list Fut.or_error =
+  let entries = Fs_access.entries dir in
   let rec next acc =
-    let* step = await_js (Jv.call entries "next" [||]) in
-    if Js.truthy (Jv.get step "done") then ok (List.rev acc)
-    else begin
-      let value = Jv.get step "value" in
-      let name = Jv.to_jstr (Jv.Jarray.get value 0) and handle = Jv.Jarray.get value 1 in
-      if Sync.ignored_dir name then next acc
-      else if Jv.strict_equal (Jv.get handle "kind") (Jv.of_string "directory") then
-        let* inner = walk ~prefix:(Jstr.concat [ prefix; name; v "/" ]) handle in
-        next (List.rev_append inner acc)
-      else next ((Jstr.append prefix name, handle) :: acc)
-    end in
+    let* step = Fs_access.next entries in
+    match step with
+    | None -> ok (List.rev acc)
+    | Some (name, _) when Sync.ignored_dir name -> next acc
+    | Some (name, Fs_access.Dir handle) ->
+      let* inner = walk ~prefix:(Jstr.concat [ prefix; name; v "/" ]) handle in
+      next (List.rev_append inner acc)
+    | Some (name, Fs_access.File handle) -> next ((Jstr.append prefix name, handle) :: acc) in
   next []
 
 (* The paths of a folder that are synced (for the first link) *)
@@ -37,70 +33,64 @@ let parent_of root path create =
   let rec go dir = function
     | [ name ] -> ok (dir, name)
     | part :: rest ->
-      let* dir = await_js (Jv.call dir "getDirectoryHandle" [| Jv.of_jstr part; Jv.obj [| "create", Jv.of_bool create |] |]) in
+      let* dir = Fs_access.directory dir part ~create in
       go dir rest
     | [] -> ok (dir, Jstr.empty) in
   go root parts
 
-let text x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
-let stamp_of file = Jstr.concat [ text (Jv.get file "lastModified"); v ":"; text (Jv.get file "size") ]
+let num x = Jstr.v (Js.num_str x)
+let stamp_of file = Jstr.concat [ num (Fs_access.last_modified file); v ":"; num (Fs_access.size file) ]
 
 (* Links made before stamps: { hash, mtime, size } entries *)
 let upgrade_folder_link link =
-  let entries = Jv.call (Jv.get Jv.global "Object") "values" [| Jv.get link "base" |] in
+  let module V = Idb.Value in
   List.iter (fun entry ->
-      if Jv.is_undefined (Jv.get entry "stamp") && not (Jv.is_undefined (Jv.get entry "mtime")) then begin
-        Jv.set entry "stamp" (Jv.of_jstr (Jstr.concat [ text (Jv.get entry "mtime"); v ":"; text (Jv.get entry "size") ]));
-        Jv.delete entry "mtime";
-        Jv.delete entry "size"
+      if V.is_undefined (V.get entry "stamp") && not (V.is_undefined (V.get entry "mtime")) then begin
+        V.set entry "stamp" (V.of_jstr (Jstr.concat [ V.text (V.get entry "mtime"); v ":"; V.text (V.get entry "size") ]));
+        V.delete entry "mtime";
+        V.delete entry "size"
       end)
-    (Jv.to_list Fun.id entries);
+    (V.values (V.get link "base"));
   link
 
-let name_of err = if Jv.is_none err then None else Jv.to_option Jv.to_string (Jv.get err "name")
+let name_of err = Js_more.error_name (Untyped.error err)
 
 let remote handle : Sync.remote =
-  let name () = Jv.to_jstr (Jv.get handle "name") in
+  let name () = Fs_access.name handle in
   { name;
     where = (fun () -> Jstr.append (v "the folder ") (name ()));
     poll_ms = (fun () -> poll_ms);
     (* Permission to read and write, asked if needed (prompt: only from a
        click). Granted for the session, or for good in an installed app. *)
     permitted = (fun prompt ->
-        let mode = Jv.obj [| "mode", Jv.of_string "readwrite" |] in
-        let granted p = Jv.strict_equal p (Jv.of_string "granted") in
-        let* state = await_js (Jv.call handle "queryPermission" [| mode |]) in
-        if granted state then ok true
+        let* granted = Fs_access.query_permission handle ~mode:"readwrite" in
+        if granted then ok true
         else if not prompt then ok false
-        else
-          let* state = await_js (Jv.call handle "requestPermission" [| mode |]) in
-          ok (granted state));
+        else Fs_access.request_permission handle ~mode:"readwrite");
     list = (fun () ->
         let* files = walk handle in
         let rec go acc = function
           | [] -> ok (List.rev acc)
           | (path, h) :: rest ->
-            let* file = await_js (Jv.call h "getFile" [||]) in
-            let read () =
-              let* buffer = await_js (Jv.call file "arrayBuffer" [||]) in
-              ok (Brr.Tarray.of_buffer Brr.Tarray.Uint8 (Brr.Tarray.Buffer.of_jv buffer)) in
-            go ((path, { Sync.stamp = stamp_of file; size = Jv.to_float (Jv.get file "size"); read }) :: acc) rest in
+            let* file = Fs_access.get_file h in
+            let read () = Fs_access.bytes file in
+            go ((path, { Sync.stamp = stamp_of file; size = Fs_access.size file; read }) :: acc) rest in
         go [] files);
     write = (fun path data _ ->
         let* dir, name = parent_of handle path true in
-        let* h = await_js (Jv.call dir "getFileHandle" [| Jv.of_jstr name; Jv.obj [| "create", Jv.true' |] |]) in
-        let* writable = await_js (Jv.call h "createWritable" [||]) in
-        let* _ = await_js (Jv.call writable "write" [| Brr.Tarray.to_jv data |]) in
-        let* _ = await_js (Jv.call writable "close" [||]) in
-        let* file = await_js (Jv.call h "getFile" [||]) in
+        let* h = Fs_access.file_handle dir name ~create:true in
+        let* writable = Fs_access.create_writable h in
+        let* () = Fs_access.write writable data in
+        let* () = Fs_access.close writable in
+        let* file = Fs_access.get_file h in
         ok (Some (stamp_of file)));
     remove = (fun path _ ->
         Fut.map (function
-            | Error err when Option.equal String.equal (name_of (Jv.of_error err)) (Some "NotFoundError") -> Ok ()
+            | Error err when Option.equal String.equal (Js_more.error_name err) (Some "NotFoundError") -> Ok ()
             | r -> r)
           (guard (fun () ->
                let* dir, name = parent_of handle path false in
-               let* _ = await_js (Jv.call dir "removeEntry" [| Jv.of_jstr name |]) in
+               let* () = Fs_access.remove_entry dir name in
                ok ())));
     failure = (fun err ->
         match name_of (Jv.of_error err) with

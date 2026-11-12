@@ -3,8 +3,7 @@
 type t = Jv.t
 
 let of_jv x = x
-let stored x = x
-let no_link = Jv.null
+let value x = Idb.Value.of_jv x
 
 let str x = if Js.Str.equal (Jv.typeof x) (Jstr.v "string") then Some (Jv.to_jstr x) else None
 let prefer t = str (Jv.get t "prefer")

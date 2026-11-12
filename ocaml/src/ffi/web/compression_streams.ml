@@ -1,19 +1,30 @@
-(* Compression streams *)
+(* The compression streams of the browser *)
 
 open Brr
 
-type format = Deflate_raw | Deflate | Gzip
+type format = Deflate_raw | Deflate | Gzip | Zstd
 
-let name = function Deflate_raw -> "deflate-raw" | Deflate -> "deflate" | Gzip -> "gzip"
+let name = function Deflate_raw -> "deflate-raw" | Deflate -> "deflate" | Gzip -> "gzip" | Zstd -> "zstd"
 
-(* Bytes through a stream: new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer() *)
-let squeeze cls format (bytes : Tarray.uint8) : Tarray.uint8 Fut.or_error =
-  Js_error.guard (fun () ->
-      let stream = Jv.new' (Jv.get Jv.global cls) [| Jv.of_string (name format) |] in
-      let blob = Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Tarray.to_jv [ bytes ] |] in
-      let out = Jv.new' (Jv.get Jv.global "Response") [| Jv.call (Jv.call blob "stream" [||]) "pipeThrough" [| stream |] |] in
-      Fut.map (Result.map (fun b -> Tarray.of_buffer Tarray.Uint8 (Tarray.Buffer.of_jv b)))
-        (Js.await_js (Jv.call out "arrayBuffer" [||])))
+(* new Uint8Array(await new Response(stream).arrayBuffer()) *)
+let read_stream stream : Tarray.uint8 Fut.or_error =
+  let response = Jv.new' (Jv.get Jv.global "Response") [| stream |] in
+  Fut.of_promise ~ok:(fun b -> Tarray.of_buffer Tarray.Uint8 (Tarray.Buffer.of_jv b))
+    (Jv.call response "arrayBuffer" [||])
 
-let compress f b = squeeze "CompressionStream" f b
-let decompress f b = squeeze "DecompressionStream" f b
+let blob_stream (bytes : Tarray.uint8) =
+  Jv.call (Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_array Tarray.to_jv [| bytes |] |]) "stream" [||]
+
+(* stream.pipeThrough(new (CompressionStream|DecompressionStream)(format)) *)
+let pipe stream cls format =
+  Jv.call stream "pipeThrough" [| Jv.new' (Jv.get Jv.global cls) [| Jv.of_string (name format) |] |]
+
+let compression_supported () = not (Jv.is_undefined (Jv.get Jv.global "CompressionStream"))
+
+let decompression_supported format =
+  match Jv.new' (Jv.get Jv.global "DecompressionStream") [| Jv.of_string (name format) |] with
+  | _ -> true
+  | exception Jv.Error _ -> false
+
+let compress format bytes = read_stream (pipe (blob_stream bytes) "CompressionStream" format)
+let decompress format bytes = read_stream (pipe (blob_stream bytes) "DecompressionStream" format)

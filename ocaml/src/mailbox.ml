@@ -192,7 +192,7 @@ let seal t (update : Tarray.uint8) : Tarray.uint8 Fut.or_error =
   List.iteri (fun i shift -> Bigarray.Array1.set (bytes body) i ((hn lsr shift) land 255)) [ 24; 16; 8; 0 ];
   Tarray.set_tarray body ~dst:4 header;
   Tarray.set_tarray body ~dst:(4 + hn) update;
-  let* packed = Compression_streams.(compress Deflate_raw) body in
+  let* packed = Js_error.guard (fun () -> Compression_streams.(compress Deflate_raw) body) in
   let version = if Tarray.length packed < Tarray.length body then 2 else 1 in
   let body = if version = 2 then packed else body in
   let plain = Tarray.create Tarray.Uint8 (1 + Tarray.length body) in
@@ -224,7 +224,7 @@ let open_entry t (entry : Tarray.uint8) : (P.header * Tarray.uint8) Fut.or_error
   else begin
     let* body =
       let body = Tarray.sub ~start:1 plain in
-      if version = 2 then Compression_streams.(decompress Deflate_raw) body
+      if version = 2 then Js_error.guard (fun () -> Compression_streams.(decompress Deflate_raw) body)
       else ok body in
     if Tarray.length body < 4 then Fut.return (Error (Js_error.v (v "Offset is outside the bounds of the DataView")))
     else begin

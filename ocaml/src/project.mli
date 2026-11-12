@@ -7,8 +7,8 @@
     Stores: projects (id → [{ id, name, created, modified, share, bundle,
     engine }]), files ([[id, path]] → bytes), meta (id → [{ main, open, ...
     }]), state (key → value: "current" → id...). What IndexedDB keeps is
-    JavaScript: the records, the meta of a project (its fields are those of
-    the page), the values of the state store.
+    JavaScript ({!Idb.value}): the records, the meta of a project (its
+    fields are those of the page), the values of the state store.
 
     The database is that of the newest version of the app open: when a tab
     of a newer version opens it, this one is replaced ({!on_replaced}). *)
@@ -41,26 +41,25 @@ val change : ?put:Jstr.t list -> ?remove:Jstr.t list -> ?main_changed:bool -> un
 (** An open project (read only outside: changed through the functions
     below). *)
 type t = private {
-  mutable db : Jv.t;                 (** null: nothing is saved *)
+  mutable db : Idb.db option;        (** None: nothing is saved *)
   id : Jstr.t;
   mutable name : Jstr.t;
-  mutable share : Jv.t;              (** [{ room, key }] if shared (see collab.ml), else null *)
+  mutable share : Idb.value option;  (** [{ room, key }] if shared (see collab.ml) *)
   mutable bundle : Jstr.t;           (** the name of its bundle (BUNDLES of config.js) *)
   mutable engine : Jstr.t;           (** its engine (ENGINES of config.js) *)
-  mutable record : Jv.t;
-  files : Jv.t;                      (** Map: path → Uint8Array, in the order they came *)
-  mutable meta : Jv.t;               (** [{ main, open, folders, zoom... }] *)
+  mutable record : Idb.value;
+  files : Brr.Tarray.uint8 Js_map.t; (** path → bytes, in the order they came *)
+  mutable meta : Idb.value;          (** [{ main, open, folders, zoom... }] *)
   listeners : (change -> unit) Dynarray.t;
   unsaved : Brr.Tarray.uint8 option Js.Tbl.t;
   mutable meta_unsaved : bool;
   mutable save_timer : int;
-  mutable js : Jv.t;
 }
 
-val open_ : Jv.t -> t Fut.or_error
-(** The project with this id (a string), else the one used last, else a new
-    one: it becomes the current one. Without IndexedDB, a project that is
-    not saved. *)
+val open_ : Jstr.t option -> t Fut.or_error
+(** The project with this id, else the one used last, else a new one: it
+    becomes the current one. Without IndexedDB, a project that is not
+    saved. *)
 
 val file : t -> Jstr.t -> Brr.Tarray.uint8 option
 val has : t -> Jstr.t -> bool
@@ -83,7 +82,7 @@ val tex_files : t -> Jstr.t list
 val main : t -> Jstr.t option
 (** The file to compile. *)
 
-val meta_path : t -> Jv.prop -> Jstr.t option
+val meta_path : t -> string -> Jstr.t option
 (** A field of the meta naming a file (main, open). *)
 
 val guess_main : t -> Jstr.t option
@@ -128,7 +127,7 @@ val rename_all : t -> (Jstr.t * Jstr.t) list -> unit
 
 val set_main : ?silent:bool -> t -> Jstr.t option -> unit
 
-val set_meta : t -> Jv.t -> unit
+val set_meta : t -> Idb.value -> unit
 (** Fields of the meta, set ([Object.assign]). *)
 
 val set_folders : t -> Jstr.t list -> unit
@@ -149,59 +148,61 @@ val discard : t -> unit
 
 val set_name : t -> Jstr.t -> unit Fut.or_error
 
-val set_share : t -> Jv.t -> unit Fut.or_error
-(** Shared as [{ room, key }], or no more (null). *)
+val set_share : t -> Idb.value option -> unit Fut.or_error
+(** Shared as [{ room, key }], or no more (None). *)
 
 val set_bundle : t -> Jstr.t -> unit Fut.or_error
 val set_engine : t -> Jstr.t -> unit Fut.or_error
 
 (** {1 All the projects} *)
 
-val list : unit -> Jv.t Fut.or_error
-(** The records of the projects (an array). *)
+val list : unit -> Idb.value list Fut.or_error
+(** The records of the projects. *)
 
-val create : ?share:Jv.t -> ?bundle:Jv.t -> ?engine:Jv.t -> Jv.t -> (Jstr.t * Jv.t) list -> Jstr.t Fut.or_error
+val create :
+  ?share:Idb.value -> ?bundle:Jstr.t -> ?engine:Jstr.t -> Jstr.t -> (Jstr.t * Idb.value) list -> Jstr.t Fut.or_error
 (** [create name entries]: a new project, with files given as (path,
     bytes): its id. The bundle and engine of config.js by default. *)
 
-val copy : Jstr.t -> Jv.t -> Jv.t Fut.or_error
+val copy : Jstr.t -> Jstr.t -> Jstr.t option Fut.or_error
 (** [copy id name]: a copy of the project (its files and settings, not its
-    sharing nor its syncs): the id of the copy, or null. *)
+    sharing nor its syncs): the id of the copy (None without IndexedDB, or
+    when there is no such project). *)
 
-val set_name_of : Jstr.t -> Jv.t -> unit Fut.or_error
+val set_name_of : Jstr.t -> Jstr.t -> unit Fut.or_error
 (** [set_name_of id name], of a project not open. *)
 
 val delete_project : Jstr.t -> unit Fut.or_error
 (** The project of this id, with its entries of the state store. *)
 
-val bundle_name : Jv.t -> Jstr.t
+val bundle_name : Idb.value -> Jstr.t
 (** The bundle of a record: recorded under a former name, or none (the
     projects made before bundles had names). *)
 
-val engine_name : Jv.t -> Jstr.t
+val engine_name : Idb.value -> Jstr.t
 (** The engine of a record: XeLaTeX (DEFAULT_ENGINE) for those made before
     there was a choice, and for an engine this version does not know. *)
 
 (** {1 The state store} *)
 
-val state : string -> Jv.t Fut.or_error
-(** The value of a key, or null. *)
+val state : string -> Idb.value option Fut.or_error
+(** The value of a key, if any. *)
 
-val set_state : string -> Jv.t -> unit Fut.or_error
-(** A falsy value deletes the key. *)
+val set_state : string -> Idb.value option -> unit Fut.or_error
+(** None, or a falsy value, deletes the key. *)
 
-val folder : Jstr.t -> Jv.t Fut.or_error
+val folder : Jstr.t -> Idb.value option Fut.or_error
 (** What the project of this id is synced with (sync.ml): a folder on disk
     [{ handle, base, prefer }] (folder.ml), or a folder of Dropbox
-    [{ kind: 'dropbox', path, base, prefer }] (dropbox.ml); or null. *)
+    [{ kind: 'dropbox', path, base, prefer }] (dropbox.ml); if any. *)
 
-val set_folder : Jstr.t -> Jv.t -> unit Fut.or_error
+val set_folder : Jstr.t -> Idb.value option -> unit Fut.or_error
 
-val outputs : Jstr.t -> Jv.t Fut.or_error
+val outputs : Jstr.t -> Idb.value option Fut.or_error
 (** Files written by TeX kept across sessions (the outputs pane):
-    [{ keep: { path: bool }, files: { path: bytes } }], or null. *)
+    [{ keep: { path: bool }, files: { path: bytes } }], if any. *)
 
-val set_outputs : Jstr.t -> Jv.t -> unit Fut.or_error
+val set_outputs : Jstr.t -> Idb.value option -> unit Fut.or_error
 
 (** {1 Other versions of the app} *)
 
@@ -214,22 +215,23 @@ val on_blocked : (unit -> unit) -> unit
 (** [f ()] when opening waits for the tabs of a former version, that do not
     close. *)
 
-(** {1 For JavaScript} *)
+(** {1 For JavaScript (project_js.ml)} *)
 
-val bytes_of : Jv.t -> Brr.Tarray.uint8
-(** The bytes of a value given as data: a string (UTF-8) or bytes. *)
+val create_raw :
+  ?share:Idb.value -> ?bundle:Idb.value -> ?engine:Idb.value -> Idb.value -> (Jstr.t * Idb.value) list ->
+  Jstr.t Fut.or_error
+(** {!create}, its values as JavaScript gives them (undefined: the
+    default). *)
 
-val to_js : t -> Jv.t
-(** The project as an object of JavaScript, for the tests and the console
-    (window.texpresso.project): put, putAll, remove, paths, folders,
-    setMain, setEngine, flush, and the getters id, name, share, bundle,
-    engine, files, meta, main. *)
+val update : Jstr.t -> Idb.value -> unit Fut.or_error
+(** [update id fields]: fields of the record of a project, set. *)
 
-val class_js : Jv.t
-(** The functions on all projects the tests use: list, create, update. *)
+val bring :
+  record:Idb.value -> meta:Idb.value -> files:(Idb.value * Idb.value) list -> state:(Idb.value * Idb.value) list ->
+  bool Fut.or_error
+(** A project brought from the app at its former address (import.html): its
+    record, meta, files (path, bytes) and entries of the state store (key,
+    value). Not when a project of its id is here already: false. *)
 
-val exports : Jv.t
-(** The functions of the import page (import.html): bring (a project
-    brought from the app at its former address: false when a project of
-    its id is here already), bringState (entries of the state store not
-    set here). *)
+val bring_state : (Idb.value * Idb.value) list -> unit Fut.or_error
+(** Entries of the state store brought along: those not set here. *)

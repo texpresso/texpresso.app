@@ -67,7 +67,7 @@ let load_account () =
   | Some a -> ok a
   | None ->
     let* a = Project.state "github" in
-    let a = J.of_json a in
+    let a = match a with Some a -> Untyped.json a | None -> J.null in
     let a = if J.truthy a then Some { token = J.text (J.get a "token" |? J.of_string ""); login = J.get a "login" }
       else None in
     account := Some a;
@@ -75,9 +75,9 @@ let load_account () =
 let save_account value =
   account := Some value;
   Project.set_state "github"
-    (J.to_json (match value with
-         | Some a -> J.obj [ "token", J.of_jstr a.token; "login", a.login ]
-         | None -> J.null))
+    (match value with
+     | Some a -> Some (Untyped.of_json (J.obj [ "token", J.of_jstr a.token; "login", a.login ]))
+     | None -> None)
 
 let not_accessible = Js.re ~flags:"i" "not accessible by (personal access|integration)"
 
@@ -210,7 +210,7 @@ let dir t = let d = t.link.dir in if J.truthy d then Some (J.text d) else None
 let name t = Jstr.append t.link.repo (match dir t with Some d -> Jstr.append (v "/") d | None -> Jstr.empty)
 let where t = Jstr.concat [ name t; v " ("; t.link.branch; v ")" ]
 
-let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) (J.to_json (link_to_json t.link))
+let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) (Some (Untyped.of_json (link_to_json t.link)))
 
 let to_repo t path = match dir t with Some d -> Jstr.concat [ d; v "/"; path ] | None -> path
 
