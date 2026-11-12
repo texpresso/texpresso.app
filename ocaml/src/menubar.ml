@@ -10,6 +10,7 @@ type item =
       action : (unit -> unit) option;
       shortcut : Jstr.t option;
       checked : bool option; (* None: not checkable *)
+      radio : bool; (* one of a group of choices *)
       disabled : bool;
       hidden : bool;
       submenu : item list option;
@@ -100,11 +101,13 @@ let rec panel t items level =
       | Item { hidden = true; _ } -> ()
       | Item item ->
         let b = El.button [] in
-        set_attr "role" (if Option.is_some item.checked then "menuitemcheckbox" else "menuitem") b;
+        set_attr "role" (match item.checked with
+            | Some _ -> if item.radio then "menuitemradio" else "menuitemcheckbox" | None -> "menuitem") b;
         Option.iter (fun c -> set_attr "aria-checked" (string_of_bool c) b) item.checked;
         El.set_prop disabled item.disabled b;
         let span cls text = let s = El.span [ El.txt text ] in El.set_class (Jstr.v cls) true s; s in
-        let mark = span "menu-check" (Jstr.v (if Option.value item.checked ~default:false then "✓" else "")) in
+        let mark = span "menu-check" (Jstr.v (if not (Option.value item.checked ~default:false) then ""
+                                              else if item.radio then "●" else "✓")) in
         let label = span "menu-label" item.label in
         let right = El.kbd [ El.txt (match item.submenu with
             | Some _ -> Jstr.v "▸" | None -> Option.value item.shortcut ~default:Jstr.empty) ] in

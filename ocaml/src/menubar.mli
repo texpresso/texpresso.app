@@ -16,6 +16,7 @@ type item =
       action : (unit -> unit) option;
       shortcut : Jstr.t option;  (** shown, e.g. "Ctrl+S" (the keys are handled elsewhere) *)
       checked : bool option;  (** None: not checkable *)
+      radio : bool;  (** one of a group of choices (a bullet), not on/off (a check) *)
       disabled : bool;
       hidden : bool;
       submenu : item list option;

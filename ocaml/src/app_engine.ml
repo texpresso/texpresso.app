@@ -87,7 +87,7 @@ let items () =
   let engine = App.engine () and engines = engines () in
   List.map (fun name ->
       Menubar.Item { label = engine_title name; action = Some (fun () -> if not (Js.Str.equal name engine) then change_engine name);
-                     shortcut = None; checked = Some (Js.Str.equal name engine);
+                     shortcut = None; checked = Some (Js.Str.equal name engine); radio = true;
                      disabled = not (List.exists (Js.Str.equal name) engines); hidden = false; submenu = None })
     (engine_names ())
 
