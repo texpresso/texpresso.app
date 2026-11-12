@@ -58,7 +58,7 @@ let rec start t name background =
           changed t
         end;
         match data with Ok d -> d | Error _ -> None)
-      (try t.download name background with Jv.Error e -> Fut.return (Error e)) in
+      (try t.download name background with Js_error.Error e -> Fut.return (Error e)) in
   self := Some p;
   Js.Strings.replace t.files name p;
   p
@@ -135,22 +135,24 @@ let unhash_async bytes : bytes option Fut.or_error =
   if Brr.Tarray.length bytes < hash_line || Js.byte bytes (hash_line - 1) <> 10 then Fut.return (Ok None)
   else begin
     let data = Brr.Tarray.sub ~start:hash_line bytes in
-    let subtle = Jv.get (Jv.get Jv.global "crypto") "subtle" in
+    let subtle = Brr_webcrypto.Crypto.(subtle crypto) in
     Fut.map (Result.map (fun digest ->
-        let d = Brr.Tarray.of_buffer Brr.Tarray.Uint8 (Brr.Tarray.Buffer.of_jv digest) in
+        let d = Brr.Tarray.of_buffer Brr.Tarray.Uint8 digest in
         let hex = String.concat "" (List.init (Brr.Tarray.length d) (fun i -> Printf.sprintf "%02x" (Js.byte d i))) in
         if hex = to_string (Brr.Tarray.sub ~start:0 ~stop:(hash_line - 1) bytes) then Some data else None))
-      (Js.await_js (Jv.call subtle "digest" [| Jv.of_string "SHA-256"; Brr.Tarray.to_jv data |]))
+      (Brr_webcrypto.Subtle_crypto.digest subtle (Brr_webcrypto.Crypto_algo.v (Jstr.v "SHA-256")) data)
   end
 
 (* A copy that failed its check: out of the service worker's cache (see
    sw.js), and asked for again under another address, which no cache has *)
-let forget url =
-  let caches = Jv.get Jv.global "caches" in
-  if not (Jv.is_none caches) then
-    ignore (Fut.bind (Js.await_js (Jv.call caches "open" [| Jv.of_string "texpresso" |])) (function
-        | Ok cache -> Fut.map ignore (Js.await_js (Jv.call cache "delete" [| Jv.of_string url |]))
+let forget address =
+  (* (no Cache API: nothing to forget; caches.open throws) *)
+  let open Brr_io.Fetch in
+  try
+    ignore (Fut.bind (Cache.Storage.open' (caches ()) (Jstr.v "texpresso")) (function
+        | Ok cache -> Fut.map ignore (Cache.delete cache (Request.v (Jstr.v address)))
         | Error _ -> Fut.return ()))
+  with Js_error.Error _ -> ()
 
 let retry_url url attempt = if attempt > 0 then Printf.sprintf "%s?retry=%d" url attempt else url
 
@@ -163,10 +165,10 @@ let fetch_retrying ?(hashed = false) ?(delays = retry_delays) url : fetched Fut.
     (* `Done of the result, or `Retry of a detail *)
     let try_once () : [ `Done of fetched | `Retry of string ] Fut.or_error =
       let open Fut.Result_syntax in
-      let* resp = Js.await_js (Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string url_k |]) in
-      if Jv.to_bool (Jv.get resp "ok") then begin
-        let* buffer = Js.await_js (Jv.call resp "arrayBuffer" [||]) in
-        let bytes = Brr.Tarray.of_buffer Brr.Tarray.Uint8 (Brr.Tarray.Buffer.of_jv buffer) in
+      let* resp = Brr_io.Fetch.url (Jstr.v url_k) in
+      if Brr_io.Fetch.Response.ok resp then begin
+        let* buffer = Brr_io.Fetch.Body.array_buffer (Brr_io.Fetch.Response.as_body resp) in
+        let bytes = Brr.Tarray.of_buffer Brr.Tarray.Uint8 buffer in
         if not hashed then Fut.return (Ok (`Done { data = Some bytes; detail = None }))
         else
           let+ data = unhash_async bytes in
@@ -176,17 +178,17 @@ let fetch_retrying ?(hashed = false) ?(delays = retry_delays) url : fetched Fut.
             forget url_k;
             `Retry (Printf.sprintf "contents (%d bytes) do not match their sha256" (Brr.Tarray.length bytes))
       end else begin
-        let status = Jv.to_int (Jv.get resp "status") in
+        let status = Brr_io.Fetch.Response.status resp in
         if not (retryable status) then Fut.return (Ok (`Done { data = None; detail = None }))
         else Fut.return (Ok (`Retry (Printf.sprintf "HTTP %d" status)))
       end in
-    Fut.bind (try try_once () with Jv.Error e -> Fut.return (Error e)) (fun r ->
+    Fut.bind (try try_once () with Js_error.Error e -> Fut.return (Error e)) (fun r ->
         let detail = match r with
           | Ok (`Done d) -> Error d
           | Ok (`Retry detail) -> Ok detail
           | Error e ->
             (* Also a body cut short: arrayBuffer() rejects *)
-            Ok (Jstr.to_string (Jv.Error.name e) ^ ": " ^ Jstr.to_string (Jv.Error.message e)) in
+            Ok (Jstr.to_string (Option.value (Js_error.name e) ~default:Jstr.empty) ^ ": " ^ Jstr.to_string (Js_error.message e)) in
         match detail with
         | Error d -> Fut.return d
         | Ok detail ->

@@ -1,14 +1,12 @@
 (* (A port of spell-worker.js.) *)
 
 let v = Jstr.v
-let global = Jv.global
 
 (* The encoding the .aff names (SET), as TextDecoder knows it *)
 let set_re = Js.re ~flags:"m" {|^SET\s+(\S+)|}
 let iso_re = Js.re ~flags:"i" {|^ISO-?8859-(\d+)$|}
-let decoder enc = Jv.new' (Jv.get global "TextDecoder") [| Jv.of_string enc |]
 let encoding bytes =
-  let head = Jv.to_jstr (Jv.call (decoder "latin1") "decode" [| Brr.Tarray.to_jv (Brr.Tarray.sub ~stop:4096 bytes) |]) in
+  let head = Text_decoder.decode ~label:(v "latin1") (Brr.Tarray.sub ~stop:4096 bytes) in
   let set = match Js.exec set_re head with
     | Some m -> Option.get (Js.group m 1)
     | None -> v "UTF-8" in
@@ -21,21 +19,22 @@ let encoding bytes =
     | _ -> set
 
 let decode bytes enc =
-  let bytes = Brr.Tarray.to_jv bytes in
-  try Jv.to_jstr (Jv.call (Jv.new' (Jv.get global "TextDecoder") [| Jv.of_jstr enc |]) "decode" [| bytes |])
-  with Jv.Error _ -> Jv.to_jstr (Jv.call (Jv.new' (Jv.get global "TextDecoder") [||]) "decode" [| bytes |])
+  try Text_decoder.decode ~label:enc bytes
+  with Js_error.Error _ -> Text_decoder.decode bytes
 
-let base = lazy (Jv.new' (Jv.get global "URL") [| Jv.of_string (Js.url "vendor/dictionaries/") |])
+let base = lazy (Jstr.v (Js.url "vendor/dictionaries/"))
 
 let fetch_bytes name : Brr.Tarray.uint8 Fut.or_error =
-  let ( let* ) = Sync.( let* ) in
-  let url = Jv.new' (Jv.get global "URL") [| Jv.of_string name; Lazy.force base |] in
-  let* r = Js_error.await (Jv.apply (Jv.get global "fetch") [| url |]) in
-  if not (Js.truthy (Jv.get r "ok")) then
-    Fut.return (Error (Jv.Error.v (Jstr.v (Printf.sprintf "%s: %d" name (Jv.to_int (Jv.get r "status"))))))
+  let ( let* ) f k = Fut.bind f (function
+      | Ok x -> (try k x with Js_error.Error e -> Fut.return (Error e))
+      | Error e -> Fut.return (Error e)) in
+  let url = Brr.Uri.to_jstr (Brr.Uri.v ~base:(Lazy.force base) (Jstr.v name)) in
+  let* r = try Brr_io.Fetch.url url with Js_error.Error e -> Fut.return (Error e) in
+  if not (Brr_io.Fetch.Response.ok r) then
+    Fut.return (Error (Js_error.v (Jstr.v (Printf.sprintf "%s: %d" name (Brr_io.Fetch.Response.status r)))))
   else
-    let* buffer = Js_error.await (Jv.call r "arrayBuffer" [||]) in
-    Fut.return (Ok (Brr.Tarray.of_buffer Brr.Tarray.Uint8 (Brr.Tarray.Buffer.of_jv buffer)))
+    let* buffer = Brr_io.Fetch.Body.array_buffer (Brr_io.Fetch.Response.as_body r) in
+    Fut.return (Ok (Brr.Tarray.of_buffer Brr.Tarray.Uint8 buffer))
 
 (* file → its dictionary, or None (tried again next time) *)
 let loaded : Hunspell.t option Fut.t Js.Strings.t = Js.Strings.create 8
@@ -51,13 +50,12 @@ let load file =
         | Ok aff, Ok dic ->
           let enc = encoding aff in
           (try Ok (Hunspell.create (decode aff enc) (decode dic enc)) with
-           | Jv.Error e -> Error e
-           | exn -> Error (Jv.Error.v (Jstr.v (Printexc.to_string exn))))
+           | exn -> Error (Js_error.of_any exn))
         | Error e, _ | _, Error e -> Error e) dic) in
     let d = Fut.map (function
         | Ok h -> Some h
         | Error e ->
-          Brr.Console.warn [ Jv.of_string "spell checker:"; Jv.repr e ];
+          Brr.Console.warn [ Jstr.v "spell checker:"; e ];
           Js.Strings.remove loaded file;
           None) d in
     Js.Strings.replace loaded file d;
@@ -93,21 +91,13 @@ let suggest word =
   List.filteri (fun i _ -> i < 8) !out
 
 let main () =
-  let post fields = ignore (Jv.call global "postMessage" [| Jv.obj fields |]) in
-  Jv.set global "onmessage" (Jv.callback ~arity:1 (fun e ->
-      let data = Jv.get e "data" in
-      let id = Jv.get data "id" in
-      (match Jv.to_string (Jv.get data "type") with
-       | "use" ->
-         let files = Jv.to_list Jv.to_string (Jv.get data "files") in
-         Fut.await (Fut.of_list (List.map load files)) (fun dicts ->
-             active := List.filter_map Fun.id dicts;
-             post [| "id", id; "missing", Jv.of_list Jv.of_string
-                                            (List.concat (List.map2 (fun f d -> if Option.is_none d then [ f ] else []) files dicts)) |])
-       | "check" ->
-         let words = Jv.to_list Jv.to_jstr (Jv.get data "words") in
-         post [| "id", id; "bad", Jv.of_list Jv.of_jstr (if List.is_empty !active then [] else List.filter (fun w -> not (right w)) words) |]
-       | "suggest" ->
-         post [| "id", id; "words", Jv.of_list Jv.of_jstr (if List.is_empty !active then [] else suggest (Jv.to_jstr (Jv.get data "word"))) |]
-       | _ -> ());
-      Jv.undefined))
+  Spell_messages.on_message (function
+      | Use { id; files } ->
+        Fut.await (Fut.of_list (List.map load files)) (fun dicts ->
+            active := List.filter_map Fun.id dicts;
+            Spell_messages.missing id (List.concat (List.map2 (fun f d -> if Option.is_none d then [ f ] else []) files dicts)))
+      | Check { id; words } ->
+        Spell_messages.bad id (if List.is_empty !active then [] else List.filter (fun w -> not (right w)) words)
+      | Suggest { id; word } ->
+        Spell_messages.words id (if List.is_empty !active then [] else suggest word)
+      | Other -> ())
