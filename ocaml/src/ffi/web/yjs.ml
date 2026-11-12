@@ -195,3 +195,36 @@ module Persistence = struct
     List.iter (fun k -> Jv.set req k resolve) [ "onsuccess"; "onerror"; "onblocked" ];
     fut
 end
+
+(* B2 group 4: the chat (app_chat.ml): its messages, places in texts *)
+
+module Json_array = struct
+  type t = Jv.t
+  type observer = Jv.t
+  let get doc name = Jv.call doc "getArray" [| Jv.of_string name |]
+  let to_list a = Jv.to_list Json_value.of_json (Jv.call a "toArray" [||])
+  let length a = Jv.to_int (Jv.get a "length")
+  let push a l = ignore (Jv.call a "push" [| Jv.of_list Json_value.to_json l |])
+  let delete a at n = ignore (Jv.call a "delete" [| Jv.of_int at; Jv.of_int n |])
+  let observe a f =
+    let observer = callback2 (fun event _ ->
+        let local = Js.truthy (Jv.get (Jv.get event "transaction") "local") in
+        let added () =
+          List.concat_map (fun item -> Jv.to_list Json_value.of_json (Jv.call (Jv.get item "content") "getContent" [||]))
+            (entries (Jv.get (Jv.get event "changes") "added")) in
+        f ~local ~added;
+        Jv.undefined) in
+    ignore (Jv.call a "observe" [| observer |]);
+    observer
+  let unobserve a observer = ignore (Jv.call a "unobserve" [| observer |])
+end
+
+module Relative_position = struct
+  let of_index text index ~assoc =
+    Json_value.of_json (Jv.call (y ()) "relativePositionToJSON"
+                          [| Jv.call (y ()) "createRelativePositionFromTypeIndex" [| text; Jv.of_int index; Jv.of_int assoc |] |])
+  let index doc json =
+    let a = Jv.call (y ()) "createAbsolutePositionFromRelativePosition"
+        [| Jv.call (y ()) "createRelativePositionFromJSON" [| Json_value.to_json json |]; doc |] in
+    if Jv.is_none a then None else Some (Jv.to_int (Jv.get a "index"))
+end

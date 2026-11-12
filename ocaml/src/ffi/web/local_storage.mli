@@ -16,3 +16,13 @@ val load : string -> Jv.t -> Jv.t
 val save : string -> Jv.t -> unit
 (** [localStorage[k] = JSON.stringify(v)], nothing when it fails. *)
 
+
+(* B2 group 4: AI assistance *)
+
+val set_item_exn : string -> Jstr.t -> unit
+(** [localStorage.setItem(k, v)].
+    @raise Js_error.Error when blocked or full. *)
+
+val remove_item_exn : string -> unit
+(** [localStorage.removeItem(k)].
+    @raise Js_error.Error when blocked. *)

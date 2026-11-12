@@ -2,7 +2,8 @@
 
 open Brr
 open App
-open App_jv
+
+module J = Json_value
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
@@ -10,35 +11,36 @@ let ok = Sync.ok
 let github : Github.t option ref = ref None (* if linked *)
 let behind = ref false
 let busy = ref false
-let timer = ref Jv.null
-let local_timer = ref Jv.null
+let timer = ref None
+let local_timer = ref None
 let poll_ms = 60000 (* how often the branch is checked (free when unchanged) *)
 let title = "Commit the project to a GitHub repository, and pull from it"
 
 let hooks = { App_folder.hooks with before = save_edits }
 
 let where = Github.where
-let message err = str (Jv.get (Jv.repr err) "message")
-let status err = Jv.get (Jv.repr err) "status"
-let error text = Jv.Error.v (v text)
+let message = Js_error.message
+let refused err code = match Js_error.status err with Some s -> s = code | None -> false
+let error text = Js_error.v (v text)
 let notify_error text = notify ~is_error:true text
-let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
-let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
-let set_text id text = Dom.set_prop (el id) "textContent" (Jv.of_jstr text)
+let set_timeout f ms = Some (G.set_timeout ~ms f)
+let clear_timeout t = Option.iter G.stop_timer t
+let set_text id text = Dom.set_text (el id) text
+let disabled = El.Prop.bool (v "disabled")
 
 let show state text =
   let box = el "github-box" in
-  Dom.set_prop box "hidden" (Jv.of_bool (Option.is_none !github));
-  Jv.set (Dom.get_prop box "dataset") "state" (Jv.of_string state);
+  El.set_prop El.Prop.hidden (Option.is_none !github) box;
+  El.set_at (v "data-state") (Some (v state)) box;
   set_text "github-status" text;
-  Dom.set_prop (el "github-status") "title" (Jv.of_jstr text);
+  El.set_prop El.Prop.title text (el "github-status");
   let button = el "link-github" in
   El.set_at (v "aria-pressed") (Some (v (string_of_bool (Option.is_some !github)))) button;
-  Dom.set_prop button "title" (Jv.of_jstr (match !github with
+  El.set_prop El.Prop.title (match !github with
       | Some repo -> Jstr.concat [ v "Linked to "; where repo; v ": press to unlink (the files stay on both sides)" ]
-      | None -> v title));
-  Dom.set_prop (el "github-commit") "disabled" (Jv.of_bool !busy);
-  Dom.set_prop (el "github-pull") "disabled" (Jv.of_bool !busy)
+      | None -> v title) button;
+  El.set_prop disabled !busy (el "github-commit");
+  El.set_prop disabled !busy (el "github-pull")
 
 (* The status: changes to commit, commits to pull (remote: the branch asked
    again) *)
@@ -56,7 +58,7 @@ let refresh ?(remote = false) () : unit Fut.t =
                 v (if n > 0 then Printf.sprintf "%d change%s to commit" n (if n > 1 then "s" else "") else "nothing to commit");
                 (if !behind then v " · new commits to pull" else Jstr.empty) ]);
             El.set_class (v "due") !behind (el "github-pull");
-            Dom.set_prop (el "github-commit") "disabled" (Jv.of_bool (n = 0))
+            El.set_prop disabled (n = 0) (el "github-commit")
           end
         | Error err -> if still () then show "error" (Jstr.concat [ where repo; v ": "; message err ]))
       (Sync.guard (fun () ->
@@ -72,46 +74,43 @@ let rec poll () =
   clear_timeout !timer;
   if Option.is_some !github then
     timer := set_timeout (fun () ->
-        if Jv.strict_equal (Jv.get (Jv.get Jv.global "document") "visibilityState") (Jv.of_string "visible")
+        if Jstr.equal (Document.visibility_state G.document) Document.Visibility_state.visible
         then ignore (Fut.map poll (refresh ~remote:true ()))
         else poll ()) poll_ms
 
 (* A dialog whose OK runs check (async: its value closes the dialog; an
-   error is shown in it, the dialog stays): the value, or null if
+   error is shown in it, the dialog stays): the value, or None if
    cancelled *)
-let ask_dialog dialog (check : unit -> Jv.t Fut.or_error) init : Jv.t Fut.t =
+let ask_dialog dialog (check : unit -> 'a Fut.or_error) init : 'a option Fut.t =
   let form = Option.get (Dom.query dialog "form") and error = Dom.query dialog ".dlg-error" in
   let set_error text = Option.iter (fun e -> Dom.set_text e text) error in
   set_error Jstr.empty;
-  let result = ref Jv.null and checking = ref false in
-  let submit = Jv.callback ~arity:1 (fun e ->
-      let submitter = Jv.get e "submitter" in
-      if not (Jv.is_none submitter) && Jv.strict_equal (Jv.get submitter "value") (Jv.of_string "ok") then begin
-        ignore (Jv.call e "preventDefault" [||]);
+  let result = ref None and checking = ref false in
+  let submit = Dom.on form Dom.submit (fun e ->
+      match Dom_more.submitter e with
+      | Some s when Jstr.equal (El.prop El.Prop.value s) (v "ok") ->
+        Ev.prevent_default e;
         if not !checking then begin
           checking := true;
           set_error Jstr.empty;
           ignore (Fut.map (fun r ->
               (match r with
-               | Ok r -> result := r; ignore (Jv.call (El.to_jv dialog) "close" [| Jv.of_string "ok" |])
+               | Ok r -> result := Some r; Dom_more.close_with dialog (v "ok")
                | Error err -> set_error (message err));
               checking := false)
               (Sync.guard check))
         end
-      end;
-      Jv.undefined) in
-  ignore (Jv.call (El.to_jv form) "addEventListener" [| Jv.of_string "submit"; submit |]);
-  Dom.set_prop dialog "returnValue" (Jv.of_string "");
+      | _ -> ()) in
+  Dom_more.set_return_value dialog Jstr.empty;
   init ();
-  ignore (Jv.call (El.to_jv dialog) "showModal" [||]);
+  Dom_more.show_modal dialog;
   let fut, set = Fut.create () in
-  ignore (Jv.call (El.to_jv dialog) "addEventListener" [| Jv.of_string "close"; Jv.callback ~arity:1 (fun _ ->
-      ignore (Jv.call (El.to_jv form) "removeEventListener" [| Jv.of_string "submit"; submit |]);
-      set (if Jv.strict_equal (Dom.get_prop dialog "returnValue") (Jv.of_string "ok") then !result else Jv.null);
-      Jv.undefined); Jv.obj [| "once", Jv.true' |] |]);
+  Dom.on' ~opts:(Ev.listen_opts ~once:true ()) dialog Ev.close (fun _ ->
+      Ev.unlisten submit;
+      set (if Jstr.equal (Dom_more.return_value dialog) (v "ok") then !result else None));
   fut
 
-let value id = Jstr.trim (Jv.to_jstr (Dom.get_prop (el id) "value"))
+let value id = Jstr.trim (El.prop El.Prop.value (el id))
 
 (* A token asked for, checked and kept: connected? *)
 let ask_token ?(why = "") () : bool Fut.or_error =
@@ -120,50 +119,56 @@ let ask_token ?(why = "") () : bool Fut.or_error =
       let token = value "github-token" in
       Fut.map (function
           | Ok x -> Ok x
-          | Error err -> Error (if Jv.strict_equal (status err) (Jv.of_int 401) then error "GitHub refused this token" else err))
-        (Sync.guard (fun () -> Fut.map (Result.map Jv.of_jstr) (Github.connect token))))
+          | Error err -> Error (if refused err 401 then error "GitHub refused this token" else err))
+        (Sync.guard (fun () -> Github.connect token)))
       (fun () ->
-         Dom.set_prop (el "github-token") "value" (Jv.of_string "");
+         El.set_prop El.Prop.value Jstr.empty (el "github-token");
          Dom.set_text (Option.get (Dom.query dialog ".dlg-error")) (v why))) in
-  ok (Js.truthy r)
+  (* (the login: connected when not empty) *)
+  ok (match r with Some login -> not (Jstr.is_empty login) | None -> false)
 
-let option value = let o = Dom.el "option" in Dom.set_prop o "value" value; o
+let option value = let o = Dom.el "option" in El.set_prop El.Prop.value value o; o
 let github_url = Js.re "^https:\\/\\/github\\.com\\/"
 let git_suffix = Js.re ~flags:"g" "\\.git$|\\/+$"
 let repo_name = Js.re "^[\\w.-]+\\/[\\w.-]+$"
 let slashes = Js.re ~flags:"g" "^\\/+|\\/+$"
 
-(* The repository, branch and folder to link to, chosen in a dialog:
-   { repo, branch, dir, head }, or null *)
-let choose_repo () : Jv.t Fut.or_error =
+(* The repository, branch and folder chosen, and the head of the branch *)
+type chosen = { repo : Jstr.t; branch : Jstr.t; dir : Jstr.t; head : Jstr.t option }
+
+(* The repository, branch and folder to link to, chosen in a dialog, or
+   None *)
+let choose_repo () : chosen option Fut.or_error =
   let dialog = el "github-dialog" in
   let repo_in = el "github-repo" and branch_in = el "github-branch" and dir_in = el "github-dir" in
   let defaults = ref [] in
   ignore (Fut.map (function
       | Ok repos ->
-        defaults := List.rev_map (fun (r : Github.repo) -> r.name, Jv.of_jstr r.branch) repos;
-        El.set_children (el "github-repos") (List.map (fun (r : Github.repo) -> option (Jv.of_jstr r.name)) repos)
+        defaults := List.rev_map (fun (r : Github.repo) -> r.name, r.branch) repos;
+        El.set_children (el "github-repos") (List.map (fun (r : Github.repo) -> option r.name) repos)
       | Error _ -> ())
       (Sync.guard Github.repos));
   let branches () =
     let name = value "github-repo" in
-    Dom.set_prop branch_in "placeholder"
+    El.set_prop (El.Prop.jstr (v "placeholder"))
       (match List.find_opt (fun (n, _) -> Js.Str.equal n name) !defaults with
-       | Some (_, b) -> b | None -> Jv.of_string "its default branch");
+       | Some (_, b) -> b | None -> v "its default branch") branch_in;
     if Js.index_of name (v "/") >= 0 then
       ignore (Fut.map (fun r ->
-          let names = match r with Ok l -> List.map Jv.of_jstr l | Error _ -> [] in
+          let names = match r with Ok l -> l | Error _ -> [] in
           El.set_children (el "github-branches") (List.map option names))
           (Sync.guard (fun () -> Github.branches name)))
     else El.set_children (el "github-branches") [] in
-  Dom.set_prop repo_in "onchange" (Jv.callback ~arity:1 (fun _ -> branches (); Jv.undefined));
-  Dom.set_prop (el "github-disconnect") "onclick" (Jv.callback ~arity:1 (fun _ ->
-      ignore (Jv.call (El.to_jv dialog) "close" [||]);
+  Dom_more.set_handler repo_in "change" branches;
+  Dom_more.set_handler (el "github-disconnect") "click" (fun () ->
+      Dom_more.close dialog;
       ignore (Fut.map (function Ok _ -> notify (v "Disconnected from GitHub") | Error _ -> ())
-                (Sync.guard Github.disconnect));
-      Jv.undefined));
+                (Sync.guard Github.disconnect)));
   ignore (Fut.map (function
-      | Ok login -> let login = Js.nullable Jv.of_jstr login in set_text "github-account" (if Js.truthy login then Jstr.append (v "GitHub: ") (str login) else v "GitHub")
+      | Ok login ->
+        set_text "github-account" (match login with
+            | Some login when not (Jstr.is_empty login) -> Jstr.append (v "GitHub: ") login
+            | _ -> v "GitHub")
       | Error _ -> ())
       (Sync.guard Github.login));
   Fut.map (fun r -> Ok r) (ask_dialog dialog (fun () ->
@@ -172,33 +177,33 @@ let choose_repo () : Jv.t Fut.or_error =
       else
         let* repo = Fut.map (function
             | Ok r -> Ok r
-            | Error err -> Error (if Jv.strict_equal (status err) (Jv.of_int 404)
-                                  then Jv.Error.v (Jstr.concat [ v "No repository "; name;
+            | Error err -> Error (if refused err 404
+                                  then Js_error.v (Jstr.concat [ v "No repository "; name;
                                                                  v " that the token reaches (its Repository access, on GitHub)" ])
                                   else err))
             (Sync.guard (fun () -> Github.repo_info name)) in
-        let branch = let b = value "github-branch" in if Jstr.is_empty b then Jv.of_jstr repo.default_branch else Jv.of_jstr b in
+        let branch = let b = value "github-branch" in if Jstr.is_empty b then repo.default_branch else b in
         let dir = Js.replace slashes ~by:"" (value "github-dir") in
-        let rname = Jv.of_jstr repo.full_name in
-        let head_of r b = Fut.map (Result.map (Js.nullable Jv.of_jstr)) (Github.head r b) in
-        let* head = head_of (str rname) (str branch) in
+        let rname = repo.full_name in
+        let* head = Github.head rname branch in
         (* No such branch: made from the default one (none there: the
            repository is empty, the first commit makes it) *)
-        let* from = if Js.truthy head then ok Jv.false' else head_of (str rname) repo.default_branch in
+        let* from = if Option.is_some head then ok None else Github.head rname repo.default_branch in
         let* head =
-          if Js.truthy from then
-            if not (Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr (Jstr.concat [
-                v "Make the branch "; str branch; v " in "; str rname; v ", from "; repo.default_branch; v "?" ]) |]))
+          match from with
+          | Some from ->
+            if not (Dom_more.confirm (Jstr.concat [
+                v "Make the branch "; branch; v " in "; rname; v ", from "; repo.default_branch; v "?" ]))
             then Fut.return (Error (error ""))
             else
-              let* () = Github.create_branch (str rname) (str branch) (Jv.to_jstr from) in
-              ok from
-          else ok head in
+              let* () = Github.create_branch rname branch from in
+              ok (Some from)
+          | None -> ok head in
         if not repo.push then
-          notify_error (Jstr.concat [ v "The token may not push to "; str rname; v ": pulling only" ]);
-        ok (Jv.obj [| "repo", rname; "branch", branch; "dir", Jv.of_jstr dir; "head", head |]))
+          notify_error (Jstr.concat [ v "The token may not push to "; rname; v ": pulling only" ]);
+        ok { repo = rname; branch; dir; head })
       (fun () ->
-         List.iter (fun e -> Dom.set_prop e "value" (Jv.of_string "")) [ repo_in; branch_in; dir_in ];
+         List.iter (fun e -> El.set_prop El.Prop.value Jstr.empty e) [ repo_in; branch_in; dir_in ];
          branches ()))
 
 (* What runs on GitHub, one at a time: a refused token asks for another,
@@ -211,7 +216,7 @@ let run what (f : unit -> unit Fut.or_error) : unit Fut.t =
     let rec attempt n =
       Fut.bind (Sync.guard f) (function
           | Ok () -> ok ()
-          | Error err when Jv.strict_equal (status err) (Jv.of_int 401) && n = 0 ->
+          | Error err when refused err 401 && n = 0 ->
             let* again = ask_token ~why:"GitHub refused the token: another one?" () in
             if again then attempt 1 else Fut.return (Error err)
           | Error err -> Fut.return (Error err)) in
@@ -219,7 +224,7 @@ let run what (f : unit -> unit Fut.or_error) : unit Fut.t =
         (match r with
          | Ok () -> ()
          | Error err ->
-           Console.warn [ Jv.of_string "github:"; Jv.repr err ];
+           Console.warn [ v "github:"; err ];
            notify_error (message err));
         busy := false;
         refresh ~remote:true ())
@@ -252,20 +257,18 @@ let commit () =
           let dialog = el "github-commit-dialog" in
           Fut.bind (ask_dialog dialog (fun () ->
               let text = value "github-message" in
-              if Jstr.is_empty text then Fut.return (Error (error "")) else ok (Jv.of_jstr text))
+              if Jstr.is_empty text then Fut.return (Error (error "")) else ok text)
               (fun () ->
                  Dom.set_text (Option.get (Dom.query dialog ".dlg-title")) (Jstr.append (v "Commit to ") (where repo));
                  El.set_children (el "github-changes") (List.map (fun (c : Github.change) ->
-                     let li = Dom.el "li" in
-                     Dom.set_prop li "className" (Jv.of_string c.kind);
-                     Dom.set_prop li "textContent" (Jv.of_jstr c.path);
-                     Dom.set_prop li "title" (Jv.of_jstr (Jstr.concat [ c.path; v ": "; v c.kind ]));
+                     let li = Dom.el ~cls:c.kind ~text:c.path "li" in
+                     El.set_prop El.Prop.title (Jstr.concat [ c.path; v ": "; v c.kind ]) li;
                      li) changes);
-                 Dom.set_prop (el "github-message") "value" (Jv.of_string "")))
-            (fun message ->
-               if not (Js.truthy message) then Fut.return ()
-               else run "Committing" (fun () ->
-                   let* sha, files, pulled = Github.commit repo (Jv.to_jstr message) in
+                 El.set_prop El.Prop.value Jstr.empty (el "github-message")))
+            (function
+              | None -> Fut.return ()
+              | Some message -> run "Committing" (fun () ->
+                   let* sha, files, pulled = Github.commit repo message in
                    (match pulled with
                     | Some p when p.conflicts <> 0 ->
                       notify_error (Jstr.append (pulled_text (where repo) p) (v " Nothing committed yet."))
@@ -301,8 +304,8 @@ let size () = Project.size (project ())
 let link_clicked () : unit Fut.or_error =
   match !github with
   | Some repo ->
-    if Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr (Jstr.concat [
-        v "Unlink "; where repo; v "? (the files stay in the repository and in the project)" ]) |])
+    if Dom_more.confirm (Jstr.concat [
+        v "Unlink "; where repo; v "? (the files stay in the repository and in the project)" ])
     then unlink () else ok ()
   | None ->
     let connected = Sync.guard (fun () ->
@@ -314,45 +317,46 @@ let link_clicked () : unit Fut.or_error =
         | Ok true ->
           Fut.bind (Sync.guard choose_repo) (function
               | Error err -> notify_error (message err); ok ()
-              | Ok chosen when not (Js.truthy chosen) -> ok ()
-              | Ok chosen ->
+              | Ok None -> ok ()
+              | Ok (Some chosen) ->
                 save_edits ();
-                let g k = Jv.get chosen k in
-                let link = Jv.obj [| "repo", g "repo"; "branch", g "branch"; "dir", g "dir"; "head", Jv.null;
-                                     "tree", Jv.null; "base", Jv.obj [||]; "prefer", Jv.of_string "folder" |] in
+                let link = J.obj [ "repo", J.of_jstr chosen.repo; "branch", J.of_jstr chosen.branch; "dir", J.of_jstr chosen.dir;
+                                   "head", J.null; "tree", J.null; "base", J.obj []; "prefer", J.of_string "folder" ] in
                 (* The first time: what the repository's files replace or join *)
                 let there = Sync.guard (fun () ->
-                    if Js.truthy (g "head") then
-                      let* _, files = Github.list (Github.make (project ()) link hooks) (Jv.to_jstr (g "head")) in
+                    match chosen.head with
+                    | Some head ->
+                      let* _, files = Github.list (Github.make (project ()) (J.to_json link) hooks) head in
                       ok (List.map fst files)
-                    else ok []) in
+                    | None -> ok []) in
                 Fut.bind there (function
                     | Error err -> notify_error (message err); ok ()
                     | Ok there ->
                       let* go =
                         if not (List.is_empty there) && size () > 0 then
                           let has_document = List.exists (fun p -> Js.Str.equal (Project.extension p) (v "tex")) there in
-                          let name = Jstr.concat [ str (g "repo"); (if Js.truthy (g "dir") then Jstr.append (v "/") (str (g "dir")) else Jstr.empty);
-                                                   v " ("; str (g "branch"); v ")" ] in
-                          let* prefer = Fut.map (fun p -> Ok p) (App_folder.ask_folder ~kind:"github" name (List.length there) (size ()) has_document) in
-                          if not (Js.truthy prefer) then ok false
-                          else if Jv.strict_equal prefer (Jv.of_string "replace") then
+                          let name = Jstr.concat [ chosen.repo; (if Jstr.is_empty chosen.dir then Jstr.empty else Jstr.append (v "/") chosen.dir);
+                                                   v " ("; chosen.branch; v ")" ] in
+                          let* prefer = Fut.map (fun p -> Ok (J.of_json p))
+                              (App_folder.ask_folder ~kind:"github" name (List.length there) (size ()) has_document) in
+                          if not (J.truthy prefer) then ok false
+                          else if J.equal_jstr prefer (v "replace") then
                             let* () = Project.clear (project ()) in ok true
-                          else (Jv.set link "prefer" prefer; ok true)
+                          else (J.set link "prefer" prefer; ok true)
                         else ok true in
                       if not go then ok ()
                       else
-                        let* () = Project.set_state (state_key ()) (Idb.Value.option_of_jv link) in
-                        start link;
-                        if Js.truthy (g "head") then Fut.map (fun () -> Ok ()) (pull ())
+                        let* () = Project.set_state (state_key ()) (Some (Idb.Value.of_json link)) in
+                        start (J.to_json link);
+                        if Option.is_some chosen.head then Fut.map (fun () -> Ok ()) (pull ())
                         else Fut.map (fun () -> Ok ()) (refresh ()))))
 
 let setup () =
   Project.on_change (project ()) (fun _ ->
       clear_timeout !local_timer;
       if Option.is_some !github then local_timer := set_timeout (fun () -> ignore (refresh ())) 1000);
-  ignore (Jv.call Jv.global "addEventListener" [| Jv.of_string "focus"; Jv.callback ~arity:1 (fun _ ->
-      if Option.is_some !github then ignore (refresh ~remote:true ()); Jv.undefined) |]);
+  ignore (Ev.listen Ev.focus (fun _ -> if Option.is_some !github then ignore (refresh ~remote:true ()))
+            (Window.as_target G.window));
   Dom.on' (el "link-github") Ev.click (fun _ -> ignore (link_clicked ()));
   Dom.on' (el "github-pull") Ev.click (fun _ -> if Option.is_some !github then ignore (pull ()));
   Dom.on' (el "github-commit") Ev.click (fun _ -> if Option.is_some !github then ignore (commit ()))

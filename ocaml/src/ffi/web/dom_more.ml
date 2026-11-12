@@ -28,3 +28,30 @@ let session_set key value =
 
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
 let reload () = ignore (Jv.call (Jv.get Jv.global "location") "reload" [||])
+
+(* B2 group 4: sharing, the chat, AI assistance, GitHub *)
+
+let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr text |])
+let show_modal d = ignore (Jv.call (jv d) "showModal" [||])
+let close_with d value = ignore (Jv.call (jv d) "close" [| Jv.of_jstr value |])
+let return_value d = Jv.to_jstr (Jv.get (jv d) "returnValue")
+let set_return_value d value = Jv.set (jv d) "returnValue" (Jv.of_jstr value)
+let submitter e = let s = Jv.get (Brr.Ev.to_jv e) "submitter" in if Jv.is_none s then None else Some (Brr.El.of_jv s)
+let request_submit form = ignore (Jv.call (jv form) "requestSubmit" [||])
+let form_element form name = Brr.El.of_jv (Jv.get (Jv.get (jv form) "elements") name)
+let contains a b = Jv.to_bool (Jv.call (jv a) "contains" [| jv b |])
+let client_rects e =
+  Jv.to_list (fun r -> let f k = Jv.to_float (Jv.get r k) in
+               { Dom.left = f "left"; top = f "top"; right = f "right"; bottom = f "bottom"; width = f "width"; height = f "height" })
+    (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call (jv e) "getClientRects" [||] |])
+let style_property e name = Jv.to_jstr (Jv.call (Jv.get (jv e) "style") "getPropertyValue" [| Jv.of_jstr name |])
+let exec_copy () = ignore (Jv.call (Jv.get Jv.global "document") "execCommand" [| Jv.of_string "copy" |])
+let navigator () = Jv.get Jv.global "navigator"
+let can_share () = not (Jv.is_none (Jv.get (navigator ()) "share"))
+let share ~title ~text ~url =
+  let data = Jv.obj [| "title", Jv.of_jstr title; "text", Jv.of_jstr text; "url", Jv.of_jstr url |] in
+  ignore (Jv.call (Jv.call (navigator ()) "share" [| data |]) "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.undefined) |])
+let set_handler e type' f = Jv.set (jv e) ("on" ^ type') (Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined))
+let on_attributes e names f =
+  let observer = Jv.new' (Jv.get Jv.global "MutationObserver") [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |] in
+  ignore (Jv.call observer "observe" [| jv e; Jv.obj [| "attributes", Jv.true'; "attributeFilter", Jv.of_list Jv.of_string names |] |])
