@@ -56,7 +56,7 @@ let decrypt bytes key skip =
   let r = ref key in
   for i = 0 to n - 1 do
     let c = get bytes i in
-    if i >= skip then Js_lib.set_byte out (i - skip) ((c lxor (!r lsr 8)) land 0xff);
+    if i >= skip then Uint8.set out (i - skip) ((c lxor (!r lsr 8)) land 0xff);
     r := ((c + !r) * 52845 + 22719) land 0xffff
   done;
   out
@@ -102,7 +102,7 @@ let split_font bytes : (Jstr.t * bytes, string) result =
         let v = match digit (2 * i) with
           | None -> 0
           | Some a -> (match digit (2 * i + 1) with Some b -> 16 * a + b | None -> a) in
-        Js_lib.set_byte encrypted i v
+        Uint8.set encrypted i v
       done;
       Ok (Jstr.slice ~stop:at text, encrypted)
   end

@@ -322,7 +322,7 @@ and render_mask p items luminosity backdrop =
       let c k = float (Js.byte d (!i + k)) in
       (* (a Uint8ClampedArray: rounded, clamped) *)
       Canvas.set_clamped d (!i + 3) (0.3 *. c 0 +. 0.59 *. c 1 +. 0.11 *. c 2);
-      Js_lib.set_byte d !i 0; Js_lib.set_byte d (!i + 1) 0; Js_lib.set_byte d (!i + 2) 0;
+      Uint8.set d !i 0; Uint8.set d (!i + 1) 0; Uint8.set d (!i + 2) 0;
       i := !i + 4
     done;
     Canvas.put_image_data ctx image 0. 0.

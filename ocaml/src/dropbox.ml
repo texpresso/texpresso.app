@@ -39,10 +39,10 @@ let fail ?retry status summary = Fut.return (Error (Api.error ?retry status summ
 
 let sleep ms = let fut, set = Fut.create () in ignore (G.set_timeout ~ms (fun () -> set ())); fut
 let sleep_ok ms = Fut.map (fun () -> Ok ()) (sleep ms)
-let now = Js_more.now
+let now = Js_date.now
 
 let base64url (bytes : Tarray.uint8) =
-  let b = Js_more.btoa (Js.latin1 bytes) in
+  let b = Js_string.btoa (Js.latin1 bytes) in
   let b = Jstr.concat ~sep:(v "-") (Jstr.cuts ~sep:(v "+") b) in
   let b = Jstr.concat ~sep:(v "_") (Jstr.cuts ~sep:(v "/") b) in
   let n = ref (Jstr.length b) in
@@ -220,7 +220,7 @@ let folders path =
   let rec go acc (r : Api.listing) =
     let acc = List.fold_left (fun acc (e : Api.entry) ->
         if Js.Str.equal e.tag (v "folder") then { name = e.name; path = e.path_display } :: acc else acc) acc r.entries in
-    if not r.has_more then ok (List.stable_sort (fun a b -> Js_more.locale_compare a.name b.name) (List.rev acc))
+    if not r.has_more then ok (List.stable_sort (fun a b -> Js_string.locale_compare a.name b.name) (List.rev acc))
     else
       let* r = rpc ~arg:(Api.cursor r.cursor) "files/list_folder/continue" in
       go acc (Api.listing r) in

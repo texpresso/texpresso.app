@@ -32,14 +32,14 @@ let is_text path (data : Tarray.uint8 option) =
   || (match data with
       | Some data ->
         Tarray.length data <= 1 lsl 20
-        && not (Js_more.has_byte data 0)
+        && not (Uint8.includes data 0)
         && Option.is_some (Js.decode_fatal data)
       | None -> false)
 
 let decode_text (data : Tarray.uint8) =
   match Js.decode_fatal data with
   | Some s -> s
-  | None -> Js_more.decode_latin1 data
+  | None -> Text_decoder.latin1 data
 
 (* A relative path without "." or ".." components, or None *)
 let normalize_path path =
@@ -52,7 +52,7 @@ let normalize_path path =
       else go (part :: acc) rest in
   go [] parts
 
-let guard = Js_more.guard
+let guard = Js_error.guard
 let ( let* ) f k = Fut.bind f (function Ok x -> guard (fun () -> k x) | Error e -> Fut.return (Error e))
 let ok x = Fut.return (Ok x)
 
@@ -66,9 +66,9 @@ let new_id () =
   match Js_crypto.random_uuid () with
   | Some id -> id
   | None ->
-    Jstr.append (Jstr.slice ~start:2 (Js_more.radix 36 (Js_more.random ()))) (Js_more.radix 36 (Js_more.now ()))
+    Jstr.append (Jstr.slice ~start:2 (Js_number.to_string ~radix:36 (Js_number.random ()))) (Js_number.to_string ~radix:36 (Js_date.now ()))
 
-let now () = V.of_float (Js_more.now ())
+let now () = V.of_float (Js_date.now ())
 
 let str = V.of_jstr
 (* The keys of the files of a project: [id, path] for any path *)
@@ -132,10 +132,10 @@ let replace () =
     db_promise := Some (Fut.return None);
     let listeners = !replaced_listeners in
     replaced_listeners := [];
-    List.iter (fun listener -> match Js_more.catch listener with Ok () -> () | Error e -> Console.error [ e ]) listeners
+    List.iter (fun listener -> match Js_error.catch listener with Ok () -> () | Error e -> Console.error [ e ]) listeners
   end
 
-let is_error name err = Option.equal String.equal (Js_more.error_name err) (Some name)
+let is_error name err = Option.equal Js.Str.equal (Js_error.name err) (Some (Jstr.v name))
 
 let open_db () =
   if !replaced then Fut.return None
@@ -191,7 +191,7 @@ let transaction ?(mode = "readonly") names : Idb.transaction option Fut.or_error
 let transaction_or_none ?mode names = Fut.map (function Ok tx -> Ok tx | Error _ -> Ok None) (transaction ?mode names)
 
 (* (the database closed as it was used) *)
-let closed () = Fut.return (Error (Js_more.error "project: the database is closed"))
+let closed () = Fut.return (Error (Js_error.v (Jstr.v "project: the database is closed")))
 
 (* The bundle of the projects made before bundles had names *)
 let first_bundle = v "tt2026"
@@ -373,7 +373,7 @@ let delete_project id : unit Fut.or_error =
 let bring ~record ~meta ~files ~state : bool Fut.or_error =
   let* tx = transaction ~mode:"readwrite" [ "projects"; "files"; "meta"; "state" ] in
   match tx with
-  | None -> Fut.return (Error (Js_more.error "this browser does not let the app keep files"))
+  | None -> Fut.return (Error (Js_error.v (Jstr.v "this browser does not let the app keep files")))
   | Some tx ->
     let projects = store tx "projects" in
     let id = V.get record "id" in
@@ -417,7 +417,7 @@ let notify t change =
   done
 
 (* A sorted list of the paths *)
-let paths t = List.stable_sort Js_more.locale_compare (keys t)
+let paths t = List.stable_sort Js_string.locale_compare (keys t)
 
 let tex_files t = List.filter (fun p -> Js.Str.equal (extension p) (v "tex")) (paths t)
 

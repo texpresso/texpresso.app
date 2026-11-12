@@ -518,7 +518,7 @@ and edit t index record base_doc changes now =
           out := Array.concat [ Array.sub o 0 at; Array.of_list add; Array.sub o (to_ - start) (Array.length o - (to_ - start)) ])
         cuts;
       let page_bytes = Brr.Tarray.create Brr.Tarray.Uint8 (Array.length !out) in
-      Array.iteri (fun i x -> Js_lib.set_byte page_bytes i x) !out;
+      Array.iteri (fun i x -> Uint8.set page_bytes i x) !out;
       let bytes = Brr.Tarray.create Brr.Tarray.Uint8 (start + Array.length !out) in
       Brr.Tarray.set_tarray bytes ~dst:0 (Brr.Tarray.sub ~stop:start record.bytes);
       Brr.Tarray.set_tarray bytes ~dst:start page_bytes;

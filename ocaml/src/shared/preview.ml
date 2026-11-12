@@ -124,9 +124,9 @@ let cancel_frame el id = Dom_window.cancel_frame (window_of el) id
 let set_mode t mode = t.mode <- mode
 
 let mode_js = function
-  | Fit_width -> Js_lib.Value.of_jstr (Jstr.v "fit-width")
-  | Fit_page -> Js_lib.Value.of_jstr (Jstr.v "fit-page")
-  | Scale s -> Js_lib.Value.of_float s
+  | Fit_width -> Json_value.to_json (Json_value.of_jstr (Jstr.v "fit-width"))
+  | Fit_page -> Json_value.to_json (Json_value.of_jstr (Jstr.v "fit-page"))
+  | Scale s -> Json_value.to_json (Json_value.of_float s)
 
 let mode_to_string = function
   | Fit_width -> Jstr.v "fit-width"
@@ -140,11 +140,11 @@ let mode_of_string s =
   | _ -> Scale (Js.number s)
 
 let mode_of v =
-  if Js_lib.Value.is_number v then Scale (Js_lib.Value.to_number v)
-  else match Js_lib.Value.to_jstr v |> Jstr.to_string with
+  if Json_value.is_number (Json_value.of_json v) then Scale (Json_value.number (Json_value.of_json v))
+  else match Json_value.text (Json_value.of_json v) |> Jstr.to_string with
     | "fit-width" -> Fit_width
     | "fit-page" -> Fit_page
-    | _ -> Scale (Js_lib.Value.to_number v)
+    | _ -> Scale (Json_value.number (Json_value.of_json v))
 
 (* The output: the pages of the viewer's document, the bytes of a page *)
 let doc_pages t = t.viewer.doc.pages
@@ -209,7 +209,7 @@ let pixels_of page =
   let dpr = device_pixel_ratio page.el and r = Dom.rect page.el in
   (* (hidden, a slide drawn before it is shown: its size as laid out) *)
   let laid_out k =
-    let x = Js_lib.parse_float (El.inline_style k page.el) in
+    let x = Js_number.parse_float (El.inline_style k page.el) in
     if Float.is_nan x then 0. else x in
   let width = if r.width <> 0. then r.width else laid_out El.Style.width in
   let height = if r.height <> 0. then r.height else laid_out El.Style.height in
