@@ -165,7 +165,7 @@ let fetch_retrying ?(hashed = false) ?(delays = retry_delays) url : fetched Fut.
     (* `Done of the result, or `Retry of a detail *)
     let try_once () : [ `Done of fetched | `Retry of string ] Fut.or_error =
       let open Fut.Result_syntax in
-      let* resp = Brr_io.Fetch.url (Jstr.v url_k) in
+      let* resp = Fetch_now.url (Jstr.v url_k) in
       if Brr_io.Fetch.Response.ok resp then begin
         let* buffer = Brr_io.Fetch.Body.array_buffer (Brr_io.Fetch.Response.as_body resp) in
         let bytes = Brr.Tarray.of_buffer Brr.Tarray.Uint8 buffer in

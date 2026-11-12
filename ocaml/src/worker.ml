@@ -595,7 +595,7 @@ let main bundles default_bundle =
       | None -> Fut.return ""
       | Some url ->
         Fut.map (function Ok t -> t | Error _ -> "")
-          (Fut.bind (Brr_io.Fetch.url (Jstr.v url)) (function
+          (Fut.bind (Fetch_now.url (Jstr.v url)) (function
                | Ok resp when Brr_io.Fetch.Response.ok resp ->
                  Fut.map (Result.map Jstr.to_string) (Brr_io.Fetch.Body.text (Brr_io.Fetch.Response.as_body resp))
                | Ok _ -> Fut.return (Ok "")

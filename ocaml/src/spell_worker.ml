@@ -29,7 +29,7 @@ let fetch_bytes name : Brr.Tarray.uint8 Fut.or_error =
       | Ok x -> (try k x with Js_error.Error e -> Fut.return (Error e))
       | Error e -> Fut.return (Error e)) in
   let url = Brr.Uri.to_jstr (Brr.Uri.v ~base:(Lazy.force base) (Jstr.v name)) in
-  let* r = try Brr_io.Fetch.url url with Js_error.Error e -> Fut.return (Error e) in
+  let* r = Fetch_now.url url in
   if not (Brr_io.Fetch.Response.ok r) then
     Fut.return (Error (Js_error.v (Jstr.v (Printf.sprintf "%s: %d" name (Brr_io.Fetch.Response.status r)))))
   else
