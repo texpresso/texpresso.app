@@ -274,8 +274,8 @@ let folder_sync : Sync.t option ref = ref None
    and those kept for the next visit ({ keep, files, over }, JSON) *)
 let written : Tarray.uint8 Js_map.t = Js_map.create ()
 let outputs () = written
-let the_kept = ref Idb.Value.null
-let kept () = !the_kept
+let the_kept : Project.kept option ref = ref None
+let kept () = Option.get !the_kept
 
 
 let performance_now = Dom_more.performance_now

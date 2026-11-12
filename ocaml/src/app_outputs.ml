@@ -6,8 +6,6 @@ open App_jv
 
 let kept_by_default = [ "aux"; "toc"; "lof"; "lot"; "out"; "nav"; "snm"; "bbl" ]
 
-let obj_get o path = Jv.get' o path
-let obj_delete o path = ignore (Jv.call (Jv.get Jv.global "Reflect") "deleteProperty" [| o; Jv.of_jstr path |])
 let entries o = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| o |])
 let output path = Jv.call (outputs ()) "get" [| Jv.of_jstr path |]
 let has_output path = Jv.to_bool (Jv.call (outputs ()) "has" [| Jv.of_jstr path |])
@@ -15,14 +13,15 @@ let output_paths () = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") 
 
 let keeps path =
   has_file path
-  || (let k = obj_get (Jv.get (kept ()) "keep") path in
-      if Jv.is_none k then List.exists (String.equal (Jstr.to_string (Project.extension path))) kept_by_default else Js.truthy k)
+  || (match Js_map.find_opt (kept ()).keep path with
+      | None -> List.exists (String.equal (Jstr.to_string (Project.extension path))) kept_by_default
+      | Some k -> k)
 
 let kept_timer = ref 0
 let save_kept () =
   G.stop_timer !kept_timer;
   kept_timer := G.set_timeout ~ms:500 (fun () ->
-      ignore (Project.set_outputs (project ()).id (Idb.Value.option_of_jv (kept ()))))
+      ignore (Project.set_kept (project ()).id (kept ())))
 
 let same_bytes a b =
   Js.truthy a && Js.truthy b
@@ -38,11 +37,10 @@ let rewritten path = has_file path && has_output path && not (same_bytes (output
 (* For the next run *)
 let output_seeds () =
   let k = kept () in
-  let over = Jv.get k "over" in
-  Jv.call (Jv.get Jv.global "Object") "fromEntries" [| Jv.of_list Fun.id (List.filter (fun e ->
-      let path = Jv.to_jstr (Jv.Jarray.get e 0) in
-      keeps path && (not (has_file path) || same_bytes (file_jv path) (obj_get over path)))
-      (entries (Jv.get k "files"))) |]
+  let over path = match Js_map.find_opt k.over path with Some b -> Tarray.to_jv b | None -> Jv.undefined in
+  Jv.obj' (Array.of_list (List.filter_map (fun (path, data) ->
+      if keeps path && (not (has_file path) || same_bytes (file_jv path) (over path)) then Some (path, Tarray.to_jv data) else None)
+      (Js_map.bindings k.files)))
 
 let size_text size =
   if size < 1024 then v (string_of_int size ^ " B")
@@ -85,16 +83,15 @@ let got_outputs change =
   List.iter (fun e ->
       let path = Jv.Jarray.get e 0 and data = Jv.Jarray.get e 1 in
       ignore (Jv.call o "set" [| path; data |]);
-      if keeps (Jv.to_jstr path) then Jv.set' (Jv.get k "files") (Jv.to_jstr path) data)
+      if keeps (Jv.to_jstr path) then Js_map.replace k.files (Jv.to_jstr path) (Tarray.of_jv data))
     (entries (Jv.get change "put"));
   (* TeX's versions are newer than the project's files as they are *)
   save_edits ();
   List.iter (fun path ->
-      let path = Jv.to_jstr path in
       match file path with
-      | Some data when has_output path -> Jv.set' (Jv.get k "over") path (Tarray.to_jv data)
-      | _ -> obj_delete (Jv.get k "over") path)
-    (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "keys" [| Jv.get k "files" |]));
+      | Some data when has_output path -> Js_map.replace k.over path data
+      | _ -> ignore (Js_map.remove k.over path))
+    (Js_map.keys k.files);
   save_kept ();
   render_written ();
   render_files ()
@@ -111,9 +108,9 @@ let update_from_tex path =
 
 let keep_output path keep =
   let k = kept () in
-  Jv.set' (Jv.get k "keep") path (Jv.of_bool keep);
-  if keep && has_output path then Jv.set' (Jv.get k "files") path (output path)
-  else obj_delete (Jv.get k "files") path;
+  Js_map.replace k.keep path keep;
+  if keep && has_output path then Js_map.replace k.files path (Tarray.of_jv (output path))
+  else ignore (Js_map.remove k.files path);
   save_kept ();
   render_written ()
 
@@ -131,7 +128,7 @@ let add_output path =
 let clean_outputs paths =
   List.iter (fun path ->
       ignore (Jv.call (outputs ()) "delete" [| Jv.of_jstr path |]);
-      obj_delete (Jv.get (kept ()) "files") path) paths;
+      ignore (Js_map.remove (kept ()).files path)) paths;
   save_kept ();
   render_written ();
   need_restart := true;
