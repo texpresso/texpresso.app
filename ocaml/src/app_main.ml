@@ -48,8 +48,8 @@ let console_api () =
         Jv.undefined);
     "compile", thunk (fun () -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Fut.map Result.ok (App_compile.compile ())));
     "idle", thunk App_compile.idle;
-    "getText", thunk App_editor_view.get_text;
-    "setText", Jv.callback ~arity:1 (fun text -> App_editor_view.set_text text; Jv.undefined);
+    "getText", thunk (fun () -> Jv.of_jstr (App_editor_view.get_text ()));
+    "setText", Jv.callback ~arity:1 (fun text -> App_editor_view.set_text (Jv.to_jstr text); Jv.undefined);
     "editor", Cm_jv.view (App.editor ()); "preview", preview_js ();
     "renderPages", thunk App_compile.render_pages; "run", Jv.callback ~arity:1 App_compile.run;
     "setFile", Jv.callback ~arity:2 (fun path contents -> Jv.call project "put" [| path; contents |]);
@@ -85,7 +85,8 @@ let console_api () =
     "pagesShowing", Jv.callback ~arity:3 (fun path l0 l1 ->
         Jv.of_list Jv.of_int (if Js.truthy path then App_index.pages_showing (Jv.to_jstr path) (Jv.to_int l0) (Jv.to_int l1) else []));
     "showInPreview", thunk (fun () -> Jv.of_bool (App_tags.show_in_preview ()));
-    "askEngine", Jv.callback ~arity:1 (fun q -> Fut.to_promise ~ok:Fun.id (Fut.map Result.ok (App_definitions.ask q)));
+    "askEngine", Jv.callback ~arity:1 (fun q ->
+        Fut.to_promise ~ok:Json_value.to_json (Fut.map Result.ok (App_definitions.ask (Json_value.of_json q))));
     "goToDefinition", Jv.callback ~arity:1 (fun pos ->
         Fut.to_promise ~ok:(fun () -> Jv.undefined)
           (Fut.map Result.ok (App_definitions.go_to_definition (if Jv.is_none pos then None else Some (Jv.to_int pos)))));

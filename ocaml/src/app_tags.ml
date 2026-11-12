@@ -2,7 +2,6 @@
 
 open Brr
 open App
-open App_jv
 
 
 open App_index
@@ -17,19 +16,18 @@ let code_points s =
     else count (i + 1) (acc + 1) in
   count 0 0
 let place_of doc pos =
-  let line = Jv.call doc "lineAt" [| Jv.of_int pos |] in
-  let from = Jv.to_int (Jv.get line "from") in
-  Jv.to_int (Jv.get line "number"), code_points (Jstr.slice ~stop:(pos - from) (Jv.to_jstr (Jv.get line "text")))
+  let line = Cm.Text.line_at doc pos in
+  line.number, code_points (Cm.Text.slice_string doc line.from pos)
 let pos_of doc line column =
-  let lines = Jv.to_int (Jv.get doc "lines") in
-  let l = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min line lines)) |] in
-  let text = Jv.to_jstr (Jv.get l "text") in
+  let l = Cm.Text.line doc (Int.max 1 (Int.min line (Cm.Text.lines doc))) in
+  let text = Cm.Text.slice_string doc l.from l.to_ in
   let n = Jstr.length text in
   let rec go i column =
     if i >= n || column <= 0 then i
     else go (if high (Js.Str.code_at text i) && i + 1 < n && low (Js.Str.code_at text (i + 1)) then i + 2 else i + 1) (column - 1) in
-  Jv.to_int (Jv.get l "from") + go 0 column
-let editor_doc () = Jv.get (Jv.get (editor ()) "state") "doc"
+  l.from + go 0 column
+let editor_state () = Cm.View.state (editor ())
+let editor_doc () = Cm.State.doc (editor_state ())
 
 let project_file name = App_engine.project_file name
 
@@ -37,26 +35,29 @@ let project_file name = App_engine.project_file name
    which the editor's double-click selects *)
 let surrogate = Js.re {|[\uDC00-\uDFFF]|}
 let group_at state pos =
-  let line = Jv.call (Jv.get state "doc") "lineAt" [| Jv.of_int pos |] in
-  let text = Jv.get line "text" and from0 = Jv.to_int (Jv.get line "from") in
-  let kind = Jv.call state "charCategorizer" [| Jv.of_int pos |] in
-  let len = Jv.to_int (Jv.get text "length") in
+  let doc = Cm.State.doc state in
+  let line = Cm.Text.line_at doc pos in
+  let text = Cm.Text.slice_string doc line.from line.to_ and from0 = line.from in
+  let kind = Cm.Editing.char_categorizer state pos in
+  let len = Js.Str.length text in
   if len = 0 then pos, pos
   else begin
-    let char_at i = Jv.call (Jv.get Jv.global "String") "fromCodePoint" [| Jv.call text "codePointAt" [| Jv.of_int i |] |] in
-    let unit_at i = Jv.to_jstr (Jv.call text "charAt" [| Jv.of_int i |]) in
-    let kind_of i = Jv.apply kind [| char_at i |] in
+    (* (String.fromCodePoint(text.codePointAt(i))) *)
+    let char_at i =
+      Js.Str.slice text i (if high (Js.Str.code_at text i) && low (Js.Str.code_at text (i + 1)) then i + 2 else i + 1) in
+    let unit_at i = Js.Str.char_at text i in
+    let kind_of i = kind (char_at i) in
     let i = Int.min (pos - from0) (len - 1) in
     let i = if i > 0 && Js.test surrogate (unit_at i) then i - 1 else i in
     let k = kind_of i in
-    let from = ref i and to_ = ref (i + Jv.to_int (Jv.get (char_at i) "length")) in
+    let from = ref i and to_ = ref (i + Js.Str.length (char_at i)) in
     let stop = ref false in
     while not !stop && !from > 0 do
       let j = !from - 1 in
       let j = if j > 0 && Js.test surrogate (unit_at j) then j - 1 else j in
-      if not (strict (kind_of j) k) then stop := true else from := j
+      if kind_of j <> k then stop := true else from := j
     done;
-    while !to_ < len && strict (kind_of !to_) k do to_ := !to_ + Jv.to_int (Jv.get (char_at !to_) "length") done;
+    while !to_ < len && kind_of !to_ = k do to_ := !to_ + Js.Str.length (char_at !to_) done;
     from0 + !from, from0 + !to_
   end
 
@@ -66,39 +67,29 @@ let group_at state pos =
    editor binds to their keys: its history, or that of Yjs for a shared
    file (which undoes only the local changes). *)
 let platform =
-  let p = Jv.to_jstr (Jv.get (Jv.get Jv.global "navigator") "platform") in
+  let p = Dom_more.platform () in
   if Js.test (Js.re "Mac|iPhone|iPad") p then "mac" else if Js.test (Js.re "Win") p then "win" else "linux"
-let editable () = Option.is_some (open_path ()) && not (Js.truthy (Dom.get_prop (el "source") "hidden"))
+let source_shown () = not (El.prop El.Prop.hidden (el "source"))
+let editable () = Option.is_some (open_path ()) && source_shown ()
 let run_key names =
   editable () &&
-  let ed = editor () in
-  List.exists (fun bindings ->
-      List.exists (fun b ->
-          let k = Jv.get b platform in
-          let k = if Js.truthy k then k else Jv.get b "key" in
-          List.exists (fun n -> strict k (Jv.of_string n)) names
-          && (let run = Jv.get b "run" in not (Jv.is_none run) && Js.truthy (Jv.apply run [| ed |])))
-        (Jv.to_list Fun.id bindings))
-    (Jv.to_list Fun.id (Jv.call (Jv.get ed "state") "facet" [| Cm_jv.get "keymap" |]))
+  Cm.Editing.run_bound (editor ()) ~platform (fun k -> List.exists (fun n -> Js.Str.equal k (v n)) names)
 let selected_text () =
-  let state = Jv.get (editor ()) "state" in
-  let ranges = Jv.to_list Fun.id (Jv.get (Jv.get state "selection") "ranges") in
-  Jstr.concat ~sep:(Jv.to_jstr (Jv.get state "lineBreak"))
-    (List.filter_map (fun r -> if Js.truthy (Jv.get r "empty") then None
-                       else Some (Jv.to_jstr (Jv.call state "sliceDoc" [| Jv.get r "from"; Jv.get r "to" |]))) ranges)
+  let state = editor_state () in
+  Jstr.concat ~sep:(Cm.State.line_break state)
+    (List.filter_map (fun r -> if Cm.Selection.empty r then None
+                       else Some (Cm.State.slice_doc state (Cm.Selection.from r) (Cm.Selection.to_ r)))
+       (Cm.Selection.ranges (Cm.State.selection state)))
 let replace_selection text user_event =
-  let ed = editor () in
-  let state = Jv.get ed "state" in
-  if editable () && not (Js.truthy (Jv.get state "readOnly")) then
-    ignore (Jv.call ed "dispatch" [| Jv.call state "replaceSelection" [| Jv.of_jstr text |];
-                                     Jv.obj [| "userEvent", Jv.of_string user_event; "scrollIntoView", Jv.true' |] |])
+  if editable () && not (Cm.Editing.read_only (editor_state ())) then
+    Cm.Editing.replace_selection (editor ()) text ~user_event
 let notify_error text = notify ~is_error:true ((v text))
-let clipboard () = Jv.get (Jv.get Jv.global "navigator") "clipboard"
+let clipboard () = Brr_io.Clipboard.of_navigator G.navigator
 let write_clipboard text : bool Fut.t =
   Fut.map (function
       | Ok _ -> true
       | Error _ -> notify_error "The browser refused to copy: use the keyboard (Ctrl+C) instead"; false)
-    (Sync.guard (fun () -> Js_error.await (Jv.call (clipboard ()) "writeText" [| Jv.of_jstr text |])))
+    (Sync.guard (fun () -> Brr_io.Clipboard.write_text (clipboard ()) text))
 let editing = [
   "cut", (fun () -> let t = selected_text () in
            if not (Jstr.is_empty t) then
@@ -106,9 +97,9 @@ let editing = [
   "copy", (fun () -> let t = selected_text () in if not (Jstr.is_empty t) then ignore (write_clipboard t));
   "paste", (fun () ->
       ignore (Fut.map (function
-          | Ok text -> replace_selection (Jv.to_jstr text) "input.paste"
+          | Ok text -> replace_selection text "input.paste"
           | Error _ -> notify_error "The browser refused to paste: use the keyboard (Ctrl+V) instead")
-          (Sync.guard (fun () -> Js_error.await (Jv.call (clipboard ()) "readText" [||])))));
+          (Sync.guard (fun () -> Brr_io.Clipboard.read_text (clipboard ())))));
   "undo", (fun () -> ignore (run_key [ "Mod-z" ]));
   "redo", (fun () -> ignore (run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ]));
   "selectAll", (fun () -> ignore (run_key [ "Mod-a" ])) ]
@@ -123,17 +114,14 @@ module E = Page_editor
 
 let cm_pos doc (p : E.pos) = pos_of doc p.line p.column
 let e_pos doc pos = let line, column = place_of doc pos in { E.line; column }
-let source_shown () = not (Js.truthy (Dom.get_prop (el "source") "hidden"))
-let dispatch fields = ignore (Jv.call (editor ()) "dispatch" [| Jv.obj fields |])
 
 let cm_editor : E.t = {
   selection = (fun () ->
       match open_path () with
       | Some path when source_shown () ->
-        let state = Jv.get (editor ()) "state" in
-        let doc = Jv.get state "doc" and main = Jv.get (Jv.get state "selection") "main" in
-        Some { E.path; anchor = e_pos doc (Jv.to_int (Jv.get main "anchor"));
-               head = e_pos doc (Jv.to_int (Jv.get main "head")) }
+        let state = editor_state () in
+        let doc = Cm.State.doc state and main = Cm.Selection.main (Cm.State.selection state) in
+        Some { E.path; anchor = e_pos doc (Cm.Selection.anchor main); head = e_pos doc (Cm.Selection.head main) }
       | _ -> None);
   is_open;
   open_file = (fun path -> open_file path);
@@ -141,20 +129,18 @@ let cm_editor : E.t = {
       open_file ~line:p.line path;
       if is_open path then begin
         let pos = cm_pos (editor_doc ()) p in
-        dispatch [| "selection", Jv.obj [| "anchor", Jv.of_int pos |];
-                    "effects", Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj [| "y", Jv.of_string "center" |] |] |]
+        Cm.View.dispatch ~anchor:pos ~effects:[ Cm.View.scroll_into_view ~y:"center" pos ] (editor ())
       end;
       App_layout.reveal "edit");
   place_caret = (fun _ p ->
-      let state = Jv.get (editor ()) "state" in
-      let pos = cm_pos (Jv.get state "doc") p in
-      if not (List.exists (fun r -> not (Js.truthy (Jv.get r "empty")) && Jv.to_int (Jv.get r "from") <= pos && pos <= Jv.to_int (Jv.get r "to"))
-                (Jv.to_list Fun.id (Jv.get (Jv.get state "selection") "ranges"))) then
-        dispatch [| "selection", Jv.obj [| "anchor", Jv.of_int pos |];
-                    "scrollIntoView", Jv.true'; "userEvent", Jv.of_string "select.preview" |]);
+      let state = editor_state () in
+      let pos = cm_pos (Cm.State.doc state) p in
+      if not (List.exists (fun r -> not (Cm.Selection.empty r) && Cm.Selection.from r <= pos && pos <= Cm.Selection.to_ r)
+                (Cm.Selection.ranges (Cm.State.selection state))) then
+        Cm.View.dispatch ~anchor:pos ~scroll_into_view:true ~user_event:"select.preview" (editor ()));
   select = (fun _ anchor head by ->
-      let state = Jv.get (editor ()) "state" in
-      let doc = Jv.get state "doc" in
+      let state = editor_state () in
+      let doc = Cm.State.doc state in
       (* The range of a place, by character, word or line (with its end) *)
       let range_of p =
         let pos = cm_pos doc p in
@@ -162,20 +148,19 @@ let cm_editor : E.t = {
         | E.Char -> pos, pos
         | E.Word -> group_at state pos
         | E.Line ->
-          let line = Jv.call doc "lineAt" [| Jv.of_int pos |] in
-          Jv.to_int (Jv.get line "from"), Int.min (Jv.to_int (Jv.get line "to") + 1) (Jv.to_int (Jv.get doc "length")) in
+          let line = Cm.Text.line_at doc pos in
+          line.from, Int.min (line.to_ + 1) (Cm.Text.length doc) in
       let from = match anchor with
-        | E.Editor -> let a = Jv.to_int (Jv.get (Jv.get (Jv.get state "selection") "main") "anchor") in a, a
+        | E.Editor -> let a = Cm.Selection.anchor (Cm.Selection.main (Cm.State.selection state)) in a, a
         | E.Place p -> range_of p in
       let to_ = range_of head in
       let anchor, end_ = if fst to_ < fst from then snd from, fst to_ else fst from, snd to_ in
-      dispatch [| "selection", Jv.obj [| "anchor", Jv.of_int anchor; "head", Jv.of_int end_ |];
-                  "scrollIntoView", Jv.true'; "userEvent", Jv.of_string "select.preview" |]);
+      Cm.View.dispatch ~anchor ~head:end_ ~scroll_into_view:true ~user_event:"select.preview" (editor ()));
   selected_text;
-  read_only = (fun () -> Js.truthy (Jv.get (Jv.get (editor ()) "state") "readOnly"));
+  read_only = (fun () -> Cm.Editing.read_only (editor_state ()));
   replace_selection = (fun text kind -> replace_selection text (match kind with `Cut -> "delete.cut" | `Paste -> "input.paste"));
   edit = (fun a -> edit (E.action_name a) ());
-  focus = (fun () -> if source_shown () then ignore (Jv.call (editor ()) "focus" [||]));
+  focus = (fun () -> if source_shown () then Cm.View.focus (editor ()));
 }
 
 (* ----------------------------------------------------------------
@@ -196,8 +181,8 @@ let show_in_preview () =
     match slide with
     | Some page -> Preview.goto (preview ()) page; true
     | None ->
-      let state = Jv.get (editor ()) "state" in
-      let line = Jv.to_int (Jv.get (Jv.call (Jv.get state "doc") "lineAt" [| Jv.get (Jv.get (Jv.get state "selection") "main") "head" |]) "number") in
+      let state = editor_state () in
+      let line = (Cm.Text.line_at (Cm.State.doc state) (Cm.Selection.head (Cm.Selection.main (Cm.State.selection state)))).number in
       Page_select.show_line (page_select ()) path line
       || (notify (Jstr.concat [ path; v (Printf.sprintf ":%d is not in the preview" line) ]); false)
   end
@@ -216,7 +201,7 @@ let mark_cursor ?(scroll = false) () =
   | None -> ()
   | Some t ->
     (* (the preview follows the cursor: no need to show its line) *)
-    Dom.set_prop (el "to-preview") "hidden" (Jv.of_bool (show_cursor ()));
+    El.set_prop El.Prop.hidden (show_cursor ()) (el "to-preview");
     if not (show_cursor ()) || Option.is_none (open_path ()) || not (source_shown ()) then Page_select.unmark t
     else
       (* the edits shown before the engine has them: the caret in them *)
@@ -254,9 +239,9 @@ let setup () =
                           back for them), the tags are those of the text
                           before: the mark stays *)
                        if not !busy then changes_untaken := false;
-                       Option.is_some !debounce || !dirty || Jv.to_int (Jv.get edited "size") > 0 || !changes_untaken)
+                       Option.is_some !debounce || !dirty || Js_set.length edited > 0 || !changes_untaken)
                    ~pending:(fun () -> !busy || !dirty || Option.is_some !debounce)
                    ~menu ());
-  Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); ignore (Jv.call (editor ()) "focus" [||]))
+  Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); Cm.View.focus (editor ()))
 
 let () = hooks.show_in_preview <- show_in_preview

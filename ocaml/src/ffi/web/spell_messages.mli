@@ -25,3 +25,20 @@ val bad : id -> Jstr.t list -> unit
 
 val words : id -> Jstr.t list -> unit
 (** The answer to Suggest. *)
+
+(* B2 group 3: the page's side *)
+
+type client
+(** The worker, from the page: its requests waiting for their answers. *)
+
+val client : string -> client
+(** [new Worker(url, { type: 'module' })] *)
+
+val use : client -> Jstr.t list -> Jstr.t list Fut.t
+(** [{ type: 'use', files, id }]: the dictionaries missing. *)
+
+val check : client -> Jstr.t list -> Jstr.t list Fut.t
+(** [{ type: 'check', words, id }]: the words not right. *)
+
+val suggest : client -> Jstr.t -> Jstr.t list Fut.t
+(** [{ type: 'suggest', word, id }]: the words to suggest. *)

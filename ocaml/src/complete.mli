@@ -4,9 +4,9 @@
     defined (tex_query in engine/src/rmain.c, through worker). Used by
     app_definitions (completion, F12), app_problems and app_views.
 
-    The context and the result of a completion are those of CodeMirror, the
-    questions and answers of the engine (messages to its worker) values of
-    JavaScript. *)
+    The context and the result of a completion are those of CodeMirror
+    (Cm.Completion), the questions and answers of the engine (messages to
+    its worker) values of JavaScript (Json_value). *)
 
 val query : (string * int) list
 (** The kinds of questions to the engine, by name: complete, prefix,
@@ -16,8 +16,8 @@ val query : (string * int) list
 type label = { label : Jstr.t; file : Jstr.t; line : int }
 
 val tex_completion :
-  ask:(Jv.t -> Jv.Jarray.t Fut.t) -> path:(unit -> Jstr.t option) -> labels:(unit -> label list) ->
-  files:(unit -> string array Fut.t) -> Jv.t
+  ask:(Json_value.t -> Json_value.t Fut.t) -> path:(unit -> Jstr.t option) -> labels:(unit -> label list) ->
+  files:(unit -> string array Fut.t) -> Cm.Completion.context -> Cm.Completion.result option Fut.or_error
 (** A completion source of CodeMirror: commands, environments, packages,
     classes, labels and citations. [ask question]: the fields of the
     engine's answer (null: no engine), question [{ kind, path, line,
@@ -36,6 +36,6 @@ type definition = {
             | `Not of Jstr.t  (** why: undefined, primitive... *) ];
 }
 
-val definition_at : Jv.t -> int -> (Jv.t -> Jv.Jarray.t Fut.t) -> Jstr.t -> definition option Fut.t
+val definition_at : Cm.State.t -> int -> (Json_value.t -> Json_value.t Fut.t) -> Jstr.t -> definition option Fut.t
 (** [definition_at state pos ask path]: the definition of the control
     sequence at pos of the editor's state (None: no engine). *)

@@ -40,3 +40,14 @@ val performance_now : unit -> float
 
 val reload : unit -> unit
 (** [location.reload()] *)
+
+(* B2 group 3: the editor *)
+
+val show_modal : Brr.El.t -> unit
+(** [dialog.showModal()] *)
+
+val contains : Brr.El.t -> Brr.Ev.target option -> bool
+(** [el.contains(node)] (false for none). *)
+
+val platform : unit -> Jstr.t
+(** [navigator.platform] *)

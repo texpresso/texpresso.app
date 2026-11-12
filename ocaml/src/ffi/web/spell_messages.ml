@@ -23,3 +23,29 @@ let post fields = ignore (Jv.call Jv.global "postMessage" [| Jv.obj fields |])
 let missing id files = post [| "id", id; "missing", Jv.of_list Jv.of_string files |]
 let bad id words = post [| "id", id; "bad", Jv.of_list Jv.of_jstr words |]
 let words id words = post [| "id", id; "words", Jv.of_list Jv.of_jstr words |]
+
+(* B2 group 3: the page's side *)
+
+type client = { worker : Jv.t; pending : (Jv.t -> unit) Js.Ints.t; mutable last : int }
+
+let client url =
+  let worker = Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_string url; Jv.obj [| "type", Jv.of_string "module" |] |] in
+  let c = { worker; pending = Js.Ints.create 16; last = 0 } in
+  Jv.set worker "onmessage" (Jv.callback ~arity:1 (fun e ->
+      let data = Jv.get e "data" in
+      let id = Jv.to_int (Jv.get data "id") in
+      Option.iter (fun resolve -> Js.Ints.remove c.pending id; resolve data) (Js.Ints.find_opt c.pending id);
+      Jv.undefined));
+  c
+
+let request c fields key =
+  c.last <- c.last + 1;
+  let id = c.last in
+  let fut, set = Fut.create () in
+  Js.Ints.replace c.pending id set;
+  ignore (Jv.call c.worker "postMessage" [| Jv.obj (Array.append fields [| "id", Jv.of_int id |]) |]);
+  Fut.map (fun answer -> Jv.to_list Jv.to_jstr (Jv.get answer key)) fut
+
+let use c files = request c [| "type", Jv.of_string "use"; "files", Jv.of_list Jv.of_jstr files |] "missing"
+let check c words = request c [| "type", Jv.of_string "check"; "words", Jv.of_list Jv.of_jstr words |] "bad"
+let suggest c word = request c [| "type", Jv.of_string "suggest"; "word", Jv.of_jstr word |] "words"

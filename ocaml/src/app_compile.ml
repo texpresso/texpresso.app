@@ -450,7 +450,7 @@ let on_worker_message e =
   let cmd = Jv.get data "cmd" in
   let is c = strict cmd (Jv.of_string c) in
   if not (Js.truthy data) then ()
-  else if is "answer" then App_definitions.answered data
+  else if is "answer" then App_definitions.answered (Json_value.of_json data)
   else if strict (Jv.get data "command") (Jv.of_string "output") then begin
     let channel = Jv.to_int (Jv.get data "channel") in
     match List.find_map (fun (c, o) -> if Int.equal c channel then Some o else None) channels with
