@@ -141,3 +141,10 @@ val of_json : Brr.Json.t -> t
     the modules not yet typed pass as such). *)
 
 val to_json : t -> Brr.Json.t
+
+(** {1 Views} *)
+
+val live : keys:(unit -> Jstr.t list) -> get:(Jstr.t -> t) -> set:(Jstr.t -> t -> unit) -> t
+(** An object whose properties are [keys ()], in this order, read with
+    [get] and written with [set] (a Proxy): an OCaml value seen and changed
+    as an object of JavaScript (by the console, the tests). *)

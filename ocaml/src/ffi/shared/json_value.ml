@@ -63,3 +63,22 @@ let unique_sorted l =
 
 let of_json x = x
 let to_json x = x
+
+let live ~keys ~get ~set =
+  let reflect = Jv.get Jv.global "Reflect" in
+  let key k = if is_string k then Some (Jv.to_jstr k) else None in
+  let has k = match key k with Some k -> List.exists (Js.Str.equal k) (keys ()) | None -> false in
+  let handler = Jv.obj [|
+      "get", Jv.callback ~arity:3 (fun target k receiver ->
+          if has k then get (Jv.to_jstr k) else Jv.call reflect "get" [| target; k; receiver |]);
+      "set", Jv.callback ~arity:4 (fun target k x receiver ->
+          match key k with
+          | Some s -> set s x; Jv.true'
+          | None -> Jv.call reflect "set" [| target; k; x; receiver |]);
+      "has", Jv.callback ~arity:2 (fun target k -> Jv.of_bool (has k || Jv.to_bool (Jv.call reflect "has" [| target; k |])));
+      "ownKeys", Jv.callback ~arity:1 (fun _ -> Jv.of_list Jv.of_jstr (keys ()));
+      "getOwnPropertyDescriptor", Jv.callback ~arity:2 (fun _ k ->
+          if has k then Jv.obj [| "value", get (Jv.to_jstr k); "writable", Jv.true'; "enumerable", Jv.true';
+                                  "configurable", Jv.true' |]
+          else Jv.undefined) |] in
+  Jv.new' (Jv.get Jv.global "Proxy") [| Jv.obj [||]; handler |]

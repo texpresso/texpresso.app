@@ -208,15 +208,12 @@ val set_status : string -> Jstr.t -> unit
 val notify : ?is_error:bool -> Jstr.t -> unit
 (** A message about what the user did: shown for a while, then faded out *)
 
-val settings : unit -> Jv.t
-(** The settings of this browser (the ⚙ dialog), JSON: the place of the
-    cursor in the preview, the preview on the left, Vim keys, the theme,
-    crash reports, the topics open in the dialog, AI assistance (see
-    ai.ml, which keeps the keys) *)
+val settings : unit -> Settings.t
+(** The settings of this browser (the ⚙ dialog, settings.ml) *)
 
 val save_settings : unit -> unit
 
-val system_dark : Jv.t lazy_t
+val system_dark : Dom_more.Media_query.t lazy_t
 (** The media query of a dark system theme *)
 
 val is_dark : unit -> bool

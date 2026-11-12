@@ -184,7 +184,7 @@ let page_colors () =
   | None -> () (* (not set up yet: set_colors comes with it) *)
   | Some preview ->
     let body = Jv.call Jv.global "getComputedStyle" [| El.to_jv (Document.body G.document) |] in
-    let dark = is_dark () && Js.truthy (Jv.get (settings ()) "darkPages") in
+    let dark = is_dark () && Option.value ~default:false (settings ()).dark_pages in
     ignore (Preview.set_colors preview
               (if dark then Color.dark_palette (Jv.to_jstr (Jv.get body "backgroundColor")) (Jv.to_jstr (Jv.get body "color"))
                else None))
@@ -240,7 +240,7 @@ let setup () =
       ~version_of:(fun bytes ->
           let v = Jv.call (text_version_of) "get" [| Tarray.to_jv bytes |] in
           if Jv.is_none v then None else Some (Jv.to_int v))
-      ~enabled:(fun () -> let p = Jv.get (settings ()) "predict" in Jv.is_none p || Js.truthy p) in
+      ~enabled:(fun () -> Option.value ~default:true (settings ()).predict) in
   the_overlay := Some overlay;
   (match (project ()).meta.zoom with
    | Some (Zoom_name s) when not (Jstr.is_empty s) -> Preview.set_mode preview (zoom_mode (Zoom_name s))

@@ -12,7 +12,7 @@ let item ?action ?shortcut ?checked ?(disabled = false) ?(hidden = false) ?subme
 let item' ?action ?checked label = Menubar.Item { label; action; shortcut = None; checked; disabled = false; hidden = false; submenu = None }
 
 let flag x = Js.truthy x
-let s k = Jv.get (settings ()) k
+let s k = Json_value.to_json (Settings.get (settings ()) k)
 let ai_enabled () = flag (Jv.get (s "ai") "enabled")
 let change_setting name value = App_settings.change_setting (Jv.of_string name) value
 
