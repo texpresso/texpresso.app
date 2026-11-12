@@ -240,3 +240,25 @@ module View_plugin = struct
 end
 
 let queue_microtask f = ignore (Jv.apply (Jv.get Jv.global "queueMicrotask") [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |])
+
+(* B2 group 6: the view for the console, Vim keys *)
+
+let view_jv (v : View.t) : Jv.t = v
+
+module Vim = struct
+  type t = Jv.t
+  let load () = Js_error.await (Js.import "vendor/codemirror/vim.js")
+  let define_ex m name prefix f =
+    ignore (Jv.call (Jv.get m "Vim") "defineEx" [| Jv.of_string name; Jv.of_string prefix;
+                                                  Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |])
+  let extension m : Extension.t = Jv.call m "vim" [| Jv.obj [| "status", Jv.true' |] |]
+  type commands = Jv.t
+  let commands m (view : View.t) =
+    let cm = Jv.call m "getCM" [| view |] in
+    let commands = if Jv.is_none cm then Jv.undefined else Jv.get (Jv.get cm "constructor") "commands" in
+    if Js.truthy commands then Some commands else None
+  let override commands name f =
+    let original = Jv.get commands name in
+    Jv.set commands name (Jv.callback ~arity:1 (fun cm ->
+        match f () with Some b -> Jv.of_bool b | None -> Jv.apply original [| cm |]))
+end

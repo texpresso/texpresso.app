@@ -294,3 +294,35 @@ end
 
 val queue_microtask : (unit -> unit) -> unit
 (** [queueMicrotask(f)] *)
+
+(* B2 group 6: the view for the console, Vim keys *)
+
+val view_jv : View.t -> Jv.t
+(** The view as a value of JavaScript, for a binding that gives it to
+    JavaScript (the console: texpresso.editor). *)
+
+(** Vim keys: the module vendor/codemirror/vim.js (@replit/codemirror-vim),
+    loaded on demand. *)
+module Vim : sig
+  type t
+
+  val load : unit -> (t, Js_error.t) result Fut.t
+  (** [import("vendor/codemirror/vim.js")] *)
+
+  val define_ex : t -> string -> string -> (unit -> unit) -> unit
+  (** [define_ex m name prefix f]: an Ex command ([Vim.defineEx]). *)
+
+  val extension : t -> Extension.t
+  (** [vim({ status: true })]: the keys, with the status bar. *)
+
+  type commands
+  (** The commands of the CodeMirror 5 adapter of a view (those of :undo,
+      u...). *)
+
+  val commands : t -> View.t -> commands option
+  (** [getCM(view)?.constructor.commands], if there are some. *)
+
+  val override : commands -> string -> (unit -> bool option) -> unit
+  (** [override commands name f]: the command runs [f] instead: its result
+      as a boolean, or (None) the command as it was. *)
+end

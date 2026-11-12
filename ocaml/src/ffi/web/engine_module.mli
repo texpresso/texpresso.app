@@ -179,3 +179,9 @@ val xdvipdfmx_export : t -> int -> int -> float -> int -> int Fut.or_error
 val xdvipdfmx_log : t -> int
 val xdvipdfmx_pdf : t -> int
 val xdvipdfmx_pdf_size : t -> int
+
+(* B2 group 6: whether the browser has JSPI *)
+
+val jspi : unit -> bool
+(** [typeof WebAssembly.Suspending === "function"]: the engine can run
+    (see worker.ml). *)

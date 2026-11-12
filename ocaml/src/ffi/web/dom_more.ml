@@ -28,3 +28,8 @@ let session_set key value =
 
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
 let reload () = ignore (Jv.call (Jv.get Jv.global "location") "reload" [||])
+
+(* B2 group 6: modal dialogs, confirm *)
+
+let show_modal e = ignore (Jv.call (Brr.El.to_jv e) "showModal" [||])
+let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr text |])

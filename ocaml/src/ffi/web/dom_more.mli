@@ -40,3 +40,11 @@ val performance_now : unit -> float
 
 val reload : unit -> unit
 (** [location.reload()] *)
+
+(* B2 group 6: modal dialogs, confirm *)
+
+val show_modal : Brr.El.t -> unit
+(** [dialog.showModal()] *)
+
+val confirm : Jstr.t -> bool
+(** [confirm(text)]: whether the user said yes. *)
