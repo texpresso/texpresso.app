@@ -5,7 +5,8 @@
     engine, which rolls back to a snapshot before the first change); the
     rendering of the
     output, the view and the power sent to the engine; the export of the
-    PDF. Its state is App's (the compilation). *)
+    PDF; the questions to the engine ({!App.ask_engine}). Its state is
+    App's (the compilation). *)
 
 val ready : bool ref
 (** The worker said it is ready *)
@@ -13,9 +14,15 @@ val ready : bool ref
 val start_worker : unit -> unit
 (** The worker started (with the bundle and the engine) *)
 
-val run : Jv.t -> Jv.t
-(** A run of a main file, from scratch (a promise of its end; the console
-    API) *)
+(** How a run ended: as the engine said (fatal: a fatal error of TeX) *)
+type run_end = Success of bool | Fatal of Jstr.t
+
+(** A run that failed: the worker said so (with its stack), or it was
+    restarted *)
+type run_failure = { message : Jstr.t; from_worker : bool; worker_stack : Jstr.t option }
+
+val run : Jstr.t -> (run_end, run_failure) result Fut.t
+(** A run of a main file, from scratch (its end; the console API) *)
 
 val compile : unit -> unit Fut.t
 (** The latest files sent; a run started if there is none *)
@@ -23,18 +30,21 @@ val compile : unit -> unit Fut.t
 val request_compile : unit -> unit
 (** A compilation after an edit, debounced *)
 
-val idle : unit -> Jv.t
-(** A promise resolved once all changes have been compiled and rendered *)
+val idle : unit -> unit Fut.t
+(** Determined once all changes have been compiled and rendered *)
 
-val render_pages : unit -> Jv.t
-(** The output rendered (a promise of the number of pages) *)
+val render_pages : unit -> int Fut.t
+(** The output rendered (the number of pages) *)
 
 val send_power : unit -> unit
 (** The low power setting sent to the engine *)
 
-val export_pdf : ?download:bool -> unit -> Jv.t Fut.t
+(** A PDF made: the PDF (none if xdvipdfmx failed), the log of xdvipdfmx,
+    the files of the log it left out *)
+type export = { pdf : Brr.Tarray.uint8 option; log : Jstr.t; left : Jstr.t list }
+
+val export_pdf : ?download:bool -> unit -> export option Fut.t
 (** The PDF made by xdvipdfmx in the worker, once compiled, downloaded by
-    default: [{ pdf, log, left }] (left: the files of the log it left out),
-    null if there is nothing yet or an export is going on *)
+    default; None if there is nothing yet or an export is going on *)
 
 val setup : unit -> unit

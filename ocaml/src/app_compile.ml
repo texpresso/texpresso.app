@@ -2,24 +2,24 @@
 
 open Brr
 open App
-open App_jv
+
+module M = Engine_messages
+module P = Engine_messages.Page
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
-let strict = Jv.strict_equal
 let now () = performance_now ()
-let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_float ms |]
-let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
-let promise_resolve x = Jv.call (Jv.get Jv.global "Promise") "resolve" [| x |]
-let new_promise f = Jv.new' (Jv.get Jv.global "Promise") [| Jv.callback ~arity:2 (fun resolve reject -> f resolve reject; Jv.undefined) |]
-let then_ p f = Jv.call p "then" [| Jv.callback ~arity:1 f |]
+(* setTimeout(f, ms) (ms: a delay as JavaScript has it, truncated) *)
+let set_timeout f ms = G.set_timeout ~ms:(Float.to_int ms) f
+let clear_timeout t = Option.iter G.stop_timer t
 let notify_error text = notify ~is_error:true text
+let prop_bool k = El.Prop.bool (v k)
+let set_disabled e b = El.set_prop (prop_bool "disabled") b e
 
 (* The worker *)
 let ready = ref false
-let post_message ?(transfer = []) message =
-  ignore (Jv.call (worker_jv ()) "postMessage" (Array.of_list (message :: (if List.is_empty transfer then [] else [ Jv.of_list Fun.id transfer ]))))
+let post_message message = Option.iter (fun w -> P.post w message) !worker
 
 (* The state of the runs *)
 let live = ref false        (* a run is in progress, possibly waiting for changes *)
@@ -33,18 +33,23 @@ let ms_text () = Printf.sprintf "%d ms" (int_of_float (elapsed ()))
 let idle_waiters = ref []
 
 (* Engine runs *)
+type run_end = Success of bool | Fatal of Jstr.t
+type run_failure = { message : Jstr.t; from_worker : bool; worker_stack : Jstr.t option }
+
 let next_id = ref 1
-let pending : (Jv.t * Jv.t) Js.Ints.t = Js.Ints.create 4 (* id → resolve, reject *)
-let pending_ids () = List.sort compare (Js.Ints.fold (fun id _ acc -> id :: acc) pending [])
+let pending : ((run_end, run_failure) result -> unit) Js.Ints.t = Js.Ints.create 4 (* id → its end *)
+let pending_ids () = List.sort Int.compare (Js.Ints.fold (fun id _ acc -> id :: acc) pending [])
 
 let run name =
   let id = !next_id in
   incr next_id;
   App_outline.set_engine_held false;
   List.iter (fun (_, output) -> Output.truncate output 0) channels;
-  new_promise (fun resolve reject ->
-      Js.Ints.replace pending id (resolve, reject);
-      post_message (Jv.obj [| "cmd", Jv.of_string "start"; "id", Jv.of_int id; "name", name; "seeds", App_outputs.output_seeds () |]))
+  let ended, set = Fut.create () in
+  Js.Ints.replace pending id set;
+  post_message (M.Start { id = P.id id; name = Jstr.to_string name;
+                          seeds = List.map (fun (p, d) -> Jstr.to_string p, d) (App_outputs.output_seeds ()) });
+  ended
 
 (* The engine computes the page shown first, and waits for it to be drawn
    before going on (see POLL_PAGE in engine/src/rmain.c); while the user
@@ -65,21 +70,21 @@ let going_on () =
 let send_view () =
   let p = preview () in
   let current = p.current and last = p.last in
-  if Js.truthy (worker_jv ()) && not (current = !view_sent && last = !last_sent) then begin
+  if Option.is_some !worker && not (current = !view_sent && last = !last_sent) then begin
     view_sent := current;
     last_sent := last;
-    post_message (Jv.obj [| "cmd", Jv.of_string "view"; "page", Jv.of_int current; "last", Jv.of_float last |]);
+    post_message (M.View { page = float current; last });
     if !shown_at >= 0 && !last_sent > float !shown_at then going_on ()
   end
 let send_power () =
-  if Js.truthy (worker_jv ()) then post_message (Jv.obj [| "cmd", Jv.of_string "power"; "low", Json_value.to_json (Settings.get (settings ()) "lowPower") |]);
+  post_message (M.Power (Option.value ~default:false (settings ()).low_power));
   if not (Option.value ~default:false (settings ()).low_power) && !shown_at >= 0 then going_on ()
 let want_whole () =
-  if Js.truthy (worker_jv ()) then post_message (Jv.obj [| "cmd", Jv.of_string "whole" |]);
+  post_message M.Whole;
   if !shown_at >= 0 then going_on ()
 let drawn_page () =
   waiting_draw := -1;
-  if Js.truthy (worker_jv ()) then post_message (Jv.obj [| "cmd", Jv.of_string "drawn" |])
+  post_message M.Drawn
 
 (* Output arrives in many small chunks: render at most once per frame (now
    when the engine waits for the page). Pages past the end of the output
@@ -89,49 +94,50 @@ let drawn_page () =
    reaches the end again. And only once the edits pause (trim_quiet ms),
    the engine idle: while typing, the page count and the scroll do not
    move, even if a run ends short of the pages shown. *)
-let render_request = ref Jv.null and finished = ref (-1) and drawn_version = ref (-1) (* the version drawn *)
+let render_request = ref None and finished = ref (-1) and drawn_version = ref (-1) (* the version drawn *)
 (* The version of the texts the output is made of (see textVersion), and of
    the bytes drawn *)
-let dvi_version = ref Jv.(of_int 0)
+let dvi_version = ref 0
 let trim_quiet = 1000.
-let trim_timer = ref Jv.null
+let trim_timer = ref None
 let dvi_version_now () = dvi.version
 
 let rec trim_when_quiet () =
   clear_timeout !trim_timer;
   let wait = !last_edit +. trim_quiet -. now () in
-  if wait > 0. then trim_timer := set_timeout trim_when_quiet wait
+  if wait > 0. then trim_timer := Some (set_timeout trim_when_quiet wait)
   (* A newer run trims when it finishes *)
   else if not (!busy || !dirty || Option.is_some !debounce || !stopping || dvi_version_now () <> !finished || !drawn_version <> !finished) then
     Preview.trim (preview ())
 
 let schedule_render ?(delay = 16.) () =
-  if Jv.is_none !render_request then
-    render_request := new_promise (fun resolve _ ->
-        ignore (set_timeout (fun () ->
-            render_request := Jv.null;
-            let version = dvi_version_now () and bytes = Tarray.slice (Output.data dvi) in
-            Weak_map.replace text_version_of bytes (Jv.to_int !dvi_version);
-            let bytes = Tarray.to_jv bytes in
-            let p = preview () in
-            let changed = Output.take_changed dvi in
-            (* (infinity: nothing changed) *)
-            let changed_from = if Float.is_integer changed then Some (int_of_float changed) else Some max_int in
-            let bytes_ = Tarray.of_jv bytes in
-            ignore (Jv.apply resolve [| then_ (Fut.to_promise ~ok:(fun () -> Jv.undefined)
-                                                 (Fut.map (fun _ -> Ok ()) (Preview.update ?changed_from p bytes_))) (fun _ ->
-                (* ... and not when a later update overtook this one *)
-                if p.bytes == bytes_ then drawn_version := version;
-                if version = !finished then trim_when_quiet ();
-                if !App_slides.follow_pending then App_slides.follow ();
-                if App_tags.show_cursor () then ignore (App_tags.mark_cursor ());
-                Jv.of_int (Preview.count p)) |]))
-          delay));
-  !render_request
-let rendered () = then_ (promise_resolve !render_request) (fun _ ->
-    match (preview ()).rendering with
-    | Some f -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Fut.map (fun _ -> Ok ()) f)
-    | None -> Jv.null)
+  match !render_request with
+  | Some r -> r
+  | None ->
+    let r, set = Fut.create () in
+    render_request := Some r;
+    ignore (set_timeout (fun () ->
+        render_request := None;
+        let version = dvi_version_now () and bytes = Tarray.slice (Output.data dvi) in
+        Weak_map.replace text_version_of bytes !dvi_version;
+        let p = preview () in
+        let changed = Output.take_changed dvi in
+        (* (infinity: nothing changed) *)
+        let changed_from = if Float.is_integer changed then Some (int_of_float changed) else Some max_int in
+        Fut.await (Preview.update ?changed_from p bytes) (fun _ ->
+            (* ... and not when a later update overtook this one *)
+            if p.bytes == bytes then drawn_version := version;
+            if version = !finished then trim_when_quiet ();
+            if !App_slides.follow_pending then App_slides.follow ();
+            if App_tags.show_cursor () then ignore (App_tags.mark_cursor ());
+            set ()))
+        delay);
+    r
+let rendered () =
+  Fut.bind (match !render_request with Some r -> r | None -> Fut.return ()) (fun () ->
+      match (preview ()).rendering with
+      | Some f -> Fut.map ignore f
+      | None -> Fut.return ())
 
 (* The output drawn is that of a finished run (the pages after the last one
    are not those of a run going on) *)
@@ -140,9 +146,8 @@ let output_complete () =
   && dvi_version_now () = !finished && !drawn_version = !finished
 
 let render_pages () =
-  then_ (schedule_render ()) (fun _ ->
-      Fut.to_promise ~ok:(fun () -> Jv.of_int (Preview.count (preview ())))
-        (Fut.map (fun _ -> Ok ()) (Preview.invalidate (preview ()))))
+  Fut.bind (schedule_render ()) (fun () ->
+      Fut.map (fun _ -> Preview.count (preview ())) (Preview.invalidate (preview ())))
 
 (* The compilation loop *)
 let report ?(error = false) text =
@@ -151,40 +156,38 @@ let report ?(error = false) text =
 
 let notify_idle () =
   if not (!busy || !dirty || Option.is_some !debounce || !stopping) then
-    ignore (then_ (rendered ()) (fun _ ->
+    Fut.await (rendered ()) (fun () ->
         if !App_slides.follow_pending then App_slides.follow ();
         let waiters = !idle_waiters in
         idle_waiters := [];
-        List.iter (fun f -> f ()) (List.rev waiters);
-        Jv.undefined))
+        List.iter (fun f -> f ()) (List.rev waiters))
 
 (* Send the files changed since the last call; returns true if any *)
 let send_files () =
-  if Jv.to_int (Jv.get pending_put "size") = 0 && Jv.to_int (Jv.get pending_remove "size") = 0 then false
+  if Js_set.length pending_put = 0 && Js_set.length pending_remove = 0 then false
   else begin
-    let put = Jv.obj [||] and pictures = ref false in
+    let pictures = ref false in
     let images = (viewer ()).images in
-    List.iter (fun path ->
-        match file (Jv.to_jstr path) with
+    let put = List.filter_map (fun path ->
+        match file path with
         | Some data ->
-          Jv.set' put (Jv.to_jstr path) (Tarray.to_jv data);
-          Images.forget images (Jv.to_string path);
-          if not (Project.is_text (Jv.to_jstr path) (Some data)) then pictures := true
-        | None -> ())
-      (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| pending_put |]));
-    let removed = Jv.call (Jv.get Jv.global "Array") "from" [| pending_remove |] in
-    List.iter (fun path -> Images.forget images (Jv.to_string path)) (Jv.to_list Fun.id removed);
-    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "remove", removed; "version", Jv.of_int !text_version |]);
-    ignore (Jv.call pending_put "clear" [||]);
-    ignore (Jv.call pending_remove "clear" [||]);
+          let name = Jstr.to_string path in
+          Images.forget images name;
+          if not (Project.is_text path (Some data)) then pictures := true;
+          Some (name, M.Bytes data)
+        | None -> None)
+        (Js_set.elements pending_put) in
+    let removed = List.map Jstr.to_string (Js_set.elements pending_remove) in
+    List.iter (fun path -> Images.forget images path) removed;
+    post_message (M.Files { put; remove = removed; version = Some !text_version });
+    Js_set.clear pending_put;
+    Js_set.clear pending_remove;
     (* Pages may show a changed picture with the same XDV *)
     if !pictures then ignore (Preview.invalidate (preview ()));
     true
   end
 
-let report_crash kind message stack =
-  let text x = if Jv.is_none x then Jstr.empty else str x in
-  !App.report_crash kind (text message) (text stack)
+let report_crash kind message stack = !App.report_crash kind message stack
 
 (* (restart_worker, below) *)
 let restart_worker_ref = ref (fun (_ : string) -> ())
@@ -198,13 +201,13 @@ let rec compile () : unit Fut.t =
   if not patching then flush_edits ();
   if not !ready then Fut.return () (* compiles when ready *)
   else begin
-    let name = Js.nullable Jv.of_jstr (main ()) in
+    let name = match main () with Some n when not (Jstr.is_empty n) -> Some n | _ -> None in
     if !live && !need_restart then begin
       dirty := true;
       if not !stopping then begin
         (* The main file changed or a file was removed: start again *)
         stopping := true;
-        post_message (Jv.obj [| "cmd", Jv.of_string "stop" |])
+        post_message M.Stop
       end;
       Fut.return ()
     end else begin
@@ -214,11 +217,12 @@ let rec compile () : unit Fut.t =
       let patched = patching && hooks.send_patches () in
       let sent = send_files () || patched in
       if sent then changes_untaken := true;
-      if not (Js.truthy name) then begin
+      match name with
+      | None ->
         report ~error:true (v "No main file: create or upload a .tex file");
         notify_idle ();
         Fut.return ()
-      end else if !live then begin
+      | Some _ when !live ->
         (* The running engine picks up the change *)
         if sent then begin
           busy := true;
@@ -227,7 +231,7 @@ let rec compile () : unit Fut.t =
           set_status "busy" (v "Compiling…")
         end else notify_idle ();
         Fut.return ()
-      end else begin
+      | Some name ->
         dirty := false;
         need_restart := false;
         busy := true;
@@ -236,37 +240,36 @@ let rec compile () : unit Fut.t =
         change_start := now ();
         idle_ms := 0.;
         set_status "busy" (v "Compiling…");
-        Fut.bind (Js_error.await (run name)) (fun r ->
-            let result, failure = match r with
-              | Ok result -> result, None
+        Fut.bind (run name) (fun r ->
+            let fatal, failure = match r with
+              | Ok (Fatal f) -> Some f, None
+              | Ok (Success _) -> None, None
               | Error err ->
-                let err = Jv.repr err in
                 (* The engine failed (not stopped by the app) *)
-                if Js.truthy (Jv.get err "fromWorker") then report_crash "engine" (Jv.get err "message") (Jv.get err "workerStack");
-                Jv.null, Some (Jv.get err "message") in
+                if err.from_worker then
+                  report_crash "engine" err.message (Option.value ~default:Jstr.empty err.worker_stack);
+                None, Some err.message in
             live := false;
             busy := false;
-            let fatal = if Js.truthy result then Jv.get result "fatal" else Jv.undefined in
             let failed =
               if !stopping then (stopping := false; Fut.return ())
-              else if Option.is_some failure || Js.truthy fatal then begin
-                (* A failed run keeps the pages it did not reach. *)
-                fatal_message := Some (str (match failure with Some f -> f | None -> fatal));
-                App_runs.render_outputs ();
-                Fut.map (fun _ ->
-                    let tex_error = App_engine.first_error () in
-                    match failure with
-                    | Some f ->
-                      let f = str f in
-                      report ~error:true (Jstr.concat [ v "Failed after "; v (ms_text ()); v ": "; f;
-                                                        (match tex_error with Some e when not (Js.Str.equal e f) -> Jstr.append (v " — ") e | _ -> Jstr.empty) ])
-                    | None ->
-                      report ~error:true (Jstr.concat [ v "Stopped after "; v (ms_text ()); v ": ";
-                                                        (match tex_error with Some e -> e | None -> str fatal) ]))
-                  (Js_error.await (schedule_render ()))
-              end else Fut.return () in
+              else match failure, fatal with
+                | None, None -> Fut.return ()
+                | _ ->
+                  (* A failed run keeps the pages it did not reach. *)
+                  fatal_message := (match failure with Some f -> Some f | None -> fatal);
+                  App_runs.render_outputs ();
+                  Fut.map (fun () ->
+                      let tex_error = App_engine.first_error () in
+                      match failure, fatal with
+                      | Some f, _ ->
+                        report ~error:true (Jstr.concat [ v "Failed after "; v (ms_text ()); v ": "; f;
+                                                          (match tex_error with Some e when not (Js.Str.equal e f) -> Jstr.append (v " — ") e | _ -> Jstr.empty) ])
+                      | None, fatal ->
+                        report ~error:true (Jstr.concat [ v "Stopped after "; v (ms_text ()); v ": ";
+                                                          (match tex_error, fatal with Some e, _ -> e | None, Some f -> f | None, None -> Jstr.empty) ]))
+                    (schedule_render ()) in
             Fut.bind failed (fun () -> if !dirty then compile () else (notify_idle (); Fut.return ())))
-      end
     end
   end
 
@@ -293,14 +296,13 @@ let on_done () =
   App_outline.update ~done_:true ();
   (* A document with errors may have lost pages by mistake: keep them *)
   finished := (if Option.is_some (App_engine.first_error ()) then -1 else dvi_version_now ());
-  ignore (Fut.map (fun _ ->
+  Fut.await (schedule_render ()) (fun () ->
       let count = Array.length (viewer ()).doc.pages in (* not the pages kept *)
       let ms = elapsed () in
       (match App_engine.first_error () with
        | Some e -> report ~error:true (Jstr.concat [ v (Printf.sprintf "%d page(s) in %d ms, with errors: " count (int_of_float ms)); e ])
        | None -> report (v (Printf.sprintf "%d page(s) in %d ms" count (int_of_float ms))));
       notify_idle ())
-      (Js_error.await (schedule_render ())))
 
 (* Low power mode: the pages up to page done, the engine waits for a later
    one to be shown *)
@@ -308,121 +310,122 @@ let on_shown page =
   busy := false;
   shown_at := page;
   App_runs.render_outputs ();
-  ignore (Fut.map (fun _ ->
+  Fut.await (schedule_render ()) (fun () ->
       let error = Option.is_some (App_engine.first_error ()) in
       report ~error (Jstr.concat [ v (Printf.sprintf "%d page(s) in %s; low power: the next ones as you scroll" (page + 1) (ms_text ()));
                                    tex_error_suffix ", with errors: " ]);
       notify_idle ())
-      (Js_error.await (schedule_render ())))
 
 (* The engine seems to loop, it waits for a change. *)
 let on_paused () =
   busy := false;
   App_runs.render_outputs ();
-  ignore (Fut.map (fun _ ->
+  Fut.await (schedule_render ()) (fun () ->
       report ~error:true (Jstr.concat [ v "Paused: TeX seems to loop";
                                         (match App_engine.first_error () with Some e -> Jstr.concat [ v " ("; e; v ")" ] | None -> Jstr.empty);
                                         v "; waiting for an edit" ]);
       notify_idle ())
-      (Js_error.await (schedule_render ())))
 
 (* Fatal error: the engine waits for a change, then rolls back. *)
 let on_failed message =
   busy := false;
   App_outline.set_engine_held false;
-  fatal_message := Jv.to_option str message;
+  fatal_message := message;
   App_runs.render_outputs ();
-  ignore (Fut.map (fun _ ->
+  Fut.await (schedule_render ()) (fun () ->
       report ~error:true (Jstr.concat [ v "Stopped after "; v (ms_text ()); v ": ";
-                                        (match App_engine.first_error () with Some e -> e | None -> str message);
+                                        (match App_engine.first_error (), message with
+                                         | Some e, _ -> e | None, Some m -> m | None, None -> v "null");
                                         v "; waiting for an edit" ]);
       notify_idle ())
-      (Js_error.await (schedule_render ())))
 
 (* Resolves once all changes have been compiled and rendered. *)
 let idle () =
-  if not (!busy || !dirty || Option.is_some !debounce || !stopping) then then_ (rendered ()) (fun _ -> Jv.undefined)
-  else new_promise (fun resolve _ -> idle_waiters := (fun () -> ignore (Jv.apply resolve [||])) :: !idle_waiters)
+  if not (!busy || !dirty || Option.is_some !debounce || !stopping) then rendered ()
+  else begin
+    let f, set = Fut.create () in
+    idle_waiters := set :: !idle_waiters;
+    f
+  end
 
 (* The PDF of the document, made by xdvipdfmx in the worker from the XDV
    the preview shows, once compiled. Images it cannot include (PostScript)
    are left out, and said. *)
-let exported = ref None (* resolves the export in progress *)
+type export = { pdf : Tarray.uint8 option; log : Jstr.t; left : Jstr.t list }
+type exported = { pdf : Tarray.uint8 option; log : Jstr.t; message : Jstr.t option }
+let exported : (exported -> unit) option ref = ref None (* resolves the export in progress *)
 let left_re = Js.re ~flags:"g" {|(?:Failed to read image file: |inclusion failed for ")([^"\n]+)|}
 let error_re = Js.re ~flags:"m" {|^error: (.*)$|}
-let export_pdf ?(download = true) () : Jv.t Fut.t =
-  if Option.is_some !exported then Fut.return Jv.null
+let ps_re = Js.re ~flags:"i" {|\.e?ps$|}
+let export_pdf ?(download = true) () : export option Fut.t =
+  if Option.is_some !exported then Fut.return None
   else begin
     let button = el "export-pdf" in
-    Dom.set_prop button "disabled" Jv.true';
+    set_disabled button true;
     let low_power () = Option.value ~default:false (settings ()).low_power in
-    let made : Jv.t option Fut.t =
+    let made : exported option Fut.t =
       Fut.map (function Ok x -> x | Error _ -> None) (Sync.guard (fun () ->
           if !busy || !dirty || Option.is_some !debounce || low_power () then notify (v "The PDF, once compiled…");
           (* In low power mode, the whole document (a stop at the pages shown
              may have been said before the worker heard it: asked again) *)
           if low_power () then want_whole ();
-          let* _ = Js_error.await (idle ()) in
+          let* () = Fut.map Result.ok (idle ()) in
           let rec whole () =
-            if !shown_at >= 0 then begin want_whole (); let* _ = Js_error.await (idle ()) in whole () end else ok () in
+            if !shown_at >= 0 then begin want_whole (); let* () = Fut.map Result.ok (idle ()) in whole () end else ok () in
           let* () = whole () in
-          if dvi.length = 0 || not (Js.truthy (worker_jv ())) then begin
-            notify_error (v "Nothing to download yet: no page");
-            ok None
-          end else begin
+          match !worker with
+          | Some w when dvi.length <> 0 ->
             notify (v "Making the PDF…");
             (* (without the tags of the retcon engine, the one with a clock:
                250 is another operation for xdvipdfmx, BEGIN_REFLECT, which
                the XDV of the other engines can have) *)
             let data = Output.data dvi in
-            let xdv = Tarray.to_jv (Tarray.slice (if clock_out.length > 0 then Xdv.strip_tags data else data)) in
-            let* result = Js_error.await (new_promise (fun resolve _ ->
-                exported := Some (fun r -> ignore (Jv.apply resolve [| r |]));
-                post_message ~transfer:[ Jv.get xdv "buffer" ]
-                  (Jv.obj [| "cmd", Jv.of_string "export"; "id", Jv.of_int !next_id; "xdv", xdv |]))) in
-            ok (Some result)
-          end)) in
+            let xdv = Tarray.slice (if clock_out.length > 0 then Xdv.strip_tags data else data) in
+            let result, set = Fut.create () in
+            exported := Some set;
+            P.post w (M.Export { id = P.id !next_id; xdv });
+            Fut.map (fun r -> Ok (Some r)) result
+          | _ ->
+            notify_error (v "Nothing to download yet: no page");
+            ok None)) in
     Fut.map (fun result ->
         exported := None;
-        Dom.set_prop button "disabled" Jv.false';
+        set_disabled button false;
         match result with
-        | None -> Jv.null
-        | Some result ->
-          let pdf = Jv.get result "pdf" and message = Jv.get result "message" in
-          let log = let l = Jv.get result "log" in if Jv.is_undefined l then Jv.of_string "" else l in
-          if Js.truthy log then ignore (Jv.call (Jv.get Jv.global "console") "log" [| Jv.of_jstr (Jstr.append (v "xdvipdfmx:\n") (str log)) |]);
+        | None -> None
+        | Some ({ pdf; log; message } : exported) ->
+          if not (Jstr.is_empty log) then Console.log [ Jstr.append (v "xdvipdfmx:\n") log ];
           let left = List.fold_left (fun acc m ->
-              let f = Jv.to_jstr (Jv.Jarray.get m 1) in if List.exists (Js.Str.equal f) acc then acc else acc @ [ f ]) []
-              (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call log "matchAll" [| Regexp.to_jv left_re |] |])) in
-          let answer = Jv.obj [| "pdf", pdf; "log", log; "left", Jv.of_list Jv.of_jstr left |] in
-          if not (Js.truthy pdf) then begin
-            let error =
-              if not (Jv.is_none message) then str message
-              else match Js.exec error_re (str log) with Some m -> Option.get (Js.group m 1) | None -> v "unknown error" in
+              let f = Option.get (Js.group m 1) in if List.exists (Js.Str.equal f) acc then acc else acc @ [ f ]) []
+              (Array.to_list (Js.match_all left_re log)) in
+          let answer = Some { pdf; log; left } in
+          match pdf with
+          | None ->
+            let error = match message with
+              | Some m -> m
+              | None -> match Js.exec error_re log with Some m -> Option.get (Js.group m 1) | None -> v "unknown error" in
             notify_error (Jstr.append (v "No PDF: ") error);
             answer
-          end else begin
+          | Some pdf ->
             if download then begin
               let path = Option.value (main ()) ~default:(v "document") in
               let parts = Jstr.cuts ~sep:(v "/") path in
               let stem = Js.replace (Js.re {|\.tex$|}) ~by:"" (List.nth parts (List.length parts - 1)) in
               let a = Dom.el "a" in
-              let url = Jv.call (Jv.get Jv.global "URL") "createObjectURL"
-                  [| Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Fun.id [ pdf ]; Jv.obj [| "type", Jv.of_string "application/pdf" |] |] |] in
-              Dom.set_prop a "href" url;
-              Dom.set_prop a "download" (Jv.of_jstr (Jstr.append stem (v ".pdf")));
-              ignore (Jv.call (El.to_jv a) "click" [||]);
-              let href = Dom.get_prop a "href" in
-              ignore (set_timeout (fun () -> ignore (Jv.call (Jv.get Jv.global "URL") "revokeObjectURL" [| href |])) 60000.)
+              let href = El.Prop.jstr (v "href") in
+              El.set_prop href (Blob_url.create (Uint8.to_blob ~type':(v "application/pdf") [ pdf ])) a;
+              El.set_prop (El.Prop.jstr (v "download")) (Jstr.append stem (v ".pdf")) a;
+              El.click a;
+              let url = El.prop href a in
+              ignore (set_timeout (fun () -> Blob_url.revoke url) 60000.)
             end;
             if not (List.is_empty left) then
               notify_error (Jstr.concat [ v "PDF without "; Jstr.concat ~sep:(v ", ") left; v ": ";
-                                          (if List.exists (fun f -> Js.test (Js.re ~flags:"i" {|\.e?ps$|}) f) left
+                                          (if List.exists (fun f -> Js.test ps_re f) left
                                            then v "PostScript images are not supported, convert them to PDF" else v "not found") ])
             else if Option.is_some (App_engine.first_error ()) then notify_error (v "PDF downloaded, as the preview shows it: the document has errors")
             else notify (v "PDF downloaded");
-            answer
-          end)
+            answer)
       made
   end
 
@@ -430,178 +433,185 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
    attempts): a new worker in a while, or as soon as the browser is online
    again. What arrived is in the service worker's cache. *)
 let load_retry_ms = 15000.
-let load_retry = ref Jv.null
+let load_retry = ref None
+let online : Ev.void = Ev.Type.void (v "online")
 let retry_load () =
-  let rec again = lazy (Jv.callback ~arity:1 (fun _ ->
-      clear_timeout !load_retry;
-      ignore (Jv.call Jv.global "removeEventListener" [| Jv.of_string "online"; Lazy.force again |]);
-      if not !ready then !restart_worker_ref "loading failed";
-      Jv.undefined)) in
+  let listener = ref None in
+  let again () =
+    clear_timeout !load_retry;
+    Option.iter Ev.unlisten !listener;
+    if not !ready then !restart_worker_ref "loading failed" in
   clear_timeout !load_retry;
-  load_retry := Jv.call Jv.global "setTimeout" [| Lazy.force again; Jv.of_float load_retry_ms |];
-  ignore (Jv.call Jv.global "addEventListener" [| Jv.of_string "online"; Lazy.force again; Jv.obj [| "once", Jv.true' |] |])
+  load_retry := Some (set_timeout again load_retry_ms);
+  listener := Some (Ev.listen ~opts:(Ev.listen_opts ~once:true ()) online (fun _ -> again ()) (Window.as_target G.window))
 
-let console f args = ignore (Jv.call (Jv.get Jv.global "console") f (Array.of_list args))
-let current_run id = Jv.to_int id = !next_id - 1
+let current_run id = match id with Some id -> id = !next_id - 1 | None -> false
+
+(* Questions to the engine (see QUERY in complete.ml): the fields of the
+   answer, None without an engine (or after 3 s) *)
+let questions : (Jstr.t list option -> unit) Js.Ints.t = Js.Ints.create 8
+let question_id = ref 0
+let ask question =
+  match !worker with
+  | None -> Fut.return None
+  | Some w ->
+    incr question_id;
+    let qid = !question_id in
+    let answer, set = Fut.create () in
+    Js.Ints.replace questions qid set;
+    P.ask w ~qid question;
+    ignore (G.set_timeout ~ms:3000 (fun () ->
+        if Js.Ints.mem questions qid then begin
+          Js.Ints.remove questions qid;
+          set None
+        end));
+    answer
+let answered qid fields =
+  (match Js.Ints.find_opt questions qid with Some f -> f fields | None -> ());
+  Js.Ints.remove questions qid
 
 (* Incoming messages from the worker *)
-let on_worker_message e =
-  let data = Jv.get e "data" in
-  let cmd = Jv.get data "cmd" in
-  let is c = strict cmd (Jv.of_string c) in
-  if not (Js.truthy data) then ()
-  else if is "answer" then App_definitions.answered data
-  else if strict (Jv.get data "command") (Jv.of_string "output") then begin
-    let channel = Jv.to_int (Jv.get data "channel") in
-    match List.find_map (fun (c, o) -> if Int.equal c channel then Some o else None) channels with
-    | None -> ()
-    | Some output ->
-      let chunk = Tarray.of_jv (Jv.new' (Jv.get Jv.global "Uint8Array") [| Jv.get data "data" |]) in
-      Output.write output (Jv.to_int (Jv.get data "offset")) chunk;
-      (* The engine rolled back: it has the changes *)
-      if output == clock_out && Tarray.byte_length chunk = 0 then changes_untaken := false;
-      if output == dvi && not (Jv.is_undefined (Jv.get data "version")) then dvi_version := Jv.get data "version";
-      if output == dvi && !busy then ignore (schedule_render ());
-      if List.exists (( == ) output) [ log; diag; terminal; calls_out ] then App_runs.schedule_outputs ()
-  end
-  else if is "page" then begin
+let on_worker_message data (event : P.event) =
+  match event with
+  | Answer { qid; fields } -> answered qid fields
+  | Output { channel; offset; data = chunk; version } ->
+    (match List.find_map (fun (c, o) -> if Int.equal c channel then Some o else None) channels with
+     | None -> ()
+     | Some output ->
+       Output.write output offset chunk;
+       (* The engine rolled back: it has the changes *)
+       if output == clock_out && Tarray.byte_length chunk = 0 then changes_untaken := false;
+       if output == dvi then Option.iter (fun v -> dvi_version := v) version;
+       if output == dvi && !busy then ignore (schedule_render ());
+       if List.exists (( == ) output) [ log; diag; terminal; calls_out ] then App_runs.schedule_outputs ())
+  | Page page ->
     (* The page shown is complete: draw it now. If it did not change,
        nothing is drawn: answer once drawing is over. *)
-    let page = Jv.to_int (Jv.get data "page") in
     waiting_draw := page;
     ignore (schedule_render ~delay:0. ());
-    ignore (then_ (rendered ()) (fun _ -> if !waiting_draw = page then drawn_page (); Jv.undefined))
-  end
-  else begin
-    if not (is "prefetch" || is "file" || is "downloads") then console "log" [ Jv.of_string "message"; data ];
-    match if Js.Str.equal (Jv.typeof cmd) (v "string") then Jv.to_string cmd else "" with
-    | "ready" ->
-      console "log" [ Jv.of_string "🟢 Main: worker ready" ];
+    Fut.await (rendered ()) (fun () -> if !waiting_draw = page then drawn_page ())
+  | event ->
+    (match event with Prefetch _ | File _ | Downloads _ -> () | _ -> Console.log [ v "message"; data ]);
+    match event with
+    | Ready ->
+      Console.log [ v "🟢 Main: worker ready" ];
       ready := true;
-      Dom.set_prop (el "run") "disabled" Jv.false';
+      set_disabled (el "run") false;
       set_status "ok" (v "Ready");
       if not !live then ignore (compile ())
-    | "done" -> on_done ()
-    | "outputs" -> if current_run (Jv.get data "id") then App_outputs.got_outputs data
-    | "exported" -> Option.iter (fun f -> f data) !exported
-    | "paused" -> on_paused ()
-    | "shown" -> on_shown (Jv.to_int (Jv.get data "page"))
+    | Done -> on_done ()
+    | Outputs { id; put; remove; all } -> if current_run id then App_outputs.got_outputs ~all ~put ~remove
+    | Exported { pdf; log; message } -> Option.iter (fun f -> f { pdf; log; message }) !exported
+    | Paused -> on_paused ()
+    | Shown page -> on_shown page
     (* While typing, the engine waits after the pages in the viewport *)
-    | "typing" ->
-      if current_run (Jv.get data "id") && !busy then
-        set_status "busy" (v (Printf.sprintf "Page %d in %s" (Jv.to_int (Jv.get data "page") + 1) (ms_text ())));
-      if current_run (Jv.get data "id") then App_outline.set_engine_held true
-    | "idled" ->
+    | Typing { id; page } ->
+      if current_run id && !busy then
+        set_status "busy" (v (Printf.sprintf "Page %d in %s" (page + 1) (ms_text ())));
+      if current_run id then App_outline.set_engine_held true
+    | Idled { id; ms } ->
       (* (a wait ended as an edit came: not before the change) *)
-      if current_run (Jv.get data "id") then
-        idle_ms := !idle_ms +. Float.min (Jv.to_float (Jv.get data "ms")) (now () -. !change_start -. !idle_ms);
+      if current_run id then
+        idle_ms := !idle_ms +. Float.min ms (now () -. !change_start -. !idle_ms);
       App_outline.set_engine_held false
-    | "failed" -> on_failed (Jv.get data "message")
-    | "prefetch" -> Prefetch.want App_preview.bundle_files (Jv.to_list Jv.to_string (Jv.get data "names"))
-    | "downloads" ->
-      let name = Jv.get data "name" in
-      App_preview.worker_downloads.name <- (if Jv.is_none name then None else Some (Jv.to_string name));
-      App_preview.worker_downloads.count <- Jv.to_int (Jv.get data "count");
+    | Failed message -> on_failed message
+    | Prefetch names -> Prefetch.want App_preview.bundle_files names
+    | Downloads { name; count } ->
+      App_preview.worker_downloads.name <- name;
+      App_preview.worker_downloads.count <- count;
       App_preview.show_downloads ()
-    | "file" -> (* a font the worker downloaded *)
-      Prefetch.put App_preview.bundle_files (Jv.to_string (Jv.get data "name")) (Tarray.of_jv (Jv.get data "data"))
-    | "network" ->
+    | File { name; data } -> (* a font the worker downloaded *)
+      Prefetch.put App_preview.bundle_files name data
+    | Network { name; detail } ->
       (* A bundle file could not be downloaded, even after a few attempts:
          TeX went on as if it did not exist *)
-      notify_error (Jstr.concat [ v "Could not download "; str (Jv.get data "name"); v " ("; str (Jv.get data "detail");
+      notify_error (Jstr.concat [ v "Could not download "; name; v " ("; detail;
                                   v "): errors may follow. Run again to retry." ])
-    | "unchanged" ->
+    | Unchanged ->
       busy := false;
       set_status (fst !last_status) (snd !last_status);
       notify_idle ()
-    | "result" ->
-      let id = Jv.to_int (Jv.get data "id") in
-      (match Js.Ints.find_opt pending id with
-       | Some (resolve, _) ->
-         let fatal = Jv.get data "fatal" in
-         ignore (Jv.apply resolve [| if Js.truthy fatal then Jv.obj [| "fatal", fatal |] else Jv.get data "success" |]);
-         Js.Ints.remove pending id
-       | None -> ())
-    | "error" ->
-      let message = Jv.get data "message" and id = Jv.get data "id" in
-      console "error" [ Jv.of_string "🚨 Worker reported error:"; message ];
-      if Jv.is_undefined id then begin
-        set_status "error" (Jstr.append (str message) (v ". Trying again…"));
+    | Result { id; success; fatal } ->
+      Option.iter (fun id ->
+          match Js.Ints.find_opt pending id with
+          | Some set ->
+            set (Ok (match fatal with Some f -> Fatal f | None -> Success success));
+            Js.Ints.remove pending id
+          | None -> ())
+        id
+    | Error { id; loading; message; stack } ->
+      Console.error [ v "🚨 Worker reported error:"; message ];
+      if loading then begin
+        set_status "error" (Jstr.append message (v ". Trying again…"));
         (* With what may explain a failure to download: the service worker,
            the network as the browser sees it *)
-        let nav = Jv.get Jv.global "navigator" in
-        let sw = Jv.get nav "serviceWorker" in
-        let controlled = not (Jv.is_none sw) && Js.truthy (Jv.get sw "controller") in
-        let stack = Jv.get data "stack" in
-        report_crash "load" message (Jv.of_jstr (Jstr.concat [
-            (if Jv.is_none stack then Jstr.empty else str stack); v "\nservice worker: "; v (if controlled then "yes" else "no");
-            v ", online: "; str (Jv.get nav "onLine") ]));
+        let controlled = Dom_more.service_worker_controlled () in
+        report_crash "load" message (Jstr.concat [
+            Option.value ~default:Jstr.empty stack; v "\nservice worker: "; v (if controlled then "yes" else "no");
+            v ", online: "; v (if Navigator.online G.navigator then "true" else "false") ]);
         retry_load ()
       end;
       List.iter (fun pid ->
-          if Jv.is_undefined id || Jv.to_int id = pid then begin
-            let _, reject = Js.Ints.find pending pid in
-            let err = Jv.new' (Jv.get Jv.global "Error") [| message |] in
-            Jv.set err "fromWorker" Jv.true';
-            Jv.set err "workerStack" (Jv.get data "stack");
-            ignore (Jv.apply reject [| err |]);
+          if loading || (match id with Some id -> id = pid | None -> false) then begin
+            let set = Js.Ints.find pending pid in
+            set (Error { message; from_worker = true; worker_stack = stack });
             Js.Ints.remove pending pid
           end)
         (pending_ids ())
-    | _ -> console "warn" [ Jv.of_string "Main: unknown command"; data ]
-  end
+    | Answer _ | Output _ | Page _ -> ()
+    | Unknown -> Console.warn [ v "Main: unknown command"; data ]
 
 (* The worker, with the bundle and the engine of the project *)
+let set_param k value params =
+  let rec go seen = function
+    | [] -> if seen then [] else [ k, value ]
+    | (k', _) :: rest when Js.Str.equal k k' -> if seen then go true rest else (k, value) :: go true rest
+    | b :: rest -> b :: go seen rest in
+  go false params
 let start_worker () =
   ready := false;
-  Option.iter (fun f -> f (Jv.obj [| "pdf", Jv.null; "log", Jv.of_string ""; "message", Jv.of_string "the engine was restarted" |])) !exported;
-  let params = Jv.new' (Jv.get Jv.global "URLSearchParams") [| Jv.get (Jv.get Jv.global "location") "search" |] in
-  ignore (Jv.call params "set" [| Jv.of_string "bundle"; Jv.of_string (bundle ()).name |]);
-  let engine = (Jv.of_jstr (engine ())) in
-  if not (strict engine (Jv.of_string "xetex")) then ignore (Jv.call params "set" [| Jv.of_string "engine"; engine |]);
-  worker := Some (Brr_webworkers.Worker.of_jv (Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_jstr (Jstr.append (v "worker.js?") (str params));
-                                                  Jv.obj [| "type", Jv.of_string "module"; "name", Jv.of_string "TeXworker" |] |]));
-  Jv.set (worker_jv ()) "onmessage" (Jv.callback ~arity:1 (fun e -> on_worker_message e; Jv.undefined));
+  Option.iter (fun f -> f { pdf = None; log = Jstr.empty; message = Some (v "the engine was restarted") }) !exported;
+  let params = Uri.Params.to_assoc (Uri.query_params (Window.location G.window)) in
+  let params = set_param (v "bundle") (Jstr.v (bundle ()).name) params in
+  let engine = engine () in
+  let params = if not (Js.Str.equal engine (v "xetex")) then set_param (v "engine") engine params else params in
+  let w = Brr_webworkers.Worker.(create ~opts:(opts ~type':Type.module' ~name:(v "TeXworker") ())
+                                    (Jstr.append (v "worker.js?") (Uri.Params.to_jstr (Uri.Params.of_assoc params)))) in
+  worker := Some w;
+  P.on_event w on_worker_message;
   view_sent := -1; last_sent := -1.; shown_at := -1;
   send_view ();
   send_power ();
-  Jv.set (worker_jv ()) "onerror" (Jv.callback ~arity:1 (fun ev ->
+  P.on_error w (fun e ->
       (* This catches errors that bypass the worker's own handler *)
-      console "error" [ Jv.of_string "🛑 Uncaught worker error:"; Jv.get ev "message"; ev ];
-      let error = Jv.get ev "error" in
-      let stack = if Jv.is_none error then Jv.undefined else Jv.get error "stack" in
-      report_crash "worker" (Jv.get ev "message")
-        (if not (Jv.is_none stack) then stack
-         else Jv.of_jstr (Jstr.concat [ str (Jv.get ev "filename"); v ":"; str (Jv.get ev "lineno"); v ":"; str (Jv.get ev "colno") ]));
-      Jv.undefined));
+      Console.error [ v "🛑 Uncaught worker error:"; e.message; e.event ];
+      report_crash "worker" e.message e.stack);
   flush_edits ();
-  ignore (Jv.call pending_put "clear" [||]);
-  ignore (Jv.call pending_remove "clear" [||]);
+  Js_set.clear pending_put;
+  Js_set.clear pending_remove;
   Js.Tbl.reset sent_texts;
   (match open_path (), !the_overlay with
    | Some path, Some overlay ->
-     let state = editor_state path in
-     if Js.truthy state then begin
-       incr text_version;
-       Overlay.sent overlay path (Cm_jv.to_text (Jv.get state "doc")) !text_version
-     end
+     (match editor_state path with
+      | Some state ->
+        incr text_version;
+        Overlay.sent overlay path (Cm.State.doc state) !text_version
+      | None -> ())
    | _ -> ());
   let files = Project.entries (project ()) in
   List.iter (fun (path, _) -> hooks.sent_whole path !text_version) files;
-  if not (List.is_empty files) then begin
-    let put = Jv.obj [||] in
-    List.iter (fun (path, data) -> Jv.set' put path (Tarray.to_jv data)) files;
-    post_message (Jv.obj [| "cmd", Jv.of_string "files"; "put", put; "version", Jv.of_int !text_version |])
-  end
+  if not (List.is_empty files) then
+    post_message (M.Files { put = List.map (fun (path, data) -> Jstr.to_string path, M.Bytes data) files; remove = [];
+                            version = Some !text_version })
 
 (* The engine cannot be interrupted: terminate the worker, and start a new
    one with the same files. *)
 let restart_worker reason =
-  console "warn" [ Jv.of_jstr (Jstr.concat [ v "Main: restarting worker ("; v reason; v ")" ]) ];
-  ignore (Jv.call (worker_jv ()) "terminate" [||]);
+  Console.warn [ Jstr.concat [ v "Main: restarting worker ("; v reason; v ")" ] ];
+  Option.iter Brr_webworkers.Worker.terminate !worker;
   List.iter (fun id ->
-      let _, reject = Js.Ints.find pending id in
-      ignore (Jv.apply reject [| Jv.new' (Jv.get Jv.global "Error") [| Jv.of_string reason |] |]))
+      let set = Js.Ints.find pending id in
+      set (Error { message = v reason; from_worker = false; worker_stack = None }))
     (pending_ids ());
   Js.Ints.reset pending;
   start_worker ()
@@ -614,4 +624,5 @@ let () =
   hooks.compile <- (fun () -> ignore (compile ()));
   hooks.output_complete <- output_complete;
   hooks.send_view <- send_view;
-  hooks.drawn_page <- drawn_page
+  hooks.drawn_page <- drawn_page;
+  hooks.ask_engine <- ask

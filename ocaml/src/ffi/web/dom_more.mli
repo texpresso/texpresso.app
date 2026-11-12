@@ -40,3 +40,12 @@ val performance_now : unit -> float
 
 val reload : unit -> unit
 (** [location.reload()] *)
+
+(* B2 group 2: modal dialogs; the state of the page, for a crash report *)
+
+val service_worker_controlled : unit -> bool
+(** [!!navigator.serviceWorker?.controller]: a service worker controls the
+    page. *)
+
+val show_modal : Brr.El.t -> unit
+(** [dialog.showModal()] *)

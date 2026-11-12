@@ -15,11 +15,12 @@
 val rewritten : Jstr.t -> bool
 (** Whether TeX's version of a file of the project differs from it *)
 
-val output_seeds : unit -> Jv.t
-(** The files kept, for the next run *)
+val output_seeds : unit -> (Jstr.t * Brr.Tarray.uint8) list
+(** The files kept, for the next run (path, bytes) *)
 
-val got_outputs : Jv.t -> unit
-(** The files TeX wrote, from the worker ([{ all, put, remove }]) *)
+val got_outputs : all:bool -> put:(Jstr.t * Brr.Tarray.uint8) list -> remove:Jstr.t list -> unit
+(** The files TeX wrote, from the worker: those written and removed since
+    the last time (all: the others are gone) *)
 
 val update_from_tex : Jstr.t -> unit
 (** TeX's version of a file taken into the project *)

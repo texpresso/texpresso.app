@@ -47,11 +47,14 @@ let console_api () =
         App.hooks.open_file (if Jv.is_none path then None else Some (Jv.to_jstr path)) (opt line) (opt column);
         Jv.undefined);
     "compile", thunk (fun () -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Fut.map Result.ok (App_compile.compile ())));
-    "idle", thunk App_compile.idle;
+    "idle", thunk (fun () -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (Fut.map Result.ok (App_compile.idle ())));
     "getText", thunk App_editor_view.get_text;
     "setText", Jv.callback ~arity:1 (fun text -> App_editor_view.set_text text; Jv.undefined);
     "editor", Cm_jv.view (App.editor ()); "preview", preview_js ();
-    "renderPages", thunk App_compile.render_pages; "run", Jv.callback ~arity:1 App_compile.run;
+    "renderPages", thunk (fun () -> Fut.to_promise ~ok:Jv.of_int (Fut.map Result.ok (App_compile.render_pages ())));
+    "run", Jv.callback ~arity:1 (fun name ->
+        Fut.to_promise ~ok:(function App_compile.Success b -> Jv.of_bool b | Fatal f -> Jv.obj [| "fatal", Jv.of_jstr f |])
+          (Fut.map (Result.map_error (fun (f : App_compile.run_failure) -> Js_error.v f.message)) (App_compile.run (Jv.to_jstr name))));
     "setFile", Jv.callback ~arity:2 (fun path contents -> Jv.call project "put" [| path; contents |]);
     "removeFile", Jv.callback ~arity:1 (fun path -> Jv.call project "remove" [| path |]);
     "addFiles", Jv.callback ~arity:2 (fun entries o ->
@@ -94,7 +97,7 @@ let console_api () =
     "goToSource", Jv.callback ~arity:1 (fun p ->
         App_tags.go_to_source (Jv.to_int (Jv.get p "index"), Jv.to_float (Jv.get p "x"), Jv.to_float (Jv.get p "y"));
         Jv.undefined);
-    "problems", thunk (fun () -> Jv.of_list App_problems.problem_js !App.problems);
+    "problems", thunk (fun () -> Jv.of_list (fun (i, p) -> Diagnostics.to_js ~i p) !App.problems);
     "worker", thunk App_jv.worker_jv;
     "written", thunk App.outputs; "kept", thunk (fun () -> Idb.Value.to_jv (Project.encode_kept (App.kept ())));
     (* whether a folder is synced; the GitHub repository linked *)
@@ -102,10 +105,14 @@ let console_api () =
     "github", thunk (fun () -> match !App_github.github with
       | Some repo -> Jv.obj [| "where", Jv.of_jstr (Github.where repo) |]
       | None -> Jv.null);
-    "seeds", thunk App_outputs.output_seeds;
+    "seeds", thunk (fun () -> Jv.obj' (Array.of_list (List.map (fun (p, d) -> p, Brr.Tarray.to_jv d) (App_outputs.output_seeds ()))));
     "exportPdf", Jv.callback ~arity:1 (fun o ->
         let download = Jv.is_none o || (let d = Jv.get o "download" in Jv.is_undefined d || Js.truthy d) in
-        Fut.to_promise ~ok:Fun.id (Fut.map Result.ok (App_compile.export_pdf ~download ())));
+        Fut.to_promise ~ok:(function
+            | Some ({ pdf; log; left } : App_compile.export) ->
+              Jv.obj [| "pdf", Js.nullable Brr.Tarray.to_jv pdf; "log", Jv.of_jstr log; "left", Jv.of_list Jv.of_jstr left |]
+            | None -> Jv.null)
+          (Fut.map Result.ok (App_compile.export_pdf ~download ())));
   |]
 
 let main () : unit Fut.or_error =

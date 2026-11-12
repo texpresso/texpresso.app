@@ -254,7 +254,7 @@ let tools_app : Assist_tools.app = {
       | "busy" -> "compiling" | "ok" -> "compiled" | "error" -> "failed" | _ -> "undefined"));
   edit = ai_edit;
   create = ai_create;
-  compiled = (fun () -> Fut.map (Result.map ignore) (Js_error.await (App_compile.idle ())));
+  compiled = (fun () -> Fut.map Result.ok (App_compile.idle ()));
   where = where_now;
   pages = {
     count = (fun () -> Array.length (viewer ()).doc.pages);

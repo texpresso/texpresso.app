@@ -82,3 +82,7 @@ let live ~keys ~get ~set =
                                   "configurable", Jv.true' |]
           else Jv.undefined) |] in
   Jv.new' (Jv.get Jv.global "Proxy") [| Jv.obj [||]; handler |]
+
+(* B2 group 2: bytes among the values *)
+
+let uint8 x = if Jv.instanceof x ~cons:(Jv.get Jv.global "Uint8Array") then Some (Brr.Tarray.of_jv x) else None

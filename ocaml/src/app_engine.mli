@@ -8,8 +8,9 @@ val magic_engine : Jstr.t -> Jstr.t option
 (** The engine a document asks for: "% !TEX program = lualatex" (or
     TS-program, of TeXShop) in its first lines *)
 
-val text_of_data : Jv.t -> Jstr.t
-(** A file of the project (or a value of a test) as text *)
+val text_of_data : Json_value.t -> Jstr.t
+(** A file of the project (or a value of a test: a string, bytes...) as
+    text *)
 
 val show_fix : unit -> unit
 (** The other engine offered (in the menu and the problems), if the

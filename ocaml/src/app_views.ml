@@ -128,7 +128,7 @@ let open_file path line column =
     ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", Jv.of_list Fun.id [
         Jv.call (Lazy.force editor_theme) "reconfigure" [| if is_dark () then Cm_jv.get "oneDark" else Jv.of_list Fun.id [] |];
         Jv.call (Lazy.force editor_keys) "reconfigure" [| !App_settings.keys |];
-        Jv.call (Lazy.force editor_spell) "reconfigure" [| App_spelling.spell_for path |] ] |] |]);
+        Jv.call (Lazy.force editor_spell) "reconfigure" [| Cm_jv.extension (App_spelling.spell_for (Jv.to_option Jv.to_jstr path)) |] ] |] |]);
     if Js.truthy line then begin
       let doc = Jv.get (Jv.get ed "state") "doc" in
       let at = line_of doc (Jv.to_int line) in

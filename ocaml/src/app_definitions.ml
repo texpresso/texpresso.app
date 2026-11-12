@@ -12,29 +12,14 @@ let ok = Sync.ok
 let query name = Jv.of_int (snd (List.find (fun (n, _) -> String.equal n name) Complete.query))
 let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
 
-(* The fields of the answer, null without an engine (or after 3 s) *)
-let questions : (Jv.t -> unit) Js.Ints.t = Js.Ints.create 8
-let question_id = ref 0
+(* The fields of the answer, null without an engine (or after 3 s): asked
+   by app_compile.ml *)
 let ask question : Jv.t Fut.t =
-  let worker = (worker_jv ()) in
-  if not (Js.truthy worker) then Fut.return Jv.null
-  else begin
-    incr question_id;
-    let qid = !question_id in
-    let answer, set = Fut.create () in
-    Js.Ints.replace questions qid set;
-    ignore (Jv.call worker "postMessage" [| Js.merge (Jv.obj [| "cmd", Jv.of_string "query"; "qid", Jv.of_int qid |]) question |]);
-    ignore (G.set_timeout ~ms:3000 (fun () ->
-        if Js.Ints.mem questions qid then begin
-          Js.Ints.remove questions qid;
-          set Jv.null
-        end));
-    answer
-  end
-let answered o =
-  let qid = Jv.to_int (Jv.get o "qid") in
-  (match Js.Ints.find_opt questions qid with Some f -> f (Jv.get o "fields") | None -> ());
-  Js.Ints.remove questions qid
+  let get k = Jv.get question k in
+  let opt k f = let x = get k in if Jv.is_undefined x then None else Some (f x) in
+  Fut.map (function Ok (Some fields) -> Jv.of_list Jv.of_jstr fields | _ -> Jv.null)
+    (ask_engine { Engine_messages.Page.kind = Jv.to_int (get "kind"); path = Jv.to_jstr (get "path"); line = Jv.to_int (get "line");
+                  column = Jv.to_int (get "column"); arg = opt "arg" Jv.to_jstr; flag = opt "flag" Jv.to_int })
 
 let tex_file = Js.re ~flags:"i" {|\.(tex|sty|cls|ltx|dtx|bbx|cbx|def)$|}
 let is_tex_file path = Js.test tex_file (if Jv.is_none path then Jstr.empty else str path)
@@ -281,6 +266,5 @@ let setup () =
       Jv.undefined) |])
 
 let () =
-  hooks.ask_engine <- (fun q -> Fut.map Json_value.of_json (ask (Json_value.to_json q)));
   hooks.show_bundle_file <- (fun ~name ~path ~line ~column -> ignore (show_bundle_file ~name ~path ~line ~column));
   hooks.package_loaded <- (fun name line path -> package_loaded ~path name line)

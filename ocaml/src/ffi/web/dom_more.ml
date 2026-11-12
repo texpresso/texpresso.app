@@ -28,3 +28,11 @@ let session_set key value =
 
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
 let reload () = ignore (Jv.call (Jv.get Jv.global "location") "reload" [||])
+
+(* B2 group 2: modal dialogs; the state of the page, for a crash report *)
+
+let service_worker_controlled () =
+  let sw = Jv.get (Jv.get Jv.global "navigator") "serviceWorker" in
+  not (Jv.is_none sw) && Js.truthy (Jv.get sw "controller")
+
+let show_modal d = ignore (Jv.call (jv d) "showModal" [||])

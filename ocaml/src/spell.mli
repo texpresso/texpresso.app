@@ -26,9 +26,9 @@ val language_of : Jstr.t -> string option
 
 (** {1 The browser's} *)
 
-val spell_checking : string -> Jv.t -> Jv.t
+val spell_checking : string -> string option -> Cm.Extension.t
 (** [spell_checking kind lang]: the editor extension, for [kind] "latex" or
-    "prose", and the language (a string, or null). *)
+    "prose", and the language (if known). *)
 
 (** {1 TeXpresso's} *)
 
@@ -44,7 +44,7 @@ val use : speller -> Jstr.t list -> Jstr.t list Fut.t
 (** The dictionaries in use (file names in vendor/dictionaries, "en_US"...):
     those that could not be loaded. *)
 
-val custom_spelling : speller -> string -> Jv.t
+val custom_spelling : speller -> string -> Cm.Extension.t
 (** The editor extension underlining the misspelled words, for [kind]
     "latex" or "prose". *)
 
@@ -54,7 +54,7 @@ val recheck : Cm.Effect.type_ Lazy.t
 (** A word of the text. *)
 type word = { from : int; to_ : int; word : Jstr.t }
 
-val misspelled_at : Jv.t -> int -> word option
+val misspelled_at : Cm.View.t -> int -> word option
 (** The word underlined at a position of the view, if any. *)
 
 val suggest : speller -> Jstr.t -> Jstr.t list Fut.t

@@ -111,3 +111,72 @@ type reply =
 
 val post : reply -> unit
 (** [postMessage(reply)] *)
+
+(* B2 group 2: the page's side (app_compile.ml) *)
+
+(** {1 The page's side}
+
+    The page posts the {!message}s to the worker, and decodes what it
+    posts back: the {!reply}s, and the outputs of the engine (posted by
+    the engine itself, see post_output in engine/src/rmain.c). *)
+module Page : sig
+  val id : int -> id
+  (** The id of a run or a question (the page numbers them). *)
+
+  val post : Brr_webworkers.Worker.t -> message -> unit
+  (** [worker.postMessage(message)]: the bytes of Export transferred. (The
+      paths of Files, Start: as keys of objects, the files in this
+      order.) *)
+
+  (** A question to the engine (see QUERY in complete.ml): its kind, the
+      place, an argument and a flag (left out when None). *)
+  type question = { kind : int; path : Jstr.t; line : int; column : int; arg : Jstr.t option; flag : int option }
+
+  val ask : Brr_webworkers.Worker.t -> qid:int -> question -> unit
+  (** [{ cmd: 'query', qid, kind, path, line, column, arg, flag }] posted. *)
+
+  (** What the worker posts, decoded. *)
+  type event =
+    | Output of { channel : int; offset : int; data : Brr.Tarray.uint8; version : int option }
+        (** [{ command: 'output', channel, offset, data, version }]: bytes of an
+            output of the engine, at an offset (data: their buffer) *)
+    | Answer of { qid : int; fields : Jstr.t list option }
+    | Page of int
+    | Ready
+    | Done
+    | Outputs of { id : int option; put : (Jstr.t * Brr.Tarray.uint8) list; remove : Jstr.t list; all : bool }
+    | Exported of { pdf : Brr.Tarray.uint8 option; log : Jstr.t; message : Jstr.t option }
+        (** (log: "" if not given; message: why there is no PDF) *)
+    | Paused
+    | Shown of int
+    | Typing of { id : int option; page : int }
+    | Idled of { id : int option; ms : float }
+    | Failed of Jstr.t option
+    | Prefetch of string list
+    | Downloads of { name : string option; count : int }
+    | File of { name : string; data : Brr.Tarray.uint8 }
+    | Network of { name : Jstr.t; detail : Jstr.t }
+    | Unchanged
+    | Result of { id : int option; success : bool; fatal : Jstr.t option }
+        (** (fatal: None if empty) *)
+    | Error of { id : int option; loading : bool; message : Jstr.t; stack : Jstr.t option }
+        (** loading: the error has no id (undefined), the engine could not
+            load; id: that of a run (None: not an integer) *)
+    | Unknown  (** another command, or none *)
+
+  (** The ids of {!event}: None when not an integer (null...). *)
+
+  val on_event : Brr_webworkers.Worker.t -> (raw -> event -> unit) -> unit
+  (** [worker.onmessage]: f of each message (not of those that are not
+      objects), as it came (for the console) and decoded. *)
+
+  (** An uncaught error of the worker (an ErrorEvent). *)
+  type error = {
+    message : Jstr.t;  (** "" if none *)
+    stack : Jstr.t;  (** of its error if any, else "filename:lineno:colno" *)
+    event : raw;  (** the event, for the console *)
+  }
+
+  val on_error : Brr_webworkers.Worker.t -> (error -> unit) -> unit
+  (** [worker.onerror] *)
+end
