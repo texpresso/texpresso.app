@@ -176,7 +176,7 @@ project goes like this:</p>
     server when the others leave: whoever comes back gets them
     (<a href="#keeping">Changes kept for the absent</a>).</li>
   <li><strong>Keep a copy.</strong> Download the project as a <code>.zip</code>
-    (<span class="ui">⇩</span>, or <span class="ui">File ▸ Download as .zip</span>) from time to time, and to send it to a journal or a colleague who
+    (<span class="ui">File ▸ Download as .zip</span>) from time to time, and to send it to a journal or a colleague who
     compiles elsewhere: it holds your sources, not the PDF. Or keep it in a folder of your disk,
     synced as you work (<a href="#folder">A folder on your disk</a>), or in your Dropbox
     (<a href="#dropbox">A folder of your Dropbox</a>), or commit it to a repository of GitHub
@@ -302,10 +302,10 @@ highlighted meanwhile (<a href="#engines">Engines</a>).</p>
 <p>A project is a folder of files: <code>.tex</code> sources, packages and classes of your own
 (<code>.sty</code>, <code>.cls</code>), bibliographies, pictures (PNG, JPEG, PDF).</p>
 <ul>
-  <li><span class="ui">+</span> creates a file; <span class="ui">📁</span> uploads a folder;
-    <span class="ui">File ▸ Upload files…</span> uploads files, or a project as <code>.zip</code>.
+  <li><span class="ui">+</span>, above the files (or the <span class="ui">File</span> menu), creates
+    a file or a folder, or uploads files (or a project as <code>.zip</code>) or a folder.
     You can also drop files, folders or a <code>.zip</code> anywhere on the window.</li>
-  <li><span class="ui">⇩</span> downloads the whole project as a <code>.zip</code>.</li>
+  <li><span class="ui">File ▸ Download as .zip</span> downloads the whole project.</li>
   <li>A <code>.zip</code> you bring asks what to do with it: open it as a new project, add its files
     to this one, extract it into a folder of the project, or keep it as it is.</li>
   <li>The sources of an arXiv paper open the same way: its download (<em>Other formats</em>,
@@ -334,16 +334,15 @@ highlighted meanwhile (<a href="#engines">Engines</a>).</p>
   <figcaption>A paper brought as a <code>.zip</code>: <code>main.tex</code> (★, the main file), sections in a folder, a figure.</figcaption></figure>
 
 <h3 id="folder">A folder on your disk</h3>
-<p>In Chrome, Edge or Opera on a computer, <span class="ui">⇄</span> links the project to a folder
-on your disk (also <span class="ui">File ▸ Sync with a folder…</span>), synced both ways while the
+<p>In Chrome, Edge or Opera on a computer, <span class="ui">File ▸ Sync with a folder…</span> links
+the project to a folder on your disk, synced both ways while the
 project is open: an edit in TeXpresso is written to the
 folder within a few seconds, and a change in the folder (another editor, <code>git pull</code>)
 comes into the project. The first time, if both have files, you choose: open the folder's files
 (the project's are removed), or merge the two, keeping the folder's or the project's version of
 a file that differs.</p>
 <p>Other browsers (Firefox, Safari, and all browsers on phones and tablets) do not let a page
-write to a folder: there, <span class="ui">⇄</span> is greyed, and hovering or clicking it says
-so.</p>
+write to a folder: there, <span class="ui">Sync with a folder…</span> says so.</p>
 <ul>
   <li>Left out: hidden files and folders (<code>.git</code>...), the outputs of a LaTeX on your
     computer (<code>.aux</code>, <code>.log</code>, the PDF of a document next to its source...),
@@ -354,13 +353,13 @@ so.</p>
     and nothing is deleted.</li>
   <li>The browser may ask again, at your next visit, for the right to edit the folder:
     <span class="ui">Reconnect</span> under the files. Installed as an app, it can remember it.</li>
-  <li><span class="ui">⇄</span> stays pressed while the project is synced; pressed again, it
-    stops the sync, and the files stay on both sides.</li>
+  <li>While the project is synced, <span class="ui">⇄</span> shows above the files; pressed (or
+    the menu item again), it stops the sync, and the files stay on both sides.</li>
 </ul>
 
 <h3 id="dropbox">A folder of your Dropbox</h3>
-<p><span class="ui">☁</span>, next to <span class="ui">⇄</span>, syncs the project with a folder
-of your Dropbox the same way, in any browser: on another computer, the same folder brings the
+<p><span class="ui">File ▸ Sync with Dropbox…</span> syncs the project with a folder
+of your Dropbox the same way (while synced, <span class="ui">☁</span> shows above the files), in any browser: on another computer, the same folder brings the
 project back, and the Dropbox app keeps it on your disks too. The first time, a window asks you
 to log in to Dropbox and to let TeXpresso use your files; then you choose the folder (or make a
 new one), and, if both have files, how to join them, as for a folder on disk.</p>
@@ -374,7 +373,7 @@ new one), and, if both have files, how to join them, as for a folder on disk.</p
 </ul>
 
 <h3 id="github">GitHub</h3>
-<p>The branch button, after <span class="ui">☁</span>, links the project to a repository of GitHub
+<p><span class="ui">File ▸ GitHub…</span> links the project to a repository of GitHub
 (a branch of it, or a folder of that branch). Unlike a synced folder, nothing goes there as you type:
 under the files, <span class="ui">Commit…</span> sends the changes of the project as one commit,
 with the message you write, and <span class="ui">Pull</span> brings the commits made there
@@ -385,7 +384,7 @@ this browser only, for all its projects: in GitHub's settings, <em>Developer set
 <em>Fine-grained tokens</em>, <em>Generate new token</em>; give it access to the repositories of
 your projects (or all of them), and, under <em>Permissions</em>, add <em>Contents</em> set to
 <em>Read and write</em>: a new token does not have it, and without it GitHub refuses to show the
-files of a repository (Pull) or to take new ones (Commit). The first time, the branch button asks
+files of a repository (Pull) or to take new ones (Commit). The first time, <span class="ui">GitHub…</span> asks
 for the token.</p>
 <ul>
   <li>The repository may be empty: the first commit makes its branch. A branch that does not exist
@@ -399,7 +398,8 @@ for the token.</p>
   <li>A project can be synced with a folder or Dropbox, and linked to GitHub too.</li>
   <li>The token refused (expired, or removed on GitHub): the next pull or commit asks for another.
     <span class="ui">Disconnect</span>, in the dialog of repositories, forgets it.</li>
-  <li>The branch button stays pressed while the project is linked; pressed again, it unlinks, and
+  <li>While the project is linked, the branch button shows above the files; pressed (or the menu
+    item again), it unlinks, and
     the files stay on both sides.</li>
 </ul>
 
