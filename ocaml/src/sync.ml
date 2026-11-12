@@ -58,7 +58,7 @@ let hash_of (bytes : Tarray.uint8) : Jstr.t Fut.or_error =
     let* digest = Subtle_crypto.digest subtle (Crypto_algo.v Crypto_algo.sha_256) bytes in
     let digest = Tarray.of_buffer Tarray.Uint8 digest in
     let hex = Jstr.concat (List.init (Tarray.length digest) (fun i -> v (Printf.sprintf "%02x" (Js.byte digest i)))) in
-    Weak_map.set hashes bytes hex;
+    Weak_map.replace hashes bytes hex;
     ok hex
 
 let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8 option) =

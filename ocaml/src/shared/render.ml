@@ -649,4 +649,4 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
 let error_value e =
   match Js_error.of_exn e with
   | Some e -> e
-  | None -> Js_error.v (match Xdv.error_message e with Some m -> m | None -> Printexc.to_string e)
+  | None -> Js_error.v (Jstr.v (match Xdv.error_message e with Some m -> m | None -> Printexc.to_string e))
