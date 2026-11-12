@@ -34,8 +34,13 @@ let post ?(transfer = []) fields =
   ignore (Jv.apply (Jv.get global "postMessage") [| Jv.obj fields; Jv.of_list Fun.id transfer |])
 
 let param name =
-  let params = Jv.new' (Jv.get global "URLSearchParams") [| Jv.get (Jv.get global "location") "search" |] in
-  Jv.to_option Jv.to_string (Jv.call params "get" [| Jv.of_string name |])
+  (* (or those of texpresso_params: a worker made from a blob, as in the
+     VS Code extension, has no query) *)
+  let given = Jv.get global "texpresso_params" in
+  if Jv.is_some given && Jv.is_some (Jv.get given name) then Some (Jv.to_string (Jv.get given name))
+  else
+    let params = Jv.new' (Jv.get global "URLSearchParams") [| Jv.get (Jv.get global "location") "search" |] in
+    Jv.to_option Jv.to_string (Jv.call params "get" [| Jv.of_string name |])
 
 
 (* A Map of JavaScript: its keys in the order they were first set *)

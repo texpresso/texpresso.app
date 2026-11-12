@@ -5,7 +5,8 @@
 #   vscode/pack.sh [APP [BASE]]
 #
 # From APP (default: ../app; a deployment's: build/deploy/app/assets), the
-# engine (dxetex-bin-jspi.js and .wasm) and its bundle: the default one
+# engine (dxetex-bin-jspi.js and .wasm; dluatex-bin-jspi.* too when the
+# bundle has a LuaTeX format) and its bundle: the default one
 # of APP's config.js, written to media/app/bundle.json, its addresses
 # resolved against BASE (the address of APP, default: that of the
 # deployment, its addresses being absolute). The format of the bundle is
@@ -41,4 +42,7 @@ if (Object.values(b).some(v => typeof v === 'string' && v.startsWith('http://inv
   throw new Error('the bundle has relative addresses: give BASE, the address of APP');
 process.stdout.write(JSON.stringify(b, null, 1) + '\n');
 " > "$OUT/bundle.json"
+if grep -q '"luatexFormat": "' "$OUT/bundle.json"; then
+  cp -L "$APP/dluatex-bin-jspi.js" "$APP/dluatex-bin-jspi.wasm" "$OUT/"
+fi
 echo "media/app: $(du -sh "$OUT" | cut -f1), bundle $(node -e "console.log(require('$OUT/bundle.json').name)") from $APP"
