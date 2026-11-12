@@ -1,0 +1,16 @@
+TeXpresso for VS Code
+Copyright (c) 2026 the authors of TeXpresso. All rights reserved.
+
+You may install and use this extension, free of charge, to edit and
+preview documents. You may not copy, modify, redistribute, sell or
+reverse-engineer it, in whole or in part, except as the law allows.
+
+The extension includes third-party software under its own licences:
+pdf.js (Apache-2.0), opentype.js (MIT), highlight.js (BSD-3-Clause), and
+the engines' TeX and LuaTeX code (their own free licences). The TeX Live
+files it downloads to compile documents are under the licences of their
+packages.
+
+THE EXTENSION IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY ARISING FROM ITS USE.

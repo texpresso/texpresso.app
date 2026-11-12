@@ -62,3 +62,18 @@ sessions.
 
 Not there yet: the bucket allowing any origin deployed
 (`setup`, then a purge of its host's cache).
+
+## Releases
+
+    vscode/release.sh                       # the engine of build/deploy (a deployment)
+    VSIX=build/vsix/CHECKOUT/texpresso-VERSION.vsix vscode/test.sh
+
+`release.sh` makes `build/vsix/CHECKOUT/texpresso-VERSION.vsix` (vsce from
+nixpkgs) from a copy with only what the extension needs: `media/`, the
+icon, `LICENSE`, `MARKETPLACE.md` as its README, and `package.json`
+without the settings of the tests. `test.sh` with `VSIX` installs it in
+VS Code and runs it as users have it (desktop, no development path):
+the TeX Live files then come from the bundle's server, which must allow
+the webview's origin (`vscode-webview://...`: the bucket's CORS `*`,
+`deploy/deploy.sh setup`).
+
