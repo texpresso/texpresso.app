@@ -46,7 +46,6 @@
   /* The preview detached (app_preview.ml): its pane alone in a window of
      its own; here, the editor alone */
   body.preview-window #preview { flex: 1; }
-  body.preview-detached #views [data-view=both], body.preview-detached #views [data-view=pdf],
   body:not(.preview-window) #detach { display: none; }
   button, select, input { font: inherit; }
   button { border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
@@ -589,7 +588,7 @@
   body:not([data-layout=wide]):not(.keyboard) #views { display: flex; }
   #views button { flex: 1; max-width: 8rem; }
   #views button[aria-pressed=true] { background: var(--active); border-color: var(--info); font-weight: 600; }
-  body[data-layout=single] #views [data-view=both] { display: none; }
+  body[data-layout=single] #views [data-view=both], body[data-layout=single] #views [data-view=window] { display: none; }
 
   #keys { flex: none; gap: .25rem; padding: .25rem; overflow-x: auto; border-top: 1px solid var(--border); background: var(--bar); }
   body.keyboard.editing #keys { display: flex; }
@@ -785,7 +784,8 @@
 </main>
 <!-- Small screens: the panes shown -->
 <nav id="views" aria-label="Panes">
-  <button data-view="files">Files</button><button data-view="edit">Edit</button><button data-view="both">Both</button><button data-view="pdf">PDF</button>
+  <button data-view="files">Files</button><button data-view="edit">Edit</button><button data-view="both">Both</button><button
+    data-view="window" title="The preview in a window of its own (for another screen or a projector)">Window</button><button data-view="pdf">PDF</button>
 </nav>
 <!-- Over the on-screen keyboard: what TeX needs and keyboards hide -->
 <div id="keys" aria-label="TeX keys"></div>

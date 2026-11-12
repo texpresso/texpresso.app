@@ -101,14 +101,15 @@ let apply_layout () =
     set_data "view" current;
     List.iter (fun b ->
         let bv = Option.map Jstr.to_string (Dom.data b "view") in
-        pressed b (some_is current bv || (some_is "files" bv && has_class "drawer" body)))
+        let shown = if !preview_detached && current = "edit" then "window" else current in
+        pressed b (some_is shown bv || (some_is "files" bv && has_class "drawer" body)))
       (Dom.query_all body "#views button")
   end;
   let header = Jv.call (document ()) "querySelector" [| Jv.of_string "header" |] in
   ignore (Jv.call (Jv.get (Jv.get (document ()) "documentElement") "style") "setProperty"
             [| Jv.of_string "--header"; Jv.of_string (Js.num_str (Jv.to_float (Jv.get header "offsetHeight")) ^ "px") |]);
   let sidebar = if Jv.is_null (lget "sidebar") then "13rem" else Dom.px (limit_sidebar (Jv.to_float (lget "sidebar"))) in
-  let both = if !mode = "wide" then panes = "both" else view_is "both" in
+  let both = if !mode = "wide" then panes = "both" else view_is "both" && not !preview_detached in
   List.iter (fun b -> pressed b (some_is (if !preview_detached then "window" else panes) (Option.map Jstr.to_string (Dom.data b "panes"))))
     (Dom.query_all body "#panes button");
   let files = !mode = "wide" && not (Js.truthy (lget "filesHidden")) in
@@ -136,13 +137,16 @@ let toggle_drawer ?openning () =
   apply_layout ()
 
 let set_view v' =
-  if v' = "files" && !mode = "compact" then toggle_drawer ()
+  (* (the preview in a window: as Window of the wide layout, see set_panes) *)
+  if v' = "window" then (if not !preview_detached then !detach_preview true)
+  else if v' = "files" && !mode = "compact" then toggle_drawer ()
   else begin
     view := Some v';
     if v' <> "files" then begin
       lset "view" (Jv.of_string v');
       save_layout ()
     end;
+    if !preview_detached && v' <> "files" then !detach_preview false;
     toggle_drawer ~openning:false ();
     if v' = "edit" || v' = "both" then request_measure ()
   end
