@@ -42,5 +42,5 @@ fs.writeFileSync(process.argv[2], JSON.stringify(p, null, 2) + "\n");
 
 version=$(node -p 'require(process.argv[1]).version' "$STAGE/package.json")
 vsix=$OUT/texpresso-$version.vsix
-(cd "$STAGE" && nix run nixpkgs#vsce -- package --allow-missing-repository --no-dependencies -o "$vsix")
+(cd "$STAGE" && nix run nixpkgs#vsce -- package --no-dependencies -o "$vsix")
 echo "$vsix: $(du -h "$vsix" | cut -f1), engine and bundle from $APP"
