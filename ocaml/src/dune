@@ -7,18 +7,18 @@
 ; vscode_extension.ml the extension, with its own names (vscode_host.js).
 (executables
  (names texpresso engine_worker spell_checker bench vscode_view)
- (modules :standard \ vscode_extension)
+ (modules :standard \ vscode_extension vscode_api)
  (modes js)
- (libraries brr)
+ (libraries brr texpresso_common)
  (js_of_ocaml
   (javascript_files runtime.js)
   (flags (:standard --target-env=browser))))
 
 (executable
  (name vscode_extension)
- (modules vscode_extension)
+ (modules vscode_extension vscode_api)
  (modes js)
- (libraries brr)
+ (libraries brr texpresso_common)
  (js_of_ocaml
   (javascript_files vscode_host.js)
   (flags (:standard --target-env=browser))))

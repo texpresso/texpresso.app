@@ -1,101 +1,66 @@
 (* The VS Code extension of TeXpresso (an experiment, vscode/,
    media/extension.js): a web extension (no Node), whose webview runs the
-   app's engine (JSPI) and draws the pages (vscode_view.ml, media/view.js).
-   The extension sends it the files of the workspace folder, and the texts
-   as they are edited; it shows the cursor of the editor on the pages, the
-   source of a place clicked, the problems of a run and its outline.
+   app's engine (JSPI) and shows the pages as the app does (vscode_view.ml,
+   media/view.js). The extension sends it the files of the workspace
+   folder, the texts as they are edited and the state of the editor; it
+   does what the pages ask of the editor (the selection made from them,
+   the source of a place, editing), shows the problems of a run and its
+   outline. The messages: vscode_protocol.ml; the API of VS Code:
+   vscode_api.ml.
 
    The engine is the extension's (media/app/, vscode/pack.sh), with its
    bundle of TeX Live files (media/app/bundle.json), whose files come from
    where it says (the app's bucket, any origin may read it), kept by the
    webview. *)
 
-(* VS Code runs a web extension in a function of module, exports and
-   require (vscode_host.js) *)
-external require : Jv.t -> Jv.t = "texpresso_vscode_require"
-external host_module : unit -> Jv.t = "texpresso_vscode_module"
+module A = Vscode_api
+module P = Vscode_protocol
+module E = Page_editor
 
-let vscode = require (Jv.of_string "vscode")
-let ns path = List.fold_left Jv.get vscode path
-let workspace = Jv.get vscode "workspace"
-let window = Jv.get vscode "window"
-let str = Jv.of_string
-let obj = Jv.obj
-let call = Jv.call
-let await p = Fut.of_promise ~ok:Fun.id p
-let truthy x = Jv.to_bool (Jv.call Jv.global "Boolean" [| x |])
-let to_list = Jv.to_list Fun.id
-let ignore_promise p = ignore (Jv.call p "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.undefined) |])
-let set_timeout ms f = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
-let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
-let position line character = Jv.new' (Jv.get vscode "Position") [| Jv.of_int line; Jv.of_int character |]
-let range a b = Jv.new' (Jv.get vscode "Range") [| a; b |]
-let config key = call (call workspace "getConfiguration" [| str "texpresso" |]) "get" [| str key |]
-let folder_of uri = call workspace "getWorkspaceFolder" [| uri |]
-let relative uri = Jv.to_string (call workspace "asRelativePath" [| uri; Jv.false' |])
-let line_text doc line = Jv.get (call doc "lineAt" [| Jv.of_int line |]) "text"
-let line_count doc = Jv.to_int (Jv.get doc "lineCount")
-
-(* What the view said, for the tests (a web extension writes in the
-   workspace only) *)
+(* What the view said and what was done for it, for the tests (a web
+   extension writes in the workspace only) *)
 let log = Buffer.create 256
-let set_status text folder =
+let note folder text =
   Buffer.add_string log (text ^ "\n");
-  if Jv.is_some folder && truthy (config "openOnStart") then
-    let bytes = call (Jv.new' (Jv.get Jv.global "TextEncoder") [||]) "encode" [| str (Buffer.contents log) |] in
-    ignore_promise (call (Jv.get workspace "fs") "writeFile"
-                      [| call (ns [ "Uri" ]) "joinPath" [| Jv.get folder "uri"; str ".texpresso-status" |]; bytes |])
+  if A.config_bool "openOnStart" then A.write_file (A.join (A.folder_uri folder) ".texpresso-status") (Buffer.contents log)
 
-(* Columns: VS Code counts UTF-16 units, the tags code points, the engine
-   bytes (from 1) *)
-let chars text = Jv.call (Jv.get Jv.global "Array") "from" [| text |]
-let code_points text units = Jv.to_int (Jv.get (chars (call text "slice" [| Jv.of_int 0; Jv.of_int units |])) "length")
-let units text points =
-  Jv.to_int (Jv.get (call (call (chars text) "slice" [| Jv.of_int 0; Jv.of_int points |]) "join" [| str "" |]) "length")
-let utf8 text = Jv.to_int (Jv.get (call (Jv.new' (Jv.get Jv.global "TextEncoder") [||]) "encode" [| text |]) "length")
-let units_of_bytes text bytes =
-  let cs = chars text in
-  let rec go k n i =
-    if k >= Jv.Jarray.length cs || n >= bytes then i
-    else let c = Jv.Jarray.get cs k in
-      go (k + 1) (n + utf8 c) (i + Jv.to_int (Jv.get c "length")) in
-  go 0 0 0
-
-(* The problems of the engine, as VS Code's *)
-let diagnostics = ref Jv.undefined
+let diagnostics = lazy (A.diagnostics "texpresso")
 (* What the view says last (in the status bar) *)
-let status = ref Jv.undefined
+let status = lazy (A.status_item ~command:"texpresso.preview")
 
-let show_problems folder problems =
-  let by_file = Hashtbl.create 8 and files = ref [] in
-  to_list problems |> List.iter (fun p ->
-      if truthy (Jv.get p "path") && truthy (Jv.get p "line") then begin
-        let uri = call (ns [ "Uri" ]) "joinPath" [| Jv.get folder "uri"; Jv.get p "path" |] in
-        let key = Jv.to_string (call uri "toString" [||]) in
-        let doc = to_list (Jv.get workspace "textDocuments")
-                  |> List.find_opt (fun d -> Jv.to_string (call (Jv.get d "uri") "toString" [||]) = key) in
-        let line = Jv.to_int (Jv.get p "line") - 1 in
-        let text = match doc with Some d when line < line_count d -> line_text d line | _ -> str "" in
-        let column = Jv.get p "column" in
-        let start = if truthy column then units_of_bytes text (Jv.to_int column - 1) else 0 in
-        let stop = if truthy column then start + 1 else Jv.to_int (Jv.get text "length") in
-        let severity = Jv.get (ns [ "DiagnosticSeverity" ]) (match Jv.to_string (Jv.get p "severity") with
-            | "error" -> "Error" | "warning" -> "Warning" | _ -> "Information") in
-        let d = Jv.new' (Jv.get vscode "Diagnostic")
-            [| range (position line start) (position line stop); Jv.get p "message"; severity |] in
-        Jv.set d "source" (str "TeXpresso");
-        if not (Hashtbl.mem by_file key) then (Hashtbl.add by_file key (uri, ref []); files := key :: !files);
-        let _, l = Hashtbl.find by_file key in
-        l := d :: !l
-      end);
-  ignore (call !diagnostics "clear" [||]);
-  List.iter (fun key ->
-      let uri, l = Hashtbl.find by_file key in
-      ignore (call !diagnostics "set" [| uri; Jv.of_list Fun.id (List.rev !l) |])) !files
+(* Places: those of the tags (lines from 1, columns in code points) in
+   VS Code's (lines from 0, UTF-16 units), in a document *)
+let to_vscode doc (p : E.pos) =
+  let line = Int.max 0 (Int.min (p.line - 1) (A.line_count doc - 1)) in
+  { A.line; character = A.units (A.line_text doc line) p.column }
+let of_vscode doc (p : A.position) =
+  { E.line = p.line + 1; column = A.code_points (A.line_text doc p.line) p.character }
+let before (a : A.position) (b : A.position) = (a.line, a.character) < (b.line, b.character)
+let show_position (p : A.position) = Printf.sprintf "%d:%d" (p.line + 1) p.character
+
+let show_problems folder (problems : P.problem list) =
+  let files = List.fold_left (fun acc (p : P.problem) ->
+      match p.file, p.line with
+      | Some file, Some line ->
+        let uri = A.join (A.folder_uri folder) (Jstr.to_string file) in
+        let key = A.uri_key uri in
+        let doc = List.find_opt (fun d -> A.uri_key (A.uri d) = key) (A.documents ()) in
+        let line = line - 1 in
+        let text = match doc with Some d when line < A.line_count d -> A.line_text d line | _ -> Jstr.empty in
+        let start, stop = match p.column with
+          | Some c -> let s = A.units_of_bytes text (c - 1) in s, s + 1
+          | None -> 0, Jstr.length text in
+        let d = { A.start = { line; character = start }; stop = { line; character = stop } }, p.message,
+                (match p.severity with "error" -> A.Error | "warning" -> A.Warning | _ -> A.Information) in
+        let others = List.filter (fun (k, _, _) -> k <> key) acc in
+        let mine = match List.find_opt (fun (k, _, _) -> k = key) acc with Some (_, _, l) -> l | None -> [] in
+        (key, uri, mine @ [ d ]) :: others
+      | _ -> acc) [] problems in
+  A.set_diagnostics (Lazy.force diagnostics) (List.rev_map (fun (_, uri, l) -> uri, l) files)
 
 (* The outline of the last run (the sections as TeX ran them); while an
    edit is compiled, the symbols wait for the next one (3 s at most) *)
-let outline = ref (Jv.undefined, [])
+let outline : (A.folder option * P.section list) ref = ref (None, [])
 let outline_next : (unit Fut.t * (unit -> unit)) option ref = ref None
 let outline_sent () =
   if Option.is_none !outline_next then begin
@@ -103,307 +68,372 @@ let outline_sent () =
     let set_once = let done_ = ref false in fun () -> if not !done_ then (done_ := true; set ()) in
     outline_next := Some (f, set_once)
   end
-let outline_received folder entries =
-  outline := (folder, to_list entries);
+let outline_received folder sections =
+  outline := (Some folder, sections);
   Option.iter (fun (_, set) -> set ()) !outline_next;
   outline_next := None
 let outline_wait () = match !outline_next with
   | None -> Fut.return ()
-  | Some (f, set) -> ignore (set_timeout 3000 set); f
+  | Some (f, set) -> ignore (A.set_timeout 3000 set); f
 
 let document_symbols doc =
   Fut.map (fun () ->
-      let folder, entries = !outline in
-      if not (Jv.strict_equal (folder_of (Jv.get doc "uri")) folder) then Jv.Jarray.create 0
-      else begin
-        let path = relative (Jv.get doc "uri") and count = line_count doc in
-        let line e = Jv.to_int (Jv.get e "line") and level e = Jv.to_int (Jv.get e "level") in
-        let entries = List.filter (fun e -> Jv.to_string (Jv.get e "path") = path && line e <= count) entries in
-        let start e = position (line e - 1) (units (line_text doc (line e - 1)) (Jv.to_int (Jv.get e "column"))) in
-        let last = Jv.get (Jv.get (call doc "lineAt" [| Jv.of_int (count - 1) |]) "range") "end" in
-        (* Each entry up to the next one of its level or above; nested in
-           the one above it *)
-        let roots = Jv.Jarray.create 0 in
-        let rec go stack = function
-          | [] -> ()
-          | e :: rest ->
-            let stop = match List.find_opt (fun f -> level f <= level e) rest with Some f -> start f | None -> last in
-            let at = start e in
-            let head_end = Jv.get (Jv.get (call doc "lineAt" [| Jv.get at "line" |]) "range") "end" in
-            let head = range at head_end in
-            let kind = Jv.get e "kind" in
-            let title = Jv.get e "title" in
-            let symbol = Jv.new' (Jv.get vscode "DocumentSymbol")
-                [| (if truthy title then title else kind); kind;
-                   Jv.get (ns [ "SymbolKind" ]) (if Jv.to_string kind = "frame" then "Object" else "Module");
-                   range at (if Jv.to_bool (call stop "isBefore" [| head_end |]) then head_end else stop); head |] in
-            let stack = List.filter (fun (l, _) -> l < level e) stack in
-            let parent = match stack with (_, s) :: _ -> Jv.get s "children" | [] -> roots in
-            ignore (call parent "push" [| symbol |]);
-            go ((level e, symbol) :: stack) rest in
-        go [] entries;
-        roots
-      end) (outline_wait ())
-
-(* A place of the pages clicked: in the editor *)
-let reveal folder column place =
-  let path = Jv.get place "path" in
-  ignore (Fut.bind (await (call workspace "openTextDocument" [| call (ns [ "Uri" ]) "joinPath" [| Jv.get folder "uri"; path |] |]))
-            (function
-              | Error _ -> Fut.return ()
-              | Ok doc ->
-                let line = min (Jv.to_int (Jv.get place "line") - 1) (line_count doc - 1) in
-                let pos = position line (units (line_text doc line) (Jv.to_int (Jv.get place "column"))) in
-                Fut.map (function
-                    | Error _ -> ()
-                    | Ok editor ->
-                      Jv.set editor "selection" (Jv.new' (Jv.get vscode "Selection") [| pos; pos |]);
-                      ignore (call editor "revealRange" [| range pos pos; Jv.get (ns [ "TextEditorRevealType" ]) "InCenterIfOutsideViewport" |]);
-                      set_status (Printf.sprintf "revealed %s:%d:%d" (Jv.to_string path) (line + 1) (Jv.to_int (Jv.get pos "character"))) folder)
-                  (await (call window "showTextDocument" [| doc; obj [| "viewColumn", column; "preserveFocus", Jv.false' |] |]))))
+      let folder, sections = !outline in
+      match folder, A.folder_of (A.uri doc) with
+      | Some f, Some g when A.same_folder f g ->
+        let path = A.relative (A.uri doc) and count = A.line_count doc in
+        let sections = List.filter (fun (s : P.section) -> Jstr.equal s.file path && s.line <= count) sections in
+        let start (s : P.section) = to_vscode doc { line = s.line; column = s.column } in
+        let line_end line = { A.line; character = Jstr.length (A.line_text doc line) } in
+        (* Each section up to the next one of its level or above, with
+           those deeper before it nested *)
+        let rec nest = function
+          | [] -> []
+          | (s : P.section) :: rest ->
+            let rec split acc = function
+              | (r : P.section) :: l when r.level > s.level -> split (r :: acc) l
+              | l -> List.rev acc, l in
+            let inside, after = split [] rest in
+            let at = start s in
+            let head_end = line_end at.line in
+            let stop = match after with r :: _ -> start r | [] -> line_end (count - 1) in
+            { A.name = (if Jstr.is_empty s.title then Jstr.v s.kind else s.title); detail = s.kind;
+              kind = (if s.kind = "frame" then A.Object else A.Module);
+              range = { start = at; stop = (if before stop head_end then head_end else stop) };
+              head = { start = at; stop = head_end }; children = nest inside }
+            :: nest after in
+        nest sections
+      | _ -> [])
+    (outline_wait ())
 
 (* The files of the folder: the texts of those open, the contents of the
    others *)
 let read_files folder =
-  let put = obj [||] in
-  Fut.bind (await (call workspace "findFiles"
-                     [| Jv.new' (Jv.get vscode "RelativePattern") [| folder; str "**/*" |];
-                        str "**/{.git,node_modules,.texpresso-status}/**" |])) (function
-      | Error _ -> Fut.return put
-      | Ok uris ->
-        let rec go = function
-          | [] -> Fut.return put
-          | uri :: rest ->
-            let path = relative uri and key = Jv.to_string (call uri "toString" [||]) in
-            match to_list (Jv.get workspace "textDocuments")
-                  |> List.find_opt (fun d -> Jv.to_string (call (Jv.get d "uri") "toString" [||]) = key) with
-            | Some d -> Jv.set put path (call d "getText" [||]); go rest
-            | None ->
-              Fut.bind (await (call (Jv.get workspace "fs") "readFile" [| uri |])) (fun r ->
-                  (match r with Ok b -> Jv.set put path b | Error _ -> ()); go rest) in
-        go (to_list uris))
+  Fut.bind (A.find_files folder ~exclude:"**/{.git,node_modules,.texpresso-status}/**") (fun uris ->
+      let rec go acc = function
+        | [] -> Fut.return (List.rev acc)
+        | uri :: rest ->
+          let path = A.relative uri and key = A.uri_key uri in
+          match List.find_opt (fun d -> A.uri_key (A.uri d) = key) (A.documents ()) with
+          | Some d -> go ((path, P.Text (A.text d)) :: acc) rest
+          | None ->
+            Fut.bind (A.read_file uri) (fun b ->
+                go (match b with Some b -> (path, P.Bytes b) :: acc | None -> acc) rest) in
+      go [] uris)
 
-(* (scripts and styles: the extension's; the bundle's hosts, read only) *)
-let page_html ~web ~src ~data =
+(* The page of the webview: its scripts and styles are the extension's;
+   the bundle's hosts, read only. The styles of the app's pages, in VS
+   Code's colors. *)
+let page_html ~view ~src ~data =
   Printf.sprintf {|<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src %s blob: data:; style-src %s 'unsafe-inline'; font-src %s blob: data:; script-src %s 'wasm-unsafe-eval' blob:; worker-src blob: %s; connect-src %s %s blob: data:;">
 <style>
   html, body { height: 100%%; margin: 0; }
-  body { display: flex; flex-direction: column; background: #8a8a8a; }
-  #pages { position: relative; flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
+  body { display: flex; flex-direction: column; background: var(--vscode-editor-background); color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family, sans-serif); font-size: var(--vscode-font-size, 13px); }
+  .bar { display: flex; align-items: center; gap: 4px; padding: 3px 8px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+  .bar button, .bar select, .bar input { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; }
+  .bar button.icon { background: none; border: none; color: inherit; cursor: pointer; padding: 2px 6px; }
+  .bar button.icon:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .bar input { width: 2.5rem; text-align: right; }
+  .bar #zoom-out { margin-left: auto; }
+  #pages { position: relative; flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px;
+    background: #8a8a8a; touch-action: pan-x pan-y; }
+  #pages:focus { outline: none; }
   #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); user-select: none; }
   #pages .page canvas { display: block; width: 100%% !important; height: 100%% !important; }
+  #pages.over-text { cursor: text; }
+  #pages .highlight { position: absolute; pointer-events: none; border-radius: 2px;
+    background: rgba(255, 200, 0, .35); outline: 1px solid rgba(230, 160, 0, .8); animation: highlight-fade 1.6s ease-in 1 forwards; }
+  @keyframes highlight-fade { 0%%, 60%% { opacity: 1; } 100%% { opacity: 0; } }
+  #pages .cursor-mark { position: absolute; pointer-events: none; border-radius: 2px;
+    background: rgba(74, 111, 165, .16); box-shadow: -3px 0 0 var(--vscode-focusBorder); }
+  #pages .cursor-mark.caret { background: none; box-shadow: none; border-radius: 0; border-left: 2px solid var(--vscode-focusBorder); margin-left: -1px; }
+  #pages .cursor-mark.selection { box-shadow: none; background: rgba(74, 111, 165, .28); }
+  #preview-menu { position: fixed; z-index: 1000; min-width: 12rem; padding: 4px 0; background: var(--vscode-menu-background); color: var(--vscode-menu-foreground);
+    border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent)); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+  #preview-menu[hidden], #preview-menu [hidden] { display: none; }
+  #preview-menu button { display: flex; justify-content: space-between; gap: 2rem; width: 100%%; padding: .3rem .8rem;
+    border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  #preview-menu button:hover:not(:disabled), #preview-menu button:focus-visible { background: var(--vscode-menu-selectionBackground); color: var(--vscode-menu-selectionForeground); outline: none; }
+  #preview-menu button:disabled { color: var(--vscode-disabledForeground); cursor: default; }
+  #preview-menu kbd { opacity: .7; font: inherit; font-size: .85em; }
+  #preview-menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-widget-border)); }
 </style></head><body><div id="pages" tabindex="-1"></div>
-<script type="module" src="%s"></script></body></html>|} src src src src src src data (web "media/view.js")
-
-let panel = ref Jv.null
-let post m = if Jv.is_some !panel then ignore (call (Jv.get !panel "webview") "postMessage" [| obj m |])
-let subscribe context d = ignore (call (Jv.get context "subscriptions") "push" [| d |])
-let error_message text = ignore (call window "showErrorMessage" [| str text |])
-
-(* The bundle of the engine (as the BUNDLES of the app's config.js) *)
-let read_bundle context =
-  let uri = call (ns [ "Uri" ]) "joinPath" [| Jv.get context "extensionUri"; str "media/app/bundle.json" |] in
-  Fut.map (Result.map (fun bytes ->
-      let text = call (Jv.new' (Jv.get Jv.global "TextDecoder") [||]) "decode" [| bytes |] in
-      Jv.call (Jv.get Jv.global "JSON") "parse" [| text |]))
-    (await (call (Jv.get workspace "fs") "readFile" [| uri |]))
-
-(* The origins of its addresses (for the CSP of the webview) *)
-let bundle_origins bundle =
-  to_list (call (Jv.get Jv.global "Object") "values" [| bundle |])
-  |> List.filter_map (fun v ->
-      if Jv.to_string (Jv.typeof v |> Jv.of_jstr) <> "string" then None
-      else match Jv.new' (Jv.get Jv.global "URL") [| v |] with
-        | u -> Some (Jv.to_string (Jv.get u "origin"))
-        | exception Jv.Error _ -> None)
-  |> List.sort_uniq compare
+<script type="module" src="%s"></script></body></html>|} src src src src src src data view
 
 (* The engine a document asks for: "% !TEX program = lualatex" (or
-   TS-program) in its first 20 lines, as in the app (app_engine.ml);
-   XeLaTeX otherwise, and when the bundle has no format for LuaLaTeX *)
-let magic_re = lazy (Jv.new' (Jv.get Jv.global "RegExp")
-                       [| str {|^%\s*!TEX\s+(?:TS-)?program\s*=\s*(\w+)|}; str "im" |])
-let engine_of bundle doc =
-  let first = call (call (call doc "getText" [||]) "split" [| str "\n"; Jv.of_int 20 |]) "join" [| str "\n" |] in
-  let m = call (Lazy.force magic_re) "exec" [| first |] in
-  let asked = if Jv.is_null m then "" else String.lowercase_ascii (Jv.to_string (Jv.Jarray.get m 1)) in
-  match asked with
-  | "lualatex" | "luatex" when truthy (Jv.get bundle "luatexFormat") -> "luatex", None
-  | "lualatex" | "luatex" -> "xetex", Some "LuaLaTeX is not available with the bundle of the extension: XeLaTeX"
+   TS-program) in its first 20 lines, as in the app (app_engine.ml) *)
+let magic_engine text =
+  let lower = String.lowercase_ascii in
+  let space c = c = ' ' || c = '\t' in
+  let program line =
+    (* %, spaces, !TEX, spaces, TS-, program, spaces, =, spaces, a word *)
+    let n = String.length line in
+    let rec skip i = if i < n && space line.[i] then skip (i + 1) else i in
+    let word i = let j = ref i in
+      while !j < n && (match line.[!j] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false) do incr j done;
+      String.sub line i (!j - i) in
+    let starts i s = i + String.length s <= n && lower (String.sub line i (String.length s)) = s in
+    if n = 0 || line.[0] <> '%' then None
+    else
+      let i = skip 1 in
+      if not (starts i "!tex") then None
+      else
+        let j = skip (i + 4) in
+        if j = i + 4 then None
+        else
+          let j = if starts j "ts-" then j + 3 else j in
+          if not (starts j "program") then None
+          else
+            let k = skip (j + 7) in
+            if k < n && line.[k] = '=' then Some (lower (word (skip (k + 1)))) else None in
+  let lines = String.split_on_char '\n' (Jstr.to_string text) in
+  List.find_map program (List.filteri (fun i _ -> i < 20) lines)
+
+(* XeLaTeX unless asked for LuaLaTeX, with a bundle that has it *)
+let engine_of (bundle : A.bundle) doc =
+  match magic_engine (A.text doc) with
+  | Some ("lualatex" | "luatex") when bundle.luatex -> "luatex", None
+  | Some ("lualatex" | "luatex") -> "xetex", Some "LuaLaTeX is not available with the bundle of the extension: XeLaTeX"
   | _ -> "xetex", None
 
-let show_pages context bundle =
-  let editor = Jv.get window "activeTextEditor" in
-  let doc = if Jv.is_some editor then Jv.get editor "document" else Jv.undefined in
-  let folder = if Jv.is_some doc then folder_of (Jv.get doc "uri") else Jv.undefined in
-  if Jv.is_none folder then error_message "TeXpresso: open a .tex file of a workspace folder"
-  else
-    let main = relative (Jv.get doc "uri") in
-    if Jv.is_some !panel then ignore (call !panel "reveal" [| Jv.get (ns [ "ViewColumn" ]) "Beside" |])
-    else begin
-      let extension_uri = Jv.get context "extensionUri" in
-      let p = call window "createWebviewPanel"
-          [| str "texpresso.pages"; str ("TeXpresso: " ^ main); Jv.get (ns [ "ViewColumn" ]) "Beside";
-             obj [| "enableScripts", Jv.true'; "retainContextWhenHidden", Jv.true';
-                    "localResourceRoots", Jv.of_list Fun.id [ call (ns [ "Uri" ]) "joinPath" [| extension_uri; str "media" |] ] |] |] in
-      panel := p;
-      let webview = Jv.get p "webview" in
-      let web path = Jv.to_string (call (call webview "asWebviewUri" [| call (ns [ "Uri" ]) "joinPath" [| extension_uri; str path |] |]) "toString" [||]) in
-      let html = str (page_html ~web ~src:(Jv.to_string (Jv.get webview "cspSource")) ~data:(String.concat " " (bundle_origins bundle))) in
-      Jv.set webview "html" html;
-      (* The engine of the main file; another one asked: the page again,
-         with it *)
-      let engine = ref "" in
-      let choose () =
-        let e, note = engine_of bundle doc in
-        Option.iter (fun n -> set_status n folder) note;
-        let changed = !engine <> "" && e <> !engine in
-        engine := e;
-        if changed && Jv.is_some !panel then begin
-          outline_sent ();
-          Jv.set webview "html" (str "");
-          Jv.set webview "html" html
-        end in
-      choose ();
-      ignore (call p "onDidDispose" [| Jv.callback ~arity:1 (fun _ ->
-          panel := Jv.null; ignore (call !status "hide" [||]); ignore (call !diagnostics "clear" [||]); Jv.undefined) |]);
-      (* The cursor of the editor, marked on the pages *)
-      let column = Jv.get editor "viewColumn" in
-      let send_cursor ed =
-        if Jv.is_some !panel && Jv.is_some ed && Jv.strict_equal (folder_of (Jv.get (Jv.get ed "document") "uri")) folder then begin
-          let d = Jv.get ed "document" and pos = Jv.get (Jv.get ed "selection") "active" in
-          let line = Jv.to_int (Jv.get pos "line") and character = Jv.to_int (Jv.get pos "character") in
-          post [| "type", str "cursor"; "path", str (relative (Jv.get d "uri"));
-                  "line", Jv.of_int (line + 1); "column", Jv.of_int (code_points (line_text d line) character);
-                  "offset", Jv.of_int (utf8 (call d "getText" [| range (position 0 0) pos |])) |]
-        end in
-      (* (tests, once the pages are there: the cursor on line 3, then
-         texpresso.testEdit inserted, then the outline and the cache) *)
-      let tested = ref "" in
-      let insert edits =
-        let edit = Jv.new' (Jv.get vscode "WorkspaceEdit") [||] in
-        List.iter (fun (at, text) -> ignore (call edit "insert" [| Jv.get doc "uri"; at; str text |])) edits;
-        ignore_promise (call workspace "applyEdit" [| edit |]) in
-      (* (after minted: LuaLaTeX asked for, when the bundle has it) *)
-      let ask_lualatex () =
-        if truthy (Jv.get bundle "luatexFormat") then begin
-          tested := "lualatex";
-          insert [ position 0 0, "% !TEX program = lualatex\n" ]
-        end else tested := "done" in
-      let test_step text =
-        let test = config "testEdit" in
-        let pages = Jv.to_bool (call (str text) "includes" [| str "page(s)" |]) in
-        if truthy test && pages && !tested = "" then begin
-          tested := "cursor";
-          let pos = position 2 12 in
-          Jv.set editor "selection" (Jv.new' (Jv.get vscode "Selection") [| pos; pos |])
-        end else if truthy test && pages && !tested = "edit" then begin
-          tested := "outline";
-          let rec names s =
-            let children = to_list (Jv.get s "children") in
-            Jv.to_string (Jv.get s "name")
-            ^ (if children = [] then "" else " (" ^ String.concat ", " (List.map names children) ^ ")") in
-          Fut.await (await (call (ns [ "commands" ]) "executeCommand" [| str "vscode.executeDocumentSymbolProvider"; Jv.get doc "uri" |]))
-            (fun r ->
-               let list = match r with Ok l when Jv.is_some l -> to_list l | _ -> [] in
-               set_status ("outline: " ^ String.concat ", " (List.map names list)) folder;
-               post [| "type", str "cache" |])
-        end else if truthy test && pages && !tested = "minted" then begin
-          set_status ("minted: " ^ text) folder;
-          ask_lualatex ()
-        end else if truthy test && pages && !tested = "lualatex" then begin
-          tested := "done";
-          set_status ("lualatex: " ^ text) folder
-        end else if truthy test && String.length text >= 5 && String.sub text 0 5 = "caret" && !tested = "cursor" then begin
-          tested := "edit";
-          let text_doc = Jv.to_jstr (call doc "getText" [||]) in
-          let stop = Jv.to_int (call (Jv.of_jstr text_doc) "indexOf" [| str {|\end{document}|} |]) in
-          let edit = Jv.new' (Jv.get vscode "WorkspaceEdit") [||] in
-          ignore (call edit "insert" [| Jv.get doc "uri"; call doc "positionAt" [| Jv.of_int stop |]; str (Jv.to_string test ^ "\n") |]);
-          Fut.await (await (call workspace "applyEdit" [| edit |])) (fun r ->
-              set_status ("edit: " ^ (match r with Ok b -> string_of_bool (Jv.to_bool b) | Error _ -> "false")) folder)
-        end in
-      ignore (call webview "onDidReceiveMessage" [| Jv.callback ~arity:1 (fun m ->
-          (match Jv.to_string (Jv.get m "type") with
-           | "loaded" ->
-             set_status "loaded" folder;
-             Fut.await (read_files folder) (fun files ->
-                 post [| "type", str "init"; "main", str main; "files", files; "app", str (web "media/app" ^ "/"); "bundle", bundle;
-                         "engine", str !engine |];
-                 send_cursor (Jv.get window "activeTextEditor"))
-           | "reveal" ->
-             reveal folder column m;
-             (* (tests, after the click: a listing of minted) *)
-             if truthy (config "testEdit") && !tested = "outline" then begin
-               tested := "minted";
-               let stop = Jv.to_int (call (call doc "getText" [||]) "indexOf" [| str {|\end{document}|} |]) in
-               insert [ position 1 0, "\\usepackage{minted}\n";
-                        call doc "positionAt" [| Jv.of_int stop |],
-                        "\\begin{minted}{python}\ndef f(x):\n    return x + 1\n\\end{minted}\n" ]
-             end
-           | "outline" -> outline_received folder (Jv.get m "entries")
-           | "problems" ->
-             let problems = Jv.get m "problems" in
-             show_problems folder problems;
-             set_status ("problems: " ^ String.concat " | " (List.map (fun p ->
-                 Printf.sprintf "%s %s:%s %s" (Jv.to_string (Jv.get p "severity")) (Jv.to_string (Jv.call Jv.global "String" [| Jv.get p "path" |]))
-                   (Jv.to_string (Jv.call Jv.global "String" [| Jv.get p "line" |])) (Jv.to_string (Jv.get p "message")))
-                 (to_list problems))) folder
-           | "status" ->
-             let text = Jv.to_string (Jv.get m "text") in
-             set_status text folder;
-             test_step text;
-             (* (what the view says, in the status bar: the pages, an error) *)
-             Jv.set !status "text" (str ("$(file-pdf) " ^ text));
-             ignore (call !status "show" [||])
-           | _ -> ());
-          Jv.undefined) |]);
-      let cursor_timer = ref Jv.undefined in
-      subscribe context (call window "onDidChangeTextEditorSelection" [| Jv.callback ~arity:1 (fun e ->
-          clear_timeout !cursor_timer;
-          cursor_timer := set_timeout 50 (fun () -> send_cursor (Jv.get e "textEditor"));
-          Jv.undefined) |]);
-      (* The texts as they are edited *)
-      let timer = ref Jv.undefined and changed = ref [] in
-      subscribe context (call workspace "onDidChangeTextDocument" [| Jv.callback ~arity:1 (fun e ->
-          let d = Jv.get e "document" in
-          if Jv.is_some !panel && Jv.strict_equal (folder_of (Jv.get d "uri")) folder then begin
-            let path = relative (Jv.get d "uri") in
-            changed := (path, d) :: List.remove_assoc path !changed;
-            clear_timeout !timer;
-            timer := set_timeout 50 (fun () ->
-                if Jv.strict_equal d doc then choose ();
-                let put = obj [||] in
-                List.iter (fun (path, d) -> Jv.set put path (call d "getText" [||])) !changed;
-                changed := [];
-                outline_sent ();
-                post [| "type", str "files"; "put", put |])
-          end;
-          Jv.undefined) |])
-    end
+let panel : A.panel option ref = ref None
+let post m = Option.iter (fun p -> A.post p (P.encode_to_view m)) !panel
+
+(* The editor of a file of the folder last used: the active one (none
+   while the pages have the focus), else the last one seen, if still
+   visible *)
+let last_editor : A.editor option ref = ref None
+let in_folder folder ed =
+  match A.folder_of (A.uri (A.document ed)) with Some f -> A.same_folder f folder | None -> false
+let current_editor folder =
+  (match A.active_editor () with Some ed when in_folder folder ed -> last_editor := Some ed | _ -> ());
+  match !last_editor with
+  | Some ed when List.exists (fun e -> e == ed) (A.visible_editors ()) -> Some ed
+  | _ -> None
+
+(* The editor, as the pages see it (page_editor.ml): the file shown, of
+   the folder *)
+let editor_state folder =
+  match current_editor folder with
+  | Some ed ->
+    let doc = A.document ed in
+    (match A.folder_of (A.uri doc) with
+     | Some f when A.same_folder f folder ->
+       let anchor, head = A.selection ed in
+       let a, b = if before head anchor then head, anchor else anchor, head in
+       Some { P.selection = { path = A.relative (A.uri doc); anchor = of_vscode doc anchor; head = of_vscode doc head };
+              offset = A.utf8_length (A.text_to doc head);
+              selected = A.text_in doc { start = a; stop = b }; read_only = false }
+     | _ -> None)
+  | None -> None
+
+let show_pages context (bundle : A.bundle) =
+  match A.active_editor () with
+  | None -> A.error_message "TeXpresso: open a .tex file of a workspace folder"
+  | Some editor ->
+    let doc = A.document editor in
+    match A.folder_of (A.uri doc) with
+    | None -> A.error_message "TeXpresso: open a .tex file of a workspace folder"
+    | Some folder ->
+      match !panel with
+      | Some p -> A.reveal_panel p
+      | None ->
+        let main = A.relative (A.uri doc) in
+        let note = note folder in
+        let media = A.join (A.extension_uri context) "media" in
+        let p = A.panel "texpresso.pages" ~title:("TeXpresso: " ^ Jstr.to_string main) ~resources:[ media ] in
+        panel := Some p;
+        let html = page_html ~view:(A.webview_uri p (A.join media "view.js")) ~src:(A.csp_source p)
+            ~data:(String.concat " " bundle.origins) in
+        A.set_html p html;
+        (* The engine of the main file; another one asked: the page again,
+           with it *)
+        let engine = ref "" in
+        let choose () =
+          let e, warning = engine_of bundle doc in
+          Option.iter note warning;
+          let changed = !engine <> "" && e <> !engine in
+          engine := e;
+          if changed && Option.is_some !panel then begin
+            outline_sent ();
+            A.set_html p "";
+            A.set_html p html
+          end in
+        choose ();
+        A.on_dispose p (fun () ->
+            panel := None;
+            A.set_status (Lazy.force status) None;
+            A.set_diagnostics (Lazy.force diagnostics) []);
+        let column = A.column editor in
+        let send_editor () = post (P.Editor (editor_state folder)) in
+        (* A file of the folder shown, then this *)
+        let with_editor file f =
+          Fut.await (A.open_document (A.join (A.folder_uri folder) (Jstr.to_string file))) (function
+              | Error _ -> ()
+              | Ok d ->
+                match List.find_opt (fun ed -> A.same_document (A.document ed) d) (A.visible_editors ()) with
+                | Some ed -> last_editor := Some ed; f ed d
+                | _ -> Fut.await (A.show ~column d) (function Ok ed -> last_editor := Some ed; f ed d | Error _ -> ())) in
+        let select file (anchor : E.anchor) (head : E.pos) (by : E.by) =
+          with_editor file (fun ed d ->
+              (* The range of a place, by character, word or line (with its
+                 end) *)
+              let range_of p =
+                let p = to_vscode d p in
+                match by with
+                | E.Char -> p, p
+                | E.Word -> (match A.word_at d p with Some r -> r.start, r.stop | None -> p, p)
+                | E.Line ->
+                  { p with character = 0 },
+                  if p.line + 1 < A.line_count d then { A.line = p.line + 1; character = 0 }
+                  else { p with character = Jstr.length (A.line_text d p.line) } in
+              let from = match anchor with
+                | E.Editor -> let a, _ = A.selection ed in a, a
+                | E.Place p -> range_of p in
+              let to_ = range_of head in
+              let anchor, head = if before (fst to_) (fst from) then snd from, fst to_ else fst from, snd to_ in
+              A.set_selection ed anchor head;
+              A.reveal ed { start = head; stop = head };
+              let a, b = if before head anchor then head, anchor else anchor, head in
+              note (Printf.sprintf "selected %s:%s-%s %s" (Jstr.to_string file) (show_position anchor) (show_position head)
+                      (Jstr.to_string (A.text_in d { start = a; stop = b })))) in
+        (* (tests, once the pages are there: the cursor on line 3, then
+           texpresso.testEdit inserted, then the outline and the cache; then
+           the clicks of test.sh, a listing of minted, LuaLaTeX) *)
+        let tested = ref "" in
+        let test = A.config_string "testEdit" in
+        let insert edits = ignore (A.insert (A.uri doc) edits) in
+        let end_document () =
+          let text = Jstr.to_string (A.text doc) in
+          let rec find i = if i + 14 > String.length text then String.length text
+            else if String.sub text i 14 = {|\end{document}|} then i else find (i + 1) in
+          A.position_at doc (find 0) in
+        let ask_lualatex () =
+          if bundle.luatex then begin
+            tested := "lualatex";
+            insert [ { A.line = 0; character = 0 }, "% !TEX program = lualatex\n" ]
+          end else tested := "done" in
+        let test_step text =
+          let pages = Jstr.find_sub ~sub:(Jstr.v "page(s)") (Jstr.v text) <> None in
+          if test <> "" && pages && !tested = "" then begin
+            tested := "cursor";
+            let p = { A.line = 2; character = 12 } in
+            A.set_selection editor p p
+          end else if test <> "" && pages && !tested = "edit" then begin
+            tested := "outline";
+            Fut.await (A.symbols_text (A.uri doc)) (fun names ->
+                note ("outline: " ^ names);
+                post P.Count_cache)
+          end else if test <> "" && pages && !tested = "minted" then begin
+            note ("minted: " ^ text);
+            ask_lualatex ()
+          end else if test <> "" && pages && !tested = "lualatex" then begin
+            tested := "done";
+            note ("lualatex: " ^ text)
+          end in
+        let heard = function
+          | P.Loaded ->
+            note "loaded";
+            Fut.await (read_files folder) (fun files ->
+                post (P.Init { main; files; app = Jstr.v (A.webview_uri p media ^ "/app/"); bundle = bundle.json; engine = !engine });
+                send_editor ())
+          | P.Status text ->
+            note text;
+            test_step text;
+            (* (what the view says, in the status bar: the pages, an error) *)
+            A.set_status (Lazy.force status) (Some ("$(file-pdf) " ^ text))
+          | P.Problems problems ->
+            show_problems folder problems;
+            note ("problems: " ^ String.concat " | " (List.map (fun (p : P.problem) ->
+                Printf.sprintf "%s %s:%s %s" p.severity (Option.fold ~none:"?" ~some:Jstr.to_string p.file)
+                  (Option.fold ~none:"?" ~some:string_of_int p.line) (Jstr.to_string p.message)) problems))
+          | P.Outline sections -> outline_received folder sections
+          | P.Mark m ->
+            (match m with
+             | Some (page, kind) ->
+               note (Printf.sprintf "%s on page %d" kind (page + 1));
+               (* (tests: the caret marked, the edit) *)
+               if test <> "" && kind = "caret" && !tested = "cursor" then begin
+                 tested := "edit";
+                 Fut.await (A.insert (A.uri doc) [ end_document (), test ^ "\n" ]) (fun ok ->
+                     note ("edit: " ^ string_of_bool ok))
+               end;
+               (* (tests: after a click and a double-click on the pages, a
+                  listing of minted) *)
+               if test <> "" && kind = "selection" && !tested = "outline" then begin
+                 tested := "minted";
+                 insert [ { A.line = 1; character = 0 }, "\\usepackage{minted}\n";
+                          end_document (), "\\begin{minted}{python}\ndef f(x):\n    return x + 1\n\\end{minted}\n" ]
+               end
+             | None -> ())
+          | P.Go_to (file, pos) ->
+            with_editor file (fun ed d ->
+                let p = to_vscode d pos in
+                A.set_selection ed p p;
+                A.reveal ed { start = p; stop = p };
+                note (Printf.sprintf "went to %s:%s" (Jstr.to_string file) (show_position p)))
+          | P.Place_caret (file, pos) ->
+            with_editor file (fun ed d ->
+                let p = to_vscode d pos in
+                let a, h = A.selection ed in
+                let a, b = if before h a then h, a else a, h in
+                let inside = before a b && not (before p a) && not (before b p) in
+                if not inside then A.set_selection ed p p)
+          | P.Select { file; anchor; head; by } -> select file anchor head by
+          | P.Open_file file -> with_editor file (fun _ _ -> ())
+          | P.Replace_selection (text, _) ->
+            Option.iter (fun ed -> A.replace_selection ed text) (current_editor folder)
+          | P.Edit action ->
+            (* (in the editor, focused) *)
+            Option.iter (fun ed ->
+                Fut.await (A.show ~column (A.document ed)) (fun _ ->
+                    A.command (match action with
+                        | E.Cut -> "editor.action.clipboardCutAction" | E.Copy -> "editor.action.clipboardCopyAction"
+                        | E.Paste -> "editor.action.clipboardPasteAction" | E.Undo -> "undo" | E.Redo -> "redo"
+                        | E.Select_all -> "editor.action.selectAll")))
+              (current_editor folder)
+          | P.Focus -> Option.iter (fun ed -> ignore (A.show ~column (A.document ed))) (current_editor folder)
+          | P.Open_uri uri -> A.open_external uri in
+        A.on_message p (fun m -> Option.iter heard (P.decode_to_extension m));
+        (* The cursor and the selection of the editor, marked on the pages *)
+        let cursor_timer = ref None in
+        let editor_changed () =
+          Option.iter A.clear_timeout !cursor_timer;
+          cursor_timer := Some (A.set_timeout 50 send_editor) in
+        last_editor := Some editor;
+        A.subscribe context (A.on_selection (fun ed -> if in_folder folder ed then last_editor := Some ed; editor_changed ()));
+        A.subscribe context (A.on_active_editor (fun _ -> editor_changed ()));
+        (* The texts as they are edited *)
+        let timer = ref None and changed = ref [] in
+        A.subscribe context (A.on_change (fun d ->
+            match !panel, A.folder_of (A.uri d) with
+            | Some _, Some f when A.same_folder f folder ->
+              let path = A.relative (A.uri d) in
+              changed := (path, d) :: List.filter (fun (q, _) -> not (Jstr.equal q path)) !changed;
+              Option.iter A.clear_timeout !timer;
+              timer := Some (A.set_timeout 50 (fun () ->
+                  if A.same_document d doc then choose ();
+                  let put = List.map (fun (path, d) -> path, P.Text (A.text d)) !changed in
+                  changed := [];
+                  outline_sent ();
+                  post (P.Files put)))
+            | _ -> ()))
 
 let activate context =
-  let bundle = read_bundle context in
+  let bundle = A.read_bundle (A.join (A.extension_uri context) "media/app/bundle.json") in
   let show () = Fut.await bundle (function
       | Ok b -> show_pages context b
-      | Error e -> error_message ("TeXpresso: no engine in the extension (vscode/pack.sh): " ^ Jstr.to_string (Jv.Error.message e))) in
-  diagnostics := call (Jv.get vscode "languages") "createDiagnosticCollection" [| str "texpresso" |];
-  status := call window "createStatusBarItem" [| Jv.get (ns [ "StatusBarAlignment" ]) "Left" |];
-  Jv.set !status "command" (str "texpresso.preview");
-  subscribe context !diagnostics;
-  subscribe context !status;
-  subscribe context (call (Jv.get vscode "languages") "registerDocumentSymbolProvider"
-                       [| obj [| "language", str "latex" |];
-                          obj [| "provideDocumentSymbols", Jv.callback ~arity:1 (fun doc ->
-                              Fut.to_promise ~ok:Fun.id (Fut.map Result.ok (document_symbols doc))) |] |]);
-  subscribe context (call (ns [ "commands" ]) "registerCommand"
-                       [| str "texpresso.preview"; Jv.callback ~arity:1 (fun _ -> show (); Jv.undefined) |]);
-  if truthy (config "openOnStart") then begin
-    let rec go () = if Jv.is_some (Jv.get window "activeTextEditor") then show () else ignore (set_timeout 200 go) in
+      | Error e -> A.error_message ("TeXpresso: no engine in the extension (vscode/pack.sh): " ^ Jstr.to_string (Jv.Error.message e))) in
+  A.subscribe context (A.disposable_of_diagnostics (Lazy.force diagnostics));
+  A.subscribe context (A.disposable_of_status (Lazy.force status));
+  A.subscribe context (A.document_symbols ~language:"latex" document_symbols);
+  A.subscribe context (A.command_handler "texpresso.preview" show);
+  if A.config_bool "openOnStart" then begin
+    let rec go () = if Option.is_some (A.active_editor ()) then show () else ignore (A.set_timeout 200 go) in
     go ()
   end
 
-let () =
-  let exports = Jv.get (host_module ()) "exports" in
-  Jv.set exports "activate" (Jv.callback ~arity:1 (fun context -> activate context; Jv.undefined))
+let () = A.activate activate

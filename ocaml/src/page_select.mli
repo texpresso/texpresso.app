@@ -30,11 +30,12 @@ type t
 val create :
   preview:Preview.t -> index:Page_index.t -> editor:Page_editor.t -> pages:Brr.El.t ->
   resolve:(Jstr.t -> Jstr.t) -> stale:(unit -> bool) -> pending:(unit -> bool) ->
-  menu:item list -> unit -> t
+  menu:item list -> ?on_mark:((int * string) option -> unit) -> unit -> t
 (** pages: the element of the pages (of the preview); resolve: the file of
     the project of a name of the tags; stale: the tags are those of a text
     before its edits (the engine has not taken them yet), the mark stays;
-    pending: the engine works, a place not exact yet stays. *)
+    pending: the engine works, a place not exact yet stays; on_mark: the
+    page and the kind (caret, selection) of the mark placed, or None. *)
 
 val point_at : t -> float -> float -> (int * float * float) option
 (** The page and the place there (bp) of a point of the viewport *)

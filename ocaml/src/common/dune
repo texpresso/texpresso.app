@@ -1,0 +1,7 @@
+; What the executables of src/ share across their stanzas: the editor as
+; the view of the pages sees it (page_editor.ml), and the messages between
+; the view of the VS Code extension and the extension (vscode_protocol.ml).
+(library
+ (name texpresso_common)
+ (wrapped false)
+ (libraries brr))
