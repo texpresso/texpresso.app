@@ -66,3 +66,13 @@ val create_writable : file_handle -> writable Fut.or_error
 val write : writable -> Brr.Tarray.uint8 -> unit Fut.or_error
 val close : writable -> unit Fut.or_error
 (** The file written, once closed. *)
+
+(* B2 group 1: a folder picked; as IndexedDB keeps it *)
+
+val show_directory_picker : id:string -> mode:string -> dir Fut.or_error
+(** [showDirectoryPicker({ id, mode })]: the folder the user picked (an
+    AbortError when cancelled). *)
+
+val dir_of_value : Idb.value -> dir
+val dir_to_value : dir -> Idb.value
+(** A folder handle as IndexedDB keeps it. *)

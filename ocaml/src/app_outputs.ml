@@ -180,7 +180,7 @@ let open_menu menu path x y =
 let output_type = "application/x-texpresso-output"
 let drags_output e =
   match Ev.Drag.data_transfer (Ev.as_type e) with
-  | Some dt -> Drag_data.has_type dt (v output_type)
+  | Some dt -> Data_transfer.has_type dt (v output_type)
   | None -> false
 
 let setup () =
@@ -242,7 +242,7 @@ let setup () =
   Dom.on' outputs_el Ev.dragstart (fun e ->
       match row e, Ev.Drag.data_transfer (Ev.as_type e) with
       | Some li, Some dt ->
-        Drag_data.set dt (v output_type) (path_of li);
+        Data_transfer.set_data dt (v output_type) (path_of li);
         Ev.Data_transfer.set_effect_allowed dt Ev.Data_transfer.Effect.copy
       | _ -> ());
   let files = el "files" in
@@ -258,5 +258,5 @@ let setup () =
       El.set_class (v "drop-output") false files;
       if drags_output e then begin
         Ev.prevent_default e;
-        Option.iter (fun dt -> add_output (Drag_data.get dt (v output_type))) (Ev.Drag.data_transfer (Ev.as_type e))
+        Option.iter (fun dt -> add_output (Data_transfer.get_data dt (v output_type))) (Ev.Drag.data_transfer (Ev.as_type e))
       end)

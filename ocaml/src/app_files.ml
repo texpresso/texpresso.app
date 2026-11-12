@@ -2,7 +2,6 @@
 
 open Brr
 open App
-open App_jv
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
@@ -12,57 +11,67 @@ let meta () = (p ()).meta
 let paths () = Project.paths (p ())
 let is_main path = match main () with Some m -> Js.Str.equal m path | None -> false
 let has path = has_file path
-let data_of path = match file path with Some d -> Tarray.to_jv d | None -> Jv.undefined
 let is_open path = match open_path () with Some o -> Js.Str.equal o path | None -> false
 let folders () = Project.folders (p ())
 let set_folders l = Project.set_folders (p ()) l
 let open_ path = open_file path
-let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr text |])
-let alert text = ignore (Jv.call Jv.global "alert" [| Jv.of_jstr text |])
+let confirm = Dom_more.confirm
+let alert = Dom_more.alert
 let notify_error text = notify ~is_error:true text
 let set_text e t = Dom.set_text e t
-let local_storage () = Jv.get Jv.global "localStorage"
 let starts_with ~prefix s = Jstr.starts_with ~prefix s
 let split path = Jstr.cuts ~sep:(v "/") path
 let join parts = Jstr.concat ~sep:(v "/") parts
 let rec take n = function x :: r when n > 0 -> x :: take (n - 1) r | _ -> []
-let locale_sort l = List.stable_sort (fun a b -> Jv.to_int (Jv.call (Jv.of_jstr a) "localeCompare" [| Jv.of_jstr b |])) l
+let locale_sort l = List.stable_sort Js_string.locale_compare l
+let hidden = El.Prop.hidden
+let class_name = El.Prop.jstr (v "className")
+let inner_html = El.Prop.jstr (v "innerHTML")
+let draggable = El.Prop.bool (v "draggable")
+let set_data e k x = El.set_at (Jstr.append (v "data-") (v k)) (Some x) e
+(* The message of an error ([String(err.message)]) *)
+let message err = Option.value (Js_error.message_opt err) ~default:(v "undefined")
 
 let render_main_select () =
   let select = el "main" in
   let main = main () in
-  ignore (Jv.call (El.to_jv select) "replaceChildren" (Array.of_list (List.map (fun path ->
+  (* (new Option(text, value, defaultSelected, selected)) *)
+  let option ?(default = false) text value selected =
+    let o = El.option ~at:(At.value value :: (if default then [ At.selected ] else []))
+        (if Jstr.is_empty text then [] else [ El.txt text ]) in
+    El.set_prop (El.Prop.bool (v "selected")) selected o;
+    o in
+  El.set_children select (List.map (fun path ->
       let selected = match main with Some m -> Js.Str.equal m path | None -> false in
-      Jv.new' (Jv.get Jv.global "Option") [| Jv.of_jstr path; Jv.of_jstr path; Jv.false'; Jv.of_bool selected |])
-      (Project.tex_files (p ())))));
+      option path path selected)
+      (Project.tex_files (p ())));
   if Option.is_none main then
-    ignore (Jv.call (El.to_jv select) "append" [| Jv.new' (Jv.get Jv.global "Option") [| Jv.of_string "(none)"; Jv.of_string ""; Jv.true'; Jv.true' |] |])
+    El.append_children select [ option ~default:true (v "(none)") Jstr.empty true ]
 
 (* Folders closed in the files pane, per project, in this browser *)
 let closed_key = v "texpresso.closed:"
-let closed_dirs = ref (Jv.new' (Jv.get Jv.global "Set") [||])
-let closed_of = ref Jv.null
-let id () = Jv.of_jstr (p ()).id
-let new_set l = Jv.new' (Jv.get Jv.global "Set") [| l |]
+let closed_dirs = ref (Js_set.create ())
+let closed_of = ref None
+let id () = (p ()).id
+let closed_key_of id = Jstr.to_string (Jstr.append closed_key id)
+(* (the JSON of an array of folders) *)
 let closed () =
-  if not (Jv.strict_equal !closed_of (id ())) then begin
-    closed_of := id ();
-    closed_dirs := (try
-                      let s = Jv.call (Jv.get Jv.global "JSON") "parse" [| Jv.call (local_storage ()) "getItem" [| Jv.of_jstr (Jstr.append closed_key (str (id ()))) |] |] in
-                      new_set (if Jv.is_none s then Jv.of_list Fun.id [] else s)
-                    with Jv.Error _ -> new_set Jv.undefined)
+  if not (Option.equal Js.Str.equal !closed_of (Some (id ()))) then begin
+    closed_of := Some (id ());
+    let set = Js_set.create () in
+    (match Option.bind (Local_storage.get_item (closed_key_of (id ()))) Json_value.parse with
+     | Some dirs when Json_value.is_array dirs ->
+       List.iter (fun d -> Option.iter (Js_set.add set) (Json_value.string d)) (Json_value.to_list dirs)
+     | _ -> ());
+    closed_dirs := set
   end;
   !closed_dirs
-let set_has s dir = Jv.to_bool (Jv.call s "has" [| Jv.of_jstr dir |])
-let set_size s = Jv.to_int (Jv.get s "size")
+let set_has = Js_set.mem
 let save_closed () =
-  try
-    let key = Jv.of_jstr (Jstr.append closed_key (str (id ()))) in
-    if set_size !closed_dirs > 0 then
-      ignore (Jv.call (local_storage ()) "setItem" [| key; Jv.call (Jv.get Jv.global "JSON") "stringify"
-                                                        [| Jv.call (Jv.get Jv.global "Array") "from" [| !closed_dirs |] |] |])
-    else ignore (Jv.call (local_storage ()) "removeItem" [| key |])
-  with Jv.Error _ -> ()
+  let key = closed_key_of (id ()) in
+  if Js_set.length !closed_dirs > 0 then
+    Local_storage.set_item key (Json_value.stringify (Json_value.array (List.map Json_value.of_jstr (Js_set.elements !closed_dirs))))
+  else Local_storage.remove_item key
 
 (* (render_files, defined below) *)
 let render_files_ref = ref (fun () -> ())
@@ -71,7 +80,7 @@ let render_files () = !render_files_ref ()
 let set_closed dir value =
   let set = closed () in
   if value <> set_has set dir then begin
-    ignore (Jv.call set (if value then "add" else "delete") [| Jv.of_jstr dir |]);
+    (if value then Js_set.add set dir else Js_set.remove set dir);
     save_closed ();
     render_files ()
   end
@@ -81,7 +90,10 @@ let open_dirs_of path =
   let set = closed () and parts = let l = split path in take (List.length l - 1) l in
   let changed = ref false in
   for i = 1 to List.length parts do
-    changed := Jv.to_bool (Jv.call set "delete" [| Jv.of_jstr (join (take i parts)) |]) || !changed
+    let dir = join (take i parts) in
+    let had = Js_set.mem set dir in
+    if had then Js_set.remove set dir;
+    changed := had || !changed
   done;
   if !changed then begin save_closed (); render_files () end
 
@@ -130,25 +142,25 @@ let set_hidden paths hide =
 let render_hidden () =
   let all = paths () in
   let hidden = locale_sort (List.filter is_hidden all) in
-  Dom.set_prop (el "hide-aux") "checked" (Jv.of_bool (hide_aux ()));
-  Dom.set_prop (el "hidden-box") "hidden" (Jv.of_bool (List.is_empty hidden && not (List.exists is_aux all)));
+  El.set_prop El.Prop.checked (hide_aux ()) (el "hide-aux");
+  El.set_prop El.Prop.hidden (List.is_empty hidden && not (List.exists is_aux all)) (el "hidden-box");
   set_text (Option.get (Dom.query (el "hidden-box") "summary"))
     (if not (List.is_empty hidden) then v (Printf.sprintf "Hidden files (%d)" (List.length hidden)) else v "Hidden files");
   El.set_children (el "hidden") (List.map (fun path ->
       let li = Dom.el "li" in
-      Jv.set (Dom.get_prop li "dataset") "path" (Jv.of_jstr path);
-      Dom.set_prop li "className" (Jv.of_string (if is_open path then "active" else ""));
-      Dom.set_prop li "title" (Jv.of_jstr (Jstr.append path (v ": click to open, right-click for more")));
-      Dom.set_prop li "innerHTML" (Jv.of_string {|<span class="name"></span><button class="icon unhide" title="Show it in the list">⊕</button>|});
+      set_data li "path" path;
+      El.set_prop class_name (v (if is_open path then "active" else "")) li;
+      El.set_prop El.Prop.title (Jstr.append path (v ": click to open, right-click for more")) li;
+      El.set_prop inner_html (v {|<span class="name"></span><button class="icon unhide" title="Show it in the list">⊕</button>|}) li;
       set_text (Option.get (Dom.query li ".name")) path;
       li) hidden)
 
 let ask_path message initial =
-  let answer = Jv.call Jv.global "prompt" [| Jv.of_jstr message; Jv.of_jstr initial |] in
-  if Jv.is_null answer then None
-  else
-    let path = Project.normalize_path (Jstr.trim (Jv.to_jstr answer)) in
-    if Option.is_none path then alert (Jstr.append (v "Invalid file name: ") (Jv.to_jstr answer));
+  match Dom_more.prompt message initial with
+  | None -> None
+  | Some answer ->
+    let path = Project.normalize_path (Jstr.trim answer) in
+    if Option.is_none path then alert (Jstr.append (v "Invalid file name: ") answer);
     path
 
 let new_file () =
@@ -249,20 +261,18 @@ let delete_file path =
     Project.remove (p ()) path
   end
 
-let blob_url data = Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Fun.id [ data ] |] |]
-let revoke_later url =
-  ignore (Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ ->
-      ignore (Jv.call (Jv.get Jv.global "URL") "revokeObjectURL" [| url |]); Jv.undefined); Jv.of_int 60000 |])
+let revoke_later url = ignore (G.set_timeout ~ms:60000 (fun () -> Blob_url.revoke url))
+let href = El.Prop.jstr (v "href")
 let download url name =
   let a = Dom.el "a" in
-  Dom.set_prop a "href" url;
-  Dom.set_prop a "download" (Jv.of_jstr name);
-  ignore (Jv.call (El.to_jv a) "click" [||]);
-  revoke_later (Dom.get_prop a "href")
+  El.set_prop href url a;
+  El.set_prop (El.Prop.jstr (v "download")) name a;
+  El.click a;
+  revoke_later (El.prop href a)
 
 let download_file path =
   flush_edits ();
-  download (blob_url (data_of path)) (base_name path)
+  Option.iter (fun data -> download (Blob_url.create (Uint8.to_blob [ data ])) (base_name path)) (file path)
 
 (* Right-click in the files pane: on a file, a folder, or below them *)
 let file_menu () = el "file-menu"
@@ -275,27 +285,25 @@ let open_file_menu (items : (string * (unit -> unit)) option list) x y =
       | Some (label, f) ->
         let b = Dom.el "button" in
         El.set_at (v "role") (Some (v "menuitem")) b;
-        Dom.set_prop b "textContent" (Jv.of_string label);
-        Jv.set (Dom.get_prop b "dataset") "i" (Jv.of_int (List.length !actions));
+        Dom.set_text b (v label);
+        set_data b "i" (Jstr.of_int (List.length !actions));
         actions := f :: !actions;
         b) items);
   file_menu_actions := Array.of_list (List.rev !actions);
-  Dom.set_prop menu "hidden" Jv.false';
-  let r = Jv.call (El.to_jv menu) "getBoundingClientRect" [||] in
-  let size k = Jv.to_float (Jv.get r k) and win k = Jv.to_float (Jv.get Jv.global k) in
-  let px f = Jv.of_jstr (Jstr.append (str (Jv.of_float f)) (v "px")) in
-  let style = Jv.get (El.to_jv menu) "style" in
-  Jv.set style "left" (px (Float.max 0. (Float.min x (win "innerWidth" -. size "width"))));
-  Jv.set style "top" (px (Float.max 0. (Float.min y (win "innerHeight" -. size "height"))));
-  ignore (Jv.call (El.to_jv (Option.get (Dom.query menu "button"))) "focus" [||])
-let close_file_menu () = Dom.set_prop (file_menu ()) "hidden" Jv.true'
+  El.set_prop hidden false menu;
+  let r = Dom.rect menu in
+  Dom.style menu "left" (Dom.px (Float.max 0. (Float.min x (Dom.inner_width () -. r.width))));
+  Dom.style menu "top" (Dom.px (Float.max 0. (Float.min y (Dom.inner_height () -. r.height))));
+  El.set_has_focus true (Option.get (Dom.query menu "button"))
+let close_file_menu () = El.set_prop hidden true (file_menu ())
 
 let open_in_editor path = open_ path; App_layout.reveal "edit"
-let archive_kind path data = Option.is_some (Zip.archive_kind path (Tarray.of_jv data))
+let archive_kind path data = Option.is_some (Zip.archive_kind path data)
+let is_archive path = match file path with Some data -> archive_kind path data | None -> false
 
 (* Archives (zip, tar, gzip: see zip.ml) *)
 let is_document (path, data) =
-  Js.test (Js.re {|^[^/]+\.tex$|}) path && Js.test (Js.re {|\\documentclass|}) (Project.decode_text (Tarray.of_jv data))
+  Js.test (Js.re {|^[^/]+\.tex$|}) path && Js.test (Js.re {|\\documentclass|}) (Project.decode_text data)
 
 (* A single folder holding a document (a .tex file with \documentclass at
    its top) is a project: its contents go to the root. Other folders keep
@@ -310,14 +318,14 @@ let project_root entries =
 
 (* Files of an archive, without those of the system (macOS metadata...) *)
 let system_file = Js.re {|(^|\/)(__MACOSX\/|\.DS_Store$|Thumbs\.db$)|}
-let zip_files name data : (Jstr.t * Jv.t) list Fut.or_error =
-  let* files = Zip.read_archive name (Tarray.of_jv data) in
-  ok (List.filter_map (fun (path, d) -> if Js.test system_file path then None else Some (path, Tarray.to_jv d)) files)
+let zip_files name data : (Jstr.t * Tarray.uint8) list Fut.or_error =
+  let* files = Zip.read_archive name data in
+  ok (List.filter (fun (path, _) -> not (Js.test system_file path)) files)
 
 (* Where the files of an archive go: Some (choice, folder) or None
    (cancel). choice is "project" (a new project), "root", "folder" or
    "keep". *)
-let ask_zip ?folder_name name files choices : (Jv.t * Jv.t) option Fut.t =
+let ask_zip ?folder_name name files choices : (string * Jstr.t) option Fut.t =
   let folder_name = match folder_name with Some f -> f | None -> Zip.archive_base name in
   let dialog = el "zip-dialog" in
   let form = Option.get (Dom.query dialog "form") in
@@ -328,31 +336,29 @@ let ask_zip ?folder_name name files choices : (Jv.t * Jv.t) option Fut.t =
     (v (Printf.sprintf "An archive of %d file(s)%s." (List.length files) (if has_document then ", with a document" else "")));
   List.iter (fun label ->
       let c = Option.value ~default:Jstr.empty (Dom.data label "choice") in
-      Dom.set_prop label "hidden" (Jv.of_bool (not (List.exists (String.equal (Jstr.to_string c)) choices))))
+      El.set_prop hidden (not (List.exists (String.equal (Jstr.to_string c)) choices)) label)
     (Dom.query_all dialog "label[data-choice]");
-  let elements = Dom.get_prop form "elements" in
-  let folder = Jv.get elements "folder" in
-  Jv.set folder "value" (Jv.of_jstr folder_name);
+  let folder = Dom_more.form_element form "folder" in
+  El.set_prop El.Prop.value folder_name folder;
   let initial = if has_document && List.exists (String.equal "project") choices then "project" else "folder" in
-  Jv.set (Jv.get elements "choice") "value" (Jv.of_string initial);
-  Jv.set folder "onfocus" (Jv.callback ~arity:1 (fun _ -> Jv.set (Jv.get elements "choice") "value" (Jv.of_string "folder"); Jv.undefined));
-  Dom.set_prop dialog "returnValue" (Jv.of_string "");
-  ignore (Jv.call (El.to_jv dialog) "showModal" [||]);
-  if initial = "folder" then ignore (Jv.call folder "select" [||]);
+  Dom_more.set_form_value form "choice" (v initial);
+  Dom_more.set_handler folder "focus" (fun () -> Dom_more.set_form_value form "choice" (v "folder"));
+  Dom_more.set_return_value dialog Jstr.empty;
+  Dom_more.show_modal dialog;
+  if initial = "folder" then El.select_text folder;
   let fut, set = Fut.create () in
-  ignore (Jv.call (El.to_jv dialog) "addEventListener" [| Jv.of_string "close"; Jv.callback ~arity:1 (fun _ ->
-      set (if not (Jv.strict_equal (Dom.get_prop dialog "returnValue") (Jv.of_string "ok")) then None
-           else Some (Jv.get (Jv.get elements "choice") "value", Jv.get folder "value"));
-      Jv.undefined); Jv.obj [| "once", Jv.true' |] |]);
+  Dom.on' ~opts:(Ev.listen_opts ~once:true ()) dialog Ev.close (fun _ ->
+      set (if not (Js.Str.equal (Dom_more.return_value dialog) (v "ok")) then None
+           else Some (Jstr.to_string (Dom_more.form_value form "choice"), El.prop El.Prop.value folder)));
   fut
 
 (* The entries of an archive placed as chosen, or None if the destination
    is invalid *)
 let slashes = Js.re ~flags:"g" {|^\/+|\/+$|}
 let place_zip files (choice, folder) =
-  if not (Jv.strict_equal choice (Jv.of_string "folder")) then Some (project_root files)
+  if not (String.equal choice "folder") then Some (project_root files)
   else
-    let folder = Js.replace slashes ~by:"" (Jstr.trim (Jv.to_jstr folder)) in
+    let folder = Js.replace slashes ~by:"" (Jstr.trim folder) in
     if Jstr.is_empty folder || Js.Str.equal folder (v ".") then Some files
     else match Project.normalize_path folder with
       | None -> alert (Jstr.append (v "Invalid folder name: ") folder); None
@@ -376,7 +382,7 @@ let confirm_replace entries =
 
 let normalize_entries entries =
   List.filter_map (fun (path, d) -> Option.map (fun p -> p, d) (normalized path)) entries
-let put_all l = Project.put_all (p ()) (List.map (fun (path, d) -> path, Project_js.bytes_of d) l)
+let put_all l = Project.put_all (p ()) l
 
 (* Uploads, from the file input or drag and drop (with folders). For an
    archive at the top (zip, tar, gzip), the user chooses where its files
@@ -392,21 +398,21 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
     | (path, data) :: rest ->
       Fut.bind (zip_files path data) (function
           | Error err ->
-            notify_error (Jstr.concat [ v "Cannot open "; path; v ": "; str (Jv.get (Jv.repr err) "message") ]);
+            notify_error (Jstr.concat [ v "Cannot open "; path; v ": "; message err ]);
             go plain expanded rest
           | Ok files ->
             Fut.bind (ask_zip path files [ "project"; "root"; "folder"; "keep" ]) (function
                 | None -> go plain expanded rest
                 | Some ((choice, _) as answer) ->
-                  if Jv.strict_equal choice (Jv.of_string "keep") then go ((path, data) :: plain) expanded rest
+                  if String.equal choice "keep" then go ((path, data) :: plain) expanded rest
                   else match place_zip files answer with
                     | None -> go plain expanded rest
-                    | Some placed when Jv.strict_equal choice (Jv.of_string "project") ->
+                    | Some placed when String.equal choice "project" ->
                       let files = normalize_entries placed in
                       (* (with the engine its main file asks for) *)
                       let asked = List.find_map (fun (p, d) ->
                           if not (Js.test tex_file p) then None
-                          else let t = App_engine.text_of_data (Json_value.of_json d) in
+                          else let t = decode d in
                             if Js.test documentclass t then App_engine.magic_engine t else None) files in
                       let usable = match asked with
                         | Some e when Js.Str.equal e (v "luatex") ->
@@ -415,7 +421,7 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
                            | None -> false)
                         | Some _ -> true | None -> false in
                       let* id = Project.create ?engine:(if usable then asked else None)
-                          (Zip.archive_base path) (List.map (fun (p, d) -> p, Idb.Value.of_jv d) files) in
+                          (Zip.archive_base path) (List.map (fun (p, d) -> p, Idb.Value.of_bytes d) files) in
                       App_projects.open_project id;
                       ok None
                     | Some placed -> go plain (expanded @ placed) rest)) in
@@ -428,10 +434,12 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
     else begin
       (* (the files of the welcome's "Open my files" replace the example,
          when untouched) *)
-      let example = App_sharing.(!example) in
-      let replacing = !replace_example && Option.is_some example
-                      && Js.Str.equal (Jstr.concat ~sep:(v ",") (paths ())) (v "manual.tex")
-                      && Option.equal Js.Str.equal (Some (Project.decode_text (Tarray.of_jv (data_of (v "manual.tex"))))) example in
+      let replacing = match App_sharing.(!example) with
+        | Some example ->
+          !replace_example
+          && Js.Str.equal (Jstr.concat ~sep:(v ",") (paths ())) (v "manual.tex")
+          && (match file (v "manual.tex") with Some d -> Js.Str.equal (Project.decode_text d) example | None -> false)
+        | None -> false in
       replace_example := false;
       if replacing then Project.remove (p ()) (v "manual.tex");
       put_all entries;
@@ -447,23 +455,26 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
 
 (* Expand an archive of the project *)
 let extract_zip path : unit Fut.t =
-  Fut.bind (zip_files path (data_of path)) (function
-      | Error err ->
-        notify_error (Jstr.concat [ v "Cannot open "; path; v ": "; str (Jv.get (Jv.repr err) "message") ]);
-        Fut.return ()
-      | Ok files ->
-        Fut.map (function
-            | None -> ()
-            | Some answer ->
-              match place_zip files answer with
+  match file path with
+  | None -> Fut.return ()
+  | Some data ->
+    Fut.bind (zip_files path data) (function
+        | Error err ->
+          notify_error (Jstr.concat [ v "Cannot open "; path; v ": "; message err ]);
+          Fut.return ()
+        | Ok files ->
+          Fut.map (function
               | None -> ()
-              | Some entries ->
-                let entries = normalize_entries entries in
-                if not (List.is_empty entries) && confirm_replace entries then begin
-                  put_all entries;
-                  notify (Jstr.concat [ v (Printf.sprintf "Extracted %d file(s) from " (List.length entries)); path ])
-                end)
-          (ask_zip path files [ "root"; "folder" ]))
+              | Some answer ->
+                match place_zip files answer with
+                | None -> ()
+                | Some entries ->
+                  let entries = normalize_entries entries in
+                  if not (List.is_empty entries) && confirm_replace entries then begin
+                    put_all entries;
+                    notify (Jstr.concat [ v (Printf.sprintf "Extracted %d file(s) from " (List.length entries)); path ])
+                  end)
+            (ask_zip path files [ "root"; "folder" ]))
 
 let render_files_now () =
   render_hidden ();
@@ -493,72 +504,69 @@ let render_files_now () =
             let dir = join (take (d + 1) parts) in
             let is_open = not (set_has shut dir) in
             let li = Dom.el "li" in
-            Dom.set_prop li "className" (Jv.of_string (if is_open then "dir" else "dir closed"));
-            Jv.set (Jv.get (El.to_jv li) "style") "paddingLeft" (Jv.of_jstr (Jstr.append (str (Jv.of_float (0.4 +. float d))) (v "rem")));
+            El.set_prop class_name (v (if is_open then "dir" else "dir closed")) li;
+            Dom.style li "paddingLeft" (Js.num_str (0.4 +. float d) ^ "rem");
             (* (the folder open or closed: no arrow) *)
-            Dom.set_prop li "innerHTML" (Jv.of_string (Printf.sprintf {|<span class="kind"><svg class="folder" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                    stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">%s</svg></span><span class="name"></span>|} (folder_icon is_open)));
+            El.set_prop inner_html (v (Printf.sprintf {|<span class="kind"><svg class="folder" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                    stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">%s</svg></span><span class="name"></span>|} (folder_icon is_open))) li;
             let name_el = Option.get (Dom.query li ".name") in
             set_text name_el part;
             if not is_open then begin
               let n = count dir in
               let s = Dom.el "span" in
-              Dom.set_prop s "className" (Jv.of_string "count");
-              Dom.set_prop s "textContent" (Jv.of_string (if n > 0 then string_of_int n else ""));
-              ignore (Jv.call (El.to_jv name_el) "after" [| El.to_jv s |])
+              El.set_prop class_name (v "count") s;
+              Dom.set_text s (v (if n > 0 then string_of_int n else ""));
+              El.insert_siblings `After name_el [ s ]
             end;
-            Jv.set (Dom.get_prop li "dataset") "dir" (Jv.of_jstr dir);
+            set_data li "dir" dir;
             El.set_at (v "aria-expanded") (Some (v (string_of_bool is_open))) li;
-            Dom.set_prop li "title" (Jv.of_string ((if is_open then "Click to close" else "Click to open")
-                                                   ^ "; right-click for more; drag files here to move them in"));
-            Dom.set_prop li "draggable" Jv.true';
+            El.set_prop El.Prop.title (v ((if is_open then "Click to close" else "Click to open")
+                                          ^ "; right-click for more; drag files here to move them in")) li;
+            El.set_prop draggable true li;
             Dom.on' li Ev.click (fun _ -> set_closed dir is_open);
             rows := li :: !rows
           end) parts;
       dirs := parts;
       if not (Jstr.is_empty name) && not (hidden_at parts (List.length parts)) then begin
         let li = Dom.el "li" in
-        Dom.set_prop li "draggable" Jv.true';
-        Dom.set_prop li "className" (Jv.of_string (if is_open path then "file active" else "file"));
-        Jv.set (Jv.get (El.to_jv li) "style") "paddingLeft"
-          (Jv.of_jstr (Jstr.append (str (Jv.of_float (0.4 +. float (List.length parts)))) (v "rem")));
-        Dom.set_prop li "title" (Jv.of_jstr path);
-        Jv.set (Dom.get_prop li "dataset") "path" (Jv.of_jstr path);
+        El.set_prop draggable true li;
+        El.set_prop class_name (v (if is_open path then "file active" else "file")) li;
+        Dom.style li "paddingLeft" (Js.num_str (0.4 +. float (List.length parts)) ^ "rem");
+        El.set_prop El.Prop.title path li;
+        set_data li "path" path;
         let ext = Project.extension path in
-        Dom.set_prop li "innerHTML" (Jv.of_string {|<span class="kind"></span><span class="name"></span><span class="actions"></span>|});
+        El.set_prop inner_html (v {|<span class="kind"></span><span class="name"></span><span class="actions"></span>|}) li;
         set_text (Option.get (Dom.query li ".kind")) (Jstr.slice ~stop:4 ext);
         let name_el = Option.get (Dom.query li ".name") in
         set_text name_el name;
         let is_main = match main with Some m -> Js.Str.equal m path | None -> false in
         if is_main then begin
           let star = Dom.el "span" in
-          Dom.set_prop star "className" (Jv.of_string "main-mark");
-          Dom.set_prop star "textContent" (Jv.of_string "★");
-          Dom.set_prop star "title" (Jv.of_string "Main file");
-          ignore (Jv.call (El.to_jv name_el) "after" [| El.to_jv star |])
+          El.set_prop class_name (v "main-mark") star;
+          Dom.set_text star (v "★");
+          El.set_prop El.Prop.title (v "Main file") star;
+          El.insert_siblings `After name_el [ star ]
         end;
         if App_outputs.rewritten path then begin
           El.set_class (v "rewritten") true li;
           let update = Dom.el "button" in
-          Dom.set_prop update "className" (Jv.of_string "icon update");
-          Dom.set_prop update "textContent" (Jv.of_string "⟳");
-          Dom.set_prop update "title" (Jv.of_string "TeX rewrote this file (it reads its own version): click to update the project's");
-          ignore (Jv.call (El.to_jv update) "addEventListener" [| Jv.of_string "click"; Jv.callback ~arity:1 (fun e ->
-              ignore (Jv.call e "stopPropagation" [||]); App_outputs.update_from_tex path; Jv.undefined) |]);
-          ignore (Jv.call (El.to_jv name_el) "after" [| El.to_jv update |])
+          El.set_prop class_name (v "icon update") update;
+          Dom.set_text update (v "⟳");
+          El.set_prop El.Prop.title (v "TeX rewrote this file (it reads its own version): click to update the project's") update;
+          Dom.on' update Ev.click (fun e -> Ev.stop_propagation e; App_outputs.update_from_tex path);
+          El.insert_siblings `After name_el [ update ]
         end;
         let actions = Option.get (Dom.query li ".actions") in
         let action label title f =
           let b = Dom.el "button" in
-          Dom.set_prop b "className" (Jv.of_string "icon");
-          Dom.set_prop b "textContent" (Jv.of_string label);
-          Dom.set_prop b "title" (Jv.of_string title);
-          ignore (Jv.call (El.to_jv b) "addEventListener" [| Jv.of_string "click"; Jv.callback ~arity:1 (fun e ->
-              ignore (Jv.call e "stopPropagation" [||]); f (); Jv.undefined) |]);
+          El.set_prop class_name (v "icon") b;
+          Dom.set_text b (v label);
+          El.set_prop El.Prop.title (v title) b;
+          Dom.on' b Ev.click (fun e -> Ev.stop_propagation e; f ());
           El.append_children actions [ b ] in
         if Js.Str.equal ext (v "tex") && not is_main then
           action "★" "Make it the main file" (fun () -> Project.set_main (p ()) (Some path));
-        if archive_kind path (data_of path) then action "⇲" "Extract…" (fun () -> ignore (extract_zip path));
+        if is_archive path then action "⇲" "Extract…" (fun () -> ignore (extract_zip path));
         action "✎" "Rename" (fun () -> rename_file path);
         action "✕" "Delete" (fun () -> delete_file path);
         Dom.on' li Ev.click (fun _ -> open_in_editor path);
@@ -569,54 +577,38 @@ let render_files_now () =
 
 let () = render_files_ref := render_files_now
 
-let read_file file = Fut.map (function
-    | Ok b -> Ok (Jv.new' (Jv.get Jv.global "Uint8Array") [| b |])
-    | Error e -> Error e) (Js_error.await (Jv.call file "arrayBuffer" [||]))
+let read_file file = Fut.map (Result.map (Tarray.of_buffer Tarray.Uint8)) (Blob.array_buffer (File.as_blob file))
 
-(* Files of a dropped entry *)
-let rec read_entry ?(prefix = Jstr.empty) entry : (Jstr.t * Jv.t) list Fut.t =
-  if Js.truthy (Jv.get entry "isFile") then begin
-    let fut, set = Fut.create () in
-    ignore (Jv.call entry "file" [|
-        Jv.callback ~arity:1 (fun f ->
-            ignore (Fut.map (function
-                | Ok d -> set [ Jstr.append prefix (str (Jv.get f "name")), d ]
-                | Error _ -> ()) (read_file f));
-            Jv.undefined);
-        Jv.callback ~arity:1 (fun _ -> set []; Jv.undefined) |]);
-    fut
-  end
-  else if not (Js.truthy (Jv.get entry "isDirectory")) then Fut.return []
-  else begin
-    let reader = Jv.call entry "createReader" [||] and children = ref [] in
-    let fut, set = Fut.create () in
-    (* readEntries returns the children in batches, then an empty one *)
-    let rec next () =
-      ignore (Jv.call reader "readEntries" [|
-          Jv.callback ~arity:1 (fun batch ->
-              let batch = Jv.to_list Fun.id batch in
-              if not (List.is_empty batch) then (children := !children @ batch; next ())
-              else
-                ignore (Fut.map (fun nested -> set (List.concat nested))
-                          (Fut.of_list (List.map (fun e -> read_entry ~prefix:(Jstr.concat [ prefix; str (Jv.get entry "name"); v "/" ]) e) !children)));
-              Jv.undefined);
-          Jv.callback ~arity:1 (fun _ -> set []; Jv.undefined) |]) in
-    next ();
-    fut
-  end
+(* Files of a dropped entry (a file that cannot be read: never) *)
+let rec read_entry ?(prefix = Jstr.empty) entry : (Jstr.t * Tarray.uint8) list Fut.t =
+  let module Entry = Data_transfer.Entry in
+  if Entry.is_file entry then
+    Fut.bind (Entry.file entry) (function
+        | None -> Fut.return []
+        | Some f ->
+          Fut.bind (read_file f) (function
+              | Ok d -> Fut.return [ Jstr.append prefix (File.name f), d ]
+              | Error _ -> fst (Fut.create ())))
+  else if not (Entry.is_directory entry) then Fut.return []
+  else
+    Fut.bind (Entry.children entry) (function
+        | None -> Fut.return []
+        | Some children ->
+          Fut.map List.concat
+            (Fut.of_list (List.map (fun e -> read_entry ~prefix:(Jstr.concat [ prefix; Entry.name entry; v "/" ]) e) children)))
 
 (* The project as a zip, with the latest edits *)
 let project_zip () : Blob.t Fut.or_error =
   save_edits ();
   (* Edits not sent yet are taken from the editor *)
-  let edited = edited in
   let text path =
-    if Jv.to_bool (Jv.call edited "has" [| Jv.of_jstr path |]) then
-      let st = editor_state path in
-      if Jv.is_none st then None else Some (Jv.to_jstr (Jv.call (Jv.get st "doc") "toString" [||]))
+    if Js_set.mem edited path then Option.map (fun st -> Cm.Text.to_string (Cm.State.doc st)) (editor_state path)
     else None in
   Zip.make_zip (List.map (fun path ->
-      path, match text path with Some t -> Js.encode t | None -> Tarray.of_jv (data_of path)) (paths ()))
+      path, match text path, file path with
+      | Some t, _ -> Js.encode t
+      | None, Some d -> d
+      | None, None -> Tarray.create Tarray.Uint8 0) (paths ()))
 
 let file_name_chars = Js.re ~flags:"g" {|[\\/:*?"<>|]+|}
 let download_project () : unit Fut.or_error =
@@ -627,23 +619,23 @@ let download_project () : unit Fut.or_error =
     let name = Jstr.trim (Js.replace file_name_chars ~by:"-" (p ()).name) in
     let name = if not (Jstr.is_empty name) then name
       else match main with Some m when not (Jstr.is_empty m) -> m | _ -> v "project" in
-    download (Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| Blob.to_jv blob |]) (Jstr.append name (v ".zip"));
+    download (Blob_url.create blob) (Jstr.append name (v ".zip"));
     ok ()
 
-let move_type = Jv.of_string "application/x-texpresso-move"
-let types e = let dt = Jv.get e "dataTransfer" in if Jv.is_none dt then None else Some (Jv.get dt "types")
-let drags t e = match types e with Some ts -> Jv.to_bool (Jv.call ts "includes" [| t |]) | None -> false
+let move_type = v "application/x-texpresso-move"
+let data_transfer (e : Ev.Drag.t Ev.t) = Ev.Drag.data_transfer (Ev.as_type e)
+let drags t e = match data_transfer e with Some dt -> Data_transfer.has_type dt t | None -> false
 let drags_move = drags move_type
-let drags_files = drags (Jv.of_string "Files")
-let closest e sel = let t = Jv.get e "target" in Jv.call t "closest" [| Jv.of_string sel |]
-let dataset li k = let x = Jv.get (Jv.get li "dataset") k in if Jv.is_undefined x then None else Some (Jv.to_jstr x)
+let drags_files = drags (v "Files")
+let closest e sel = Option.bind (Dom.target e) (fun t -> Dom.closest t sel)
+let dataset = Dom.data
 
 (* The folder a drop at e goes to: that of the row under it, "" below
    them *)
 let drop_dir e =
-  let li = closest e "#files li" in
-  if Jv.is_none li then Jstr.empty
-  else match dataset li "dir" with Some d -> d | None -> dir_of (Option.get (dataset li "path"))
+  match closest e "#files li" with
+  | None -> Jstr.empty
+  | Some li -> match dataset li "dir" with Some d -> d | None -> dir_of (Option.get (dataset li "path"))
 let clear_drop_target () =
   El.set_class (v "drop-root") false (el "files");
   List.iter (fun li -> El.set_class (v "drop-into") false li) (Dom.query_all (el "files") ".drop-into")
@@ -651,79 +643,81 @@ let show_drop_target dir =
   clear_drop_target ();
   if Jstr.is_empty dir then El.set_class (v "drop-root") true (el "files")
   else
-    let escaped = Jv.to_jstr (Jv.call (Jv.get Jv.global "CSS") "escape" [| Jv.of_jstr dir |]) in
+    let escaped = Dom_more.css_escape dir in
     Option.iter (fun li -> El.set_class (v "drop-into") true li)
       (Dom.query (el "files") (Jstr.to_string (Jstr.concat [ v "li.dir[data-dir=\""; escaped; v "\"]" ])))
 
-let listen target name f = ignore (Jv.call target "addEventListener" [| Jv.of_string name; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |])
+let window () = Window.as_target G.window
+let listen typ f target = ignore (Ev.listen typ f target)
+let contextmenu : Ev.Mouse.t Ev.type' = Ev.Type.create (v "contextmenu")
+let client e = let m = Ev.as_type e in Ev.Mouse.client_x m, Ev.Mouse.client_y m
 
 type dragged = Path of Jstr.t | Dir of Jstr.t
 
 let setup () =
-  listen (El.to_jv (el "hide-aux")) "change" (fun e ->
+  Dom.on' (el "hide-aux") Ev.change (fun e ->
       (* (the choices made for auxiliary files are for the other setting) *)
       let hidden = List.filter (fun (p, _) -> has p && not (is_aux p)) (hidden_list ()) in
-      Project.set_meta (p ()) [ Hide_aux (Jv.to_bool (Jv.get (Jv.get e "target") "checked")); Hidden hidden ];
+      let checked = match Dom.target e with Some t -> El.prop El.Prop.checked t | None -> false in
+      Project.set_meta (p ()) [ Hide_aux checked; Hidden hidden ];
       render_files ());
-  listen (El.to_jv (el "hidden")) "click" (fun e ->
-      let li = closest e "#hidden li" in
-      match if Jv.is_none li then None else dataset li "path" with
+  Dom.on' (el "hidden") Ev.click (fun e ->
+      match Option.bind (closest e "#hidden li") (fun li -> dataset li "path") with
       | None -> ()
       | Some path ->
-        if Js.truthy (closest e ".unhide") then set_hidden [ path ] false
+        if Option.is_some (closest e ".unhide") then set_hidden [ path ] false
         else open_in_editor path);
-  listen (El.to_jv (el "hidden")) "contextmenu" (fun e ->
-      let li = closest e "#hidden li" in
-      match if Jv.is_none li then None else dataset li "path" with
+  Dom.on' (el "hidden") contextmenu (fun e ->
+      match Option.bind (closest e "#hidden li") (fun li -> dataset li "path") with
       | None -> ()
       | Some path ->
-        ignore (Jv.call e "preventDefault" [||]);
+        Ev.prevent_default e;
+        let x, y = client e in
         open_file_menu [
           Some ("Open", fun () -> open_in_editor path);
           Some ("Show in the list", fun () -> set_hidden [ path ] false);
           Some ("Download", fun () -> download_file path);
           Some ("Delete…", fun () -> delete_file path) ]
-          (Jv.to_float (Jv.get e "clientX")) (Jv.to_float (Jv.get e "clientY")));
-  let menu = El.to_jv (file_menu ()) in
-  listen menu "click" (fun e ->
-      let b = closest e "button" in
-      let f = if Jv.is_none b then None
-        else match dataset b "i" with
-          | Some i -> (match int_of_string_opt (Jstr.to_string i) with
-              | Some i when i >= 0 && i < Array.length !file_menu_actions -> Some !file_menu_actions.(i) | _ -> None)
-          | None -> None in
+          x y);
+  let menu = file_menu () in
+  Dom.on' menu Ev.click (fun e ->
+      let f = match Option.bind (closest e "button") (fun b -> dataset b "i") with
+        | Some i -> (match int_of_string_opt (Jstr.to_string i) with
+            | Some i when i >= 0 && i < Array.length !file_menu_actions -> Some !file_menu_actions.(i) | _ -> None)
+        | None -> None in
       close_file_menu ();
       Option.iter (fun f -> f ()) f);
-  listen menu "keydown" (fun e ->
+  Dom.on' menu Ev.keydown (fun e ->
       let items = Dom.query_all (file_menu ()) "button" in
       let n = List.length items in
-      let active = Jv.get (Jv.get Jv.global "document") "activeElement" in
-      let rec index i = function [] -> -1 | x :: r -> if Jv.strict_equal (El.to_jv x) active then i else index (i + 1) r in
+      let active = Document.active_el G.document in
+      let rec index i = function
+        | [] -> -1
+        | x :: r -> if (match active with Some a -> x == a | None -> false) then i else index (i + 1) r in
       let i = index 0 items in
-      let focus k = ignore (Jv.call (El.to_jv (List.nth items k)) "focus" [||]) in
-      let key = Jv.to_string (Jv.get e "key") in
-      let handled = match key with
+      let focus k = El.set_has_focus true (List.nth items k) in
+      let handled = match Jstr.to_string (Ev.Keyboard.key (Ev.as_type e)) with
         | "Escape" -> close_file_menu (); true
         | "ArrowDown" -> focus ((i + 1) mod n); true
         | "ArrowUp" -> focus ((i - 1 + n) mod n); true
         | _ -> false in
-      if handled then ignore (Jv.call e "preventDefault" [||]));
-  listen (Jv.get Jv.global "document") "pointerdown" (fun e ->
-      if not (Js.truthy (Jv.get menu "hidden")) && not (Jv.to_bool (Jv.call menu "contains" [| Jv.get e "target" |])) then close_file_menu ());
-  listen Jv.global "blur" (fun _ -> close_file_menu ());
-  let files_el = El.to_jv (el "files") in
-  listen files_el "contextmenu" (fun e ->
-      let lock = Jv.call (Jv.get Jv.global "document") "getElementById" [| Jv.of_string "lock" |] in
-      if Jv.is_none lock || Js.truthy (Jv.get lock "hidden") then begin
+      if handled then Ev.prevent_default e);
+  listen Ev.pointerdown (fun e ->
+      if not (El.prop hidden menu) && not (Dom_more.contains_target menu (Some (Ev.target e))) then close_file_menu ())
+    (Document.as_target G.document);
+  listen Ev.blur (fun _ -> close_file_menu ()) (window ());
+  let files_el = el "files" in
+  Dom.on' files_el contextmenu (fun e ->
+      if (match Document.find_el_by_id G.document (v "lock") with None -> true | Some lock -> El.prop hidden lock) then begin
         let li = closest e "#files li" in
-        ignore (Jv.call e "preventDefault" [||]);
-        let items = match if Jv.is_none li then None, None else dataset li "path", dataset li "dir" with
+        Ev.prevent_default e;
+        let items = match match li with None -> None, None | Some li -> dataset li "path", dataset li "dir" with
           | Some path, _ when not (Jstr.is_empty path) ->
             let dir = dir_of path in
             [ Some ("Open", fun () -> open_in_editor path) ]
             @ (if Js.Str.equal (Project.extension path) (v "tex") && not (is_main path)
                then [ Some ("Make it the main file", fun () -> Project.set_main (p ()) (Some path)) ] else [])
-            @ (if archive_kind path (data_of path) then [ Some ("Extract…", fun () -> ignore (extract_zip path)) ] else [])
+            @ (if is_archive path then [ Some ("Extract…", fun () -> ignore (extract_zip path)) ] else [])
             @ [ Some ("Rename…", fun () -> rename_file path);
                 Some ("Download", fun () -> download_file path);
                 Some ("Hide", fun () -> set_hidden [ path ] true);
@@ -740,59 +734,64 @@ let setup () =
                   set_hidden (List.filter (starts_with ~prefix:(Jstr.append dir (v "/"))) (paths ())) true);
               Some ("Delete…", fun () -> delete_dir dir) ]
           | _ -> [ Some ("New file…", fun () -> new_file_in Jstr.empty); Some ("New folder…", fun () -> new_folder_in Jstr.empty) ] in
-        open_file_menu items (Jv.to_float (Jv.get e "clientX")) (Jv.to_float (Jv.get e "clientY"))
+        let x, y = client e in
+        open_file_menu items x y
       end);
   (* Drag and drop in the files pane: a file or folder onto a folder (or
      below the files: to the top) moves it there. A file dragged out of the
      window is saved there (Chrome and Edge: DownloadURL). *)
   let dragged = ref None in
-  let drag_over_dir = ref None and drag_over_timer = ref (Jv.of_int 0) in
-  let stop_drag_over () = ignore (Jv.call Jv.global "clearTimeout" [| !drag_over_timer |]); drag_over_dir := None in
-  listen files_el "dragstart" (fun e ->
-      let li = closest e "#files li" in
-      if not (Jv.is_none li) then begin
+  let drag_over_dir = ref None and drag_over_timer = ref None in
+  let clear_timer () = Option.iter G.stop_timer !drag_over_timer in
+  let stop_drag_over () = clear_timer (); drag_over_dir := None in
+  Dom.on' files_el Ev.dragstart (fun e ->
+      match closest e "#files li" with
+      | None -> ()
+      | Some li ->
         let d = match dataset li "path" with Some p -> Path p | None -> Dir (Option.value (dataset li "dir") ~default:Jstr.empty) in
         dragged := Some d;
-        let dt = Jv.get e "dataTransfer" in
-        ignore (Jv.call dt "setData" [| move_type; Jv.of_jstr (match d with Path p | Dir p -> p) |]);
-        Jv.set dt "effectAllowed" (Jv.of_string "copyMove");
-        match d with
-        | Path path ->
-          flush_edits ();
-          let url = blob_url (data_of path) in
-          ignore (Jv.call dt "setData" [| Jv.of_string "DownloadURL";
-                                          Jv.of_jstr (Jstr.concat [ v "application/octet-stream:"; base_name path; v ":"; str url ]) |]);
-          revoke_later url
-        | Dir _ -> ()
-      end);
-  listen files_el "dragend" (fun _ -> dragged := None; clear_drop_target (); stop_drag_over ());
-  listen files_el "dragover" (fun e ->
+        Option.iter (fun dt ->
+            Data_transfer.set_data dt move_type (match d with Path p | Dir p -> p);
+            Ev.Data_transfer.set_effect_allowed dt Ev.Data_transfer.Effect.copy_move;
+            match d with
+            | Path path ->
+              flush_edits ();
+              Option.iter (fun data ->
+                  let url = Blob_url.create (Uint8.to_blob [ data ]) in
+                  Data_transfer.set_data dt (v "DownloadURL")
+                    (Jstr.concat [ v "application/octet-stream:"; base_name path; v ":"; url ]);
+                  revoke_later url) (file path)
+            | Dir _ -> ())
+          (data_transfer e));
+  Dom.on' files_el Ev.dragend (fun _ -> dragged := None; clear_drop_target (); stop_drag_over ());
+  Dom.on' files_el Ev.dragover (fun e ->
       if drags_move e || drags_files e then begin
-        ignore (Jv.call e "preventDefault" [||]);
+        Ev.prevent_default e;
         let dir = drop_dir e in
-        if drags_move e then Jv.set (Jv.get e "dataTransfer") "dropEffect" (Jv.of_string "move");
+        if drags_move e then
+          Option.iter (fun dt -> Ev.Data_transfer.set_drop_effect dt Ev.Data_transfer.Effect.move) (data_transfer e);
         show_drop_target dir;
         (* Held over a closed folder: opened *)
-        let over = let li = closest e "#files li.dir.closed" in if Jv.is_none li then None else dataset li "dir" in
+        let over = Option.bind (closest e "#files li.dir.closed") (fun li -> dataset li "dir") in
         if not (Option.equal Js.Str.equal over !drag_over_dir) then begin
-          ignore (Jv.call Jv.global "clearTimeout" [| !drag_over_timer |]);
+          clear_timer ();
           drag_over_dir := over;
           Option.iter (fun over ->
-              drag_over_timer := Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ ->
-                  drag_over_dir := None; set_closed over false; show_drop_target over; Jv.undefined); Jv.of_int 700 |]) over
+              drag_over_timer := Some (G.set_timeout ~ms:700 (fun () ->
+                  drag_over_dir := None; set_closed over false; show_drop_target over))) over
         end
       end);
-  listen files_el "dragleave" (fun e ->
-      if not (Jv.to_bool (Jv.call files_el "contains" [| Jv.get e "relatedTarget" |])) then begin
+  Dom.on' files_el Ev.dragleave (fun e ->
+      if not (Dom_more.contains_target files_el (Ev.Mouse.related_target (Ev.Drag.as_mouse (Ev.as_type e)))) then begin
         clear_drop_target (); stop_drag_over ()
       end);
-  listen files_el "drop" (fun e ->
+  Dom.on' files_el Ev.drop (fun e ->
       clear_drop_target ();
       stop_drag_over ();
       match !dragged with
       | Some d when drags_move e ->
-        ignore (Jv.call e "preventDefault" [||]);
-        ignore (Jv.call e "stopPropagation" [||]);
+        Ev.prevent_default e;
+        Ev.stop_propagation e;
         let dir = drop_dir e in
         (match d with
          | Path path -> move_file path dir
@@ -802,48 +801,50 @@ let setup () =
         dragged := None
       | _ -> ());
   Dom.on' (el "new-file") Ev.click (fun _ -> new_file ());
-  Dom.on' (el "upload") Ev.click (fun _ -> ignore (Jv.call (El.to_jv (el "upload-input")) "click" [||]));
-  Dom.on' (el "upload-folder") Ev.click (fun _ -> ignore (Jv.call (El.to_jv (el "upload-folder-input")) "click" [||]));
+  Dom.on' (el "upload") Ev.click (fun _ -> El.click (el "upload-input"));
+  Dom.on' (el "upload-folder") Ev.click (fun _ -> El.click (el "upload-folder-input"));
   (* Files of a folder have a relative path starting with its name *)
   let uploaded e =
-    let target = Jv.get e "target" in
-    let fs = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.get target "files" |]) in
-    Jv.set target "value" (Jv.of_string "");
-    ignore (Fut.map (fun entries -> ignore (add_files (List.filter_map Fun.id entries)))
-              (Fut.of_list (List.map (fun f ->
-                   let rel = Jv.get f "webkitRelativePath" in
-                   let name = if Js.truthy rel then str rel else str (Jv.get f "name") in
-                   Fut.map (function Ok d -> Some (name, d) | Error _ -> None) (read_file f)) fs))) in
-  listen (El.to_jv (el "upload-input")) "change" uploaded;
-  listen (El.to_jv (el "upload-folder-input")) "change" uploaded;
+    match Dom.target e with
+    | None -> ()
+    | Some target ->
+      let fs = El.Input.files target in
+      El.set_prop El.Prop.value Jstr.empty target;
+      ignore (Fut.map (fun entries -> ignore (add_files (List.filter_map Fun.id entries)))
+                (Fut.of_list (List.map (fun f ->
+                     let rel = File.relative_path f in
+                     let name = if not (Jstr.is_empty rel) then rel else File.name f in
+                     Fut.map (function Ok d -> Some (name, d) | Error _ -> None) (read_file f)) fs))) in
+  Dom.on' (el "upload-input") Ev.change uploaded;
+  Dom.on' (el "upload-folder-input") Ev.change uploaded;
   Dom.on' (el "download") Ev.click (fun _ -> ignore (download_project ()));
   let drag_depth = ref 0 in
   let body () = Document.body G.document in
-  listen Jv.global "dragenter" (fun e ->
-      if drags_files e then begin incr drag_depth; El.set_class (v "dragging") true (body ()) end);
-  listen Jv.global "dragleave" (fun e ->
+  listen Ev.dragenter (fun e ->
+      if drags_files e then begin incr drag_depth; El.set_class (v "dragging") true (body ()) end) (window ());
+  listen Ev.dragleave (fun e ->
       if drags_files e then begin
         decr drag_depth;
         if !drag_depth <= 0 then begin drag_depth := 0; El.set_class (v "dragging") false (body ()) end
-      end);
-  listen Jv.global "dragover" (fun e -> if drags_files e then ignore (Jv.call e "preventDefault" [||]));
-  listen Jv.global "drop" (fun e ->
+      end) (window ());
+  listen Ev.dragover (fun e -> if drags_files e then Ev.prevent_default e) (window ());
+  listen Ev.drop (fun e ->
       if drags_files e then begin
-        ignore (Jv.call e "preventDefault" [||]);
+        Ev.prevent_default e;
         drag_depth := 0;
         El.set_class (v "dragging") false (body ());
-        let dt = Jv.get e "dataTransfer" in
-        let items = List.filter Js.truthy (List.map (fun item ->
-            if Jv.is_none (Jv.get item "webkitGetAsEntry") then Jv.undefined else Jv.call item "webkitGetAsEntry" [||])
-            (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.get dt "items" |]))) in
-        let fs = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.get dt "files" |]) in
-        let into = if Jv.to_bool (Jv.call files_el "contains" [| Jv.get e "target" |]) then drop_dir e else Jstr.empty in
-        clear_drop_target ();
-        ignore (Fut.map (fun entries -> ignore (add_files ~into entries))
-                  (if not (List.is_empty items) then Fut.map List.concat (Fut.of_list (List.map (fun entry -> read_entry entry) items))
-                   else Fut.map (List.filter_map Fun.id) (Fut.of_list (List.map (fun f ->
-                       Fut.map (function Ok d -> Some (str (Jv.get f "name"), d) | Error _ -> None) (read_file f)) fs))))
-      end);
+        match data_transfer e with
+        | None -> ()
+        | Some dt ->
+          let items = List.filter_map Data_transfer.Entry.of_item (Ev.Data_transfer.Item_list.items (Ev.Data_transfer.items dt)) in
+          let fs = Data_transfer.files dt in
+          let into = if Dom_more.contains_target files_el (Some (Ev.target e)) then drop_dir e else Jstr.empty in
+          clear_drop_target ();
+          ignore (Fut.map (fun entries -> ignore (add_files ~into entries))
+                    (if not (List.is_empty items) then Fut.map List.concat (Fut.of_list (List.map (fun entry -> read_entry entry) items))
+                     else Fut.map (List.filter_map Fun.id) (Fut.of_list (List.map (fun f ->
+                         Fut.map (function Ok d -> Some (File.name f, d) | Error _ -> None) (read_file f)) fs))))
+      end) (window ());
   Dom.on' (el "reset") Ev.click (fun _ ->
       if confirm (v "Remove all the files of the project, and start again from the example?") then
         ignore (let* () = Project.clear (project ()) in App_sharing.seed ()))

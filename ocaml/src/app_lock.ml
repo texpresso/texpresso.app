@@ -7,9 +7,7 @@ let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 let lock_name () = Jstr.append (v "texpresso-project-") (project ()).id
-let channel = lazy (
-  let c = Jv.get Jv.global "BroadcastChannel" in
-  if Js.truthy c then Some (Jv.new' c [| Jv.of_string "texpresso-locks" |]) else None)
+let channel = lazy (Broadcast_channel.create "texpresso-locks")
 
 (* Set while this tab holds the lock *)
 let release_lock : (unit -> unit) option ref = ref None
@@ -20,19 +18,25 @@ let destroy_shared () =
   set_shared None;
   r
 
+let hidden = El.Prop.hidden
+
 (* Rather than taking this project from the other tab, another one *)
 let lock_others () : unit Fut.or_error =
   let* list = Project.list () in
-  let id = (project ()).id in
-  let list = List.filter (fun p -> not (Jv.strict_equal (Jv.get p "id") (Jv.of_jstr id))) (List.map Idb.Value.to_jv list) in
+  let id = Idb.Value.of_jstr (project ()).id in
+  let list = List.filter (fun p -> not (Idb.Value.equal (Idb.Value.get p "id") id)) list in
+  let modified p = Idb.Value.to_float (Idb.Value.get p "modified") in
   let list = List.stable_sort (fun a b ->
-      let d = Jv.to_float (Jv.get b "modified") -. Jv.to_float (Jv.get a "modified") in
+      let d = modified b -. modified a in
       if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1) list in
-  let option = Jv.get Jv.global "Option" in
+  (* (new Option(name, id)) *)
   El.set_children (el "lock-project")
-    (List.map (fun p -> El.of_jv (Jv.new' option [| Jv.get p "name"; Jv.get p "id" |])) list);
-  Dom.set_prop (el "lock-open") "hidden" (Jv.of_bool (List.is_empty list));
-  Dom.set_prop (el "lock-project") "hidden" (Jv.of_bool (List.is_empty list));
+    (List.map (fun p ->
+         let name = Idb.Value.text (Idb.Value.get p "name") in
+         El.option ~at:[ At.value (Idb.Value.text (Idb.Value.get p "id")) ]
+           (if Jstr.is_empty name then [] else [ El.txt name ])) list);
+  El.set_prop hidden (List.is_empty list) (el "lock-open");
+  El.set_prop hidden (List.is_empty list) (el "lock-project");
   Dom.set_text (Option.get (Dom.query (el "lock-others") "label"))
     (v (if not (List.is_empty list) then "Or open another project:" else "Or work on another project:"));
   ok ()
@@ -43,42 +47,34 @@ let locked_out ?(reload = false) message =
   Dom.set_text (el "lock-message")
     (if reload then message
      else Jstr.append message (v " To avoid conflicting changes, a project is edited in one tab at a time."));
-  Dom.set_prop (el "lock-claim") "hidden" (Jv.of_bool reload);
-  Dom.set_prop (el "lock-reload") "hidden" (Jv.of_bool (not reload));
-  Dom.set_prop (el "lock-others") "hidden" (Jv.of_bool reload);
+  El.set_prop hidden reload (el "lock-claim");
+  El.set_prop hidden (not reload) (el "lock-reload");
+  El.set_prop hidden reload (el "lock-others");
   if not reload then ignore (lock_others ());
-  let document = Jv.get Jv.global "document" in
-  let header = Jv.call document "querySelector" [| Jv.of_string "header" |] in
-  Dom.style (el "lock") "top" (Dom.px (Jv.to_float (Jv.get header "offsetHeight")));
-  Dom.set_prop (el "lock") "hidden" Jv.false';
+  let header = Option.get (El.find_first_by_selector (v "header")) in
+  Dom.style (el "lock") "top" (Dom.px (snd (Page_dom.size header)));
+  El.set_prop hidden false (el "lock");
   Option.iter Sync.stop !folder_sync;
-  Dom.set_prop (el "share") "disabled" Jv.true';
-  Jv.set (Jv.call document "querySelector" [| Jv.of_string "main" |]) "inert" Jv.true';
-  let active = Jv.get document "activeElement" in
-  if not (Jv.is_none active) then ignore (Jv.call active "blur" [||])
+  El.set_prop (El.Prop.bool (v "disabled")) true (el "share");
+  El.set_prop (El.Prop.bool (v "inert")) true (Option.get (El.find_first_by_selector (v "main")));
+  Option.iter (El.set_has_focus false) (Document.active_el G.document)
 
 let taken = v "This project was opened in another tab."
 
-(* The lock (navigator.locks: { ifAvailable } or { steal }): whether this
-   tab has it *)
-let hold_lock options : bool Fut.t =
+(* The lock (navigator.locks, waiting, if available or stolen): whether
+   this tab has it *)
+let hold_lock mode : bool Fut.t =
   let fut, set = Fut.create () in
-  let locks = Jv.get (Jv.get Jv.global "navigator") "locks" in
-  let request = Jv.call locks "request" [| Jv.of_jstr (lock_name ()); options; Jv.callback ~arity:1 (fun lock ->
-      if Jv.is_none lock then begin set false; Jv.undefined end (* ifAvailable, and taken *)
-      else begin
-        set true;
-        Jv.new' (Jv.get Jv.global "Promise") [| Jv.callback ~arity:2 (fun resolve _ ->
-            release_lock := Some (fun () -> ignore (Jv.apply resolve [||]));
-            Jv.undefined) |]
-      end) |] in
-  ignore (Jv.call request "catch" [| Jv.callback ~arity:1 (fun _ ->
-      (* Stolen by a tab that could not wait: save nothing more *)
-      release_lock := None;
-      Project.discard (project ());
-      ignore (destroy_shared ());
-      locked_out taken;
-      Jv.undefined) |]);
+  Web_locks.hold (lock_name ()) mode
+    ~granted:(function
+        | None -> set false (* if available, and taken *)
+        | Some release -> set true; release_lock := Some release)
+    ~lost:(fun () ->
+        (* Stolen by a tab that could not wait: save nothing more *)
+        release_lock := None;
+        Project.discard (project ());
+        ignore (destroy_shared ());
+        locked_out taken);
   fut
 
 let give_way () : unit Fut.or_error =
@@ -98,28 +94,27 @@ let give_way () : unit Fut.or_error =
 
 let setup () : unit Fut.or_error =
   Dom.on' (el "lock-open") Ev.click (fun _ ->
-      App_projects.open_project (Jv.to_jstr (Dom.get_prop (el "lock-project") "value")));
+      App_projects.open_project (El.prop El.Prop.value (el "lock-project")));
   Dom.on' (el "lock-new") Ev.click (fun _ -> El.click (el "new-project"));
   let name = lock_name () in
   Option.iter (fun c ->
-      ignore (Jv.call c "addEventListener" [| Jv.of_string "message"; Jv.callback ~arity:1 (fun e ->
-          if Jv.strict_equal (Jv.get (Jv.get e "data") "claim") (Jv.of_jstr name) then ignore (give_way ());
-          Jv.undefined) |]))
+      Broadcast_channel.on_message c (fun data ->
+          if Json_value.equal_jstr (Json_value.get data "claim") name then ignore (give_way ())))
     (Lazy.force channel);
   (* Take the lock from the tab holding it, then start again with the files
      it saved *)
   Dom.on' (el "lock-claim") Ev.click (fun _ ->
-      Dom.set_prop (el "lock-claim") "disabled" Jv.true';
-      Option.iter (fun c -> ignore (Jv.call c "postMessage" [| Jv.obj [| "claim", Jv.of_jstr name |] |]))
+      El.set_prop (El.Prop.bool (v "disabled")) true (el "lock-claim");
+      Option.iter (fun c -> Broadcast_channel.post c (Json_value.obj [ "claim", Json_value.of_jstr name ]))
         (Lazy.force channel);
       let waited, set = Fut.create () in
       let settled = ref false in
       let settle x = if not !settled then begin settled := true; set x end in
-      Fut.await (hold_lock (Jv.obj [||])) (fun _ -> settle true);
+      Fut.await (hold_lock Web_locks.Wait) (fun _ -> settle true);
       ignore (G.set_timeout ~ms:2000 (fun () -> settle false));
       ignore (Fut.bind waited (fun waited ->
           Fut.map (fun _ -> leaving := true; reload ())
-            (if waited then Fut.return true else hold_lock (Jv.obj [| "steal", Jv.true' |])))));
+            (if waited then Fut.return true else hold_lock Web_locks.Steal))));
   (* Another tab runs a newer version of the app, which changed the
      database: this one saves its edits, gives the project up, and asks to
      be reloaded (see on_replaced in project.ml) *)
@@ -138,13 +133,12 @@ let setup () : unit Fut.or_error =
       end);
   Dom.on' (el "lock-reload") Ev.click (fun _ -> reload ());
   (* Without the lock, nothing is saved: the other tab has the latest files *)
-  let locks = Jv.get (Jv.get Jv.global "navigator") "locks" in
-  if not !leaving && Js.truthy locks then
+  if not !leaving && Web_locks.supported () then
     Fut.map (fun held ->
         if not held then begin
           Project.discard (project ());
           locked_out (v "This project is open in another tab.")
         end;
         Ok ())
-      (hold_lock (Jv.obj [| "ifAvailable", Jv.true' |]))
+      (hold_lock Web_locks.If_available)
   else ok ()

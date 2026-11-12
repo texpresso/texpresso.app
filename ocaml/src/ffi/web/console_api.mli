@@ -1,7 +1,6 @@
 (** The app as the console and the tests see it (window.texpresso, set by
     app_main.ml): OCaml functions and values, made functions and objects
-    of JavaScript here. Values given as [Jv.t] are those of sections not
-    typed yet (wave B of the FFI extraction): passed as they are. *)
+    of JavaScript here. *)
 
 (** An output of the engine (texpresso.outputs()): the bytes written, those
     shown, its version. *)
@@ -63,8 +62,8 @@ type problem = {
 }
 
 type t = {
-  project : Jv.t;
-  (** The project as an object of JavaScript (see project_js.ml); setFile
+  project : Exports.t;
+  (** The project as an object of JavaScript (see Project_api); setFile
       and removeFile call its put and remove *)
   share : unit -> Idb.value option;
   (** The share of the project *)
@@ -80,11 +79,12 @@ type t = {
   render_pages : unit -> int Fut.t;
   run : Jstr.t -> run_end Fut.or_error;
   (** run(name): rejects with an Error of the failure *)
-  add_files : into:Jstr.t -> (Jstr.t * Jv.t) list -> unit Fut.or_error;
-  (** addFiles([[path, bytes]...], { into }) *)
+  add_files : into:Jstr.t -> (Jstr.t * Brr.Tarray.uint8) list -> unit Fut.or_error;
+  (** addFiles([[path, data]...], { into }): data bytes, or a string (its
+      UTF-8) *)
   project_zip : unit -> Brr.Blob.t Fut.or_error;
   slides : unit -> bool;
-  project_class : Jv.t;
+  project_class : Exports.t;
   (** texpresso.Project *)
   open_project : Jstr.t -> unit;
   layout : unit -> layout;

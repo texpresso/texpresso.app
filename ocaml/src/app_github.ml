@@ -337,12 +337,12 @@ let link_clicked () : unit Fut.or_error =
                           let has_document = List.exists (fun p -> Js.Str.equal (Project.extension p) (v "tex")) there in
                           let name = Jstr.concat [ chosen.repo; (if Jstr.is_empty chosen.dir then Jstr.empty else Jstr.append (v "/") chosen.dir);
                                                    v " ("; chosen.branch; v ")" ] in
-                          let* prefer = Fut.map (fun p -> Ok (J.of_json p))
+                          let* prefer = Fut.map (fun p -> Ok p)
                               (App_folder.ask_folder ~kind:"github" name (List.length there) (size ()) has_document) in
-                          if not (J.truthy prefer) then ok false
-                          else if J.equal_jstr prefer (v "replace") then
-                            let* () = Project.clear (project ()) in ok true
-                          else (J.set link "prefer" prefer; ok true)
+                          (match prefer with
+                           | None -> ok false
+                           | Some "replace" -> let* () = Project.clear (project ()) in ok true
+                           | Some prefer -> J.set link "prefer" (J.of_string prefer); ok true)
                         else ok true in
                       if not go then ok ()
                       else
