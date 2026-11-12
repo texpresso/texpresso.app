@@ -1,0 +1,181 @@
+(** The Emscripten modules of the engine (dxetex-bin-jspi.js and .wasm,
+    dluatex-bin-jspi for LuaTeX; engine/src/rmain.c) and of xdvipdfmx
+    (xdvipdfmx.js and .wasm), linked with JSPI: the engine runs
+    synchronously, and its imports may answer with a promise, its stack
+    suspended until it settles (the exports that may suspend return a
+    promise). An instance calls the functions of [Module.host] (the host,
+    see {!set_host}), and reads [Module.session] (see {!set_session}).
+
+    Pointers and sizes are ints, offsets in {!heap}. *)
+
+(** {1 Promises for the engine} *)
+
+(** The promises its imports answer with (JavaScript promises: their
+    values must not be thenables, as no OCaml value is). *)
+module Promise : sig
+  type 'a t
+
+  val resolve : 'a -> 'a t
+  (** [Promise.resolve(v)] *)
+
+  val bind : 'a t -> ('a -> 'b t) -> 'b t
+  (** [p.then(f)] *)
+
+  val create : (('a -> unit) -> (exn -> unit) -> unit) -> 'a t
+  (** [new Promise((resolve, reject) => ...)]: rejected with the error of a
+      JavaScript exception, or with the text of an OCaml one. *)
+
+  val create_from : (('a t -> unit) -> (exn -> unit) -> unit) -> 'a t
+  (** {!create}, resolved as the promise given to resolve settles. *)
+
+  val of_fut : 'a Fut.t -> 'a t
+  (** Resolved with the value of the future. *)
+
+  val next_task : unit -> unit t
+  (** Resolved in a task of its own (a message of a MessageChannel), after
+      the events waiting: a yield to the event loop without the clamping
+      of nested timers (4 ms). *)
+end
+
+(** What an import answers: a value now, or later (the engine suspended
+    until then). *)
+type answer = Now of int | Later of int Promise.t
+
+(** {1 Loading} *)
+
+type factory
+(** The factory of a module (the default export of its .js). *)
+
+val import_factory : string -> factory Fut.or_error
+(** [(await import(path)).default] (path relative to the root of the
+    app). *)
+
+type compiled
+(** A compiled WebAssembly module, instantiated as many times as needed. *)
+
+val compile_streaming : string -> compiled Fut.or_error
+(** [WebAssembly.compileStreaming(fetch(url))]. *)
+
+val is_compile_error : Js_error.t -> bool
+(** An error of [WebAssembly.CompileError] (not the network's). *)
+
+val is_runtime_error : Js_error.t -> bool
+(** An error of [WebAssembly.RuntimeError] (the wasm trapped). *)
+
+type t
+(** An instance (Emscripten's [Module]). *)
+
+val instantiate : ?print_err:(Jstr.t -> unit) -> factory -> compiled -> t Fut.or_error
+(** A new instance of the compiled module, its stderr to [print_err]
+    (Emscripten's default: the console). Its import [host_minted], if it
+    has one, is suspending (WebAssembly.Suspending), as the glue makes
+    those of the files and polls. *)
+
+(** {1 The host} *)
+
+(** The functions an instance calls ([Module.host], see engine/src/rmain.c
+    and lio.c). *)
+type host = {
+  lookup : string -> string list -> answer;
+  (** [lookup path exts]: the index of the first candidate found (path,
+      then path with each extension), see rmain.c; -1 if none. *)
+  lookup_nocase : string -> string list -> string option;
+  (** After lookup failed: a name matching a candidate when ignoring
+      case. *)
+  lookup_size : unit -> int;
+  (** The size of the file found by the last lookup. *)
+  fetch : int -> int -> int;
+  (** [fetch ptr size]: its contents copied at ptr (at most size bytes);
+      1 if done. *)
+  poll : int -> int -> answer;
+  (** [poll reason cycle]: non-zero to stop. *)
+  minted : Jstr.t array -> Jstr.t option -> answer;
+  (** [minted args data]: latexminted run (lio_system), the size of its
+      answer. *)
+  minted_fetch : int -> int -> unit;
+  (** [minted_fetch ptr size]: the answer copied at ptr. *)
+}
+
+val set_host : t -> host -> unit
+(** [Module.host] *)
+
+val set_session : t -> fatal:(unit -> string option) -> set_fatal:(string option -> unit)
+  -> given:(unit -> int) -> unit
+(** [Module.session]: its properties [fatal] (the message of the last
+    fatal error, read and written by the glue) and [given] (the version of
+    the texts the engine has, read). *)
+
+val set_unwind : t -> unit
+(** [Module.Unwind]: the function that makes what the engine throws
+    through the wasm frames when it abandons a cycle ([{ unwind: true,
+    reason, message }]). *)
+
+val unwind_reason : Js_error.t -> int option
+(** The reason of an error made by Unwind, None for another error. *)
+
+val unwind_message : Js_error.t -> string
+(** The message of an error made by Unwind. *)
+
+(** {1 The memory} *)
+
+val heap : t -> Brr.Tarray.uint8
+(** [HEAPU8]: the memory now (another view once it grows). *)
+
+val malloc : t -> int -> int
+val alloc_buffer : t -> int -> int
+(** (0 when it fails) *)
+
+val free_buffer : t -> int -> unit
+
+type stack
+val stack_save : t -> stack
+val stack_restore : t -> stack -> unit
+
+val utf8_to_string : t -> int -> Jstr.t
+(** The C string at ptr. *)
+
+(** {1 The exports of the engine (rmain.c)} *)
+
+val tex_start : t -> int -> int -> int -> int -> int Fut.or_error
+(** [tex_start fmt fmt_size name time]: runs (suspending), and returns
+    tex_failed, tex_done or tex_restart; an exception, or what Unwind
+    made, as an error. *)
+
+val tex_resume : t -> int Fut.or_error
+(** After an Unwind: goes on, as tex_start. *)
+
+val tex_seed_output : t -> int -> int -> int -> unit
+(** [tex_seed_output path ptr size] *)
+
+val tex_outputs : t -> int
+(** The files TeX wrote: their table. *)
+
+val tex_set_file : t -> int -> int -> int -> int
+(** [tex_set_file path ptr size]: 1 if it invalidates part of the run. *)
+
+val tex_patch_file : t -> int -> int -> int -> int -> int -> int
+(** [tex_patch_file path from to ptr size]: 1 if it invalidates part of
+    the run, negative if the file cannot be patched. *)
+
+val has_tex_query : t -> bool
+val tex_query : t -> int -> int -> int -> int -> int -> int -> int
+(** [tex_query kind path line column arg flag]: the answer. *)
+
+val tex_set_version : t -> int -> unit
+(** (nothing when the engine has no tex_set_version) *)
+
+val tex_set_cursor : t -> int -> int -> unit
+(** [tex_set_cursor path offset] *)
+
+val tex_set_memory_limit : t -> int -> unit
+(** In MB. *)
+
+(** {1 The exports of xdvipdfmx} *)
+
+val xdvipdfmx_export : t -> int -> int -> float -> int -> int Fut.or_error
+(** [xdvipdfmx_export ptr size time compress] (suspending): non-zero when
+    it failed. *)
+
+val xdvipdfmx_log : t -> int
+val xdvipdfmx_pdf : t -> int
+val xdvipdfmx_pdf_size : t -> int

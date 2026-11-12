@@ -24,23 +24,17 @@
 
 type bytes = Brr.Tarray.uint8
 
-let global = Jv.global
+module M = Engine_module
+module Msg = Engine_messages
+
 let console_log s = Brr.Console.log [ Jstr.v s ]
-let now () = Jv.to_float (Jv.call (Jv.get global "performance") "now" [||])
-let date_now () = Jv.to_float (Jv.call (Jv.get global "Date") "now" [||])
+let now () = Brr.Performance.now_ms Brr.G.performance
+let date_now = Js_date.now
+let post = Msg.post
 
-(* postMessage({ fields }, transfer) *)
-let post ?(transfer = []) fields =
-  ignore (Jv.apply (Jv.get global "postMessage") [| Jv.obj fields; Jv.of_list Fun.id transfer |])
-
-let param name =
-  (* (or those of texpresso_params: a worker made from a blob, as in the
-     VS Code extension, has no query) *)
-  let given = Jv.get global "texpresso_params" in
-  if Jv.is_some given && Jv.is_some (Jv.get given name) then Some (Jv.to_string (Jv.get given name))
-  else
-    let params = Jv.new' (Jv.get global "URLSearchParams") [| Jv.get (Jv.get global "location") "search" |] in
-    Jv.to_option Jv.to_string (Jv.call params "get" [| Jv.of_string name |])
+(* (or those of texpresso_params: a worker made from a blob, as in the VS
+   Code extension, has no query) *)
+let param = Msg.param
 
 
 (* A Map of JavaScript: its keys in the order they were first set *)
@@ -69,25 +63,19 @@ let user_files : bytes Ordered.t = Ordered.create ()
 (* The version of the texts in user_files (of the last 'files' or 'patch') *)
 let files_version = ref 0
 
-(* Object.entries of a message's object *)
-let entries o = Jv.to_list (fun e -> Jv.to_string (Jv.Jarray.get e 0), Jv.Jarray.get e 1)
-    (Jv.call (Jv.get global "Object") "entries" [| o |])
-let contents v : bytes = if Js.Str.equal (Jv.typeof v) (Jstr.v "string") then Js.encode (Jv.to_jstr v) else Brr.Tarray.of_jv v
+let contents : Msg.contents -> bytes = function Text t -> Js.encode t | Bytes b -> b
 
-let update_files data =
-  let put = Jv.get data "put" and remove = Jv.get data "remove" in
-  if not (Jv.is_none put) then List.iter (fun (path, c) -> Ordered.set user_files path (contents c)) (entries put);
-  if not (Jv.is_none remove) then List.iter (Ordered.remove user_files) (Jv.to_list Jv.to_string remove)
+let update_files put remove =
+  List.iter (fun (path, c) -> Ordered.set user_files path (contents c)) put;
+  List.iter (Ordered.remove user_files) remove
 
 (* Edits of a text file: (from, to, bytes) replacing byte ranges of the
    current contents, in increasing order. *)
-type edit = int * int * bytes
-let edits_of v : edit list =
-  Jv.to_list (fun e -> Jv.to_int (Jv.Jarray.get e 0), Jv.to_int (Jv.Jarray.get e 1), Brr.Tarray.of_jv (Jv.Jarray.get e 2)) v
+type edit = Msg.edit
 
 let patch_file path (edits : edit list) =
   match Ordered.find user_files path with
-  | None -> Jv.throw (Jstr.v ("patch of an unknown file: " ^ path))
+  | None -> Js_error.throw ("patch of an unknown file: " ^ path)
   | Some old ->
     let len = List.fold_left (fun n (from, to_, text) -> n + Brr.Tarray.length text - (to_ - from)) (Brr.Tarray.length old) edits in
     let data = Brr.Tarray.create Brr.Tarray.Uint8 len in
@@ -102,70 +90,33 @@ let patch_file path (edits : edit list) =
     Brr.Tarray.set_tarray data ~dst:!dst (Brr.Tarray.sub ~start:!src old);
     Ordered.set user_files path data
 
-(* A bundle of config.js: its addresses resolved *)
-type bundle = {
-  name : string;
-  files : string;
-  list : string;
-  deps : string option;
-  format : string;
-  luatex_format : string option;
-  luatex_cache : string option;
-}
-
-let bundle_of_js b =
-  let s k = Jv.to_string (Jv.get b k) and o k = Jv.to_option Jv.to_string (Jv.get b k) in
-  { name = s "name"; files = s "files"; list = s "list"; deps = o "deps"; format = s "format";
-    luatex_format = o "luatexFormat"; luatex_cache = o "luatexCache" }
-
 let page_only name = Filename.check_suffix name ".pfb" || Filename.check_suffix name ".enc" || name = "pdftex.map"
 let font name =
   let l = String.lowercase_ascii name in
   List.exists (Filename.check_suffix l) [ ".tfm"; ".otf"; ".ttf"; ".ttc"; ".otc" ]
 
 let share_font name data =
-  if font name then post [| "cmd", Jv.of_string "file"; "name", Jv.of_string name; "data", Brr.Tarray.to_jv data |]
-
-(* An error of JavaScript, its message and stack *)
-let error_fields (e : Jv.Error.t) =
-  [| "message", Jv.of_jstr (Jv.Error.message e); "stack", Jv.of_jstr (Jv.Error.stack e) |]
-let error_of_exn = function
-  | Jv.Error e -> e
-  | e -> Jv.Error.v (Jstr.v (Printexc.to_string e))
+  if font name then post (File { name; data })
 
 (* An answer to the engine: now, or a promise of it (JSPI) *)
-type answer = Now of int | Later of Jv.Promise.t
+type answer = M.answer = Now of int | Later of int M.Promise.t
 
-let answer_jv = function Now n -> Jv.of_int n | Later p -> p
-let promise_of = function Now n -> Jv.Promise.resolve (Jv.of_int n) | Later p -> p
-let then_ p f = Later (Jv.Promise.bind p (fun v -> promise_of (f v)))
-let promise_of_fut (fut : 'a Fut.t) : Jv.Promise.t =
-  Jv.Promise.create (fun resolve _ -> Fut.await fut (fun x -> resolve (Jv.repr x)))
+let promise_of = function Now n -> M.Promise.resolve n | Later p -> p
+let then_ p f = Later (M.Promise.bind p (fun v -> promise_of (f v)))
 
 (* Yields without the 4 ms clamping of nested timers. *)
-let yielded : (unit -> unit) Queue.t = Queue.create ()
-let channel = lazy (
-  let c = Jv.new' (Jv.get global "MessageChannel") [||] in
-  Jv.set (Jv.get c "port1") "onmessage" (Jv.callback ~arity:1 (fun _ -> (Queue.pop yielded) ()));
-  c)
-let yield_task () =
-  Jv.Promise.create (fun resolve _ ->
-      Queue.push (fun () -> resolve Jv.undefined) yielded;
-      ignore (Jv.call (Jv.get (Lazy.force channel) "port2") "postMessage" [| Jv.of_int 0 |]))
+let yield_task = M.Promise.next_task
 
 (* ---------------------------------------------------------------
    The engine's memory *)
 
-let heap m : bytes = Brr.Tarray.of_jv (Jv.get m "HEAPU8")
-let mcall m f args = Jv.call m f (Array.map Jv.of_int args)
-let mint m f args = Jv.to_int (mcall m f args)
-let alloc m n = mint m "_alloc_buffer" [| n |]
-let free m p = ignore (mcall m "_free_buffer" [| p |])
+let heap = M.heap
+let alloc = M.alloc_buffer
+let free = M.free_buffer
 
 let u32 (h : bytes) p = Js.byte h p lor (Js.byte h (p + 1) lsl 8) lor (Js.byte h (p + 2) lsl 16) lor (Js.byte h (p + 3) lsl 24)
 let set_u32 (b : bytes) p v =
-  let a = Brr.Tarray.to_jv b in
-  for i = 0 to 3 do Jv.Jarray.set a (p + i) (Jv.of_int ((v lsr (8 * i)) land 255)) done
+  for i = 0 to 3 do Uint8.set b (p + i) ((v lsr (8 * i)) land 255) done
 
 (* f of a copy of bytes in the engine's memory (at least a byte) *)
 let with_bytes m (data : bytes) f =
@@ -181,7 +132,7 @@ let with_string m s f =
   let ptr = alloc m (n + 1) in
   let h = heap m in
   Brr.Tarray.set_tarray h ~dst:ptr bytes;
-  Jv.Jarray.set (Brr.Tarray.to_jv h) (ptr + n) (Jv.of_int 0);
+  Uint8.set h (ptr + n) 0;
   Fun.protect ~finally:(fun () -> free m ptr) (fun () -> f ptr)
 
 (* ---------------------------------------------------------------
@@ -228,8 +179,8 @@ type patch = { path : string; edits : edit list; version : int option }
 
 (* The engine side of a run: answers polls and forwards file changes. *)
 type session = {
-  m : Jv.t;
-  mutable id : Jv.t;
+  m : M.t;
+  mutable id : Msg.id;
   mutable live : bool;                       (* tex_start is running (possibly suspended) *)
   mutable state : string;                    (* running, done, paused, failed, typing, shown *)
   mutable wake : (int -> unit) option;       (* resolves a suspended poll *)
@@ -254,7 +205,7 @@ type session = {
 }
 
 let new_session m = {
-  m; id = Jv.null; live = false; state = "running"; wake = None; stop_requested = false; last_yield = now ();
+  m; id = Msg.no_id; live = false; state = "running"; wake = None; stop_requested = false; last_yield = now ();
   loop = (-1, 0.); fatal = None; held = []; held_base = Js.Strings.create 8; held_since = 0.; held_cursor = None;
   last_edit = 0.; recheck = None; recheck_timer = 0; whole = false; changed_since = None; outputs = None;
   given = !files_version; drawn = (fun () -> ());
@@ -264,14 +215,14 @@ let new_session m = {
 let seed_outputs s seeds =
   List.iter (fun (path, data) ->
       with_string s.m path (fun path_ptr ->
-          with_bytes s.m data (fun ptr n -> ignore (mcall s.m "_tex_seed_output" [| path_ptr; ptr; n |]))))
+          with_bytes s.m data (fun ptr n -> M.tex_seed_output s.m path_ptr ptr n)))
     seeds
 
 (* The files TeX wrote, as they are now: f path data, data a view of the
    memory of the engine *)
 let read_outputs s f =
   let h = heap s.m in
-  let p = ref (mint s.m "_tex_outputs" [||]) in
+  let p = ref (M.tex_outputs s.m) in
   let next () = let n = u32 h !p in p := !p + 4; n in
   for _ = 1 to next () do
     let n = next () in
@@ -297,61 +248,45 @@ let same (a : bytes) (b : bytes) =
 module Made_caches = struct
   let key : string option ref = ref None
 
-  let request req : (Jv.t, Jv.t) result Fut.t =
-    let fut, set = Fut.create () and settled = ref false in
-    let set x = if not !settled then begin settled := true; set x end in
-    Jv.set req "onsuccess" (Jv.callback ~arity:1 (fun _ -> set (Ok (Jv.get req "result")); Jv.undefined));
-    Jv.set req "onerror" (Jv.callback ~arity:1 (fun _ -> set (Error (Jv.get req "error")); Jv.undefined));
-    fut
-
-  let db = lazy (
-    match Jv.call (Jv.get global "indexedDB") "open" [| Jv.of_string "texpresso-luatex-caches"; Jv.of_int 1 |] with
-    | exception Jv.Error e -> Fut.return (Error (Jv.of_error e))
-    | req ->
-      Jv.set req "onupgradeneeded" (Jv.callback ~arity:1 (fun _ ->
-          ignore (Jv.call (Jv.get req "result") "createObjectStore" [| Jv.of_string "files" |]);
-          Jv.undefined));
-      request req)
+  let db = lazy (Indexed_db.open_ "texpresso-luatex-caches" 1 ~stores:[ "files" ])
 
   (* The store of the files, in a transaction of its own *)
   let store mode =
     Fut.map (fun db -> Result.bind db (fun db ->
-        try Ok (Jv.call (Jv.call db "transaction" [| Jv.of_string "files"; Jv.of_string mode |])
-                  "objectStore" [| Jv.of_string "files" |])
-        with Jv.Error e -> Error (Jv.of_error e)))
+        try Ok (Indexed_db.store db "files" mode)
+        with Js_error.Error e -> Error e))
       (Lazy.force db)
 
   let warn what e = Brr.Console.warn [ Jstr.v ("Worker: " ^ what ^ ":"); e ]
-  let range f args = Jv.call (Jv.get global "IDBKeyRange") f args
-  let file_key key path = Jv.of_jv_array [| Jv.of_string key; path |]
+  let file_key key path : Indexed_db.key = Arr [ Str key; path ]
 
   (* [key, path] → contents, into [files] (not over theirs) *)
   let load files =
     match !key with
     | None -> Fut.return ()
     | Some key ->
-      Fut.bind (store "readwrite") (function
+      Fut.bind (store `Readwrite) (function
           | Error e -> warn "the caches of LuaTeX of earlier sessions" e; Fut.return ()
           | Ok st ->
             try
               (* ([key, []]: after the keys [key, path]) *)
-              let after = file_key key (Jv.Jarray.create 0) in
-              ignore (Jv.call st "delete" [| range "upperBound" [| Jv.of_jv_array [| Jv.of_string key |]; Jv.true' |] |]);
-              ignore (Jv.call st "delete" [| range "lowerBound" [| after; Jv.true' |] |]);
-              let r = range "bound" [| file_key key (Jv.of_string ""); after; Jv.false'; Jv.true' |] in
-              let keys = request (Jv.call st "getAllKeys" [| r |]) and values = request (Jv.call st "getAll" [| r |]) in
+              let after = file_key key (Arr []) in
+              Indexed_db.delete st (Indexed_db.upper_bound (Arr [ Str key ]) ~open_:true);
+              Indexed_db.delete st (Indexed_db.lower_bound after ~open_:true);
+              let r = Indexed_db.bound (file_key key (Str "")) after ~lower_open:false ~upper_open:true in
+              let keys = Indexed_db.get_all_keys st r and values = Indexed_db.get_all st r in
               Fut.bind keys (fun keys -> Fut.map (fun values ->
                   match keys, values with
                   | Ok keys, Ok values ->
-                    let n = Jv.Jarray.length keys in
+                    let n = Array.length keys in
                     for i = 0 to n - 1 do
-                      let path = Jv.to_string (Jv.Jarray.get (Jv.Jarray.get keys i) 1) in
+                      let path = match keys.(i) with Arr [ _; Str path ] -> path | _ -> "" in
                       if not (Js.Strings.mem files path) then
-                        Js.Strings.replace files path (Brr.Tarray.of_jv (Jv.Jarray.get values i))
+                        Js.Strings.replace files path values.(i)
                     done;
                     if n > 0 then console_log (Printf.sprintf "Worker: %d caches of LuaTeX from earlier sessions" n)
                   | Error e, _ | _, Error e -> warn "the caches of LuaTeX of earlier sessions" e) values)
-            with Jv.Error e -> warn "the caches of LuaTeX of earlier sessions" (Jv.of_error e); Fut.return ())
+            with Js_error.Error e -> warn "the caches of LuaTeX of earlier sessions" e; Fut.return ())
 
   (* The caches a run made, already in [files] *)
   let save files made =
@@ -367,12 +302,11 @@ module Made_caches = struct
     match !key, List.filter kept made with
     | None, _ | _, [] -> ()
     | Some key, made ->
-      Fut.await (store "readwrite") (function
+      Fut.await (store `Readwrite) (function
           | Error e -> warn "the caches of LuaTeX not kept" e
           | Ok st ->
-            try List.iter (fun (path, data) ->
-                ignore (Jv.call st "put" [| Brr.Tarray.to_jv data; file_key key (Jv.of_string path) |])) made
-            with Jv.Error e -> warn "the caches of LuaTeX not kept" (Jv.of_error e))
+            try List.iter (fun (path, data) -> Indexed_db.put st data (file_key key (Str path))) made
+            with Js_error.Error e -> warn "the caches of LuaTeX not kept" e)
 end
 
 (* The files TeX wrote (.aux, .toc...), to the page each time the document
@@ -388,7 +322,7 @@ let post_outputs engine_files s =
       | Some old when same old data -> Ordered.set outputs path old
       | _ ->
         let copy = Brr.Tarray.slice data in
-        put := (path, Brr.Tarray.to_jv copy) :: !put;
+        put := (path, copy) :: !put;
         Ordered.set outputs path copy);
   let remove = match s.outputs with
     | Some o -> List.filter (fun path -> not (Ordered.mem outputs path)) (Ordered.keys o)
@@ -396,13 +330,12 @@ let post_outputs engine_files s =
   List.iter (fun (path, data) -> Js.Strings.replace engine_files path data) !made;
   Made_caches.save engine_files !made;
   s.outputs <- Some outputs;
-  post [| "cmd", Jv.of_string "outputs"; "id", s.id; "put", Jv.obj (Array.of_list (List.rev !put));
-          "remove", Jv.of_list Jv.of_string remove; "all", Jv.of_bool first |]
+  post (Outputs { id = s.id; put = List.rev !put; remove; all = first })
 
 (* Returns 1 if the change invalidates part of the run. *)
 let set_file s path data =
   with_string s.m path (fun path_ptr ->
-      with_bytes s.m data (fun ptr n -> mint s.m "_tex_set_file" [| path_ptr; ptr; n |]))
+      with_bytes s.m data (fun ptr n -> M.tex_set_file s.m path_ptr ptr n))
 
 (* Returns 1 if the edits invalidate part of the run. They are applied from
    the last one, so that offsets stay valid; if the engine cannot patch the
@@ -412,7 +345,7 @@ let patch_engine_file ?(whole = fun () -> ()) s path (edits : edit list) =
       let rec go invalidated = function
         | [] -> invalidated
         | (from, to_, text) :: rest ->
-          let r = with_bytes s.m text (fun ptr n -> mint s.m "_tex_patch_file" [| path_ptr; from; to_; ptr; n |]) in
+          let r = with_bytes s.m text (fun ptr n -> M.tex_patch_file s.m path_ptr from to_ ptr n) in
           if r < 0 then begin
             whole ();
             set_file s path (Option.get (Ordered.find user_files path))
@@ -422,14 +355,10 @@ let patch_engine_file ?(whole = fun () -> ()) s path (edits : edit list) =
 
 (* A question of the editor about the document, at a place of it (see
    tex_query in engine/src/rmain.c): the fields of the answer *)
-let query s data =
-  let get k = Jv.get data k in
-  let arg = if Jv.is_undefined (get "arg") then "" else Jv.to_string (get "arg") in
-  let flag = if Jv.is_undefined (get "flag") then 0 else Jv.to_int (get "flag") in
-  with_string s.m (Jv.to_string (get "path")) (fun path_ptr ->
+let query s ~kind ~path ~line ~column ~arg ~flag =
+  with_string s.m path (fun path_ptr ->
       with_string s.m arg (fun arg_ptr ->
-          let p = mint s.m "_tex_query" [| Jv.to_int (get "kind"); path_ptr; Jv.to_int (get "line");
-                                           Jv.to_int (get "column"); arg_ptr; flag |] in
+          let p = M.tex_query s.m kind path_ptr line column arg_ptr flag in
           let h = heap s.m in
           let n = u32 h p in
           let fields = Jstr.cuts ~sep:(Jstr.v "\000") (Js.decode (Brr.Tarray.sub ~start:(p + 4) ~stop:(p + 4 + n) h)) in
@@ -440,7 +369,7 @@ let query s data =
    clock it reads in them (tex_set_version, ui/edits.js) *)
 let give s version =
   s.given <- version;
-  if not (Jv.is_none (Jv.get s.m "_tex_set_version")) then ignore (mcall s.m "_tex_set_version" [| version |])
+  M.tex_set_version s.m version
 
 (* Whether a new edit waits: the engine is running, and edits have kept the
    page shown from being finished for a while *)
@@ -453,7 +382,7 @@ let holding s =
    engine keeps a snapshot before that line, for the next edits) *)
 let rec set_cursor s path offset =
   if not (List.is_empty s.held) || holding s then s.held_cursor <- Some (path, offset)
-  else with_string s.m path (fun ptr -> ignore (mcall s.m "_tex_set_cursor" [| ptr; offset |]))
+  else with_string s.m path (fun ptr -> M.tex_set_cursor s.m ptr offset)
 
 (* The held edits, to the engine: true if they invalidate part of the run.
    A file patched whole has the later edits already. *)
@@ -500,16 +429,16 @@ let stop s =
 
 let wait s state message =
   s.state <- state;
-  post (Array.append message [| "id", s.id |]);
-  Later (Jv.Promise.create (fun resolve _ -> s.wake <- Some (fun v -> resolve (Jv.of_int v))))
+  post (message s.id);
+  Later (M.Promise.create (fun resolve _ -> s.wake <- Some resolve))
 
 (* Changes from the page. The engine rolls back when it next polls; a
    waiting engine is woken up only if the change affects the run. In a
    burst, edits are held (see hold_in_bursts).
    before: the text of the file patched before the patch *)
-let update s ?(put = Jv.undefined) ?patch ?before () =
+let update s ?(put = []) ?patch ?before () =
   s.last_edit <- now ();
-  let files = if Jv.is_none put then [] else List.map fst (entries put) in
+  let files = List.map fst put in
   match patch, before with
   | Some p, Some before when List.is_empty files && holding s ->
     if not (Js.Strings.mem s.held_base p.path) then Js.Strings.replace s.held_base p.path before;
@@ -532,7 +461,7 @@ let update s ?(put = Jv.undefined) ?patch ?before () =
       if !invalidated then resume s 0
       (* Waiting after the pages shown, for the typing to stop: longer *)
       else if s.state = "typing" then Option.iter (fun f -> f ()) s.recheck
-      else post [| "cmd", Jv.of_string "unchanged"; "id", s.id |]
+      else post (Unchanged s.id)
     end
 
 (* After page, the last in the viewport: waits while the user types, and in
@@ -545,8 +474,8 @@ let wait_shown s page =
     if not (stays ()) && typing () <= 0. then Now 0
     else begin
       let said = ref false and idle_since = ref None in
-      Later (Jv.Promise.create (fun resolve _ ->
-          s.wake <- Some (fun v -> resolve (Jv.of_int v));
+      Later (M.Promise.create (fun resolve _ ->
+          s.wake <- Some resolve;
           let recheck () =
             Brr.G.stop_timer s.recheck_timer;
             let left = typing () in
@@ -554,17 +483,17 @@ let wait_shown s page =
               s.state <- "typing";
               if Option.is_none !idle_since then begin
                 idle_since := Some (now ());
-                post [| "cmd", Jv.of_string "typing"; "id", s.id; "page", Jv.of_int page |]
+                post (Typing { id = s.id; page })
               end;
               s.recheck_timer <- Brr.G.set_timeout ~ms:(int_of_float (Float.ceil left))
                   (fun () -> Option.iter (fun f -> f ()) s.recheck)
             end else if stays () then begin
               s.state <- "shown";
-              if not !said then post [| "cmd", Jv.of_string "shown"; "id", s.id; "page", Jv.of_int page |];
+              if not !said then post (Shown { id = s.id; page });
               said := true
             end else begin
               Option.iter (fun since ->
-                  post [| "cmd", Jv.of_string "idled"; "id", s.id; "ms", Jv.of_float (now () -. since) |])
+                  post (Idled { id = s.id; ms = now () -. since }))
                 !idle_since;
               resume s 0
             end in
@@ -574,8 +503,8 @@ let wait_shown s page =
   end
 
 let wait_drawn s page =
-  post [| "cmd", Jv.of_string "page"; "id", s.id; "page", Jv.of_int page |];
-  Jv.Promise.create (fun resolve _ ->
+  post (Page { id = s.id; page });
+  M.Promise.create (fun resolve _ ->
       let timer = ref 0 in
       s.drawn <- (fun () ->
           Brr.G.stop_timer !timer;
@@ -583,18 +512,17 @@ let wait_drawn s page =
           s.last_yield <- now ();
           (* Shown: the edits held go on (the engine rolls back for them) *)
           ignore (finished_shown s);
-          resolve (Jv.of_int (if s.stop_requested then 1 else 0)));
+          resolve (if s.stop_requested then 1 else 0));
       timer := Brr.G.set_timeout ~ms:page_wait_ms (fun () -> s.drawn ()))
 
 (* ---------------------------------------------------------------
    The worker *)
 
 let main bundles default_bundle =
-  let bundle =
-    let get name = Jv.to_option Fun.id (Jv.call bundles "get" [| name |]) in
-    bundle_of_js (match get (match param "bundle" with Some b -> Jv.of_string b | None -> Jv.null) with
-        | Some b -> b
-        | None -> Option.get (get default_bundle)) in
+  let bundle : Msg.bundle =
+    match Msg.bundle bundles (param "bundle") with
+    | Some b -> b
+    | None -> Option.get (Msg.bundle bundles (Some default_bundle)) in
   (* The engine (`worker.js?engine=luatex`: LuaLaTeX, with the format of the
      bundle for it; XeLaTeX otherwise) *)
   let luatex = (match param "engine" with Some "luatex" -> true | _ -> false) && Option.is_some bundle.luatex_format in
@@ -603,10 +531,10 @@ let main bundles default_bundle =
   (* name → address of its folder. Files are downloaded once it is known:
      TeX starts after it, prefetching waits for it. *)
   let bundle_list = ref (match Prefetch.parse_list "" "" with Ok l -> l | Error _ -> assert false) in
-  let bundle_set : (Prefetch.list, Jv.Error.t) result Fut.t =
+  let bundle_set : Prefetch.list Fut.or_error =
     Fut.map (function
         | Ok l -> bundle_list := l; Ok l
-        | Error msg -> Error (Jv.Error.v (Jstr.v msg)))
+        | Error msg -> Error (Js_error.v msg))
       (Prefetch.load_list ~delays:Prefetch.startup_delays ~list:bundle.list ~files:bundle.files ()) in
   let file_url name = Prefetch.file_url !bundle_list name in
 
@@ -617,7 +545,7 @@ let main bundles default_bundle =
   let download_failed name detail =
     Brr.Console.error [ Jstr.v (Printf.sprintf "Bundle: %s: %s, after %d attempts" (file_url name) detail
                                   (List.length Prefetch.retry_delays + 1)) ];
-    post [| "cmd", Jv.of_string "network"; "name", Jv.of_string name; "detail", Jv.of_string detail |] in
+    post (Network { name; detail }) in
 
   (* Downloads ahead (see ui/prefetch.js and make-prefetch.py): the startup
      set, the packages named in the preamble, and with each file the files it
@@ -638,7 +566,7 @@ let main bundles default_bundle =
   let report_ms = 200 in
   let reported = ref (None, 0) and report_timer = ref None in
   let downloads (name, count) =
-    [| "cmd", Jv.of_string "downloads"; "name", Js.nullable Jv.of_string name; "count", Jv.of_int count |] in
+    Msg.Downloads { name; count } in
   let report_downloads ~name ~count =
     let now_ = not (Option.equal String.equal name (fst !reported)) || (count = 0) <> (snd !reported = 0) in
     reported := (name, count);
@@ -661,15 +589,15 @@ let main bundles default_bundle =
             let files = List.filter (Js.Strings.mem set.folders) files in
             Prefetch.want prefetcher (List.filter (fun f -> not (page_only f)) files);
             let page = List.filter page_only files in
-            if not (List.is_empty page) then post [| "cmd", Jv.of_string "prefetch"; "names", Jv.of_list Jv.of_string page |]) in
+            if not (List.is_empty page) then post (Prefetch page)) in
   let bundle_deps : unit Fut.t =
     let text = match bundle.deps with
       | None -> Fut.return ""
       | Some url ->
         Fut.map (function Ok t -> t | Error _ -> "")
-          (Fut.bind (Js.await_js (Jv.apply (Jv.get global "fetch") [| Jv.of_string url |])) (function
-               | Ok resp when Jv.to_bool (Jv.get resp "ok") ->
-                 Fut.map (Result.map Jv.to_string) (Js.await_js (Jv.call resp "text" [||]))
+          (Fut.bind (Brr_io.Fetch.url (Jstr.v url)) (function
+               | Ok resp when Brr_io.Fetch.Response.ok resp ->
+                 Fut.map (Result.map Jstr.to_string) (Brr_io.Fetch.Body.text (Brr_io.Fetch.Response.as_body resp))
                | Ok _ -> Fut.return (Ok "")
                | Error e -> Fut.return (Error e))) in
     Fut.map (fun text ->
@@ -690,8 +618,9 @@ let main bundles default_bundle =
   let prefetch_preambles put =
     List.iter (fun (path, c) ->
         if Js.test tex_re (Jstr.v path) then begin
-          let text = if Js.Str.equal (Jv.typeof c) (Jstr.v "string") then Jv.to_jstr c
-            else let b = Brr.Tarray.of_jv c in Js.decode (Brr.Tarray.sub ~start:0 ~stop:(Int.min 65536 (Brr.Tarray.length b)) b) in
+          let text = match (c : Msg.contents) with
+            | Text t -> t
+            | Bytes b -> Js.decode (Brr.Tarray.sub ~start:0 ~stop:(Int.min 65536 (Brr.Tarray.length b)) b) in
           if Js.test documentclass_re text then begin
             let files = Prefetch.preamble_files text in
             let key = String.concat " " files in
@@ -703,7 +632,7 @@ let main bundles default_bundle =
             end
           end
         end)
-      (entries put) in
+      put in
 
   let fetch_bundle_file name =
     follow name;
@@ -744,17 +673,17 @@ let main bundles default_bundle =
       (* Held edits instead of waiting: the engine goes on with them *)
       if reason = poll_done then begin
         s.whole <- false;
-        if finished_shown s then Now 0 else wait s "done" [| "cmd", Jv.of_string "done" |]
+        if finished_shown s then Now 0 else wait s "done" (fun id -> Done id)
       end
       else if reason = poll_failed then
         (if finished_shown s then Now 0
-         else wait s "failed" [| "cmd", Jv.of_string "failed"; "message", Js.nullable Jv.of_string s.fatal |])
+         else wait s "failed" (fun id -> Failed { id; message = s.fatal }))
       else begin
         let looping =
           if reason <> poll_expansion then None
           else if fst s.loop <> cycle then (s.loop <- (cycle, now_); None)
           else if now_ -. snd s.loop > loop_ms then
-            Some (if finished_shown s then Now 0 else wait s "paused" [| "cmd", Jv.of_string "paused"; "cycle", Jv.of_int cycle |])
+            Some (if finished_shown s then Now 0 else wait s "paused" (fun id -> Paused { id; cycle }))
           else None in
         match looping with
         | Some a -> a
@@ -769,7 +698,7 @@ let main bundles default_bundle =
               (* After the last page in the viewport: maybe a wait *)
               if float page >= !view_last && !view >= 0. && (!low_power || now_ -. s.last_edit < typing_idle_ms) then
                 Some (match drawn with
-                    | Some d -> then_ d (fun stop -> let stop = Jv.to_int stop in if stop <> 0 then Now stop else wait_shown s page)
+                    | Some d -> then_ d (fun stop -> if stop <> 0 then Now stop else wait_shown s page)
                     | None -> wait_shown s page)
               else Option.map (fun d -> Later d) drawn
             end in
@@ -800,9 +729,8 @@ let main bundles default_bundle =
         let on_data = function
           | None -> try_bundle candidates (i + 1)
           | Some data -> found := Some data; Now (n + i) in
-        then_ (promise_of_fut (fetch_bundle_file candidates.(i))) (fun v -> on_data (Obj.magic v : bytes option))
+        then_ (M.Promise.of_fut (fetch_bundle_file candidates.(i))) on_data
       end in
-    let exts v = Jv.to_list Jv.to_string v in
     let lookup path exts =
       found := None;
       let candidates = candidates path exts in
@@ -877,32 +805,28 @@ let main bundles default_bundle =
     let minted_fetch ptr size =
       Option.iter (fun a -> Brr.Tarray.set_tarray (heap m) ~dst:ptr (Brr.Tarray.sub ~start:0 ~stop:size a)) !minted_answer;
       minted_answer := None in
-    Jv.obj [|
-      "lookup", Jv.callback ~arity:2 (fun path e -> answer_jv (lookup (Jv.to_string path) (exts e)));
-      "lookupNocase", Jv.callback ~arity:2 (fun path e -> Js.nullable Jv.of_string (lookup_nocase (Jv.to_string path) (exts e)));
-      "lookupSize", Jv.callback ~arity:1 (fun _ -> Jv.of_int (match !found with Some d -> Brr.Tarray.length d | None -> 0));
-      "fetch", Jv.callback ~arity:5 (fun _ _ _ ptr size -> Jv.of_int (fetch (Jv.to_int ptr) (Jv.to_int size)));
-      "poll", Jv.callback ~arity:2 (fun reason cycle ->
+    { M.lookup; lookup_nocase;
+      lookup_size = (fun () -> match !found with Some d -> Brr.Tarray.length d | None -> 0);
+      fetch;
+      poll = (fun reason cycle ->
           match session with
-          | Some s -> answer_jv (poll s (Jv.to_int reason) (Jv.to_int cycle))
-          | None -> Jv.throw (Jstr.v "poll without a session"));
-      "minted", Jv.callback ~arity:2 (fun args data ->
-          let args = Jv.to_jstr_array args and data = Jv.to_option Jv.to_jstr data in
+          | Some s -> poll s reason cycle
+          | None -> Js_error.throw "poll without a session");
+      minted = (fun args data ->
           (* (a source missing: the engine waits for it, then runs again) *)
           let rec answer () =
             match minted args data with
             | n -> Now n
             | exception Minted.Need path ->
-              Later (Jv.Promise.create (fun resolve reject ->
+              Later (M.Promise.create_from (fun resolve reject ->
                   Fut.await (Minted.load path) (fun () ->
                       (* (another error: thrown to the engine, as before) *)
                       match answer () with
                       | a -> resolve (promise_of a)
-                      | exception Jv.Error e -> reject (Jv.repr e)
-                      | exception e -> reject (Jv.of_string (Printexc.to_string e))))) in
-          answer_jv (answer ()));
-      "mintedFetch", Jv.callback ~arity:2 (fun ptr size -> minted_fetch (Jv.to_int ptr) (Jv.to_int size); Jv.undefined);
-    |] in
+                      | exception e -> reject e))) in
+          answer ());
+      minted_fetch;
+    } in
 
 
   (* -------------------------------------------------------------
@@ -916,7 +840,7 @@ let main bundles default_bundle =
     Fut.map (fun { Prefetch.data; detail } ->
         match data with
         | Some d -> Ok d
-        | None -> Error (Jv.Error.v (Jstr.v (Printf.sprintf "%s: %s" url (Option.value detail ~default:"not found")))))
+        | None -> Error (Js_error.v (Printf.sprintf "%s: %s" url (Option.value detail ~default:"not found"))))
       (Prefetch.fetch_retrying ~delays:Prefetch.startup_delays url) in
   let format = fetch_required format_url in
 
@@ -936,7 +860,7 @@ let main bundles default_bundle =
           (Brr.Tarray.slice ~start:(!at + 512) ~stop:(Int.min (Brr.Tarray.length tar) (!at + 512 + size)) tar);
       at := !at + 512 + (size + 511) / 512 * 512
     done in
-  let engine_cache : (unit, Jv.Error.t) result Fut.t =
+  let engine_cache : unit Fut.or_error =
     match luatex, bundle.luatex_cache with
     | true, Some url ->
       Made_caches.key := Some url;
@@ -945,37 +869,22 @@ let main bundles default_bundle =
           | Error e -> Fut.return (Error e))
     | _ -> Fut.return (Ok ()) in
 
-  let compile_retrying url : (Jv.t, Jv.Error.t) result Fut.t =
+  let compile_retrying url : M.compiled Fut.or_error =
     (* (next to this script, as its imports: also when the worker is made
        from a blob, as in the webview of the VS Code extension) *)
     let url = Js.url url in
-    let wasm = Jv.get global "WebAssembly" in
     let n = List.length Prefetch.startup_delays in
     let rec attempt k =
-      let p = try Jv.call wasm "compileStreaming"
-                    [| Jv.apply (Jv.get global "fetch") [| Jv.of_string (Prefetch.retry_url url k) |] |]
-        with Jv.Error e -> Jv.Promise.reject e in
-      Fut.bind (Js.await_js p) (function
+      Fut.bind (M.compile_streaming (Prefetch.retry_url url k)) (function
           | Ok m -> Fut.return (Ok m)
           | Error e ->
             (* Not the network: the same again *)
-            if Jv.instanceof (Jv.repr e) ~cons:(Jv.get wasm "CompileError") || k = n then Fut.return (Error e)
+            if M.is_compile_error e || k = n then Fut.return (Error e)
             else begin
-              Brr.Console.warn [ Jstr.v (Printf.sprintf "%s: %s, trying again" url (Jstr.to_string (Jv.Error.message e))) ];
+              Brr.Console.warn [ Jstr.v (Printf.sprintf "%s: %s, trying again" url (Jstr.to_string (Js_error.message e))) ];
               Fut.bind (Fut.tick ~ms:(List.nth Prefetch.startup_delays k)) (fun () -> attempt (k + 1))
             end) in
     attempt 0 in
-  let instantiate_wasm compiled =
-    Jv.callback ~arity:2 (fun imports receive ->
-        (* (host_minted may wait for the sources of minted: a suspending
-           import, as the glue makes those of files and polls; JSPI
-           changes nothing in the wasm) *)
-        let env = Jv.get imports "env" in
-        let minted = Jv.get env "host_minted" in
-        if Jv.is_some minted then
-          Jv.set env "host_minted" (Jv.new' (Jv.get (Jv.get global "WebAssembly") "Suspending") [| minted |]);
-        ignore (Jv.call (Jv.call (Jv.get global "WebAssembly") "instantiate" [| compiled; imports |]) "then" [| receive |]);
-        Jv.obj [||]) in
 
   (* tex_start can only run once per instance, so each run gets a fresh one.
      The compiled module is shared: only instantiation is repeated. The last
@@ -986,16 +895,10 @@ let main bundles default_bundle =
   let build = engine_build ^ "-jspi" in
   let ( let* ) = Fut.Result_syntax.( let* ) in
   (* (an exception in a future would leave it pending: an error instead) *)
-  let guard f = try f () with e -> Fut.return (Error (error_of_exn e)) in
-  let session_js s =
-    let o = Jv.obj [||] in
-    Js.property o "fatal" ~get:(fun () -> Js.nullable Jv.of_string s.fatal)
-      ~set:(fun v -> s.fatal <- Jv.to_option Jv.to_string v; Jv.undefined);
-    Js.getter o "given" (fun () -> Jv.of_int s.given);
-    o in
-  let wasm : (unit -> (Jv.t * session, Jv.Error.t) result Fut.t, Jv.Error.t) result Fut.t =
+  let guard f = try f () with e -> Fut.return (Error (Js_error.of_exn e)) in
+  let wasm : (unit -> (M.t * session) Fut.or_error) Fut.or_error =
     let init =
-      let factory = Js.await_js (Js.import (Printf.sprintf "./%s.js" build)) in
+      let factory = M.import_factory (Printf.sprintf "./%s.js" build) in
       let compiled = compile_retrying (build ^ ".wasm") in
       let* factory = factory in
       let* compiled = compiled in
@@ -1003,28 +906,25 @@ let main bundles default_bundle =
       let* _ = format in (* ready when the engine is *)
       let* () = engine_cache in
       let instantiate () =
-        let options = Jv.obj [|
-            "printErr", Jv.callback ~arity:1 (fun text ->
-                Brr.Console.error [ text ];
-                Queue.push (Jstr.slice ~stop:200 (Jv.to_jstr text)) stderr_tail;
-                if Queue.length stderr_tail > 4 then ignore (Queue.pop stderr_tail);
-                Jv.undefined);
-            "instantiateWasm", instantiate_wasm compiled |] in
+        let print_err text =
+          Brr.Console.error [ text ];
+          Queue.push (Jstr.slice ~stop:200 text) stderr_tail;
+          if Queue.length stderr_tail > 4 then ignore (Queue.pop stderr_tail) in
         Fut.map (Result.map (fun m ->
             let s = new_session m in
-            Jv.set m "session" (session_js s);
-            Jv.set m "host" (make_host m set (Some s));
+            M.set_session m ~fatal:(fun () -> s.fatal) ~set_fatal:(fun f -> s.fatal <- f) ~given:(fun () -> s.given);
+            M.set_host m (make_host m set (Some s));
             m, s))
-          (Js.await_js (Jv.apply (Jv.get factory "default") [| options |])) in
+          (M.instantiate ~print_err factory compiled) in
       console_log "🟢 Worker: WASM runtime ready";
       (* Tell the main thread we are ready *)
-      post [| "cmd", Jv.of_string "ready" |];
+      post Ready;
       Fut.return (Ok instantiate) in
     Fut.map (fun r ->
         (match r with
          | Error e ->
-           Brr.Console.error [ Jv.of_string "❌ Worker: WASM init failed"; Jv.repr e ];
-           post (Array.append [| "cmd", Jv.of_string "error" |] (error_fields e))
+           Brr.Console.error [ Jstr.v "❌ Worker: WASM init failed"; e ];
+           post (Init_failed e)
          | Ok _ -> ());
         r)
       init in
@@ -1035,12 +935,12 @@ let main bundles default_bundle =
      export. Files are looked up as TeX's: it is linked with JSPI too, its
      export suspended while bundle files download. *)
   let xdvipdfmx = ref None in
-  let export_pdf (xdv : bytes) : (bytes option * Jstr.t, Jv.Error.t) result Fut.t =
+  let export_pdf (xdv : bytes) : (bytes option * Jstr.t) Fut.or_error =
     let module_ = match !xdvipdfmx with
       | Some m -> m
       | None ->
         let m =
-          let factory = Js.await_js (Js.import "./xdvipdfmx.js") in
+          let factory = M.import_factory "./xdvipdfmx.js" in
           let compiled = compile_retrying "xdvipdfmx.wasm" in
           let* factory = factory in
           let* compiled = compiled in
@@ -1050,19 +950,17 @@ let main bundles default_bundle =
         m in
     let* (factory, compiled) = module_ in
     let* set = bundle_set in
-    let* m = Js.await_js (Jv.apply (Jv.get factory "default") [| Jv.obj [| "instantiateWasm", instantiate_wasm compiled |] |]) in
+    let* m = M.instantiate factory compiled in
     guard @@ fun () ->
-    Jv.set m "host" (make_host m set None);
+    M.set_host m (make_host m set None);
     let n = Brr.Tarray.length xdv in
-    let ptr = mint m "_malloc" [| n |] in
+    let ptr = M.malloc m n in
     Brr.Tarray.set_tarray (heap m) ~dst:ptr xdv;
-    let* failed = Js.await_js (Jv.call m "_xdvipdfmx_export"
-                                 [| Jv.of_int ptr; Jv.of_int n; Jv.of_float (date_now () /. 1000.); Jv.of_int 1 |]) in
-    let failed = Jv.to_int failed in
-    let log = Jv.to_jstr (Jv.call m "UTF8ToString" [| mcall m "_xdvipdfmx_log" [||] |]) in
-    let at = mint m "_xdvipdfmx_pdf" [||] in
+    let* failed = M.xdvipdfmx_export m ptr n (date_now () /. 1000.) 1 in
+    let log = M.utf8_to_string m (M.xdvipdfmx_log m) in
+    let at = M.xdvipdfmx_pdf m in
     let pdf = if failed <> 0 then None
-      else Some (Brr.Tarray.slice ~start:at ~stop:(at + mint m "_xdvipdfmx_pdf_size" [||]) (heap m)) in
+      else Some (Brr.Tarray.slice ~start:at ~stop:(at + M.xdvipdfmx_pdf_size m) (heap m)) in
     Fut.return (Ok (pdf, log)) in
 
   (* -------------------------------------------------------------
@@ -1082,16 +980,10 @@ let main bundles default_bundle =
      most, the tables of the arena and its growth included. *)
   let memory_limit_mb = 1400 and max_restarts = 3 in
 
-  (* Thrown through the wasm frames when the engine abandons the current
-     cycle (dmain.c, the former driver); the run continues with tex_resume.
-     (An object with the field unwind.) *)
-  let unwind = Jv.callback ~arity:2 (fun reason message ->
-      Jv.obj [| "unwind", Jv.true'; "reason", reason; "message", message |]) in
-
-  let run m s fmt name : (int * bool * string option, Jv.Error.t) result Fut.t =
+  let run m s fmt name : (int * bool * string option) Fut.or_error =
     let n = Brr.Tarray.length fmt in
     let fmt_ptr = alloc m n in
-    if fmt_ptr = 0 then Fut.return (Error (Jv.Error.v (Jstr.v "Failed to allocate buffer for format.")))
+    if fmt_ptr = 0 then Fut.return (Error (Js_error.v "Failed to allocate buffer for format."))
     else begin
       Brr.Tarray.set_tarray (heap m) ~dst:fmt_ptr fmt;
       let time = int_of_float (Float.floor (date_now () /. 1000.)) in
@@ -1099,34 +991,37 @@ let main bundles default_bundle =
          pointer is restored and the engine resumes on the same heap: it
          rolls back to a snapshot, after waiting for a change in case of
          fatal error. *)
-      Jv.set m "Unwind" unwind;
-      let sp = Jv.call m "stackSave" [||] in
+      (* (thrown through the wasm frames when the engine abandons the
+         current cycle (dmain.c, the former driver); the run continues with
+         tex_resume) *)
+      M.set_unwind m;
+      let sp = M.stack_save m in
       let name_bytes = Js.encode (Jstr.v name) in
       let name_ptr = alloc m (Brr.Tarray.length name_bytes + 1) in
       Brr.Tarray.set_tarray (heap m) ~dst:name_ptr name_bytes;
-      Jv.Jarray.set (Brr.Tarray.to_jv (heap m)) (name_ptr + Brr.Tarray.length name_bytes) (Jv.of_int 0);
+      Uint8.set (heap m) (name_ptr + Brr.Tarray.length name_bytes) 0;
       (* (the engine reads the texts as they are now) *)
       give s !files_version;
       (* (the engine keeps the format, fmt_ptr: not freed) *)
       let rec loop call =
-        let p = try Jv.Promise.resolve (call ()) with Jv.Error e -> Jv.Promise.reject e in
-        Fut.bind (Js.await_js p) (function
-            | Ok result -> Fut.return (Ok (Jv.to_int result))
-            | Error e when Js.truthy (Jv.get (Jv.repr e) "unwind") ->
-              ignore (Jv.call m "stackRestore" [| sp |]);
-              let err = Jv.repr e in
-              s.fatal <- (if Jv.to_int (Jv.get err "reason") = unwind_fatal then Some (Jv.to_string (Jv.get err "message")) else None);
-              loop (fun () -> Jv.call m "_tex_resume" [||])
-            | Error e -> Fut.return (Error e)) in
+        Fut.bind (call ()) (function
+            | Ok result -> Fut.return (Ok result)
+            | Error e ->
+              match M.unwind_reason e with
+              | Some reason ->
+                M.stack_restore m sp;
+                s.fatal <- (if reason = unwind_fatal then Some (M.unwind_message e) else None);
+                loop (fun () -> M.tex_resume m)
+              | None -> Fut.return (Error e)) in
       Fut.map (Result.map (fun result ->
           let fatal = if result = tex_failed then s.fatal else None in
           console_log (Printf.sprintf "Start function returned: %d%s" result
                          (match fatal with Some f -> Printf.sprintf " (fatal: %s)" f | None -> ""));
           result, result = tex_done, fatal))
-        (loop (fun () -> mcall m "_tex_start" [| fmt_ptr; n; name_ptr; time |]))
+        (loop (fun () -> M.tex_start m fmt_ptr n name_ptr time))
     end in
 
-  let start instantiate fmt name id seeds : (bool * string option, Jv.Error.t) result Fut.t =
+  let start instantiate fmt name id seeds : (bool * string option) Fut.or_error =
     (* restarts in a row without an edit (passes of the document) *)
     let rec go ~restarted ~passes ~version seeds =
       let* (m, s) = instantiate () in
@@ -1136,12 +1031,12 @@ let main bundles default_bundle =
       s.live <- true;
       seed_outputs s seeds;
       Option.iter (fun (path, offset) -> set_cursor s path offset) !cursor;
-      ignore (mcall m "_tex_set_memory_limit" [| memory_limit_mb |]);
+      M.tex_set_memory_limit m memory_limit_mb;
       Queue.clear stderr_tail;
       Fut.bind (guard (fun () -> run m s fmt name)) (function
           | Error err ->
             s.live <- false;
-            let runtime = Jv.instanceof (Jv.repr err) ~cons:(Jv.get (Jv.get global "WebAssembly") "RuntimeError") in
+            let runtime = M.is_runtime_error err in
             if not runtime then Fut.return (Error err)
             else begin
               let memory = Queue.fold (fun acc l -> acc || Js.test out_of_memory l) false stderr_tail in
@@ -1150,10 +1045,10 @@ let main bundles default_bundle =
                 console_log (Printf.sprintf "Worker: out of memory (%d MB), restarting from scratch" mb);
                 go ~restarted:true ~passes ~version seeds
               end else begin
-                let failure = Jv.Error.v (if memory then Jstr.v "The engine ran out of memory" else Jv.Error.message err) in
+                let failure = Js_error.of_message (if memory then Jstr.v "The engine ran out of memory" else Js_error.message err) in
                 let tail = Jstr.concat ~sep:(Jstr.v "\n") (List.of_seq (Queue.to_seq stderr_tail)) in
-                Jv.set (Jv.repr failure) "stack"
-                  (Jv.of_jstr (Jstr.concat [ Jv.Error.stack err; Jstr.v (Printf.sprintf "\nmemory: %d MB\nstderr:\n" mb); tail ]));
+                Js_error.set_stack failure
+                  (Jstr.concat [ Js_error.stack err; Jstr.v (Printf.sprintf "\nmemory: %d MB\nstderr:\n" mb); tail ]);
                 Fut.return (Error failure)
               end
             end
@@ -1216,79 +1111,61 @@ let main bundles default_bundle =
      - { cmd: 'exported', id, pdf, log, message }  after { cmd: 'export', id, xdv }:
        the PDF (null if it failed), the messages of xdvipdfmx, or an error *)
   let live () = match !session with Some s when s.live -> Some s | _ -> None in
-  let version data = let v = Jv.get data "version" in if Jv.is_undefined v then None else Some (Jv.to_int v) in
-  let onmessage e =
-    let data = Jv.get e "data" in
-    if Js.truthy data then
-      let get k = Jv.get data k in
-      match Jv.to_string (get "cmd") with
-      | "files" ->
-        update_files data;
-        Option.iter (fun v -> files_version := v) (version data);
-        if Js.truthy (get "put") then prefetch_preambles (get "put");
-        Option.iter (fun s -> update s ~put:(get "put") ()) (live ())
-      | "patch" ->
-        let path = Jv.to_string (get "path") and edits = edits_of (get "edits") in
-        let before = Ordered.find user_files path in
-        patch_file path edits;
-        Option.iter (fun v -> files_version := v) (version data);
-        Option.iter (fun s -> update s ~patch:{ path; edits; version = version data } ?before ()) (live ())
-      (* The page shown, and the end of its display after a 'page' message *)
-      | "view" ->
-        view := Jv.to_float (get "page");
-        view_last := Jv.to_float (if Jv.is_none (get "last") then get "page" else get "last");
-        Option.iter (fun s -> Option.iter (fun f -> f ()) s.recheck) !session
-      (* Low power mode: the engine stops after the pages shown *)
-      | "power" ->
-        low_power := Js.truthy (get "low");
-        Option.iter (fun s -> Option.iter (fun f -> f ()) s.recheck) !session
-      (* The whole document wanted (the PDF), until it is finished *)
-      | "whole" ->
-        Option.iter (fun s -> s.whole <- true; Option.iter (fun f -> f ()) s.recheck) !session
-      | "drawn" -> Option.iter (fun s -> s.drawn ()) !session
-      | "cursor" ->
-        let path = Jv.to_string (get "path") and offset = Jv.to_int (get "offset") in
-        cursor := Some (path, offset);
-        Option.iter (fun s -> set_cursor s path offset) (live ())
-      | "start" ->
-        let id = get "id" in
-        if Option.is_some (live ()) then
-          post [| "cmd", Jv.of_string "error"; "id", id; "message", Jv.of_string "Engine is already running" |]
-        else begin
-          let seeds = if Jv.is_none (get "seeds") then [] else List.map (fun (p, d) -> p, Brr.Tarray.of_jv d) (entries (get "seeds")) in
-          let ready =
-            let* instantiate = wasm in
-            let* fmt = format in
-            Fut.return (Ok (instantiate, fmt)) in
-          Fut.await (Fut.bind ready (function
-              | Ok (instantiate, fmt) -> start instantiate fmt (Jv.to_string (get "name")) id seeds
-              | Error e -> Fut.return (Error e)))
-            (function
-              | Ok (success, fatal) ->
-                post [| "cmd", Jv.of_string "result"; "id", id; "success", Jv.of_bool success;
-                        "fatal", Js.nullable Jv.of_string fatal |]
-              | Error err ->
-                Option.iter (fun s -> s.live <- false) !session;
-                post (Array.append [| "cmd", Jv.of_string "error"; "id", id |] (error_fields err)))
-        end
-      | "stop" -> Option.iter stop (live ())
-      (* Completions and definitions (null: no engine to ask) *)
-      | "query" ->
-        let fields =
-          try match live () with
-            | Some s when not (Jv.is_none (Jv.get s.m "_tex_query")) -> Some (query s data)
-            | _ -> None
-          with e -> Brr.Console.warn [ Jv.of_string "query:"; Jv.repr (error_of_exn e) ]; None in
-        post [| "cmd", Jv.of_string "answer"; "qid", get "qid"; "fields", Js.nullable (Jv.of_list Jv.of_jstr) fields |]
-      | "export" ->
-        let id = get "id" in
-        Fut.await (try export_pdf (Brr.Tarray.of_jv (get "xdv")) with e -> Fut.return (Error (error_of_exn e))) (function
-            | Ok (pdf, log) ->
-              let pdf_jv = Js.nullable Brr.Tarray.to_jv pdf in
-              post ~transfer:(match pdf with Some p -> [ Brr.Tarray.Buffer.to_jv (Brr.Tarray.buffer p) ] | None -> [])
-                [| "cmd", Jv.of_string "exported"; "id", id; "pdf", pdf_jv; "log", Jv.of_jstr log |]
-            | Error e ->
-              post [| "cmd", Jv.of_string "exported"; "id", id; "pdf", Jv.null; "log", Jv.of_string "";
-                      "message", Jv.of_jstr (Jv.Error.message e) |])
-      | _ -> Brr.Console.warn [ Jv.of_string "Worker: unknown command"; data ] in
-  Jv.set global "onmessage" (Jv.callback ~arity:1 (fun e -> onmessage e; Jv.undefined))
+  let onmessage : Msg.message -> unit = function
+    | Files { put; remove; version } ->
+      update_files put remove;
+      Option.iter (fun v -> files_version := v) version;
+      if not (List.is_empty put) then prefetch_preambles put;
+      Option.iter (fun s -> update s ~put ()) (live ())
+    | Patch { path; edits; version } ->
+      let before = Ordered.find user_files path in
+      patch_file path edits;
+      Option.iter (fun v -> files_version := v) version;
+      Option.iter (fun s -> update s ~patch:{ path; edits; version } ?before ()) (live ())
+    (* The page shown, and the end of its display after a 'page' message *)
+    | View { page; last } ->
+      view := page;
+      view_last := last;
+      Option.iter (fun s -> Option.iter (fun f -> f ()) s.recheck) !session
+    (* Low power mode: the engine stops after the pages shown *)
+    | Power low ->
+      low_power := low;
+      Option.iter (fun s -> Option.iter (fun f -> f ()) s.recheck) !session
+    (* The whole document wanted (the PDF), until it is finished *)
+    | Whole ->
+      Option.iter (fun s -> s.whole <- true; Option.iter (fun f -> f ()) s.recheck) !session
+    | Drawn -> Option.iter (fun s -> s.drawn ()) !session
+    | Cursor { path; offset } ->
+      cursor := Some (path, offset);
+      Option.iter (fun s -> set_cursor s path offset) (live ())
+    | Start { id; name; seeds } ->
+      if Option.is_some (live ()) then post (Refused { id; message = "Engine is already running" })
+      else begin
+        let ready =
+          let* instantiate = wasm in
+          let* fmt = format in
+          Fut.return (Ok (instantiate, fmt)) in
+        Fut.await (Fut.bind ready (function
+            | Ok (instantiate, fmt) -> start instantiate fmt name id seeds
+            | Error e -> Fut.return (Error e)))
+          (function
+            | Ok (success, fatal) -> post (Result { id; success; fatal })
+            | Error err ->
+              Option.iter (fun s -> s.live <- false) !session;
+              post (Error { id; error = err }))
+      end
+    | Stop -> Option.iter stop (live ())
+    (* Completions and definitions (null: no engine to ask) *)
+    | Query { qid; kind; path; line; column; arg; flag } ->
+      let fields =
+        try match live () with
+          | Some s when M.has_tex_query s.m -> Some (query s ~kind ~path ~line ~column ~arg ~flag)
+          | _ -> None
+        with e -> Brr.Console.warn [ Jstr.v "query:"; Js_error.of_exn e ]; None in
+      post (Answer { qid; fields })
+    | Export { id; xdv } ->
+      Fut.await (try export_pdf xdv with e -> Fut.return (Error (Js_error.of_exn e))) (function
+          | Ok (pdf, log) -> post (Exported { id; pdf; log })
+          | Error e -> post (Export_failed { id; message = Js_error.message e }))
+    | Unknown data -> Brr.Console.warn [ Jstr.v "Worker: unknown command"; data ] in
+  Msg.on_message onmessage
