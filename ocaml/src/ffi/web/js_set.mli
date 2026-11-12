@@ -14,6 +14,3 @@ val length : t -> int
 
 val elements : t -> Jstr.t list
 (** In the order they came. *)
-
-val to_jv : t -> Jv.t
-(** The Set (for the sections not typed yet). *)

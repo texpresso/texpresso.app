@@ -11,17 +11,14 @@ val obj : (string * t) list -> t
 val register : string -> t -> unit
 (** [globalThis[name] = x] *)
 
-val of_jv : Jv.t -> t
-(** (for the bindings, and the sections not typed yet: their objects of
-    JavaScript) *)
-
-(* B2 group 6: an entry point *)
-
 val async : (unit -> unit Fut.or_error) -> t
 (** A function of JavaScript (its arguments ignored) that runs [f]: a
     promise of undefined, rejected with the error. *)
-(* B2 group 1: the objects made for JavaScript, to the sections not typed
-   yet *)
+
+(** {1 For the bindings} *)
+
+val of_jv : Jv.t -> t
+(** An object of JavaScript a binding made *)
 
 val to_jv : t -> Jv.t
-(** (for app_main.ml, the console, until it is typed) *)
+(** (Console_api: the objects of Project_api in window.texpresso) *)

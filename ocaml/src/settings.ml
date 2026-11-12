@@ -186,4 +186,3 @@ let set_ai_format a f = set_ai a "format" (fun a -> a.format <- Some f)
 let ai_json = function Some a -> encode_ai a | None -> J.undefined
 
 let live t = J.live ~keys:(fun () -> t.fields.keys) ~get:(field t) ~set:(set_field t)
-let get t k = field t (v k)
