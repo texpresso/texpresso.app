@@ -43,22 +43,22 @@ let synced_paths paths =
   let stems = stems paths in
   List.filter (fun p -> not (ignored p stems)) paths
 
-let guard f = try f () with Jv.Error e -> Fut.return (Error e)
+let guard = Js_error.guard
 let ( let* ) f k = Fut.bind f (function Ok x -> guard (fun () -> k x) | Error e -> Fut.return (Error e))
 let ok x = Fut.return (Ok x)
-let await_js p = try Js.await_js p with Jv.Error e -> Fut.return (Error e)
 
-let hashes = lazy (Jv.new' (Jv.get Jv.global "WeakMap") [||]) (* bytes → hex SHA-256 *)
+let hashes : (Tarray.uint8, Jstr.t) Weak_map.t Lazy.t = lazy (Weak_map.create ()) (* bytes → hex SHA-256 *)
 let hash_of (bytes : Tarray.uint8) : Jstr.t Fut.or_error =
   let hashes = Lazy.force hashes in
-  let hash = Jv.call hashes "get" [| Tarray.to_jv bytes |] in
-  if Js.truthy hash then ok (Jv.to_jstr hash)
-  else
-    let subtle = Jv.get (Jv.get Jv.global "crypto") "subtle" in
-    let* digest = await_js (Jv.call subtle "digest" [| Jv.of_string "SHA-256"; Tarray.to_jv bytes |]) in
-    let digest = Tarray.of_buffer Tarray.Uint8 (Tarray.Buffer.of_jv digest) in
+  match Weak_map.find_opt hashes bytes with
+  | Some hash when not (Jstr.is_empty hash) -> ok hash
+  | _ ->
+    let open Brr_webcrypto in
+    let subtle = Crypto.subtle Crypto.crypto in
+    let* digest = Subtle_crypto.digest subtle (Crypto_algo.v Crypto_algo.sha_256) bytes in
+    let digest = Tarray.of_buffer Tarray.Uint8 digest in
     let hex = Jstr.concat (List.init (Tarray.length digest) (fun i -> v (Printf.sprintf "%02x" (Js.byte digest i)))) in
-    ignore (Jv.call hashes "set" [| Tarray.to_jv bytes; Jv.of_jstr hex |]);
+    Weak_map.set hashes bytes hex;
     ok hex
 
 let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8 option) =
@@ -77,7 +77,7 @@ let conflict_name path =
   else Jstr.append path (v ".conflict")
 
 (* A file of the remote *)
-type file = { stamp : Jv.t; size : float; read : unit -> Tarray.uint8 Fut.or_error }
+type file = { stamp : Jstr.t; size : float; read : unit -> Tarray.uint8 Fut.or_error }
 
 type remote = {
   name : unit -> Jstr.t;
@@ -85,9 +85,9 @@ type remote = {
   poll_ms : unit -> float;
   permitted : bool -> bool Fut.or_error;
   list : unit -> (Jstr.t * file) list Fut.or_error; (* in the order of the remote *)
-  write : Jstr.t -> Tarray.uint8 -> Jv.t option -> Jv.t option Fut.or_error; (* None: changed there *)
-  remove : Jstr.t -> Jv.t -> unit Fut.or_error;
-  failure : Jv.t -> string option;
+  write : Jstr.t -> Tarray.uint8 -> Jstr.t option -> Jstr.t option Fut.or_error; (* None: changed there *)
+  remove : Jstr.t -> Jstr.t option -> unit Fut.or_error;
+  failure : Js_error.t -> string option;
   watch : ((unit -> unit) -> unit) option;
   unwatch : (unit -> unit) option;
 }
@@ -102,7 +102,7 @@ type hooks = {
 
 type t = {
   project : Project.t;
-  link : Jv.t; (* { base, prefer, ... } *)
+  link : Sync_link.t; (* { base, prefer, ... } *)
   remote : remote;
   hooks : hooks;
   mutable timer : int option;
@@ -110,7 +110,7 @@ type t = {
   mutable running : bool;
   mutable again : bool;
   mutable stopped : bool;
-  mutable on_focus : Jv.t;
+  mutable on_focus : Ev.listener option;
   mutable subscribed : bool;
 }
 
@@ -118,28 +118,24 @@ let name t = t.remote.name ()
 
 let permitted ?(prompt = false) t = t.remote.permitted prompt
 
-let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
-let window_listener meth ev f = ignore (Jv.call Jv.global meth [| Jv.of_string ev; f |])
+let performance_now () = Performance.now_ms G.performance
 
 (* Base entries *)
-let base t = Jv.get t.link "base"
-let known_keys base = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Object") "keys" [| base |])
-let set_entry base path hash stamp =
-  Jv.set' base path (Jv.obj [| "hash", Jv.of_jstr hash; "stamp", stamp |])
-let delete_entry base path =
-  ignore (Jv.call (Jv.get Jv.global "Reflect") "deleteProperty" [| base; Jv.of_jstr path |])
+let base t = t.link
+let known_keys base = Sync_link.paths base
+let set_entry base path hash stamp = Sync_link.set base path ~hash ~stamp
+let delete_entry base path = Sync_link.remove base path
 
 let stop t =
   t.stopped <- true;
   Option.iter G.stop_timer t.timer;
-  window_listener "removeEventListener" "focus" t.on_focus;
+  Option.iter Ev.unlisten t.on_focus;
+  t.on_focus <- None;
   Option.iter (fun f -> f ()) t.remote.unwatch
 
-let message err =
-  let m = if Jv.is_none err then Jv.undefined else Jv.get err "message" in
-  Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| (if Jv.is_none m then err else m) |])
+let message = Js_error.message
 
-type got = { data : Tarray.uint8; hash : Jstr.t; got_stamp : Jv.t }
+type got = { data : Tarray.uint8; hash : Jstr.t; got_stamp : Jstr.t }
 
 let rec request ?ms t =
   let poll = t.remote.poll_ms () in
@@ -152,8 +148,7 @@ let rec request ?ms t =
       t.due <- performance_now () +. ms;
       t.timer <- Some (G.set_timeout ~ms:(int_of_float ms) (fun () ->
           t.timer <- None;
-          let document = Jv.get Jv.global "document" in
-          if Jv.strict_equal (Jv.get document "visibilityState") (Jv.of_string "hidden") && ms >= poll then request t
+          if Js.Str.equal (Document.visibility_state G.document) Document.Visibility_state.hidden && ms >= poll then request t
           else begin
             let run = guard (fun () -> pass t) in
             t.running <- true;
@@ -165,7 +160,7 @@ let rec request ?ms t =
                   request ~ms:(if again then 0. else poll) t in
                 match result with
                 | Ok () -> finally ()
-                | Error err -> Fut.await (guard (fun () -> failed t (Jv.of_error err))) (fun _ -> finally ()))
+                | Error err -> Fut.await (guard (fun () -> failed t err)) (fun _ -> finally ()))
           end))
     end
 
@@ -207,18 +202,18 @@ and pass t : unit Fut.or_error =
     | [] -> ok ()
     | path :: rest when ignored path stems -> each rest
     | path :: rest ->
-      let known = Jv.get' base path in
+      let known = Sync_link.find base path in
       let file = Js.Tbl.find_opt there_tbl path and app = Project.file project path in
       match file with
       | Some f when f.size > max_size -> each rest
       | _ ->
         let remote_changed = match file with
-          | Some f -> not (Js.truthy known) || not (Jv.strict_equal f.stamp (Jv.get known "stamp"))
-          | None -> Js.truthy known in
+          | Some f -> (match known with Some k -> not (Option.equal Js.Str.equal (Some f.stamp) k.stamp) | None -> true)
+          | None -> Option.is_some known in
         let* app_hash = match app with Some a -> Fut.map (Result.map Option.some) (hash_of a) | None -> ok None in
         let app_changed = match app_hash with
-          | Some h -> not (Js.truthy known) || not (Jv.strict_equal (Jv.of_jstr h) (Jv.get known "hash"))
-          | None -> Js.truthy known in
+          | Some h -> (match known with Some k -> not (Option.equal Js.Str.equal (Some h) k.hash) | None -> true)
+          | None -> Option.is_some known in
         if not remote_changed && not app_changed then each rest
         else begin
           let read f =
@@ -250,7 +245,7 @@ and pass t : unit Fut.or_error =
                 (match app, app_hash with
                  | None, _ -> add to_project (path, got, None) (* deleted here, edited there: kept *)
                  | Some _, _ when same got -> keep got
-                 | Some a, h when first && Jv.strict_equal (Jv.get t.link "prefer") (Jv.of_string "project") ->
+                 | Some a, h when first && Option.equal Js.Str.equal (Sync_link.prefer t.link) (Some (v "project")) ->
                    add to_remote (path, a, h)
                  | Some a, _ ->
                    add to_project (path, got, app);
@@ -278,7 +273,7 @@ and pass t : unit Fut.or_error =
                                              remote.where (); v "?" ])))
   then begin
     stop t;
-    let* () = Project.set_folder project.Project.id Jv.null in
+    let* () = Project.set_folder project.Project.id Sync_link.no_link in
     t.hooks.status "stopped" (Jstr.concat [ v "No longer synced with "; name t; v ": nothing was deleted" ]);
     ok ()
   end else begin
@@ -288,7 +283,7 @@ and pass t : unit Fut.or_error =
       | [] -> ok ()
       | (path, data, hash) :: rest ->
         (* Written over the version listed, if any: changed since, it is not *)
-        let listed = Option.map (fun f -> Jv.obj [| "stamp", f.stamp |]) (Js.Tbl.find_opt there_tbl path) in
+        let listed = Option.map (fun f -> f.stamp) (Js.Tbl.find_opt there_tbl path) in
         let* stamp = remote.write path data listed in
         (match stamp with
          | None -> t.again <- true (* changed there meanwhile: next pass *)
@@ -301,7 +296,7 @@ and pass t : unit Fut.or_error =
     let rec remove = function
       | [] -> ok ()
       | path :: rest ->
-        let* () = remote.remove path (Jv.get' base path) in
+        let* () = remote.remove path (Option.bind (Sync_link.find base path) (fun e -> e.stamp)) in
         delete_entry base path;
         changed := true;
         remove rest in
@@ -327,7 +322,7 @@ and pass t : unit Fut.or_error =
     let* () =
       if !changed then
         let* () = Project.flush project in
-        Project.set_folder project.Project.id t.link
+        Project.set_folder project.Project.id (Sync_link.stored t.link)
       else ok () in
     if !conflicts > 0 then
       t.hooks.status "conflict"
@@ -344,7 +339,8 @@ let start t : bool Fut.or_error =
     ok false
   end else begin
     t.stopped <- false;
-    window_listener "addEventListener" "focus" t.on_focus;
+    if Option.is_none t.on_focus then
+      t.on_focus <- Some (Ev.listen Ev.focus (fun _ -> request ~ms:0. t) (Window.as_target G.window));
     if not t.subscribed then
       Project.on_change t.project (fun _ -> if not t.stopped then request ~ms:300. t);
     t.subscribed <- true;
@@ -355,6 +351,5 @@ let start t : bool Fut.or_error =
 
 let create project link remote hooks =
   let t = { project; link; remote; hooks; timer = None; due = 0.; running = false; again = false;
-            stopped = true; on_focus = Jv.undefined; subscribed = false } in
-  t.on_focus <- Jv.callback ~arity:1 (fun _ -> request ~ms:0. t; Jv.undefined);
+            stopped = true; on_focus = None; subscribed = false } in
   t

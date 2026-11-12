@@ -194,8 +194,8 @@ let size () = Project.size (project ())
 let seed () : unit Fut.or_error =
   if size () > 0 then ok ()
   else
-    let* r = Sync.await_js (Jv.call Jv.global "fetch" [| Jv.of_string "manual.tex" |]) in
-    let* text = Sync.await_js (Jv.call r "text" [||]) in
+    let* r = Js_error.await (Jv.call Jv.global "fetch" [| Jv.of_string "manual.tex" |]) in
+    let* text = Js_error.await (Jv.call r "text" [||]) in
     if size () > 0 then ok ()
     else begin
       example := text;
@@ -278,7 +278,7 @@ let setup () =
       ignore (Fut.map (function
           | Ok _ -> notify (v "Link copied")
           | Error _ -> ignore (Jv.call (Jv.get Jv.global "document") "execCommand" [| Jv.of_string "copy" |]))
-          (Sync.guard (fun () -> Sync.await_js (Jv.call (Jv.get (Jv.get Jv.global "navigator") "clipboard") "writeText" [| Jv.get link "value" |])))));
+          (Sync.guard (fun () -> Js_error.await (Jv.call (Jv.get (Jv.get Jv.global "navigator") "clipboard") "writeText" [| Jv.get link "value" |])))));
   (* The system's sharing (phones, the installed app), where there is one *)
   let navigator = Jv.get Jv.global "navigator" in
   if not (Jv.is_none (Jv.get navigator "share")) then begin

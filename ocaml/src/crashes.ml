@@ -10,7 +10,8 @@ let v = Jstr.v
 (* The app's addresses out of the stacks: shorter, and the same on any host *)
 let base = lazy (v (Js.url "./"))
 let clean text =
-  let s = Jv.to_jstr (Jv.call (Jv.of_jstr text) "replaceAll" [| Jv.of_jstr (Lazy.force base); Jv.of_string "" |]) in
+  (* (text.replaceAll(base, '')) *)
+  let s = Jstr.concat (Jstr.cuts ~sep:(Lazy.force base) text) in
   Jstr.slice ~stop:4000 s
 
 let frame_re = Js.re "^at |@"
@@ -24,15 +25,12 @@ let signature kind message stack =
   Js.replace digits_re ~by:"#"
     (Jstr.concat ~sep:(v "|") [ v kind; Jstr.slice ~stop:200 message; Js.replace position_re ~by:"" frame ])
 
-let now () = Jv.to_float (Jv.call (Jv.get Jv.global "Date") "now" [||])
+let now = Js_date.now
 
 let save log =
-  (* (the latest sent_max: Object.entries, by at, latest first) *)
-  let entries = Jv.call (Jv.get Jv.global "Object") "entries" [| log |] in
-  let sorted = Jv.call entries "sort" [| Jv.callback ~arity:2 (fun a b ->
-      Jv.of_float (Jv.to_float (Jv.get (Jv.Jarray.get b 1) "at") -. Jv.to_float (Jv.get (Jv.Jarray.get a 1) "at"))) |] in
-  let kept = Jv.call sorted "slice" [| Jv.of_int 0; Jv.of_int sent_max |] in
-  Local_storage.save sent_key (Jv.call (Jv.get Jv.global "Object") "fromEntries" [| kept |])
+  (* (the latest sent_max, by at, latest first) *)
+  let sorted = List.stable_sort (fun (_, (a : Crash_report.sent)) (_, (b : Crash_report.sent)) -> Float.compare b.at a.at) log in
+  Crash_report.save_sent sent_key (List.filteri (fun i _ -> i < sent_max) sorted)
 
 let setup ~url ~version ~bundle ~enabled =
   let sent = ref 0 in
@@ -42,59 +40,36 @@ let setup ~url ~version ~bundle ~enabled =
       let message = if Jstr.is_empty message then v "unknown error" else message in
       let stack = clean stack in
       let sig_ = signature kind message stack in
-      let log = Local_storage.load sent_key (Jv.obj [||]) in
-      let last = Jv.get' log sig_ in
-      let last = if Js.truthy last then Some last else None in
+      let log = Crash_report.load_sent sent_key in
+      let last = List.find_map (fun (k, s) -> if Js.Str.equal k sig_ then Some s else None) log in
       let now = now () in
-      if (match last with Some l -> now -. Jv.to_float (Jv.get l "at") < day | None -> false) || !sent >= per_page then begin
-        Option.iter (fun l ->
-            let r = Jv.get l "repeats" in
-            Jv.set l "repeats" (Jv.of_float ((if Jv.is_none r then 0. else Jv.to_float r) +. 1.))) last;
+      if (match last with Some l -> now -. l.Crash_report.at < day | None -> false) || !sent >= per_page then begin
+        let log = List.map (fun (k, (s : Crash_report.sent)) ->
+            k, if Js.Str.equal k sig_ then { s with repeats = s.repeats +. 1. } else s) log in
         save log
       end else begin
         incr sent;
-        Jv.set' log sig_ (Jv.obj [| "at", Jv.of_float now; "repeats", Jv.of_int 0 |]);
+        let entry = { Crash_report.at = now; repeats = 0. } in
+        let log = if Option.is_some last then List.map (fun (k, s) -> k, if Js.Str.equal k sig_ then entry else s) log
+          else log @ [ sig_, entry ] in
         save log;
         Brr.Console.warn [ Jstr.concat [ v "Crash report ("; v kind; v "): "; message ] ];
-        let repeats = match last with
-          | Some l -> let r = Jv.get l "repeats" in if Jv.is_none r then Jv.of_int 0 else r
-          | None -> Jv.of_int 0 in
-        let body = Jv.obj [|
-            "kind", Jv.of_string kind; "message", Jv.of_jstr message; "stack", Jv.of_jstr stack; "repeats", repeats;
-            "uid", Jv.of_jstr (Feedback.browser_uid ()); "version", Jv.of_string version;
-            "bundle", Jv.of_jstr (bundle ());
-            "agent", Jv.get (Jv.get Jv.global "navigator") "userAgent" |] in
-        let request = Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string url; Jv.obj [|
-            "method", Jv.of_string "POST"; "headers", Jv.obj [| "Content-Type", Jv.of_string "application/json" |];
-            "body", Jv.call Dom.json "stringify" [| body |]; "keepalive", Jv.true' |] |] in
-        ignore (Jv.call request "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.undefined) |])
+        let repeats = match last with Some l -> l.repeats | None -> 0. in
+        Crash_report.send ~url { kind; message; stack; repeats; uid = Feedback.browser_uid (); version; bundle = bundle () }
       end
     end in
-  (* String(x ?? '') *)
-  let text x = if Jv.is_none x then Jstr.empty else Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |]) in
-  let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k in
-  let starts_with_base s = Js.Str.equal (Jv.typeof s) (v "string") && Jstr.starts_with ~prefix:(Lazy.force base) (Jv.to_jstr s) in
+  let starts_with_base s = Jstr.starts_with ~prefix:(Lazy.force base) s in
   (* Uncaught errors of the page, from the app's scripts only (not those of
      extensions) (but the browser's notice of a ResizeObserver loop: not an
      error) *)
-  let listen ev f = ignore (Jv.call Jv.global "addEventListener" [| Jv.of_string ev; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |]) in
-  listen "error" (fun e ->
-      let message = Jv.get e "message" in
-      if not (Js.Str.equal (Jv.typeof message) (v "string") && Jstr.starts_with ~prefix:(v "ResizeObserver loop") (Jv.to_jstr message)) then begin
-        let filename = Jv.get e "filename" in
-        if starts_with_base filename then begin
-          let error = Jv.get e "error" in
-          let m = let x = opt error "message" in if Jv.is_none x then message else x in
-          let s = let x = opt error "stack" in
-            if Jv.is_none x then Jstr.concat [ text filename; v ":"; text (Jv.get e "lineno"); v ":"; text (Jv.get e "colno") ]
-            else text x in
-          report "page" (text m) s
-        end
-      end);
-  listen "unhandledrejection" (fun e ->
-      let reason = Jv.get e "reason" in
-      let stack = let s = opt reason "stack" in if Jv.is_none s then Jstr.empty else text s in
-      if Js.Str.index_of stack (Lazy.force base) 0 >= 0 then
-        report "page" (let m = opt reason "message" in if Jv.is_none m then text reason else text m) stack);
+  Page_errors.on_error (fun e ->
+      if not (Jstr.starts_with ~prefix:(v "ResizeObserver loop") e.message) then
+        match e.filename with
+        | Some filename when starts_with_base filename ->
+          let m = Option.value e.error_message ~default:e.message in
+          let s = Option.value e.error_stack ~default:e.place in
+          report "page" m s
+        | _ -> ());
+  Page_errors.on_rejection (fun r ->
+      if Js.Str.index_of r.stack (Lazy.force base) 0 >= 0 then report "page" r.reason r.stack);
   report
-

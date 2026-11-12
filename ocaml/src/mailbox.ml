@@ -6,18 +6,19 @@
    (deletions do not show in state vectors). The room lacks something from
    here when the project is ahead of sv, or its deletions changed.
 
-   The Yjs document, the states of the room, the users and what this
-   browser keeps (JSON) are values of JavaScript.
+   The formats (the answers, the headers of entries, what is kept) are
+   those of Mailbox_protocol.
 
    (A port of ui/mailbox.js.) *)
 
 open Brr
 
+module P = Mailbox_protocol
+
 let v = Jstr.v
 let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let await_js = Sync.await_js
 
 let idle = 60000 (* a pause in the changes this long, then store *)
 let pull_ms = 5 * 60000 (* read the room this often *)
@@ -25,44 +26,38 @@ let retry = 60000 (* after a refusal (429, 503) or no network *)
 let compact_after = 40 (* entries since the snapshot that ask for a new one *)
 let keepalive_max = 60000 (* bytes a request can send while the page closes *)
 
-let y () = Cm.get "Y"
-let subtle () = Jv.get (Jv.get Jv.global "crypto") "subtle"
-let uint8 b = Jv.new' (Jv.get Jv.global "Uint8Array") [| b |]
+let subtle () = Brr_webcrypto.(Crypto.subtle Crypto.crypto)
+let uint8 b = Tarray.of_buffer Tarray.Uint8 b
+let bytes a = Tarray.to_bigarray1 a (* (to set them) *)
 
 let unbase64url s =
   let s = Jstr.concat ~sep:(v "+") (Jstr.cuts ~sep:(v "-") s) in
   let s = Jstr.concat ~sep:(v "/") (Jstr.cuts ~sep:(v "_") s) in
-  let bin = Jv.to_jstr (Jv.apply (Jv.get Jv.global "atob") [| Jv.of_jstr s |]) in
+  let bin = Base64.data_to_binary_jstr (Js_error.get (Base64.decode s)) in
   let n = Js.Str.length bin in
   let a = Tarray.create Tarray.Uint8 n in
-  for i = 0 to n - 1 do Jv.Jarray.set (Tarray.to_jv a) i (Jv.of_int (Js.Str.code_at bin i)) done;
+  let b = bytes a in
+  for i = 0 to n - 1 do Bigarray.Array1.set b i (Js.Str.code_at bin i) done;
   a
 let base64url = Dropbox.base64url
 
 (* Keys of the room, from the key of the link (HKDF-SHA256): token, AES key *)
-let room_keys key : (Jstr.t * Jv.t) Fut.or_error =
-  let* base = await_js (Jv.call (subtle ()) "importKey"
-                          [| Jv.of_string "raw"; Tarray.to_jv (unbase64url key); Jv.of_string "HKDF"; Jv.false';
-                             Jv.of_list Jv.of_string [ "deriveBits"; "deriveKey" ] |]) in
-  let params info = Jv.obj [| "name", Jv.of_string "HKDF"; "hash", Jv.of_string "SHA-256";
-                              "salt", Tarray.to_jv (Tarray.create Tarray.Uint8 0);
-                              "info", Tarray.to_jv (Js.encode (v info)) |] in
-  let* bits = await_js (Jv.call (subtle ()) "deriveBits" [| params "texpresso mailbox token"; base; Jv.of_int 256 |]) in
-  let token = base64url (Tarray.of_jv (uint8 bits)) in
-  let* aes = await_js (Jv.call (subtle ()) "deriveKey"
-                         [| params "texpresso mailbox key"; base; Jv.obj [| "name", Jv.of_string "AES-GCM"; "length", Jv.of_int 256 |];
-                            Jv.false'; Jv.of_list Jv.of_string [ "encrypt"; "decrypt" ] |]) in
+let room_keys key : (Jstr.t * Brr_webcrypto.Crypto_key.t) Fut.or_error =
+  let open Brr_webcrypto in
+  let s = subtle () in
+  let* base = Subtle_crypto.import_key s Crypto_key.Format.raw (`Buffer (Tarray.buffer (unbase64url key)))
+      (Crypto_algo.v Crypto_algo.hkdf) ~extractable:false ~usages:Crypto_key.Usage.[ derive_bits; derive_key ] in
+  let params info = Crypto_algo.Hkdf_params.v ~hash:Crypto_algo.sha_256 ~salt:(Tarray.Buffer.create 0)
+      ~info:(Tarray.buffer (Js.encode (v info))) () in
+  let* bits = Subtle_crypto.derive_bits s (params "texpresso mailbox token") base 256 in
+  let token = base64url (uint8 bits) in
+  let* aes = Subtle_crypto.derive_key s (params "texpresso mailbox key") base
+      ~derived:(Crypto_algo.Aes_key_gen_params.v ~name:Crypto_algo.aes_gcm ~length:256 ())
+      ~extractable:false ~usages:Crypto_key.Usage.[ encrypt; decrypt ] in
   ok (token, aes)
 
-(* Bytes through a (de)compression stream *)
-let squeeze (bytes : Tarray.uint8) stream : Tarray.uint8 Fut.or_error =
-  let blob = Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Tarray.to_jv [ bytes ] |] in
-  let out = Jv.new' (Jv.get Jv.global "Response") [| Jv.call (Jv.call blob "stream" [||]) "pipeThrough" [| stream |] |] in
-  let* buffer = await_js (Jv.call out "arrayBuffer" [||]) in
-  ok (Tarray.of_jv (uint8 buffer))
-
-(* State vectors: { client: clock }, and their Yjs encoding (v1: count,
-   then client and clock, as var uints) *)
+(* State vectors: client (as a string) → clock, and their Yjs encoding (v1:
+   count, then client and clock, as var uints) *)
 let encode_sv sv =
   let out = ref [] in
   let uint n =
@@ -72,19 +67,19 @@ let encode_sv sv =
       n := Float.floor (!n /. 128.)
     done;
     out := int_of_float !n :: !out in
-  let entries = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| sv |]) in
-  uint (float (List.length entries));
-  List.iter (fun e ->
-      uint (Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| Jv.Jarray.get e 0 |]));
-      uint (Jv.to_float (Jv.Jarray.get e 1)))
-    entries;
-  let bytes = List.rev !out in
-  let a = Tarray.create Tarray.Uint8 (List.length bytes) in
-  List.iteri (fun i b -> Jv.Jarray.set (Tarray.to_jv a) i (Jv.of_int b)) bytes;
+  uint (float (Js.Tbl.length sv));
+  Js.Tbl.iter (fun client clock -> uint (Js.number client); uint clock) sv;
+  let out = List.rev !out in
+  let a = Tarray.create Tarray.Uint8 (List.length out) in
+  let b = bytes a in
+  List.iteri (fun i x -> Bigarray.Array1.set b i x) out;
   a
 
-let sv_of encoded =
-  Jv.call (Jv.get Jv.global "Object") "fromEntries" [| Jv.call (y ()) "decodeStateVector" [| encoded |] |]
+let key client = v (Js.num_str client)
+
+(* The state vector of the document *)
+let sv_of doc = List.map (fun (client, clock) -> key client, clock)
+    (Yjs_update.decode_state_vector (Yjs_update.encode_state_vector doc))
 
 (* What the room has, with an update it got: only the changes that follow
    those it has (an entry made against another room of that name, made
@@ -92,108 +87,83 @@ let sv_of encoded =
    (parseUpdateMeta: encodeStateVectorFromUpdate leaves out the clients
    whose changes in the update do not start at clock 0) *)
 let merge_sv into update =
-  let meta = Jv.call (y ()) "parseUpdateMeta" [| update |] in
-  let from = Jv.get meta "from" in
-  List.iter (fun e ->
-      let client = Jv.Jarray.get e 0 and clock = Jv.Jarray.get e 1 in
-      let key = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| client |]) in
-      let have = Jv.get' into key in
-      let have_n = if Jv.is_none have then 0. else Jv.to_float have in
-      let start = Jv.call from "get" [| client |] in
+  List.iter (fun (client, start, clock) ->
+      let key = key client in
+      let have = Js.Tbl.find_opt into key in
+      let have_n = Option.value have ~default:0. in
       (* (into[client] ?? 0) >= from.get(client) && !(into[client] >= clock) *)
-      if have_n >= Jv.to_float start && not (not (Jv.is_none have) && Jv.to_float have >= Jv.to_float clock) then
-        Jv.set' into key clock)
-    (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.get meta "to" |]))
-
-type reply = { status : int; headers : Jv.t; data : Jv.t }
+      if have_n >= start && not (match have with Some h -> h >= clock | None -> false) then
+        Js.Tbl.replace into key clock)
+    (Yjs_update.update_meta update)
 
 type t = {
   urls : Jstr.t list;
   mutable url : Jstr.t; (* where the room is *)
   storage_key : string;
-  doc : Jv.t;
-  user : unit -> Jv.t;
-  author_of : Jv.t -> Jv.t;
+  doc : Yjs_update.doc;
+  user : unit -> P.user;
+  author_of : float -> P.user option;
   peers : unit -> int;
-  on_state : Jv.t -> unit;
-  on_away : Jv.t list -> Jv.t -> unit;
-  keys : (Jstr.t * Jv.t) Fut.or_error;
-  mutable state : Jv.t; (* null: none *)
+  on_state : P.state option -> unit;
+  on_away : P.user list -> (float * P.user) list -> unit;
+  keys : (Jstr.t * Brr_webcrypto.Crypto_key.t) Fut.or_error;
+  mutable state : P.state option;
   mutable timer : int option; (* flush *)
   mutable ops : unit Fut.t;
   mutable destroyed : bool;
-  mutable local : Jv.t; (* { seen, created, sv, ds } *)
+  mutable local : P.local;
   mutable changes : int; (* updates not read from the room (see pull) *)
-  mutable origin : Jv.t; (* the transactions of the updates read (the object of JavaScript) *)
-  mutable poll : int;
-  mutable on_update : Jv.t;
-  mutable on_visible : Jv.t;
-  mutable on_online : Jv.t;
-  mutable on_hide : Jv.t;
+  origin : Yjs_update.origin; (* of the transactions of the updates read *)
+  mutable poll : int option;
+  mutable listeners : (unit -> unit) option; (* to stop listening *)
 }
 
 let state t = t.state
 
-let fresh_local () = Jv.obj [| "seen", Jv.of_int 0; "created", Jv.null; "sv", Jv.obj [||]; "ds", Jv.of_string "" |]
-let seen t = Jv.to_float (Jv.get t.local "seen")
-
 (* Forget what this browser knows of the room *)
 let forget t =
-  t.local <- fresh_local ();
-  try ignore (Jv.call (Local_storage.storage ()) "removeItem" [| Jv.of_string t.storage_key |]) with Jv.Error _ -> ()
+  t.local <- P.fresh_local ();
+  P.remove_local t.storage_key
 
 (* (not once destroyed: a request still running would write over the state
    of the Mailbox that replaced this one) *)
-let save t = if not t.destroyed then Local_storage.save t.storage_key t.local
+let save t = if not t.destroyed then P.save_local t.storage_key t.local
 
 (* One request at a time *)
-let run t (op : unit -> Jv.t Fut.or_error) : Jv.t Fut.or_error =
-  let next = Fut.bind t.ops (fun () -> if t.destroyed then ok Jv.null else guard op) in
-  t.ops <- Fut.map (function Ok _ -> () | Error e -> Console.warn [ v "mailbox:"; Jv.of_error e ]) next;
+let run t (op : unit -> unit Fut.or_error) : unit Fut.or_error =
+  let next = Fut.bind t.ops (fun () -> if t.destroyed then ok () else guard op) in
+  t.ops <- Fut.map (function Ok _ -> () | Error e -> Console.warn [ v "mailbox:"; e ]) next;
   next
 
-let request ?(path = "") ?body ?(query = Jstr.empty) ?(keepalive = false) ?url t meth : reply Fut.or_error =
+let request ?(path = "") ?body ?(query = Jstr.empty) ?(keepalive = false) ?url t meth : P.reply Fut.or_error =
   let url = Option.value url ~default:t.url in
   let* token, _ = t.keys in
-  Fut.map (function Ok r -> Ok r | Error _ -> Ok { status = 0; headers = Jv.undefined; data = Jv.obj [||] }) (* no network *)
-    (guard (fun () ->
-         let length = match body with Some b -> Tarray.length b | None -> 0 in
-         let headers = Jv.obj (Array.append [| "Authorization", Jv.of_jstr (Jstr.append (v "Bearer ") token) |]
-                                 (if Option.is_some body then [| "Content-Type", Jv.of_string "application/octet-stream" |] else [||])) in
-         let* resp = await_js (Jv.apply (Jv.get Jv.global "fetch") [|
-             Jv.of_jstr (Jstr.concat [ url; v path; query ]);
-             Jv.obj [| "method", Jv.of_string meth; "body", (match body with Some b -> Tarray.to_jv b | None -> Jv.undefined);
-                       "keepalive", Jv.of_bool (keepalive && length < keepalive_max); "cache", Jv.of_string "no-store";
-                       "headers", headers |] |]) in
-         let headers = Jv.get resp "headers" in
-         let ctype = Jv.call headers "get" [| Jv.of_string "Content-Type" |] in
-         let binary = not (Jv.is_none ctype) && Jstr.starts_with ~prefix:(v "application/octet-stream") (Jv.to_jstr ctype) in
-         let* data =
-           if binary then let* b = await_js (Jv.call resp "arrayBuffer" [||]) in ok (uint8 b)
-           else Fut.map (function Ok d -> Ok d | Error _ -> Ok (Jv.obj [||])) (guard (fun () -> await_js (Jv.call resp "json" [||]))) in
-         ok { status = Jv.to_int (Jv.get resp "status"); headers; data }))
+  let length = match body with Some b -> Tarray.length b | None -> 0 in
+  Fut.map Result.ok
+    (P.request ~url:(Jstr.concat [ url; v path; query ]) ~token ?body ~keepalive:(keepalive && length < keepalive_max) meth)
 
 let set_state t state =
   let had = t.state in
   t.state <- state;
   (* Another room than the one read so far: none of it is known here *)
-  let created = if Jv.is_none state then Jv.undefined else Jv.get state "created" in
-  if Js.truthy created && not (Jv.strict_equal created (Jv.get t.local "created")) then begin
-    forget t;
-    Jv.set t.local "created" created;
-    save t
-  end;
-  if Jv.is_none state then begin
+  (match Option.bind state P.created with
+   | Some created when not (Option.equal Js.Str.equal (Some created) t.local.made) ->
+     forget t;
+     t.local.made <- Some created;
+     save t
+   | _ -> ());
+  if Option.is_none state then begin
     Option.iter G.stop_timer t.timer;
     t.timer <- None;
-    if Js.truthy (Jv.get t.local "seen") then forget t
+    if t.local.seen <> 0. && not (Float.is_nan t.local.seen) then forget t
   end;
-  if Js.truthy state || Js.truthy had then t.on_state state
+  if Option.is_some state || Option.is_some had then t.on_state state
 
 (* An answer saying that the room is gone, or full: true when handled *)
 let gone t r =
-  if r.status = 404 || r.status = 403 then (set_state t Jv.null; true)
-  else if r.status = 413 then (set_state t (Js.merge t.state (Jv.obj [| "full", Jv.true' |])); true)
+  let status = P.status r in
+  if status = 404 || status = 403 then (set_state t None; true)
+  else if status = 413 then (set_state t (Some (P.with_full t.state)); true)
   else false
 
 (* Entries: IV, then the encryption of a version byte and the body: u32 n,
@@ -201,98 +171,105 @@ let gone t r =
    (deflate-raw), when it gains; 1: as is (pictures, PDFs…). Compressed
    before encrypted: encrypted bytes do not compress. *)
 
+(* A u32, big-endian *)
+let u32 bytes at =
+  let b i = float (Js.byte bytes (at + i)) in
+  ((b 0 *. 256. +. b 1) *. 256. +. b 2) *. 256. +. b 3
+
 (* The header: who stores, and the users of the Yjs clients of the update
    known here (for authorship) *)
-let seal t (update : Jv.t) : Tarray.uint8 Fut.or_error =
-  let authors = Jv.obj [||] in
-  let clients = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from"
-                                     [| Jv.call (Jv.get (Jv.call (y ()) "parseUpdateMeta" [| update |]) "to") "keys" [||] |]) in
-  List.iter (fun client ->
-      let user = if Jv.strict_equal client (Jv.get t.doc "clientID") then t.user () else t.author_of client in
-      if not (Jv.is_none user) && Js.truthy (Jv.get user "name") then
-        Jv.set' authors (Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| client |]))
-          (Jv.obj [| "name", Jv.get user "name"; "color", Jv.get user "color" |]))
-    clients;
-  let header = Js.encode (Jv.to_jstr (Jv.call Dom.json "stringify" [| Jv.obj [| "user", t.user (); "authors", authors |] |])) in
-  let update = Tarray.of_jv update in
+let seal t (update : Tarray.uint8) : Tarray.uint8 Fut.or_error =
+  let own = Yjs_update.client_id t.doc in
+  let authors = List.filter_map (fun (client, _, _) ->
+      let user = if Float.equal client own then Some (t.user ()) else t.author_of client in
+      match user with
+      | Some u when not (Jstr.is_empty u.P.name) -> Some (client, u)
+      | _ -> None)
+      (Yjs_update.update_meta update) in
+  let header = Js.encode (P.header_to_json (t.user ()) authors) in
   let hn = Tarray.length header and un = Tarray.length update in
   let body = Tarray.create Tarray.Uint8 (4 + hn + un) in
-  ignore (Jv.call (Jv.new' (Jv.get Jv.global "DataView") [| Jv.get (Tarray.to_jv body) "buffer" |]) "setUint32"
-            [| Jv.of_int 0; Jv.of_int hn |]);
+  List.iteri (fun i shift -> Bigarray.Array1.set (bytes body) i ((hn lsr shift) land 255)) [ 24; 16; 8; 0 ];
   Tarray.set_tarray body ~dst:4 header;
   Tarray.set_tarray body ~dst:(4 + hn) update;
-  let* packed = squeeze body (Jv.new' (Jv.get Jv.global "CompressionStream") [| Jv.of_string "deflate-raw" |]) in
+  let* packed = Compression_streams.(compress Deflate_raw) body in
   let version = if Tarray.length packed < Tarray.length body then 2 else 1 in
   let body = if version = 2 then packed else body in
   let plain = Tarray.create Tarray.Uint8 (1 + Tarray.length body) in
-  Jv.Jarray.set (Tarray.to_jv plain) 0 (Jv.of_int version);
+  Bigarray.Array1.set (bytes plain) 0 version;
   Tarray.set_tarray plain ~dst:1 body;
-  let iv = Tarray.of_jv (Jv.call (Jv.get Jv.global "crypto") "getRandomValues" [| Tarray.to_jv (Tarray.create Tarray.Uint8 12) |]) in
+  let open Brr_webcrypto in
+  let iv = Tarray.create Tarray.Uint8 12 in
+  Crypto.set_random_values Crypto.crypto iv;
   let* _, aes = t.keys in
-  let* cipher = await_js (Jv.call (subtle ()) "encrypt"
-                            [| Jv.obj [| "name", Jv.of_string "AES-GCM"; "iv", Tarray.to_jv iv |]; aes; Tarray.to_jv plain |]) in
-  let cipher = Tarray.of_jv (uint8 cipher) in
+  let* cipher = Subtle_crypto.encrypt (subtle ())
+      (Aes_gcm.params ~iv) aes plain in
+  let cipher = uint8 cipher in
   let entry = Tarray.create Tarray.Uint8 (12 + Tarray.length cipher) in
   Tarray.set_tarray entry ~dst:0 iv;
   Tarray.set_tarray entry ~dst:12 cipher;
   ok entry
 
-let open_entry t (entry : Tarray.uint8) : (Jv.t * Jv.t) Fut.or_error =
+let open_entry t (entry : Tarray.uint8) : (P.header * Tarray.uint8) Fut.or_error =
+  let open Brr_webcrypto in
   let* _, aes = t.keys in
-  let* plain = await_js (Jv.call (subtle ()) "decrypt"
-                           [| Jv.obj [| "name", Jv.of_string "AES-GCM"; "iv", Tarray.to_jv (Tarray.sub ~stop:12 entry) |]; aes;
-                              Tarray.to_jv (Tarray.sub ~start:12 entry) |]) in
-  let plain = Tarray.of_jv (uint8 plain) in
-  let version = Js.byte plain 0 in
+  let* plain = Subtle_crypto.decrypt (subtle ())
+      (Aes_gcm.params ~iv:(Tarray.sub ~stop:12 entry))
+      aes (Tarray.sub ~start:12 entry) in
+  let plain = uint8 plain in
+  let version = if Tarray.length plain > 0 then Js.byte plain 0 else -1 in
   if version <> 1 && version <> 2 then
-    Fut.return (Error (Jv.Error.v (Jstr.append (v "entry version ") (Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| Jv.Jarray.get (Tarray.to_jv plain) 0 |])))))
+    Fut.return (Error (Js_error.v (Jstr.append (v "entry version ")
+                                    (if version < 0 then v "undefined" else v (string_of_int version)))))
   else begin
     let* body =
       let body = Tarray.sub ~start:1 plain in
-      if version = 2 then squeeze body (Jv.new' (Jv.get Jv.global "DecompressionStream") [| Jv.of_string "deflate-raw" |])
+      if version = 2 then Compression_streams.(decompress Deflate_raw) body
       else ok body in
-    let b = Tarray.to_jv body in
-    let n = Jv.to_int (Jv.call (Jv.new' (Jv.get Jv.global "DataView") [| Jv.get b "buffer"; Jv.get b "byteOffset" |]) "getUint32" [| Jv.of_int 0 |]) in
-    let header = Jv.call Dom.json "parse" [| Jv.of_jstr (Js.decode (Tarray.sub ~start:4 ~stop:(4 + n) body)) |] in
-    ok (header, Tarray.to_jv (Tarray.sub ~start:(4 + n) body))
+    if Tarray.length body < 4 then Fut.return (Error (Js_error.v (v "Offset is outside the bounds of the DataView")))
+    else begin
+      let n = int_of_float (u32 body 0) in
+      let header = P.header_of_json (Js.decode (Tarray.sub ~start:4 ~stop:(4 + n) body)) in
+      ok (header, Tarray.sub ~start:(4 + n) body)
+    end
   end
 
 (* Requests *)
 
 (* The room, in the first mailbox that has it: its state (200), or none
    has it (404), or one could not tell (another status) *)
-let find t : reply Fut.or_error =
+let find t : P.reply Fut.or_error =
   let rec go unsure = function
     | url :: rest ->
       let* reply = request ~url t "GET" in
-      if reply.status = 200 then begin t.url <- url; ok reply end
-      else go (if reply.status <> 404 && reply.status <> 403 && Option.is_none unsure then Some reply else unsure) rest
+      let status = P.status reply in
+      if status = 200 then begin t.url <- url; ok reply end
+      else go (if status <> 404 && status <> 403 && Option.is_none unsure then Some reply else unsure) rest
     | [] ->
       match unsure with
       | Some r -> ok r (* where it was, as far as known *)
-      | None -> t.url <- List.hd t.urls; ok { status = 404; headers = Jv.undefined; data = Jv.obj [||] } in
+      | None -> t.url <- List.hd t.urls; ok (P.no_reply 404) in
   go None t.urls
 
 (* A hash of the deletions of the project ('' for none) *)
 let deletions t : Jstr.t Fut.or_error =
-  let ds = Tarray.of_jv (Jv.call (y ()) "encodeStateAsUpdate" [| t.doc; Jv.call (y ()) "encodeStateVector" [| t.doc |] |]) in
+  let ds = Yjs_update.encode_state_as_update ~sv:(Yjs_update.encode_state_vector t.doc) t.doc in
   if Tarray.length ds = 2 && Js.byte ds 0 = 0 && Js.byte ds 1 = 0 then ok Jstr.empty (* no structs, no deletions *)
   else
-    let* digest = await_js (Jv.call (subtle ()) "digest" [| Jv.of_string "SHA-256"; Tarray.to_jv ds |]) in
-    ok (base64url (Tarray.sub ~stop:12 (Tarray.of_jv (uint8 digest))))
+    let open Brr_webcrypto in
+    let* digest = Subtle_crypto.digest (subtle ()) (Crypto_algo.v Crypto_algo.sha_256) ds in
+    ok (base64url (Tarray.sub ~stop:12 (uint8 digest)))
 
 (* Whether the room lacks something from here *)
 let lacks t : bool Fut.or_error =
-  let mine = sv_of (Jv.call (y ()) "encodeStateVector" [| t.doc |]) in
-  let sv = Jv.get t.local "sv" in
-  let ahead = List.exists (fun e ->
-      let have = Jv.get' sv (Jv.to_jstr (Jv.Jarray.get e 0)) in
-      not (not (Jv.is_none have) && Jv.to_float have >= Jv.to_float (Jv.Jarray.get e 1)))
-      (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| mine |])) in
+  let sv = t.local.sv in
+  let ahead = List.exists (fun (client, clock) ->
+      not (match Js.Tbl.find_opt sv client with Some have -> have >= clock | None -> false))
+      (sv_of t.doc) in
   if ahead then ok true
-  else let* ds = deletions t in ok (not (Jv.strict_equal (Jv.of_jstr ds) (Jv.get t.local "ds")))
+  else let* ds = deletions t in ok (not (Js.Str.equal ds t.local.ds))
 
-let state_usable t = Js.truthy t.state && not (Js.truthy (Jv.get t.state "full"))
+let state_usable t = match t.state with Some s -> not (P.full s) | None -> false
 
 (* Store after a delay (again from now), if alone then *)
 let rec later t delay =
@@ -301,43 +278,44 @@ let rec later t delay =
 
 (* What the room lacks from here: changes made offline, or not stored
    before the tab closed, or received from others while together *)
-and catch_up ?(keepalive = false) t : Jv.t Fut.or_error =
+and catch_up ?(keepalive = false) t : unit Fut.or_error =
   let* lacking = if state_usable t then lacks t else ok false in
-  if not lacking then ok Jv.undefined
+  if not lacking then ok ()
   else begin
     let* ds = deletions t in
-    let update = Jv.call (y ()) "encodeStateAsUpdate" [| t.doc; Tarray.to_jv (encode_sv (Jv.get t.local "sv")) |] in
+    let update = Yjs_update.encode_state_as_update ~sv:(encode_sv t.local.sv) t.doc in
     let* body = seal t update in
-    if t.destroyed then ok Jv.undefined (* (what it knew may be outdated already) *)
+    if t.destroyed then ok () (* (what it knew may be outdated already) *)
     else begin
       let* reply = request ~path:"/log" ~body ~keepalive t "POST" in
-      if reply.status = 200 then begin
-        merge_sv (Jv.get t.local "sv") update;
-        Jv.set t.local "ds" (Jv.of_jstr ds);
-        let seq = Jv.get reply.data "seq" in
-        if Jv.strict_equal seq (Jv.of_float (seen t +. 1.)) then Jv.set t.local "seen" seq;
+      if P.status reply = 200 then begin
+        merge_sv t.local.sv update;
+        t.local.ds <- ds;
+        let seq, state = P.stored reply in
+        (match seq with Some seq when Float.equal seq (t.local.seen +. 1.) -> t.local.seen <- seq | _ -> ());
         save t;
-        let state = Js.merge reply.data (Jv.obj [||]) in
-        ignore (Jv.call (Jv.get Jv.global "Reflect") "deleteProperty" [| state; Jv.of_string "seq" |]);
-        set_state t state
+        set_state t (Some state)
       end else if not (gone t reply) then later t retry; (* 429, 503, no network *)
-      ok Jv.undefined
+      ok ()
     end
   end
 
 (* Store now: alone, only if nobody else is online (they have the
    changes); closing, whoever is *)
-and flush ?(alone = false) ?(closing = false) t : Jv.t Fut.or_error =
+and flush ?(alone = false) ?(closing = false) t : unit Fut.or_error =
   Option.iter G.stop_timer t.timer;
   t.timer <- None;
-  if not (state_usable t) || (alone && t.peers () > 0) then Fut.map (fun () -> Ok Jv.undefined) t.ops
+  if not (state_usable t) || (alone && t.peers () > 0) then Fut.map (fun () -> Ok ()) t.ops
   else run t (fun () -> catch_up ~keepalive:closing t)
 
 let alone t = later t idle
 
-let pull t : Jv.t Fut.or_error =
-  let* reply = request ~path:"/log" ~query:(Jstr.append (v "?after=") (Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| Jv.get t.local "seen" |]))) t "GET" in
-  if reply.status <> 200 then ok (Jv.of_bool (gone t reply))
+let dropped seq err =
+  Console.warn [ Jstr.concat [ v "mailbox: entry "; v (Js.num_str seq); v " dropped:" ]; err ]
+
+let pull t : unit Fut.or_error =
+  let* reply = request ~path:"/log" ~query:(Jstr.append (v "?after=") (v (Js.num_str t.local.seen))) t "GET" in
+  if P.status reply <> 200 then (ignore (gone t reply); ok ())
   else begin
     (* The room had everything from here: it has the result too, unless the
        project changed meanwhile (its deletions would be taken for the
@@ -345,223 +323,178 @@ let pull t : Jv.t Fut.or_error =
     let changes = t.changes in
     let* lacking = lacks t in
     let clean = not lacking in
-    let data = Tarray.of_jv reply.data in
-    let d = Tarray.to_jv data in
-    let view = Jv.new' (Jv.get Jv.global "DataView") [| Jv.get d "buffer"; Jv.get d "byteOffset"; Jv.get d "byteLength" |] in
-    let u32 at = Jv.to_float (Jv.call view "getUint32" [| Jv.of_int at |]) in
+    let data = P.log reply in
     let users = Js.Tbl.create 8 and users_order = ref [] in
-    let authors = Jv.new' (Jv.get Jv.global "Map") [||] in
+    let authors = ref [] in (* (a Map: client → user, in the order of insertion) *)
     let me = t.user () in
     let n = Tarray.length data in
-    let add_user user =
-      let key = Jstr.concat [ Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| Jv.get user "name" |]); v "\n";
-                              Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| Jv.get user "color" |]) ] in
+    let add_user (user : P.user) =
+      let key = Jstr.concat [ user.name; v "\n"; user.color ] in
       if not (Js.Tbl.mem users key) then users_order := key :: !users_order;
       Js.Tbl.replace users key user in
-    let others user =
-      not (Jv.is_none user) && Js.truthy (Jv.get user "name")
-      && (not (Jv.strict_equal (Jv.get user "name") (Jv.get me "name")) || not (Jv.strict_equal (Jv.get user "color") (Jv.get me "color"))) in
+    let others (user : P.user option) = match user with
+      | Some u -> not (Js.Str.equal u.name me.name) || not (Js.Str.equal u.color me.color)
+      | None -> false in
     let rec entries at =
       if at + 8 > n || t.destroyed then ok ()
       else begin
-        let seq = u32 at and length = int_of_float (u32 (at + 4)) in
+        let seq = u32 data at and length = int_of_float (u32 data (at + 4)) in
         let entry = Tarray.sub ~start:(at + 8) ~stop:(Int.min n (at + 8 + length)) data in
         let at = at + 8 + length in
         Fut.bind (guard (fun () -> open_entry t entry)) (fun r ->
             guard (fun () ->
                 (match r with
                  | Ok (header, update) ->
-                   (try
-                      ignore (Jv.call (y ()) "applyUpdate" [| t.doc; update; t.origin |]);
-                      merge_sv (Jv.get t.local "sv") update;
-                      let header_authors = Jv.get header "authors" in
-                      List.iter (fun e ->
-                          let user = Jv.Jarray.get e 1 in
-                          if others user then begin
-                            ignore (Jv.call authors "set" [| Jv.apply (Jv.get Jv.global "Number") [| Jv.Jarray.get e 0 |]; user |]);
-                            add_user user
-                          end)
-                        (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "entries"
-                                              [| if Jv.is_none header_authors then Jv.obj [||] else header_authors |]));
-                      if not (Js.truthy header_authors) && others (Jv.get header "user") then add_user (Jv.get header "user")
-                    with Jv.Error err ->
-                      Console.warn [ Jstr.concat [ v "mailbox: entry "; Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| Jv.of_float seq |]); v " dropped:" ];
-                                     Jv.of_error err ])
-                 | Error err ->
-                   Console.warn [ Jstr.concat [ v "mailbox: entry "; Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| Jv.of_float seq |]); v " dropped:" ];
-                                  Jv.of_error err ]);
-                Jv.set t.local "seen" (Jv.of_float seq);
+                   (match Js_error.catch (fun () ->
+                        Yjs_update.apply_update t.doc update t.origin;
+                        merge_sv t.local.sv update) with
+                   | Ok () ->
+                     (match header.authors with
+                      | Some list ->
+                        List.iter (fun (client, user) ->
+                            if others (Some user) then begin
+                              authors :=
+                                if List.exists (fun (c, _) -> Float.equal c client) !authors
+                                then List.map (fun (c, u) -> c, if Float.equal c client then user else u) !authors
+                                else !authors @ [ client, user ];
+                              add_user user
+                            end)
+                          list
+                      | None -> if others header.by then Option.iter add_user header.by)
+                   | Error err -> dropped seq err)
+                 | Error err -> dropped seq err);
+                t.local.seen <- seq;
                 entries at))
       end in
     let* () = entries 0 in
     let* () =
       if clean then
         let* ds = deletions t in
-        if t.changes = changes then Jv.set t.local "ds" (Jv.of_jstr ds);
+        if t.changes = changes then t.local.ds <- ds;
         ok ()
       else ok () in
     save t;
     if Js.Tbl.length users > 0 then
-      t.on_away (List.rev_map (fun k -> Js.Tbl.find users k) !users_order) authors;
-    ok Jv.undefined
+      t.on_away (List.rev_map (fun k -> Js.Tbl.find users k) !users_order) !authors;
+    ok ()
   end
 
 (* Many entries since the last snapshot: one snapshot of the whole project
    instead, once they are all read here *)
 let compact t : unit Fut.or_error =
-  let state = t.state in
-  if not (state_usable t) || Jv.to_float (Jv.get state "entries") <= float compact_after
-     || not (Jv.strict_equal (Jv.get t.local "seen") (Jv.get state "last")) then ok ()
-  else begin
+  match t.state with
+  | Some state when state_usable t && not (P.entries state <= float compact_after)
+                    && (match P.last state with Some l -> Float.equal l t.local.seen | None -> false) ->
     (* The project has all the entries; and nothing more, else those who
        read them already would never read the rest, in the snapshot *)
     let changes = t.changes in
     let* lacking = lacks t in
     if lacking then ok ()
     else begin
-      let update = Jv.call (y ()) "encodeStateAsUpdate" [| t.doc |] in
+      let update = Yjs_update.encode_state_as_update t.doc in
       if t.changes <> changes then ok ()
       else
         let* body = seal t update in
         if t.destroyed then ok ()
         else
           let* reply = request ~path:"/snapshot" ~body
-              ~query:(Jstr.append (v "?upto=") (Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| Jv.get t.local "seen" |]))) t "PUT" in
-          if reply.status = 200 then set_state t reply.data else ignore (gone t reply);
+              ~query:(Jstr.append (v "?upto=") (v (Js.num_str t.local.seen))) t "PUT" in
+          if P.status reply = 200 then set_state t (Some (P.state reply)) else ignore (gone t reply);
           ok ()
     end
-  end
+  | _ -> ok ()
 
 let failure reply =
-  let e = Jv.get reply.data "error" in
-  Fut.return (Error (Jv.Error.v (
-      if not (Jv.is_none e) then Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| e |])
-      else if reply.status <> 0 then Jstr.append (v "HTTP ") (v (string_of_int reply.status)) else v "no network")))
+  let status = P.status reply in
+  Fut.return (Error (Js_error.v (
+      match P.error reply with
+      | Some e -> e
+      | None -> if status <> 0 then Jstr.append (v "HTTP ") (v (string_of_int status)) else v "no network")))
 
 (* The room, then the entries not read, then what it lacks from here *)
 let refresh t =
   run t (fun () ->
       let* reply = find t in
-      if reply.status = 200 then begin
-        set_state t reply.data;
-        let* _ = pull t in
-        let* _ = if t.peers () = 0 then catch_up t else ok Jv.undefined in (* else they have it *)
-        let* () = compact t in
-        ok Jv.undefined
+      let status = P.status reply in
+      if status = 200 then begin
+        set_state t (Some (P.state reply));
+        let* () = pull t in
+        let* () = if t.peers () = 0 then catch_up t else ok () in (* else they have it *)
+        compact t
       end else begin
-        if reply.status = 404 || reply.status = 403 then set_state t Jv.null;
-        ok Jv.undefined
+        if status = 404 || status = 403 then set_state t None;
+        ok ()
       end)
 
 let keep t =
   run t (fun () ->
       (* Where it is, else in the first mailbox *)
       let* found = find t in
-      if found.status <> 200 && found.status <> 404 then failure found
+      if P.status found <> 200 && P.status found <> 404 then failure found
       else
         let* reply = request t "PUT" in
-        if reply.status <> 200 && reply.status <> 201 then failure reply
+        let status = P.status reply in
+        if status <> 200 && status <> 201 then failure reply
         else begin
-          if reply.status = 201 then forget t; (* a new room: it has nothing *)
-          set_state t reply.data;
-          let* _ = pull t in
-          let* _ = catch_up t in
-          ok Jv.undefined
+          if status = 201 then forget t; (* a new room: it has nothing *)
+          set_state t (Some (P.state reply));
+          let* () = pull t in
+          catch_up t
         end)
 
 let stop t =
   run t (fun () ->
       let* reply = request t "DELETE" in
-      if reply.status <> 200 && reply.status <> 404 then failure reply
-      else (set_state t Jv.null; ok Jv.undefined))
+      let status = P.status reply in
+      if status <> 200 && status <> 404 then failure reply
+      else (set_state t None; ok ()))
 
-let listen target ev f = ignore (Jv.call target "addEventListener" [| Jv.of_string ev; f |])
-let unlisten target ev f = ignore (Jv.call target "removeEventListener" [| Jv.of_string ev; f |])
-let document () = Jv.get Jv.global "document"
-
-let create urls share doc ~user ~author_of ~peers ~on_state ~on_away =
-  let room = Jv.to_jstr (Jv.get share "room") in
+let create ?(origin = Yjs_update.origin ()) urls ~room ~key doc ~user ~author_of ~peers ~on_state ~on_away =
   let urls = List.map (fun u -> Jstr.append u room) urls in
-  let t = {
-    urls; url = List.hd urls; storage_key = "texpresso.mailbox." ^ Jstr.to_string room; doc; user; author_of; peers;
-    on_state; on_away; keys = guard (fun () -> room_keys (Jv.to_jstr (Jv.get share "key")));
-    state = Jv.null; timer = None; ops = Fut.return (); destroyed = false; local = fresh_local (); changes = 0;
-    origin = Jv.obj [||]; poll = 0; on_update = Jv.undefined; on_visible = Jv.undefined; on_online = Jv.undefined;
-    on_hide = Jv.undefined } in
-  (try
-     let stored = Jv.call Dom.json "parse" [| Jv.call (Local_storage.storage ()) "getItem" [| Jv.of_string t.storage_key |] |] in
-     ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| t.local; if Jv.is_none stored then Jv.obj [||] else stored |])
-   with Jv.Error _ -> ());
-  t.on_update <- Jv.callback ~arity:2 (fun _ origin ->
-      if not (Jv.strict_equal origin t.origin) then begin
-        t.changes <- t.changes + 1;
-        later t idle
-      end;
-      Jv.undefined);
-  let refresh () = ignore (refresh t) in
-  t.on_visible <- Jv.callback ~arity:1 (fun _ ->
-      if Jv.strict_equal (Jv.get (document ()) "visibilityState") (Jv.of_string "hidden") then ignore (flush ~closing:true t)
-      else refresh ();
-      Jv.undefined);
-  t.on_online <- Jv.callback ~arity:1 (fun _ -> refresh (); Jv.undefined);
-  t.on_hide <- Jv.callback ~arity:1 (fun _ -> ignore (flush ~closing:true t); Jv.undefined);
-  t
+  let storage_key = "texpresso.mailbox." ^ Jstr.to_string room in
+  { urls; url = List.hd urls; storage_key; doc; user; author_of; peers;
+    on_state; on_away; keys = guard (fun () -> room_keys key);
+    state = None; timer = None; ops = Fut.return (); destroyed = false; local = P.load_local storage_key;
+    changes = 0; origin; poll = None; listeners = None }
 
 let start t =
   (* The project lacks some of what was read (the page closed before
      IndexedDB stored it): read it all again *)
-  let mine = sv_of (Jv.call (y ()) "encodeStateVector" [| t.doc |]) in
-  let lacking = List.exists (fun e ->
-      let have = Jv.get' mine (Jv.to_jstr (Jv.Jarray.get e 0)) in
-      (if Jv.is_none have then 0. else Jv.to_float have) < Jv.to_float (Jv.Jarray.get e 1))
-      (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| Jv.get t.local "sv" |])) in
+  let mine = Js.Tbl.create 16 in
+  List.iter (fun (client, clock) -> Js.Tbl.replace mine client clock) (sv_of t.doc);
+  let lacking = Js.Tbl.fold (fun client clock acc ->
+      acc || Option.value (Js.Tbl.find_opt mine client) ~default:0. < clock) t.local.sv false in
   if lacking then forget t;
-  ignore (Jv.call t.doc "on" [| Jv.of_string "update"; t.on_update |]);
-  listen (document ()) "visibilitychange" t.on_visible;
-  listen Jv.global "online" t.on_online;
-  listen Jv.global "pagehide" t.on_hide;
-  t.poll <- Jv.to_int (Jv.call Jv.global "setInterval" [| Jv.callback ~arity:1 (fun _ -> ignore (refresh t); Jv.undefined);
-                                                         Jv.of_int pull_ms |]);
+  if Option.is_none t.listeners then begin
+    let on_update = Yjs_update.on_update t.doc (fun origin ->
+        if not (Yjs_update.same_origin origin t.origin) then begin
+          t.changes <- t.changes + 1;
+          later t idle
+        end) in
+    let refresh () = ignore (refresh t) in
+    let window = Window.as_target G.window in
+    let keys = [
+      Ev.listen Ev.visibilitychange (fun _ ->
+          if Js.Str.equal (Document.visibility_state G.document) Document.Visibility_state.hidden
+          then ignore (flush ~closing:true t)
+          else refresh ())
+        (Document.as_target G.document);
+      Ev.listen (Ev.Type.void (v "online")) (fun _ -> refresh ()) window;
+      Ev.listen (Ev.Type.void (v "pagehide")) (fun _ -> ignore (flush ~closing:true t)) window ] in
+    t.listeners <- Some (fun () -> Yjs_update.off_update t.doc on_update; List.iter Ev.unlisten keys)
+  end;
+  t.poll <- Some (G.set_interval ~ms:pull_ms (fun () -> ignore (refresh t)));
   refresh t
 
 let destroy t =
   t.destroyed <- true;
   Option.iter G.stop_timer t.timer;
-  ignore (Jv.call Jv.global "clearInterval" [| Jv.of_int t.poll |]);
-  ignore (Jv.call t.doc "off" [| Jv.of_string "update"; t.on_update |]);
-  unlisten (document ()) "visibilitychange" t.on_visible;
-  unlisten Jv.global "online" t.on_online;
-  unlisten Jv.global "pagehide" t.on_hide
+  Option.iter G.stop_timer t.poll;
+  Option.iter (fun stop -> stop ()) t.listeners;
+  t.listeners <- None
 
-let exports =
-  let promise f = Fut.to_promise ~ok:Fun.id (guard f) in
-  Jv.obj [|
-    "Mailbox", Jv.callback ~arity:4 (fun urls share doc o ->
-        let urls = Jv.call (Jv.of_list Fun.id [ urls ]) "flat" [||] in
-        let f k = Jv.get o k in
-        let call k default args = let g = f k in if Jv.is_undefined g then default () else Jv.apply g args in
-        let t = create (Jv.to_list Jv.to_jstr urls) share doc
-            ~user:(fun () -> Jv.apply (f "user") [||])
-            ~author_of:(fun client -> call "authorOf" (fun () -> Jv.null) [| client |])
-            ~peers:(fun () -> Jv.to_int (call "peers" (fun () -> Jv.of_int 0) [||]))
-            ~on_state:(fun s -> ignore (call "onState" (fun () -> Jv.undefined) [| s |]))
-            ~on_away:(fun users authors -> ignore (call "onAway" (fun () -> Jv.undefined) [| Jv.of_list Fun.id users; authors |])) in
-        let o = Jv.obj [|
-            "_ml", Jv.repr t;
-            "start", Jv.callback ~arity:1 (fun _ -> promise (fun () -> start t));
-            "destroy", Jv.callback ~arity:1 (fun _ -> destroy t; Jv.undefined);
-            "alone", Jv.callback ~arity:1 (fun _ -> alone t; Jv.undefined);
-            "refresh", Jv.callback ~arity:1 (fun _ -> promise (fun () -> refresh t));
-            "keep", Jv.callback ~arity:1 (fun _ -> promise (fun () -> keep t));
-            "stop", Jv.callback ~arity:1 (fun _ -> promise (fun () -> stop t));
-            "forget", Jv.callback ~arity:1 (fun _ -> forget t; Jv.undefined);
-            "flush", Jv.callback ~arity:1 (fun o ->
-                let opt k = Js.truthy (if Jv.is_none o then Jv.undefined else Jv.get o k) in
-                promise (fun () -> flush ~alone:(opt "alone") ~closing:(opt "closing") t));
-          |] in
-        t.origin <- o;
-        Js.getter o "state" (fun () -> t.state);
-        Js.getter o "url" (fun () -> Jv.of_jstr t.url);
-        Js.getter o "local" (fun () -> t.local);
-        o);
-  |]
+let api : t P.api = {
+  create = (fun urls ~room ~key doc ~origin -> create ~origin urls ~room ~key doc);
+  start; destroy; alone; refresh; keep; stop; forget;
+  flush = (fun ~alone ~closing t -> flush ~alone ~closing t);
+  get_state = state; url = (fun t -> t.url); get_local = (fun t -> t.local) }

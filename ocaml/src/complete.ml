@@ -167,8 +167,8 @@ let usage = Hints.shared (fun () ->
     Fut.map (function Ok x -> x | Error _ -> Jv.null)
       (guard (fun () ->
            let url = Jv.new' (Jv.get Jv.global "URL") [| Jv.of_string (Js.url "vendor/usage/usage.json") |] in
-           let* r = Sync.await_js (Jv.apply (Jv.get Jv.global "fetch") [| url |]) in
-           if Js.truthy (Jv.get r "ok") then Sync.await_js (Jv.call r "json" [||]) else ok Jv.null)))
+           let* r = Js_error.await (Jv.apply (Jv.get Jv.global "fetch") [| url |]) in
+           if Js.truthy (Jv.get r "ok") then Js_error.await (Jv.call r "json" [||]) else ok Jv.null)))
 
 (* Whether offset pos of text is in math: in $…$, \[…\], \(…\), a math
    environment, out of \text{…} and the like (as vendor/usage/build.sh

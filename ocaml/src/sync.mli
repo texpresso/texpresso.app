@@ -14,24 +14,19 @@
     of those synced, asks first (a project reset, a folder emptied or moved
     away).
 
-    The link and its base are those stored by Project (objects of
-    JavaScript); stamps are compared as JavaScript does (===). Also the
-    helpers of futures of results the modules of remotes and storage
+    The link and its base are those stored by Project (Sync_link). Also
+    the helpers of futures of results the modules of remotes and storage
     share. *)
 
 (** {1 Futures of results} *)
 
-val guard : (unit -> ('a, Jv.Error.t) result Fut.t) -> ('a, Jv.Error.t) result Fut.t
+val guard : (unit -> 'a Fut.or_error) -> 'a Fut.or_error
 (** [f ()], an exception of JavaScript it raises as an error. *)
 
-val ( let* ) :
-  ('a, Jv.Error.t) result Fut.t -> ('a -> ('b, Jv.Error.t) result Fut.t) -> ('b, Jv.Error.t) result Fut.t
+val ( let* ) : 'a Fut.or_error -> ('a -> 'b Fut.or_error) -> 'b Fut.or_error
 (** The binding of futures of results, the continuation {!guard}ed. *)
 
 val ok : 'a -> ('a, 'b) result Fut.t
-
-val await_js : Jv.Promise.t -> Jv.t Fut.or_error
-(** {!Js.await_js}, a synchronous exception as an error. *)
 
 (** {1 Paths} *)
 
@@ -53,7 +48,7 @@ val same_bytes : Brr.Tarray.uint8 option -> Brr.Tarray.uint8 option -> bool
 
 (** A file of the remote. *)
 type file = {
-  stamp : Jv.t;  (** changes with its version (compared with ===) *)
+  stamp : Jstr.t;  (** changes with its version *)
   size : float;
   read : unit -> Brr.Tarray.uint8 Fut.or_error;
 }
@@ -67,13 +62,14 @@ type remote = {
   (** Access granted ([prompt]: may ask, from a click). *)
   list : unit -> (Jstr.t * file) list Fut.or_error;
   (** All the files, in the order of the remote. *)
-  write : Jstr.t -> Brr.Tarray.uint8 -> Jv.t option -> Jv.t option Fut.or_error;
+  write : Jstr.t -> Brr.Tarray.uint8 -> Jstr.t option -> Jstr.t option Fut.or_error;
   (** [write path bytes listed]: the new stamp, or None when the file
-      changed there meanwhile ([listed]: [{ stamp }] of the version it
+      changed there meanwhile ([listed]: the stamp of the version it
       replaces, if any). *)
-  remove : Jstr.t -> Jv.t -> unit Fut.or_error;
-  (** [remove path known] ([known]: its base entry; gone already: fine). *)
-  failure : Jv.t -> string option;
+  remove : Jstr.t -> Jstr.t option -> unit Fut.or_error;
+  (** [remove path known] ([known]: the stamp of its base entry; gone
+      already: fine). *)
+  failure : Js_error.t -> string option;
   (** What an error is: "permission", "gone", or None (other errors). *)
   watch : ((unit -> unit) -> unit) option;
   (** [f ()] when the remote changes. *)
@@ -98,7 +94,7 @@ type hooks = {
 (** A sync (read only outside). *)
 type t = private {
   project : Project.t;
-  link : Jv.t;  (** [{ base, prefer, ... }] *)
+  link : Sync_link.t;  (** [{ base, prefer, ... }] *)
   remote : remote;
   hooks : hooks;
   mutable timer : int option;
@@ -106,11 +102,11 @@ type t = private {
   mutable running : bool;
   mutable again : bool;
   mutable stopped : bool;
-  mutable on_focus : Jv.t;
+  mutable on_focus : Brr.Ev.listener option;
   mutable subscribed : bool;
 }
 
-val create : Project.t -> Jv.t -> remote -> hooks -> t
+val create : Project.t -> Sync_link.t -> remote -> hooks -> t
 (** [create project link remote hooks] (link: see Project.folder), stopped. *)
 
 val start : t -> bool Fut.or_error
