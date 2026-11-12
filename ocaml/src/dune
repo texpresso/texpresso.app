@@ -2,9 +2,10 @@
 ; modules it uses: the page (texpresso.ml, app/ocaml.js), the engine's
 ; worker (engine_worker.ml, app/ocaml-worker.js) and the spell checker's
 ; (spell_checker.ml, app/ocaml-spell.js); see the Makefile. bench.ml: the
-; page for the benchmarks, not part of the app.
+; page for the benchmarks, not part of the app. vscode_view.ml: the
+; preview of the VS Code extension (vscode/, an experiment).
 (executables
- (names texpresso engine_worker spell_checker bench)
+ (names texpresso engine_worker spell_checker bench vscode_view)
  (modes js)
  (libraries brr)
  (js_of_ocaml

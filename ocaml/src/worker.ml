@@ -928,6 +928,9 @@ let main bundles default_bundle =
     | _ -> Fut.return (Ok ()) in
 
   let compile_retrying url : (Jv.t, Jv.Error.t) result Fut.t =
+    (* (next to this script, as its imports: also when the worker is made
+       from a blob, as in the webview of the VS Code extension) *)
+    let url = Js.url url in
     let wasm = Jv.get global "WebAssembly" in
     let n = List.length Prefetch.startup_delays in
     let rec attempt k =

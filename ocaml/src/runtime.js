@@ -2,14 +2,15 @@
 
 //Provides: texpresso_import
 function texpresso_import(path) {
-    // (relative to ocaml.js, at the root of the app)
-    return import(new URL(path, import.meta.url).href);
+    // (relative to ocaml.js, at the root of the app; or to texpresso_base,
+    // the app's server, for the view of the VS Code extension)
+    return import(new URL(path, globalThis.texpresso_base || import.meta.url).href);
 }
 
 //Provides: texpresso_url
 function texpresso_url(path) {
-    // (an address relative to ocaml.js, at the root of the app)
-    return new URL(path, import.meta.url).href;
+    // (an address relative to ocaml.js, at the root of the app; see above)
+    return new URL(path, globalThis.texpresso_base || import.meta.url).href;
 }
 
 // Strings of JavaScript (Jstr.t), their operations as direct calls (Brr's

@@ -1,0 +1,26 @@
+{
+  "name": "texpresso",
+  "displayName": "TeXpresso",
+  "description": "LaTeX compiled as you type, the pages beside the editor (an experiment)",
+  "publisher": "texpresso",
+  "version": "0.0.1",
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Programming Languages"],
+  "browser": "./extension.js",
+  "activationEvents": ["onLanguage:latex", "onStartupFinished"],
+  "contributes": {
+    "commands": [{ "command": "texpresso.preview", "title": "TeXpresso: Show the pages" }],
+    "configuration": {
+      "title": "TeXpresso",
+      "properties": {
+        "texpresso.server": { "type": "string", "default": "",
+          "description": "The address of the TeXpresso app whose engine and TeX Live files are used (they are cached by the browser)" },
+        "texpresso.testEdit": { "type": "string", "default": "",
+          "description": "Text inserted before \\end{document} once the pages are shown (for tests)" },
+        "texpresso.openOnStart": { "type": "boolean", "default": false,
+          "description": "Show the pages of the open LaTeX file at startup (for tests)" }
+      }
+    }
+  }
+}
