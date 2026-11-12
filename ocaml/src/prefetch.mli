@@ -63,10 +63,6 @@ val retry_url : string -> int -> string
 (** The address of an attempt (after the first: another address, which no
     cache has). *)
 
-val unhash : bytes -> sha256:(bytes -> string) -> bytes option
-(** The contents of a file starting with the sha256 of the rest (hex, on a
-    line, see deploy.sh), or None when they do not match. *)
-
 val forget : string -> unit
 (** A copy that failed its check: out of the service worker's cache (see
     sw.js). *)
@@ -77,7 +73,7 @@ type fetched = { data : bytes option; detail : string option }
 val fetch_retrying : ?hashed:bool -> ?delays:int list -> string -> fetched Fut.t
 (** The file at an address, tried again after network failures ([delays],
     {!retry_delays} by default). [hashed]: the file starts with its sha256,
-    checked and removed (see {!unhash}), so that a body cut short is not
+    checked and removed (see unhash_async), so that a body cut short is not
     taken for the file. *)
 
 (** {1 Bundles} *)

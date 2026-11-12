@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The engine needs JSPI.** Without it, the worker ran the engine
+  without suspending: each change compiled the whole document again, files
+  were downloaded with synchronous requests, and the page had to be
+  cross-origin isolated (COOP/COEP) for its waits (SharedArrayBuffer,
+  `Atomics.wait`). Every recent browser has JSPI (Chrome 137, Firefox 153,
+  Safari 27), and the others are asked to update (a dialog, the projects
+  still editable). Gone: the sync backend and its builds
+  (`dxetex-bin.*`, `dluatex-bin.*`: only `-jspi`), `?backend=`, the JSPI
+  warning and its link, the backend in crash reports, the COOP/COEP
+  headers (deploy.sh, server.py) and their check. xdvipdfmx, the PDF
+  export, is linked with JSPI too: it no longer blocks the worker while
+  fonts download.
 - **XeLaTeX's engine is XeTeX of TeX Live 2026** (0.999998; it was
   tectonic's 0.999994, of TeX Live 2022): what TeX Live changed since
   (texpresso-engines 128e9b4). A JFLA paper failed in every footnote with

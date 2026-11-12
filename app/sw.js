@@ -12,8 +12,7 @@
 //   of a deployment, see deploy.sh): from the cache once fetched. Offline,
 //   documents compile with the packages they used before.
 //
-// Responses are cached with their headers: the page keeps the COOP/COEP
-// headers it needs when it comes from the cache.
+// Responses are cached with their headers.
 
 const CACHE = 'texpresso';
 
@@ -53,7 +52,7 @@ async function respond(request, event) {
     let cache = null, cached = null;
     try {
         cache = await caches.open(CACHE);
-        // The page, whatever its query (?backend=...)
+        // The page, whatever its query
         cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' });
     } catch (err) {
         console.warn('service worker: no cache,', err);

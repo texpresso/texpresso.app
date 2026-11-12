@@ -21,12 +21,11 @@ let post_message ?(transfer = []) message =
   ignore (Jv.call !worker "postMessage" (Array.of_list (message :: (if List.is_empty transfer then [] else [ Jv.of_list Fun.id transfer ]))))
 
 (* The state of the runs *)
-let incremental = ref false (* the worker keeps runs alive (JSPI backend) *)
 let live = ref false        (* a run is in progress, possibly waiting for changes *)
 let stopping = ref false    (* the run was asked to stop, to start again *)
 (* The times reported are from the change, without the waits of the engine
    for the typing to pause (idle_ms, see TYPING_IDLE_MS in worker.ml) *)
-let change_start = ref 0. and idle_ms = ref 0. and last_duration = ref 0.
+let change_start = ref 0. and idle_ms = ref 0.
 let last_status = ref ("ok", v "Ready")
 let elapsed () = Float.round (now () -. !change_start -. !idle_ms)
 let ms_text () = Printf.sprintf "%d ms" (int_of_float (elapsed ()))
@@ -193,22 +192,19 @@ let restart_worker_ref = ref (fun (_ : string) -> ())
 let rec compile () : unit Fut.t =
   clear_timeout !debounce;
   debounce := Jv.null;
-  (* A running incremental engine takes patches *)
-  let patching = !ready && !live && !incremental && not !need_restart in
+  (* A running engine takes patches *)
+  let patching = !ready && !live && not !need_restart in
   if not patching then flush_edits ();
   if not !ready then Fut.return () (* compiles when ready *)
   else begin
     let name = Js.nullable Jv.of_jstr (main ()) in
-    if !live && (not !incremental || !need_restart) then begin
+    if !live && !need_restart then begin
       dirty := true;
-      if !incremental && not !stopping then begin
+      if not !stopping then begin
         (* The main file changed or a file was removed: start again *)
         stopping := true;
         post_message (Jv.obj [| "cmd", Jv.of_string "stop" |])
-      end else if not !incremental && now () -. !change_start > Float.max 1000. (2. *. !last_duration) then
-        (* A run taking much longer than usual is probably stuck (TeX loops
-           forever on \def\x{\x}\x): replace the worker. *)
-        !restart_worker_ref "cancelled";
+      end;
       Fut.return ()
     end else begin
       (* The cursor first: the engine takes a snapshot before the cursor
@@ -273,21 +269,15 @@ let rec compile () : unit Fut.t =
     end
   end
 
-(* The incremental engine takes changes as they come: an edit is sent at
-   once, unless one was sent less than send_interval ms ago (each send
-   copies the edited files). Otherwise a change restarts the run: edits are
-   debounced. *)
+(* The engine takes changes as they come: an edit is sent at once, unless
+   one was sent less than send_interval ms ago (each send copies the edited
+   files). *)
 let send_interval = 50.
 let last_send = ref Float.neg_infinity
 let request_compile () =
-  if !incremental then begin
-    if not (Js.truthy !debounce) then begin
-      let delay = Float.max 0. (!last_send +. send_interval -. now ()) in
-      debounce := set_timeout (fun () -> last_send := now (); ignore (compile ())) delay
-    end
-  end else begin
-    clear_timeout !debounce;
-    debounce := set_timeout (fun () -> ignore (compile ())) 150.
+  if not (Js.truthy !debounce) then begin
+    let delay = Float.max 0. (!last_send +. send_interval -. now ()) in
+    debounce := set_timeout (fun () -> last_send := now (); ignore (compile ())) delay
   end
 
 let tex_error_suffix prefix = match App_engine.first_error () with Some e -> Jstr.append (v prefix) e | None -> Jstr.empty
@@ -308,7 +298,6 @@ let on_done () =
       (match App_engine.first_error () with
        | Some e -> report ~error:true (Jstr.concat [ v (Printf.sprintf "%d page(s) in %d ms, with errors: " count (int_of_float ms)); e ])
        | None -> report (v (Printf.sprintf "%d page(s) in %d ms" count (int_of_float ms))));
-      last_duration := ms;
       notify_idle ())
       (Sync.await_js (schedule_render ())))
 
@@ -436,16 +425,6 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
       made
   end
 
-(* Without JSPI, compiling starts again from the start at each change:
-   said once in this browser, then by a discreet link in the header *)
-let jspi_warned = "texpresso.jspi-warned"
-let no_jspi () =
-  if Js.truthy (Dom.get_prop (el "no-jspi") "hidden") then begin
-    Dom.set_prop (el "no-jspi") "hidden" Jv.false';
-    let warned = try Js.truthy (Jv.call (Jv.get Jv.global "localStorage") "getItem" [| Jv.of_string jspi_warned |]) with Jv.Error _ -> false in
-    if not warned then Dom.set_prop (el "jspi-warning") "hidden" Jv.false'
-  end
-
 (* The engine could not load (over an unstable connection, after its own
    attempts): a new worker in a while, or as soon as the browser is online
    again. What arrived is in the service worker's cache. *)
@@ -496,10 +475,7 @@ let on_worker_message e =
     if not (is "prefetch" || is "file" || is "downloads") then console "log" [ Jv.of_string "message"; data ];
     match if Js.Str.equal (Jv.typeof cmd) (v "string") then Jv.to_string cmd else "" with
     | "ready" ->
-      let backend = Jv.get data "backend" in
-      console "log" [ Jv.of_jstr (Jstr.concat [ v "🟢 Main: worker ready ("; str backend; v " backend)" ]) ];
-      incremental := strict backend (Jv.of_string "jspi");
-      if not !incremental && not (Js.Str.equal (Jv.typeof (Jv.get (Jv.get Jv.global "WebAssembly") "Suspending")) (v "function")) then no_jspi ();
+      console "log" [ Jv.of_string "🟢 Main: worker ready" ];
       ready := true;
       Dom.set_prop (el "run") "disabled" Jv.false';
       set_status "ok" (v "Ready");
@@ -574,8 +550,7 @@ let on_worker_message e =
     | _ -> console "warn" [ Jv.of_string "Main: unknown command"; data ]
   end
 
-(* Forward ?backend=jspi|sync to the worker, with the bundle and the
-   engine *)
+(* The worker, with the bundle and the engine of the project *)
 let start_worker () =
   ready := false;
   Option.iter (fun f -> f (Jv.obj [| "pdf", Jv.null; "log", Jv.of_string ""; "message", Jv.of_string "the engine was restarted" |])) !exported;
@@ -632,10 +607,7 @@ let restart_worker reason =
 let () = restart_worker_ref := restart_worker
 
 let setup () =
-  Dom.on' (el "export-pdf") Ev.click (fun _ -> ignore (export_pdf ()));
-  Dom.on' (el "jspi-ok") Ev.click (fun _ ->
-      Dom.set_prop (el "jspi-warning") "hidden" Jv.true';
-      try ignore (Jv.call (Jv.get Jv.global "localStorage") "setItem" [| Jv.of_string jspi_warned; Jv.of_string "1" |]) with Jv.Error _ -> ())
+  Dom.on' (el "export-pdf") Ev.click (fun _ -> ignore (export_pdf ()))
 
 let () =
   hooks.compile <- (fun () -> ignore (compile ()));

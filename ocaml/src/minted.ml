@@ -394,7 +394,7 @@ let split_plain text out =
 
 (* ----------------------------------------------------------------
    The sources: synchronous requests, which the worker allows (the engine
-   waits for the answer in both backends) *)
+   waits for the answer) *)
 
 let load_text url =
   let x = Jv.new' (Jv.get Jv.global "XMLHttpRequest") [||] in

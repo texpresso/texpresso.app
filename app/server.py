@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """
-Simple HTTP server with COOP/COEP security headers and address reuse.
+Simple HTTP server with address reuse.
 
 Features:
 - Serves files from multiple root directories (searched in the order provided);
   PREFIX=DIR serves DIR under /PREFIX/ (e.g. the app under /beta/, as deployed).
-- Adds Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy headers to every response.
 - Sets socket option SO_REUSEADDR so the server can restart quickly after a crash or stop.
 - Works on both IPv4 and IPv6 (where supported).
 
@@ -49,15 +48,10 @@ class ReuseAddrHTTPServer(HTTPServer):
 
 
 class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
-    """Handler that searches multiple roots for a file and adds COOP/COEP headers."""
+    """Handler that searches multiple roots for a file."""
 
     # Filled by the server startup code
     roots = []
-
-    security_headers = {
-        "Cross-Origin-Opener-Policy": "same-origin",
-        "Cross-Origin-Embedder-Policy": "require-corp",
-    }
 
     def translate_path(self, path):
         """Map request URL to a filesystem path, searching through all roots
@@ -98,9 +92,6 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
     #    finally:
     #        self.path = original_path
 
-    #    if result:
-    #        for h, v in self.security_headers.items():
-    #            self.send_header(h, v)
     #    return result
 
     def log_message(self, format, *args):
@@ -185,8 +176,6 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
     csp_app = None
 
     def end_headers(self):
-        for h, v in self.security_headers.items():
-            self.send_header(h, v)
         page = urlsplit(self.path).path
         if self.csp and self.csp_app and (page.endswith('/') or page.endswith('.html')):
             name = 'Content-Security-Policy' + ('-Report-Only' if self.csp == 'report-only' else '')
@@ -195,7 +184,7 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Simple HTTP server with COOP/COEP headers and address reuse."
+        description="Simple HTTP server with address reuse."
     )
     parser.add_argument(
         "roots",
@@ -239,9 +228,6 @@ def main():
     print("Root directories (searched in order):")
     for i, (prefix, r) in enumerate(absolute_roots, 1):
         print(f"  {i}. {prefix or ''}/ -> {r}")
-    print("\nAdded security headers to every response:")
-    for h, v in MultiRootHTTPRequestHandler.security_headers.items():
-        print(f"  {h}: {v}")
 
     try:
         httpd.serve_forever()

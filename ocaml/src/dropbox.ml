@@ -1,8 +1,8 @@
 (*   connect ()                                  (* from a click: a window to log in *)
      Sync.create project link (Dropbox.remote link) hooks
 
-   The window passes the code on through a BroadcastChannel because the page
-   is cross-origin isolated: the window loses its opener on the way. A write
+   The window passes the code on through a BroadcastChannel, not its opener
+   (lost on the way when the page was cross-origin isolated). A write
    replaces the revision listed only (otherwise: None, the next pass sees
    both changed), a deletion the revision synced.
 

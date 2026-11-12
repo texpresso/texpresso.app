@@ -84,12 +84,8 @@ let apply_settings () = El.set_class (v "swap") (Js.truthy (Jv.get (settings ())
 let setup_crashes () =
   let url = Config.get "CRASH_URL" in
   if Js.truthy url then begin
-    let backend () =
-      if !App_compile.ready then
-        Jv.of_string (if !App_compile.incremental then "jspi" else "sync")
-      else Jv.null in
     let report = Crashes.setup ~url:(Jv.to_string url) ~version:(Jv.to_string (Jv.call Jv.global "String" [| Config.get "VERSION" |]))
-        ~bundle:(fun () -> str (Jv.get ((bundle ())) "name")) ~backend
+        ~bundle:(fun () -> str (Jv.get ((bundle ())) "name"))
         ~enabled:(fun () -> Js.truthy (Jv.get (settings ()) "crashes")) in
     App.report_crash := report
   end

@@ -82,11 +82,10 @@ make serve      # or: cd app && python3 server.py beta=. beta=.. ../site/public
 
 `server.py` serves the app on http://localhost:8000/beta/ (`app/`, then
 the top of the repository for the other files: `bundles/`, `build/`) and
-the site (`site/public/`) on http://localhost:8000/, with the headers
-that make the page cross-origin isolated (needed by SharedArrayBuffer and
-JSPI). `app/config.js` says which bundles the app offers, and where it
-finds each one's files, its file list (`bundles/tt2026.lst`), its
-prefetch lists (`bundles/tt2026.deps`) and its format. Each project
+the site (`site/public/`) on http://localhost:8000/. `app/config.js` says
+which bundles the app offers, and where it finds each one's files, its
+file list (`bundles/tt2026.lst`), its prefetch lists
+(`bundles/tt2026.deps`) and its format. Each project
 records the name of its bundle; new ones get the default
 (`defaultBundle`), and the settings (⚙) switch a project to another.
 
