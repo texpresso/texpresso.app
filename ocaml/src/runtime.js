@@ -1,16 +1,22 @@
 // What OCaml cannot say of JavaScript: syntax (import())
 
-//Provides: texpresso_import
-function texpresso_import(path) {
-    // (relative to ocaml.js, at the root of the app; or to texpresso_base,
-    // the app's server, for the view of the VS Code extension)
-    return import(new URL(path, globalThis.texpresso_base || import.meta.url).href);
-}
-
 //Provides: texpresso_url
 function texpresso_url(path) {
-    // (an address relative to ocaml.js, at the root of the app; see above)
+    // (an address relative to ocaml.js, at the root of the app. In the VS
+    // Code extension: relative to texpresso_base, its files, for its view;
+    // in texpresso_urls, path → address, for its engine's worker, whose
+    // files are blobs)
+    var urls = globalThis.texpresso_urls;
+    var name = path.replace(/^\.\//, '');
+    if (urls && Object.prototype.hasOwnProperty.call(urls, name)) return urls[name];
     return new URL(path, globalThis.texpresso_base || import.meta.url).href;
+}
+
+//Provides: texpresso_import
+//Requires: texpresso_url
+function texpresso_import(path) {
+    // (relative to ocaml.js, at the root of the app; see texpresso_url)
+    return import(texpresso_url(path));
 }
 
 // Strings of JavaScript (Jstr.t), their operations as direct calls (Brr's
