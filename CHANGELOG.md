@@ -14,8 +14,11 @@ wrong or new, and its consequences. Known problems are in
   under ⋯, unless there are new messages). It opens the chat when there
   are. New messages make it blink and stay marked until read; read, they
   light up for a moment. Messages show their author's current name and
-  color (the uid of the browser is in the awareness now), so a rename
-  applies to the past ones too.
+  color, so a rename applies to the past ones too. Authors are told by an
+  id of their own in each shared project (`Collab.member_id`, random, kept
+  per room as `texpresso.chat.id.ROOM`, also in the awareness): nothing
+  links it to their other projects, nor to the id of feedback and crash
+  reports, which stays between the browser and our server.
 - **Joining a shared project without an address bar**: the installed app
   (display standalone) has none to paste a link in. Project ▸ Join a
   shared project… takes the link (or its code); the manifest asks for

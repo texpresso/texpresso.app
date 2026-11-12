@@ -99,10 +99,27 @@ let get_user () =
     user
   end else user
 
-(* (uid: the browser's, as in the messages of the chat, see app_chat.ml) *)
-let user_state name color =
+(* The id of this browser in a shared project, its own (random, kept here
+   per room): the others tell its messages in the chat by it (app_chat.ml),
+   across renames; nothing links it to the other projects, nor to the id of
+   feedback and crash reports *)
+let member_ids = Hashtbl.create 4 (* (storage blocked: for this page) *)
+let member_id share =
+  let room = Jstr.to_string (str (Jv.get share "room")) in
+  let key = "texpresso.chat.id." ^ room in
+  let made () = Jv.to_jstr (Jv.call (Jv.get Jv.global "crypto") "randomUUID" [||]) in
+  try
+    match Dom.get_item key with
+    | Some id when not (Jstr.is_empty id) -> id
+    | _ -> let id = made () in Dom.set_item key id; id
+  with Jv.Error _ ->
+    match Hashtbl.find_opt member_ids room with
+    | Some id -> id
+    | None -> let id = made () in Hashtbl.replace member_ids room id; id
+
+let user_state share name color =
   Jv.obj [| "name", name; "color", color; "colorLight", Jv.of_jstr (Jstr.append (str color) (v "33"));
-            "uid", Jv.of_jstr (Feedback.browser_uid ()) |]
+            "uid", Jv.of_jstr (member_id share) |]
 
 (* -----------------------------------------------------------
    Signalling: a WebSocket per room, messages encrypted with AES-GCM
@@ -708,7 +725,7 @@ let users t =
 let set_user_name t name =
   let user = Js.merge (get_user ()) (Jv.obj [| "name", name |]) in
   set_user user;
-  ignore (Jv.call t.sawareness "setLocalStateField" [| Jv.of_string "user"; user_state name (Jv.get user "color") |])
+  ignore (Jv.call t.sawareness "setLocalStateField" [| Jv.of_string "user"; user_state t.share name (Jv.get user "color") |])
 
 let text t path =
   let value = Jv.call t.files "get" [| Jv.of_jstr path |] in
@@ -769,7 +786,7 @@ let create project share ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on
   t.persistence <- persistence;
   let user = get_user () in
   ignore (Jv.call awareness "setLocalStateField"
-            [| Jv.of_string "user"; user_state (Jv.get user "name") (Jv.get user "color") |]);
+            [| Jv.of_string "user"; user_state share (Jv.get user "name") (Jv.get user "color") |]);
   if not (List.is_empty mailbox) then
     t.mailbox <- Some (Mailbox.create mailbox share doc
                          ~user:(fun () -> let u = get_user () in
