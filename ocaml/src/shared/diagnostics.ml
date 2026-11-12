@@ -172,17 +172,3 @@ let collect_problems diag log fatal =
   |> List.mapi (fun i p -> (i, p))
   |> List.stable_sort (fun (i, a) (j, b) ->
       match Int.compare (rank a.severity) (rank b.severity) with 0 -> Int.compare i j | c -> c)
-
-(* The objects of JavaScript: those of the log without column nor error *)
-let to_js ?i p =
-  let open Jv in
-  let fields =
-    [ "severity", of_string (severity_name p.severity);
-      "file", Js.nullable of_jstr p.file;
-      "line", Js.nullable of_int p.line ]
-    @ (if p.of_log then [ "message", of_jstr p.message ]
-       else [ "column", Js.nullable of_int p.column;
-              "message", of_jstr p.message;
-              "error", Js.nullable of_int p.error ])
-    @ (match i with Some i -> ["i", of_int i] | None -> []) in
-  obj (Array.of_list fields)

@@ -38,7 +38,3 @@ val field_text : bool -> int option -> string
     error, without duplicates, numbered, errors first, then warnings and
     bad boxes, in order of position. *)
 val collect_problems : Brr.Tarray.uint8 -> Jstr.t -> Jstr.t option -> (int * problem) list
-
-(** The object of JavaScript of a problem (numbered i): those of the log
-    without column nor error. *)
-val to_js : ?i:int -> problem -> Jv.t

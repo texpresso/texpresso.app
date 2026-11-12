@@ -295,9 +295,9 @@ type hooks = {
       the engine *)
   mutable render_files : unit -> unit;
   (** app_files.ml: the files pane *)
-  mutable ask_engine : Json_value.t -> Json_value.t Fut.t;
-  (** app_definitions.ml: a question to the engine (see QUERY in
-      complete.ml), its fields or null *)
+  mutable ask_engine : Engine_messages.Page.question -> Jstr.t list option Fut.t;
+  (** app_compile.ml: a question to the engine (see QUERY in complete.ml),
+      its fields (None without an engine, or after 3 s) *)
   mutable show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit;
   (** app_definitions.ml: a file of the bundle shown *)
   mutable package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t;
@@ -329,7 +329,7 @@ val flush_edits : unit -> unit
 val send_cursor : unit -> unit
 val compile : unit -> unit
 val render_files : unit -> unit
-val ask_engine : Json_value.t -> Json_value.t Fut.or_error
+val ask_engine : Engine_messages.Page.question -> Jstr.t list option Fut.or_error
 val show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit
 val package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t
 val change_engine : Jstr.t -> unit

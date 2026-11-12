@@ -35,7 +35,13 @@ let console_api () : Console_api.t =
   get_text = App_editor_view.get_text;
   set_text = App_editor_view.set_text;
   editor = App.editor (); preview;
-  render_pages = App_compile.render_pages; run = App_compile.run;
+  render_pages = App_compile.render_pages;
+  run = (fun name ->
+      Fut.map (function
+          | Ok App_compile.Success b -> Ok (Console_api.Success b)
+          | Ok (Fatal f) -> Ok (Console_api.Fatal f)
+          | Error (f : App_compile.run_failure) -> Error (Js_error.v f.message))
+        (App_compile.run name));
   add_files = (fun ~into entries -> Sync.guard (fun () -> App_files.add_files ~into entries));
   project_zip = App_files.project_zip;
   slides = (fun () -> !App_slides.slides);
@@ -54,19 +60,23 @@ let console_api () : Console_api.t =
   preview_at = App_index.preview_at;
   pages_showing = App_index.pages_showing;
   show_in_preview = App_tags.show_in_preview;
-  ask_engine = App_definitions.ask;
+  ask_engine = App.hooks.ask_engine;
   go_to_definition = App_definitions.go_to_definition;
   go_back = App_definitions.go_back;
   outline = (fun () -> List.map App_outline.shown_json !App_outline.outline_shown);
   go_to_source = App_tags.go_to_source;
-  problems = (fun () -> List.map App_problems.problem_js !App.problems);
+  problems = (fun () -> List.map (fun (i, (p : Diagnostics.problem)) ->
+      { Console_api.i; severity = Diagnostics.severity_name p.severity; file = p.file; line = p.line;
+        column = p.column; message = p.message; error = p.error; of_log = p.of_log }) !App.problems);
   worker = (fun () -> !App.worker);
   written = App.outputs; kept = (fun () -> Project.encode_kept (App.kept ()));
   (* whether a folder is synced; the GitHub repository linked *)
   folder_sync = (fun () -> Option.is_some !App.folder_sync);
   github = (fun () -> Option.map Github.where !App_github.github);
   seeds = App_outputs.output_seeds;
-  export_pdf = (fun ~download -> App_compile.export_pdf ~download ());
+  export_pdf = (fun ~download ->
+      Fut.map (Option.map (fun ({ pdf; log; left } : App_compile.export) -> { Console_api.pdf; log; left }))
+        (App_compile.export_pdf ~download ()));
 }
 
 let main () : unit Fut.or_error =

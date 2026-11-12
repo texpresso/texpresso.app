@@ -1,5 +1,5 @@
-(* The usage table (JSON) stays a value of JavaScript (Json_value), as the
-   answers of the engine.
+(* The usage table (JSON) stays a value of JavaScript (Json_value); the
+   answers of the engine are their fields (strings).
 
    (A port of ui/complete.js.) *)
 
@@ -96,28 +96,26 @@ let open_environment text end_ =
 let base path = Jstr.slice ~start:(Js.last_index_of path (v "/") + 1) path
 
 (* An item of an answer: groups of 5 fields (name, kind, path, line, text) *)
-type item = { name : Json_value.t; ikind : Json_value.t; path : Json_value.t; line : float; itext : Json_value.t }
+type item = { name : Jstr.t; ikind : Jstr.t; path : Jstr.t; line : float; itext : Jstr.t }
 
 let items ?(from = 0) fields =
-  let n = Json_value.length fields in
-  let rec go i acc =
-    if i + 5 > n then List.rev acc
-    else
-      let f k = Json_value.nth fields (i + k) in
-      go (i + 5) ({ name = f 0; ikind = f 1; path = f 2; line = Json_value.number (f 3); itext = f 4 } :: acc) in
-  go from []
+  let rec skip i l = if i = 0 then l else match l with [] -> [] | _ :: l -> skip (i - 1) l in
+  let rec go acc = function
+    | name :: ikind :: path :: line :: itext :: rest ->
+      go ({ name; ikind; path; line = Js.number line; itext } :: acc) rest
+    | _ -> List.rev acc in
+  go [] (skip from fields)
 
 (* Where an item is defined, for its hint *)
 let where_of it =
-  Some { (Hints.defined_in (if Json_value.is_none it.path then Jstr.empty else text it.path))
-         with primitive = Json_value.equal_jstr it.ikind (v "primitive") }
+  Some { (Hints.defined_in it.path) with primitive = Jstr.equal it.ikind (v "primitive") }
 
 let bundle_re = Js.re {|^bundle:\/\/|}
 
 (* Where an item is defined, for its detail: "file.tex:12", "format" *)
 let place it =
-  if Json_value.truthy it.path then Jstr.concat [ base (Js.replace bundle_re ~by:"" (text it.path)); v ":"; v (Js.num_str it.line) ]
-  else if Json_value.equal_jstr it.ikind (v "macro") then v "format"
+  if not (Jstr.is_empty it.path) then Jstr.concat [ base (Js.replace bundle_re ~by:"" it.path); v ":"; v (Js.num_str it.line) ]
+  else if Jstr.equal it.ikind (v "macro") then v "format"
   else Jstr.empty
 
 (* The groups of a macro's text at the top level ({1.2}{3}{Title}...) *)
@@ -142,8 +140,7 @@ let groups t =
 (* The detail of a label (its number and page) or a citation (its text),
    from the macro \r@NAME or \b@KEY *)
 let label_detail kind t =
-  let t' = if Json_value.is_none t then Jstr.empty else text t in
-  let g = groups t' in
+  let g = groups t in
   let nth i = match List.nth_opt g i with Some s -> s | None -> Jstr.empty in
   if kind = "label" then
     Jstr.concat [ v "label "; (if Jstr.is_empty (nth 0) then v "?" else nth 0);
@@ -151,10 +148,10 @@ let label_detail kind t =
                   (if Jstr.is_empty (nth 2) then Jstr.empty else Jstr.append (v ", ") (nth 2)) ]
   else
     let joined = Jstr.concat ~sep:(v " ") (List.filter (fun s -> not (Jstr.is_empty s)) g) in
-    Jstr.append (v "citation ") (if Jstr.is_empty joined then text t else joined)
+    Jstr.append (v "citation ") (if Jstr.is_empty joined then t else joined)
 
-let types kind = match Option.map Jstr.to_string (Json_value.string kind) with
-  | Some "macro" -> "function" | Some "primitive" -> "keyword" | _ -> "keyword"
+let types kind = match Jstr.to_string kind with
+  | "macro" -> "function" | "primitive" -> "keyword" | _ -> "keyword"
 let max_options = 5000 (* (as the engine: more were left out) *)
 
 (* How often documents use each package, class, environment and command
@@ -350,8 +347,8 @@ let tex_completion ~ask ~path ~labels ~files =
     match path () with
     | None -> ok None
     | Some path_text ->
-      let where = [ "path", Json_value.of_jstr path_text; "line", Json_value.of_int line.number; "column", Json_value.of_int col ] in
-      let question extra = Json_value.obj (where @ extra) in
+      let question ?flag kind arg =
+        { Engine_messages.Page.kind = q kind; path = path_text; line = line.number; column = col; arg = Some arg; flag } in
       let ask question = Fut.map Result.ok (ask question) in
       begin
       let arg = argument_context line_text col in
@@ -367,37 +364,37 @@ let tex_completion ~ask ~path ~labels ~files =
           else Some { C.from = line_from + arg.start; to_ = Some (line_from + !to_); options; valid_for = Some valid_argument_re } in
         begin match arg.kind with
           | "environment" ->
-            let* fields = ask (question [ "kind", Json_value.of_int (q "environments"); "arg", Json_value.of_jstr prefix ]) in
-            if not (Json_value.truthy fields) then ok None
-            else begin
+            let* fields = ask (question "environments" prefix) in
+            begin match fields with
+            | None -> ok None
+            | Some fields ->
               let open_ =
                 if Js.Str.equal arg.command (v "end") then open_environment (Cm.Text.slice_string doc 0 pos) pos
                 else None in
               let ctx = context_at state (line_from + arg.start) path_text in
               ok (result (List.map (fun it ->
-                  let is_open = match open_ with Some o -> Json_value.equal_jstr it.name o | None -> false in
-                  option (Json_value.as_jstr it.name) "class"
+                  let is_open = match open_ with Some o -> Jstr.equal it.name o | None -> false in
+                  option it.name "class"
                     (if is_open then v "open environment" else Jstr.append (v "environment, ") (place it))
-                    ~boost:(if is_open then 99. else rank table ctx uses "environments" (text it.name))
-                    ?info:(hint_info (fun () -> Hints.hint_for ~kind:"environments" (text it.name) (where_of it))))
+                    ~boost:(if is_open then 99. else rank table ctx uses "environments" it.name)
+                    ?info:(hint_info (fun () -> Hints.hint_for ~kind:"environments" it.name (where_of it))))
                   (items fields)))
             end
           | "label" | "citation" ->
             let label = arg.kind = "label" in
             let pre = if label then "r@" else "b@" in
-            let* fields = ask (question [ "kind", Json_value.of_int (q "prefix"); "arg", Json_value.of_jstr (Jstr.append (v pre) prefix);
-                                            "flag", Json_value.of_int 1 ]) in
+            let* fields = ask (question "prefix" (Jstr.append (v pre) prefix) ~flag:1) in
             let seen = Js.Tbl.create 64 and options = ref [] in
             List.iter (fun it ->
-                let name = Jstr.slice ~start:2 (text it.name) in
+                let name = Jstr.slice ~start:2 it.name in
                 (* cleveref also defines \r@NAME@cref; \ref of an unknown
                    label makes it \relax *)
-                if not (Jstr.ends_with ~suffix:(v "@cref") name || not (Json_value.equal_jstr it.ikind (v "macro"))
+                if not (Jstr.ends_with ~suffix:(v "@cref") name || not (Jstr.equal it.ikind (v "macro"))
                         || Js.Tbl.mem seen name) then begin
                   Js.Tbl.replace seen name ();
                   options := option name (if label then "variable" else "text") (label_detail arg.kind it.itext) :: !options
                 end)
-              (items (if Json_value.is_none fields then Json_value.array [] else fields));
+              (items (Option.value fields ~default:[]));
             (* the labels of the sources, not in the .aux read yet *)
             if label then
               List.iter (fun { label = name; file; line } ->
@@ -435,34 +432,35 @@ let tex_completion ~ask ~path ~labels ~files =
            catcodes there) *)
         if not (Js.test control_before_re before) && not (C.explicit context) then ok None
         else begin
-          let* fields = ask (question [ "kind", Json_value.of_int (q "complete"); "arg", Json_value.of_jstr before ]) in
-          if not (Json_value.truthy fields) || Json_value.length fields = 0 || C.aborted context then ok None
-          else begin
-            let prefix = Json_value.nth fields 0 and found = items ~from:1 fields in
+          let* fields = ask (question "complete" before) in
+          match fields with
+          | None | Some [] -> ok None
+          | Some _ when C.aborted context -> ok None
+          | Some (prefix :: _ as fields) ->
+            let found = items ~from:1 fields in
             if List.is_empty found then ok None
             else begin
               let* symbol = Fut.map (fun x -> Ok x) (Hints.symbols ()) in
               (* (the context before the backslash) *)
-              let prefix_length = Js.Str.length (Json_value.as_jstr prefix) in
+              let prefix_length = Js.Str.length prefix in
               let ctx = context_at state (Int.max 0 (pos - prefix_length - 1)) path_text in
               let detail it =
                 let place = place it in
                 let kind_place = List.filter (fun s -> not (Jstr.is_empty s))
-                    [ (if Json_value.truthy it.ikind then text it.ikind else Jstr.empty); place ] in
-                let sym = Json_value.get' symbol (text it.name) in
+                    [ it.ikind; place ] in
+                let sym = Json_value.get' symbol it.name in
                 Jstr.concat ~sep:(v "  ")
                   (List.filter (fun s -> not (Jstr.is_empty s))
                      [ (if Json_value.truthy sym then text sym else Jstr.empty); Jstr.concat ~sep:(v ", ") kind_place ]) in
               ok (Some {
                   C.from = pos - prefix_length; to_ = None;
                   options = List.map (fun it ->
-                      option (Json_value.as_jstr it.name) (types it.ikind) (detail it)
-                        ~boost:(rank table ctx uses "commands" (text it.name))
-                        ?info:(hint_info (fun () -> Hints.hint_for (text it.name) (where_of it)))) found;
+                      option it.name (types it.ikind) (detail it)
+                        ~boost:(rank table ctx uses "commands" it.name)
+                        ?info:(hint_info (fun () -> Hints.hint_for it.name (where_of it)))) found;
                   (* (the whole list: filtered as the name is typed; more, asked again) *)
                   valid_for = (if List.length found < max_options then Some valid_command_re else None) })
             end
-          end
         end
     end in
   fun context -> guard (fun () -> source context)
@@ -486,13 +484,13 @@ let definition_at state pos ask path : definition option Fut.t =
   let head = Js.Str.slice line_text 0 (pos - line.from) in
   let column = Array.length (Js.chars head) in
   Fut.map (fun fields ->
-      if not (Json_value.truthy fields) then None
-      else
-        let f i = Json_value.nth fields i in
-        let str i = if Json_value.truthy (f i) then text (f i) else Jstr.empty in
-        let number i = Float.to_int (Json_value.number (f i)) in
+      match fields with
+      | None -> None
+      | Some fields ->
+        let fields = Array.of_list fields in
+        let str i = if i < Array.length fields then fields.(i) else Jstr.empty in
+        (* (Number(undefined) is NaN: 0 as an integer) *)
+        let number i = if i < Array.length fields then Float.to_int (Js.number fields.(i)) else 0 in
         Some { name = str 0;
-               defined = (if Json_value.truthy (f 1) then `At (str 1, number 2, number 3) else `Not (str 2)) })
-    (ask (Json_value.obj [ "kind", Json_value.of_int (q "definition"); "path", Json_value.of_jstr path;
-                           "line", Json_value.of_int line.number; "column", Json_value.of_int column;
-                           "arg", Json_value.of_jstr line_text ]))
+               defined = (if not (Jstr.is_empty (str 1)) then `At (str 1, number 2, number 3) else `Not (str 2)) })
+    (ask { Engine_messages.Page.kind = q "definition"; path; line = line.number; column; arg = Some line_text; flag = None })

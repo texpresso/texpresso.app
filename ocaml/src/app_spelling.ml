@@ -1,7 +1,7 @@
 (* (A port of a section of the script of index.html.) *)
 
+open Brr
 open App
-open App_jv
 
 let spell_kinds = [ "tex", "latex"; "ltx", "latex"; "txt", "prose"; "md", "prose"; "markdown", "prose" ]
 
@@ -16,64 +16,55 @@ let spell_mode () =
   | _ -> "browser"
 
 let speller = lazy (Spell.speller (fun () ->
-    ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Cm_jv.effect_ (Cm.Effect.signal (Lazy.force Spell.recheck)) |] |])))
+    Cm.View.dispatch_effects (editor ()) [ Cm.Effect.signal (Lazy.force Spell.recheck) ]))
 
-let dictionaries = ref None (* a promise of [{ file, code, name }] *)
+(* The dictionaries there are (of vendor/dictionaries/index.json:
+   [{ file, code, name, license... }]), fetched once *)
+let dictionaries = ref None
 let dictionary_list () =
   match !dictionaries with
-  | Some p -> p
-  | None ->
-    let p = Jv.call (Jv.call (Jv.call Jv.global "fetch" [| Jv.of_string "vendor/dictionaries/index.json" |]) "then" [|
-        Jv.callback ~arity:1 (fun r -> if Js.truthy (Jv.get r "ok") then Jv.call r "json" [||] else Jv.of_list Fun.id []) |])
-        "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.of_list Fun.id []) |] in
-    dictionaries := Some p;
-    p
-
-let dictionaries_fut = ref None
-let dictionary_fut () =
-  match !dictionaries_fut with
   | Some f -> f
   | None ->
-    let f = Fut.map (function Ok d -> List.map Json_value.of_json (Jv.to_list Fun.id d) | Error _ -> [])
-        (Js_error.await (dictionary_list ())) in
-    dictionaries_fut := Some f;
+    let f = Fut.map (function Ok d -> Json_value.to_list d | Error _ -> [])
+        (Fut.bind (Fetch_now.url (v "vendor/dictionaries/index.json")) (function
+             | Ok r when Brr_io.Fetch.Response.ok r ->
+               Fut.map (Result.map Json_value.of_json) (Brr_io.Fetch.Body.json (Brr_io.Fetch.Response.as_body r))
+             | Ok _ -> Fut.return (Ok (Json_value.array []))
+             | Error e -> Fut.return (Error e))) in
+    dictionaries := Some f;
     f
 
 let main_source () =
   match Option.bind (main ()) (fun m -> Option.map (fun d -> m, d) (file m)) with
   | None -> Jstr.empty
   | Some (main, data) ->
-    if is_open main then
-      Jv.to_jstr (Jv.call (Jv.get (Jv.get (editor ()) "state") "doc") "toString" [||])
+    if is_open main then Cm.Text.to_string (Cm.State.doc (Cm.View.state (editor ())))
     else Project.decode_text data
 
 (* The dictionaries to use: those of the languages of the document, and
    those chosen; else the browser's language *)
 let spell_files () : Jstr.t list Fut.t =
-  Fut.map (function
-      | Error _ -> []
-      | Ok dicts ->
-        let dicts = Jv.to_list Fun.id dicts in
-        let code d = Jv.to_jstr (Jv.get d "code") and file d = Jv.to_jstr (Jv.get d "file") in
-        let lower s = Js.Str.lower s in
-        let base c = lower (List.hd (Jstr.cuts ~sep:(v "-") c)) in
-        let pick c = match List.find_opt (fun d -> Js.Str.equal (lower (code d)) (lower c)) dicts with
-          | Some d -> Some d
-          | None -> List.find_opt (fun d -> Js.Str.equal (base (code d)) (base c)) dicts in
-        let s = settings () in
-        let auto = Option.value ~default:true s.spell_auto in
-        let files = if auto then List.filter_map (fun l -> Option.map file (pick (v l))) (Spell.languages_of (main_source ())) else [] in
-        let langs = Option.value ~default:[] s.spell_langs in
-        let files = files @ List.filter (fun f -> List.exists (fun d -> Js.Str.equal (file d) f) dicts) langs in
-        let files =
-          if not (List.is_empty files) then files
-          else
-            let langs = let l = Jv.get (Jv.get Jv.global "navigator") "languages" in if Jv.is_none l then [] else Jv.to_list Jv.to_jstr l in
-            match List.find_map pick (langs @ [ v "en-US" ]) with
-            | Some d -> [ file d ]
-            | None -> (match dicts with d :: _ -> [ file d ] | [] -> []) in
-        List.fold_left (fun acc f -> if List.exists (Js.Str.equal f) acc then acc else acc @ [ f ]) [] files)
-    (Js_error.await (dictionary_list ()))
+  Fut.map (fun dicts ->
+      let code d = Json_value.as_jstr (Json_value.get d "code") and file d = Json_value.as_jstr (Json_value.get d "file") in
+      let lower s = Js.Str.lower s in
+      let base c = lower (List.hd (Jstr.cuts ~sep:(v "-") c)) in
+      let pick c = match List.find_opt (fun d -> Js.Str.equal (lower (code d)) (lower c)) dicts with
+        | Some d -> Some d
+        | None -> List.find_opt (fun d -> Js.Str.equal (base (code d)) (base c)) dicts in
+      let s = settings () in
+      let auto = Option.value ~default:true s.spell_auto in
+      let files = if auto then List.filter_map (fun l -> Option.map file (pick (v l))) (Spell.languages_of (main_source ())) else [] in
+      let langs = Option.value ~default:[] s.spell_langs in
+      let files = files @ List.filter (fun f -> List.exists (fun d -> Js.Str.equal (file d) f) dicts) langs in
+      let files =
+        if not (List.is_empty files) then files
+        else
+          let langs = Navigator.languages G.navigator in
+          match List.find_map pick (langs @ [ v "en-US" ]) with
+          | Some d -> [ file d ]
+          | None -> (match dicts with d :: _ -> [ file d ] | [] -> []) in
+      List.fold_left (fun acc f -> if List.exists (Js.Str.equal f) acc then acc else acc @ [ f ]) [] files)
+    (dictionary_list ())
 
 let no_dictionaries = ref false
 let use_spell_languages () =
@@ -89,54 +80,53 @@ let use_spell_languages () =
           (Spell.use (Lazy.force speller) files)))
 
 let spell_for path =
-  let kind = if Jv.is_none path || not (Js.truthy path) then None
-    else
-      let ext = Jstr.to_string (Project.extension (Jv.to_jstr path)) in
-      List.find_map (fun (e, kind) -> if String.equal e ext then Some kind else None) spell_kinds in
+  let kind = match path with
+    | Some path when not (Jstr.is_empty path) ->
+      let ext = Jstr.to_string (Project.extension path) in
+      List.find_map (fun (e, kind) -> if String.equal e ext then Some kind else None) spell_kinds
+    | _ -> None in
   let mode = spell_mode () in
   match kind with
-  | None -> Jv.of_list Fun.id []
-  | Some _ when mode = "off" -> Jv.of_list Fun.id []
-  | Some kind when mode = "browser" ->
-    Cm_jv.extension (Spell.spell_checking kind (Spell.language_of (main_source ())))
+  | None -> Cm.Extension.empty
+  | Some _ when String.equal mode "off" -> Cm.Extension.empty
+  | Some kind when String.equal mode "browser" -> Spell.spell_checking kind (Spell.language_of (main_source ()))
   | Some kind ->
     use_spell_languages ();
-    Cm_jv.extension (Spell.custom_spelling (Lazy.force speller) kind)
+    Spell.custom_spelling (Lazy.force speller) kind
 
 let set_spell () =
-  ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Jv.call (Lazy.force editor_spell) "reconfigure" [| spell_for (Js.nullable Jv.of_jstr (open_path ())) |] |] |])
+  Cm.View.dispatch_effects (editor ()) [ Cm.View.reconfigure (Lazy.force editor_spell) (spell_for (open_path ())) ]
+
+let contextmenu : Ev.Mouse.t Ev.type' = Ev.Type.create (v "contextmenu")
 
 let setup () =
   (* Suggestions for the word under the pointer *)
   let ed = editor () in
-  ignore (Jv.call (Jv.get ed "contentDOM") "addEventListener" [| Jv.of_string "contextmenu"; Jv.callback ~arity:1 (fun e ->
-      if spell_mode () = "custom" then begin
-        let pos = Jv.call ed "posAtCoords" [| Jv.obj [| "x", Jv.get e "clientX"; "y", Jv.get e "clientY" |] |] in
-        let hit = if Jv.is_null pos then None else Spell.misspelled_at (Cm_jv.to_view ed) (Jv.to_int pos) in
-        match hit with
+  Dom.on' (Cm.View.content_dom ed) contextmenu (fun e ->
+      if String.equal (spell_mode ()) "custom" then begin
+        let m = Ev.as_type e in
+        let x = Ev.Mouse.client_x m and y = Ev.Mouse.client_y m in
+        match Option.bind (Cm.View.pos_at_coords ed ~x ~y) (Spell.misspelled_at ed) with
         | None -> ()
         | Some hit ->
-          ignore (Jv.call e "preventDefault" [||]);
+          Ev.prevent_default e;
           let speller = Lazy.force speller in
           ignore (Fut.map (fun words ->
               let replace word () =
-                let state = Jv.get ed "state" in
-                if Js.Str.equal (Jv.to_jstr (Jv.call state "sliceDoc" [| Jv.of_int hit.from; Jv.of_int hit.to_ |])) hit.word then
-                  ignore (Jv.call ed "dispatch" [| Jv.obj [|
-                      "changes", Jv.obj [| "from", Jv.of_int hit.from; "to", Jv.of_int hit.to_; "insert", Jv.of_jstr word |];
-                      "userEvent", Jv.of_string "input.spell" |] |]) in
+                if Js.Str.equal (Cm.State.slice_doc (Cm.View.state ed) hit.from hit.to_) hit.word then
+                  Cm.View.dispatch ed ~changes:[ { Cm.from = hit.from; to_ = Some hit.to_; insert = word } ]
+                    ~user_event:"input.spell" in
               App_files.open_file_menu
                 ((if List.is_empty words then [ Some ("(no suggestions)", fun () -> ()) ]
                   else List.map (fun w -> Some (Jstr.to_string w, replace w)) words)
                  @ [ None;
                      Some (Printf.sprintf "Add “%s” to the dictionary" (Jstr.to_string hit.word), fun () -> Spell.add_word speller hit.word);
                      Some ("Spelling settings…", fun () -> App_settings.show_settings (Some "spelling")) ])
-                (Jv.to_float (Jv.get e "clientX")) (Jv.to_float (Jv.get e "clientY")))
+                x y)
               (Spell.suggest speller hit.word))
-      end;
-      Jv.undefined) |])
+      end)
 
 let () =
   hooks.spell_mode <- spell_mode;
-  hooks.dictionary_list <- dictionary_fut;
+  hooks.dictionary_list <- dictionary_list;
   hooks.set_spell <- set_spell
