@@ -41,7 +41,7 @@ let at m = Jv.to_float (Jv.get m "at")
 
 (* Read up to: the time of the last message seen in this browser, per room
    (messages loaded again from the browser's copy are not new) *)
-let read_key c = "texpresso.chat.read." ^ Jv.to_string (Jv.get c.sh.share "room")
+let read_key c = "texpresso.chat.read." ^ Jstr.to_string c.sh.share.room
 let read_upto c = match Local_storage.get_item (read_key c) with Some s -> Js.number s | None -> 0.
 let is_new c m = not (me_in c.sh m) && at m > read_upto c
 let unread c = List.length (List.filter (is_new c) (messages c))
@@ -73,7 +73,7 @@ let people c =
   let t = Js.Strings.create 8 in
   List.iter (fun m -> Js.Strings.replace t (Jstr.to_string (str (Jv.get m "uid"))) (Jv.get m "user")) (messages c);
   List.iter (fun u -> let uid = Jv.get u "uid" in if Js.truthy uid then Js.Strings.replace t (Jv.to_string uid) u)
-    (Collab.users c.sh);
+    (List.map Collab_protocol.User.to_jv (Collab.users c.sh));
   t
 let user_of people m = Option.value (Js.Strings.find_opt people (Jstr.to_string (str (Jv.get m "uid")))) ~default:(Jv.get m "user")
 let names_of people =
@@ -88,7 +88,7 @@ let names_shown = ref ""
 let place_here () =
   match !current, open_path () with
   | Some c, Some path when not (Js.truthy (Dom.get_prop (el "source") "hidden")) ->
-    let text = Collab.text c.sh path in
+    let text = Js.nullable Yjs.Text.to_jv (Collab.text c.sh path) in
     if Jv.is_none text then None
     else begin
       let state = Jv.get (editor ()) "state" in
@@ -115,7 +115,7 @@ let resolve c place =
     if Jv.is_none json then None
     else
       let a = Jv.call (y ()) "createAbsolutePositionFromRelativePosition"
-          [| Jv.call (y ()) "createRelativePositionFromJSON" [| json |]; c.sh.sdoc |] in
+          [| Jv.call (y ()) "createRelativePositionFromJSON" [| json |]; Yjs.Doc.to_jv c.sh.sdoc |] in
       if Jv.is_none a then None else Some (Jv.to_int (Jv.get a "index")) in
   match abs "from", abs "to" with
   | Some from, Some to_ -> Some (from, Int.max from to_)
@@ -211,14 +211,14 @@ let send text =
   match !current with
   | None -> ()
   | Some c ->
-    let user = Collab.get_user () in
+    let user = Collab_protocol.User.to_jv (Collab.get_user ()) in
     let m = Jv.obj [|
         "id", Jv.call (Jv.get Jv.global "crypto") "randomUUID" [||];
         "at", Jv.of_float (now ()); "uid", Jv.of_jstr (Collab.member_id c.sh.share);
         "user", Jv.obj [| "name", Jv.get user "name"; "color", Jv.get user "color" |];
         "text", Jv.of_jstr text;
         "place", (match !attached with Some p -> p | None -> Jv.null) |] in
-    ignore (Jv.call c.sh.sdoc "transact" [| Jv.callback ~arity:1 (fun _ ->
+    ignore (Jv.call (Yjs.Doc.to_jv c.sh.sdoc) "transact" [| Jv.callback ~arity:1 (fun _ ->
         ignore (Jv.call c.messages "push" [| Jv.of_list Fun.id [ m ] |]);
         let n = Jv.to_int (Jv.get c.messages "length") in
         if n > max_messages then ignore (Jv.call c.messages "delete" [| Jv.of_int 0; Jv.of_int (n - max_messages) |]);
@@ -251,19 +251,19 @@ let changed () =
   (match !current with
    | Some c when (match sh with Some s -> s != c.sh | None -> true) ->
      ignore (Jv.call c.messages "unobserve" [| c.observer |]);
-     ignore (Jv.call c.sh.sawareness "off" [| Jv.of_string "change"; c.on_users |]);
+     ignore (Jv.call (Yjs.Awareness.to_jv c.sh.sawareness) "off" [| Jv.of_string "change"; c.on_users |]);
      current := None
    | _ -> ());
   (match sh, !current with
    | Some sh, None ->
-     let messages = Jv.call sh.sdoc "getArray" [| Jv.of_string "chat" |] in
+     let messages = Jv.call (Yjs.Doc.to_jv sh.sdoc) "getArray" [| Jv.of_string "chat" |] in
      let observer = Jv.callback ~arity:2 (fun event _ ->
          Option.iter (fun c -> arrived c event) !current; render (); show_unread (); Jv.undefined) in
      ignore (Jv.call messages "observe" [| observer |]);
      (* (someone renamed: their messages too) *)
      let on_users = Jv.callback ~arity:2 (fun _ _ ->
          Option.iter (fun c -> if names_of (people c) <> !names_shown then render ()) !current; Jv.undefined) in
-     ignore (Jv.call sh.sawareness "on" [| Jv.of_string "change"; on_users |]);
+     ignore (Jv.call (Yjs.Awareness.to_jv sh.sawareness) "on" [| Jv.of_string "change"; on_users |]);
      current := Some { sh; messages; observer; on_users }
    | _ -> ());
   if Option.is_none !current then begin attached := None; show_attached () end;

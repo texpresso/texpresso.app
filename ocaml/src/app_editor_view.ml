@@ -14,7 +14,7 @@ let keymap keys = Jv.call (cm "keymap") "of" [| Jv.of_list Fun.id keys |]
 let common = lazy (
   let review = Option.get !App_assistance.review in
   [ Jv.call (Lazy.force editor_theme) "of" [| Jv.of_list Fun.id [] |];
-    review.extension;
+    Cm_extension.to_jv review.extension;
     (* (before the keys of vim, which move by pages too) *)
     Jv.call (cm "Prec") "highest" [| keymap [ key "PageDown" (fun () -> App_slides.slide_page 1);
                                               key "PageUp" (fun () -> App_slides.slide_page (-1)) ] |];
@@ -63,7 +63,7 @@ let make_editor () =
 let state_of path =
   let state = Jv.call states "get" [| Jv.of_jstr path |] in
   let shared = shared () in
-  let ytext = match shared with Some sh -> Collab.text sh path | None -> Jv.null in
+  let ytext = match shared with Some sh -> Js.nullable Yjs.Text.to_jv (Collab.text sh path) | None -> Jv.null in
   let known = Jv.call state_texts "get" [| Jv.of_jstr path |] in
   let known = if Jv.is_none known then Jv.null else known in
   let state = if Js.truthy state && not (Jv.strict_equal known ytext) then Jv.null else state in
@@ -74,9 +74,9 @@ let state_of path =
       | Some sh when Js.truthy ytext ->
         create_state (Jv.call ytext "toString" [||]) (Jv.of_list Fun.id (
             cm "collabSetup"
-            :: Jv.apply (cm "yCollab") [| ytext; sh.sawareness;
-                                         Jv.obj [| "undoManager", Collab.undo_manager sh path |] |]
-            :: Authors.authorship ytext sh (fun () -> !App_sharing.show_authors)
+            :: Jv.apply (cm "yCollab") [| ytext; Yjs.Awareness.to_jv sh.sawareness;
+                                         Jv.obj [| "undoManager", Yjs.Undo_manager.to_jv (Collab.undo_manager sh path) |] |]
+            :: Cm_extension.to_jv (Authors.authorship (Yjs.Text.of_jv ytext) sh (fun () -> !App_sharing.show_authors))
             :: Lazy.force common))
       | _ ->
         create_state (Jv.of_jstr (Project.decode_text (Option.get (file path))))

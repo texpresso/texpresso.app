@@ -11,7 +11,7 @@ let others_before = ref []
 let keep_declined = ref false
 
 let is_shared () = Option.is_some (shared ())
-let users () = match shared () with Some sh -> Collab.users sh | None -> []
+let users () = match shared () with Some sh -> List.map Collab_protocol.User.to_jv (Collab.users sh) | None -> []
 let name u = str (Jv.get u "name")
 let self u = Js.truthy (Jv.get u "self")
 let notify_error text = notify ~is_error:true text
@@ -33,7 +33,7 @@ let render_kept () =
   let sh = keepable () in
   Dom.set_prop (el "share-keep") "hidden" (Jv.of_bool (Option.is_none sh));
   Option.iter (fun sh ->
-    let kept = Collab.kept sh and button = el "share-keep-button" in
+    let kept = Js.nullable Collab_protocol.Room.to_jv (Collab.kept sh) and button = el "share-keep-button" in
     Dom.set_text (el "share-keep-text")
       (if not (Js.truthy kept) then
          v "Changes go from browser to browser only while both are open. Keep them on the server, encrypted, \
@@ -64,10 +64,10 @@ let render_share () =
   if Js.truthy (Dom.get_prop dialog "open") then begin
     El.set_class (v "on") on dialog;
     if on then begin
-      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (Untyped.nullable (project ()).share)));
+      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (Option.get (Collab_protocol.Share.of_jv (Untyped.nullable (project ()).share)))));
       let active = Jv.get (Jv.get Jv.global "document") "activeElement" in
       if not (Jv.strict_equal active (El.to_jv (el "share-name"))) then
-        Dom.set_prop (el "share-name") "value" (Jv.get (Collab.get_user ()) "name");
+        Dom.set_prop (el "share-name") "value" (Jv.get (Collab_protocol.User.to_jv (Collab.get_user ())) "name");
       render_kept ();
       let spans = if peers = 0 then [] else List.map (fun user ->
           let e = Dom.el "span" in
@@ -82,7 +82,7 @@ let render_share () =
 
 (* The others left this one alone: offered once a page, while online *)
 let offer_keep peers =
-  let unkept = match keepable () with Some sh -> not (Js.truthy (Collab.kept sh)) | None -> false in
+  let unkept = match keepable () with Some sh -> Option.is_none (Collab.kept sh) | None -> false in
   if peers > 0 then others_before := List.filter_map (fun u -> if self u then None else Some (name u)) (users ())
   else if !peers_before > 0 && unkept && not !keep_declined && Js.truthy (Jv.get (Jv.get Jv.global "navigator") "onLine") then begin
     let who = if List.is_empty !others_before then v "The others" else Jstr.concat ~sep:(v ", ") !others_before in
@@ -99,22 +99,23 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   let why what = Jstr.concat [ v "\""; project.name; v "\" is now compiled with "; what;
                                v ", chosen by another person editing it." ] in
   let run f = ignore (Sync.guard f) in
-  let sh = Collab.create project (Untyped.nullable project.share)
+  let sh = Collab.create project (Option.get (Collab_protocol.Share.of_jv (Untyped.nullable project.share)))
       ~is_open:(fun path ->
           let text = Jv.call state_texts "get" [| Jv.of_jstr path |] in
           is_open path && Js.truthy text
-          && (match shared () with Some sh -> Jv.strict_equal text (Collab.text sh path) | None -> false))
-      ~signaling:(Config.get "SIGNALING_URL") ~ice_servers:(Config.get "ICE_SERVERS")
+          && (match shared () with Some sh -> Jv.strict_equal text (Js.nullable Yjs.Text.to_jv (Collab.text sh path)) | None -> false))
+      ~signaling:(str (Config.get "SIGNALING_URL")) ~ice_servers:(Webrtc.Ice_servers.of_jv (Config.get "ICE_SERVERS"))
       ~on_peers:(fun count -> offer_keep count; render_share ())
       ~mailbox:(let urls = Config.get "MAILBOX_URLS" in
-                if Jv.is_undefined urls then [] else List.map Collab.str (Collab.entries urls))
+                if Jv.is_undefined urls then [] else Jv.to_list str (Jv.call (Jv.get Jv.global "Array") "from" [| urls |]))
       ~on_kept:(fun state ->
+          let state = Js.nullable Collab_protocol.Room.to_jv state in
           if Js.truthy state then Dom.set_prop (el "keep-offer") "hidden" Jv.true';
           if Js.truthy state && Js.truthy (Jv.get state "full") then
             notify_error (v "This shared project is too big for its changes to be kept on the server.");
           render_share ())
       ~on_away:(fun users ->
-          notify (Jstr.concat [ v "Changes made by "; Jstr.concat ~sep:(v ", ") (List.map name users);
+          notify (Jstr.concat [ v "Changes made by "; Jstr.concat ~sep:(v ", ") (List.map Collab_protocol.User.name users);
                                 v " while you were away are in." ]);
           refresh_authors ())
       ~on_name:(fun name ->
@@ -126,7 +127,7 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
       ~on_engine:(fun name ->
           run (fun () -> App_projects.use_engine name (why (engine_title name)))) in
   set_shared (Some sh);
-  ignore (Jv.call sh.sawareness "on" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun _ -> render_share (); Jv.undefined) |]);
+  ignore (Yjs.Awareness.on_change sh.sawareness render_share);
   let* () = Sync.guard (fun () -> Collab.start sh ~seed) in
   Collab.connect sh;
   ok ()
@@ -144,7 +145,7 @@ let start_sharing () : unit Fut.or_error =
   if is_shared () || not (App_lock.held ()) then ok ()
   else begin
     flush_edits ();
-    let* () = Project.set_share (project ()) (Untyped.option (Collab.new_share ())) in
+    let* () = Project.set_share (project ()) (Untyped.option (Collab_protocol.Share.to_jv (Collab.new_share ()))) in
     let* () = start_shared ~seed:true () in
     rebind_states ();
     render_share ();
@@ -177,10 +178,10 @@ let keep_changes () : unit Fut.t =
   Fut.map (fun r ->
       (match r with
        | Ok _ -> notify (Jstr.concat [ v "Changes are kept until ";
-                                       kept_until (match shared () with Some sh -> Collab.kept sh | None -> Jv.null); v "." ])
+                                       kept_until (match shared () with Some sh -> Js.nullable Collab_protocol.Room.to_jv (Collab.kept sh) | None -> Jv.null); v "." ])
        | Error err -> notify_error (Jstr.concat [ v "The changes cannot be kept: "; str (Jv.get (Jv.repr err) "message"); v "." ]));
       render_share ())
-    (match shared () with Some sh -> Sync.guard (fun () -> Collab.keep sh) | None -> Sync.ok Jv.undefined)
+    (match shared () with Some sh -> Sync.guard (fun () -> Collab.keep sh) | None -> Sync.ok ())
 
 let open_share_dialog () =
   let dialog = share_dialog () in
@@ -253,7 +254,7 @@ let setup () =
       match shared () with
       | None -> ()
       | Some sh ->
-        if not (Js.truthy (Collab.kept sh)) then ignore (keep_changes ())
+        if Option.is_none (Collab.kept sh) then ignore (keep_changes ())
         else if confirm "Stop keeping the changes on the server? They are deleted there for everyone; \
                          the copy in each browser stays as it is." then
           ignore (Fut.map (fun r ->
@@ -291,6 +292,6 @@ let setup () =
   end;
   ignore (Jv.call (El.to_jv (el "share-name")) "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun e ->
       let name = Jstr.trim (Jv.to_jstr (Jv.get (Jv.get e "target") "value")) in
-      if not (Jstr.is_empty name) then Option.iter (fun sh -> Collab.set_user_name sh (Jv.of_jstr name)) (shared ());
+      if not (Jstr.is_empty name) then Option.iter (fun sh -> Collab.set_user_name sh name) (shared ());
       render_share ();
       Jv.undefined) |])

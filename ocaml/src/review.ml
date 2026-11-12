@@ -114,7 +114,7 @@ let create ~decoration ~view_plugin ~path ~restore ~remove ~changed =
         @ [ Cm.Decoration.range (Cm.Decoration.widget decoration ~widget:(buttons_widget t path h) ~side:1) to_ ])
         (hunks t path) in
     Cm.Decoration.set decoration ~sort:true ranges in
-  t.extension <- Cm.View_plugin.with_decorations view_plugin
+  t.extension <- Cm_extension.view_plugin ~api:view_plugin
       ~create:(fun view -> ref (build view))
       ~update:(fun decorations u ->
           let path = t.path () in
@@ -139,5 +139,5 @@ let create ~decoration ~view_plugin ~path ~restore ~remove ~changed =
             if List.length kept <> List.length current then set t path kept
           end;
           decorations := build (Cm.Update.view u))
-      ~decorations:(fun decorations -> !decorations);
+      ~decorations:(fun decorations -> !decorations) ();
   t

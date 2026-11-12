@@ -25,3 +25,6 @@ val map_has : Jv.t -> Idb.value -> bool
 
 val json : Idb.value -> Json_value.t
 val of_json : Json_value.t -> Idb.value
+
+val meta_string : Yjs.Map.string_value -> Idb.value
+(** A value of the meta of a share (bundle, engine), for Project. *)
