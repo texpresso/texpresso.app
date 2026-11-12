@@ -20,7 +20,7 @@ let time at = Jv.to_jstr (Jv.call (date at) "toLocaleTimeString"
 let day at = Jv.to_jstr (Jv.call (date at) "toLocaleDateString" [||])
 
 (* The array of the messages of the shared project, and what listens to it *)
-type chat = { sh : Collab.shared; messages : Jv.t; observer : Jv.t }
+type chat = { sh : Collab.shared; messages : Jv.t; observer : Jv.t; on_users : Jv.t }
 let current : chat option ref = ref None
 (* The place attached to the message being written *)
 let attached : Jv.t option ref = ref None
@@ -49,17 +49,37 @@ let unread c = List.length (List.filter (is_new c) (messages c))
 let show_unread () =
   let n = match !current with Some c -> unread c | None -> 0 in
   Dom.set_text (tab_button ()) (v (if n = 0 then "Chat" else Printf.sprintf "Chat (%d)" n));
-  Dom.set_text (el "chat-sidebar") (v (if n = 0 then "Chat" else Printf.sprintf "Chat (%d new)" n))
+  App_assistance.refresh_buttons ()
 
+(* The messages read when the chat came in sight (after this time) are
+   highlighted once, by the next rendering *)
+let fresh_after = ref Float.infinity
+let render_ref = ref (fun () -> ())
 let mark_read () =
   match !current with
   | Some c when shown () ->
     let last = List.fold_left (fun a m -> Float.max a (at m)) (read_upto c) (messages c) in
     if last > read_upto c then begin
+      fresh_after := read_upto c;
       (try Dom.set_item (read_key c) (Jstr.of_float last) with Jv.Error _ -> ());
-      show_unread ()
+      show_unread ();
+      !render_ref ()
     end
   | _ -> ()
+
+(* The people, by the uid of their browser: their name and color now, as
+   those online show them, else as their last message *)
+let people c =
+  let t = Hashtbl.create 8 in
+  List.iter (fun m -> Hashtbl.replace t (Jstr.to_string (str (Jv.get m "uid"))) (Jv.get m "user")) (messages c);
+  List.iter (fun u -> let uid = Jv.get u "uid" in if Js.truthy uid then Hashtbl.replace t (Jv.to_string uid) u)
+    (Collab.users c.sh);
+  t
+let user_of people m = Option.value (Hashtbl.find_opt people (Jstr.to_string (str (Jv.get m "uid")))) ~default:(Jv.get m "user")
+let names_of people =
+  String.concat "\n" (List.sort compare (Hashtbl.fold (fun uid u acc ->
+      (uid ^ " " ^ Jstr.to_string (str (Jv.get u "name")) ^ " " ^ Jstr.to_string (str (Jv.get u "color"))) :: acc) people []))
+let names_shown = ref ""
 
 (* {1 Places} *)
 
@@ -146,6 +166,10 @@ let render () =
       let f k = Jv.to_float (Dom.get_prop log k) in
       f "scrollHeight" -. f "scrollTop" -. f "clientHeight" < 40. in
     let items = messages c in
+    let people = people c in
+    names_shown := names_of people;
+    let fresh = !fresh_after in
+    fresh_after := Float.infinity;
     let last_day = ref None in
     let els = List.concat_map (fun m ->
         let at = Jv.to_float (Jv.get m "at") in
@@ -158,7 +182,8 @@ let render () =
           end in
         let mine = me m in
         let b = Dom.el ~cls:(if mine then "msg me" else "msg them") "div" in
-        let user = Jv.get m "user" in
+        if not mine && at > fresh then El.set_class (v "fresh") true b;
+        let user = user_of people m in
         if not mine then begin
           let who = Dom.el ~cls:"who" ~text:(str (Jv.get user "name")) "span" in
           ignore (Jv.call (Jv.get (El.to_jv who) "style") "setProperty" [| Jv.of_string "--color"; Jv.get user "color" |]);
@@ -215,7 +240,8 @@ let arrived c event =
       let m = List.nth others (List.length others - 1) in
       let text = str (Jv.get m "text") in
       let text = if Jstr.length text > 60 then Jstr.append (Js.Str.slice text 0 60) (v "…") else text in
-      notify (Jstr.concat [ str (Jv.get (Jv.get m "user") "name"); v ": "; text ])
+      notify (Jstr.concat [ str (Jv.get (user_of (people c) m) "name"); v ": "; text ]);
+      !App_assistance.blink_buttons ()
     end
   end
 
@@ -225,6 +251,7 @@ let changed () =
   (match !current with
    | Some c when (match sh with Some s -> s != c.sh | None -> true) ->
      ignore (Jv.call c.messages "unobserve" [| c.observer |]);
+     ignore (Jv.call c.sh.sawareness "off" [| Jv.of_string "change"; c.on_users |]);
      current := None
    | _ -> ());
   (match sh, !current with
@@ -233,12 +260,15 @@ let changed () =
      let observer = Jv.callback ~arity:2 (fun event _ ->
          Option.iter (fun c -> arrived c event) !current; render (); show_unread (); Jv.undefined) in
      ignore (Jv.call messages "observe" [| observer |]);
-     current := Some { sh; messages; observer }
+     (* (someone renamed: their messages too) *)
+     let on_users = Jv.callback ~arity:2 (fun _ _ ->
+         Option.iter (fun c -> if names_of (people c) <> !names_shown then render ()) !current; Jv.undefined) in
+     ignore (Jv.call sh.sawareness "on" [| Jv.of_string "change"; on_users |]);
+     current := Some { sh; messages; observer; on_users }
    | _ -> ());
   if Option.is_none !current then begin attached := None; show_attached () end;
   show_unread ();
   render ();
-  Dom.set_prop (el "chat-sidebar") "hidden" (Jv.of_bool (Option.is_none !current));
   Option.iter (fun (p : Feedback.panel) -> p.enable "chat" (Option.is_some !current)) !the_panel
 
 (* The place of the editor attached to a new message, the chat open *)
@@ -279,7 +309,6 @@ let setup () =
       | Some p -> attached := Some p; show_attached (); El.set_has_focus true input);
   Dom.on' (q ".attached .drop") Ev.click (fun _ -> attached := None; show_attached ());
   Dom.on' (q ".attached span") Ev.click (fun _ -> Option.iter go_to !attached);
-  Dom.on' (el "chat-sidebar") Ev.click (fun _ -> open_panel "chat");
   (* Read once in sight *)
   let dialog = el "feedback-dialog" in
   let observer = Jv.new' (Jv.get Jv.global "MutationObserver") [| Jv.callback ~arity:1 (fun _ -> mark_read (); Jv.undefined) |] in
@@ -306,5 +335,7 @@ let setup () =
       end;
       Jv.undefined) |]);
   chat_place := Some send_place;
+  render_ref := render;
+  App_assistance.chat_unread := (fun () -> match !current with Some c -> unread c | None -> 0);
   shared_changed := changed;
   changed ()

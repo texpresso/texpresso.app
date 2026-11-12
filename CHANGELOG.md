@@ -7,6 +7,15 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **One button for the panel**: instead of Send feedback, AI assistance
+  and Chat stacked below the files, one button names what the panel has
+  (Chat · Feedback · AI) and counts the new messages of the chat; the
+  same at the top on smaller screens, which only had Feedback (on phones
+  under ⋯, unless there are new messages). It opens the chat when there
+  are. New messages make it blink and stay marked until read; read, they
+  light up for a moment. Messages show their author's current name and
+  color (the uid of the browser is in the awareness now), so a rename
+  applies to the past ones too.
 - **Joining a shared project without an address bar**: the installed app
   (display standalone) has none to paste a link in. Project ▸ Join a
   shared project… takes the link (or its code); the manifest asks for

@@ -28,6 +28,8 @@ type panel = {
   refresh : unit -> unit;
   (** the header again: the title and the subtitle of the tab's pane
       (data-title, data-subtitle) *)
+  tabs : unit -> string list;
+  (** the tabs enabled, in the order of the page *)
 }
 
 val setup_panel : Brr.El.t -> closed:(unit -> unit) option -> panel

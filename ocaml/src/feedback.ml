@@ -222,6 +222,7 @@ type panel = {
   open_ : string option -> unit;
   restore : bool -> unit;
   refresh : unit -> unit;
+  tabs : unit -> string list;
 }
 
 let setup_panel dialog ~closed =
@@ -439,4 +440,4 @@ let setup_panel dialog ~closed =
       scroll ();
       Option.iter (fun f -> if not (Jv.is_none (Jv.get (El.to_jv f) "focus")) then El.set_has_focus true f) focused
     end in
-  { enable; open_; restore; refresh }
+  { enable; open_; restore; refresh; tabs = (fun () -> List.filter is_enabled (List.map fst panes)) }

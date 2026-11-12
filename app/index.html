@@ -298,7 +298,6 @@
   #output-dialog { max-width: min(48rem, calc(100vw - 3rem)); }
   #output-text { max-height: 60vh; overflow: auto; margin: 0; padding: .5rem; font-size: .8rem; background: var(--hover);
                  border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  #ai-sidebar, #chat-sidebar { width: 100%; padding: .3rem; margin-top: .3rem; }
   #feedback-sidebar { width: 100%; padding: .3rem; background: var(--beta); border-color: var(--beta-edge); }
   #feedback-sidebar:hover { filter: brightness(.96); }
   /* Once the chat is closed: where it is still */
@@ -306,7 +305,12 @@
   #feedback-sidebar.blink, #feedback-open.blink { animation: feedback-blink .45s ease-in-out 3; }
   #feedback-open { display: none; }
   body:not([data-layout=wide]) #feedback-open:not([hidden]) { display: inline-block; }
-  body[data-layout=single] header:not(.more) #feedback-open { display: none; }
+  body[data-layout=single] header:not(.more) #feedback-open:not(.unread) { display: none; }
+  /* Messages of the chat not read (app_chat.ml): the buttons of the panel
+     marked; once read, they light up for a moment */
+  #feedback-sidebar.unread, #feedback-open.unread { font-weight: 600; box-shadow: inset 3px 0 0 var(--info); }
+  @keyframes chat-fresh { from { box-shadow: 0 0 0 2px var(--info); } to { box-shadow: 0 0 0 2px transparent; } }
+  #feedback-dialog .msg.fresh { animation: chat-fresh 3s ease-out; }
   /* The feedback chat (ocaml/src/feedback.ml): a panel in a corner, the editor
      usable beside it */
   #feedback-dialog { position: fixed; inset: auto 1rem 1rem auto; margin: 0; padding: 0; z-index: 50;
@@ -689,7 +693,7 @@
     data-panes="both" title="The editor and the preview">Both</button><button
     data-panes="window" title="The preview in a window of its own (for another screen or a projector), the editor here">Window</button><button
     data-panes="pdf" title="The preview only">PDF</button></span>
-  <button class="secondary" id="feedback-open" title="TeXpresso is in beta: tell us what works and what does not" hidden>Feedback</button>
+  <button class="secondary" id="feedback-open" hidden>Feedback</button>
   <button class="icon secondary in-menu" id="settings" title="Settings" aria-label="Settings">⚙</button>
   <button id="install" class="secondary" title="Install TeXpresso as an app on this device" hidden>Install</button>
   <a class="icon secondary" id="help" href="manual.html" target="_blank" title="Manual" aria-label="Manual">?</a>
@@ -728,9 +732,7 @@
       <summary title="Files written by TeX. ⚑: kept for the next visit (by default, those LaTeX reads back: .aux, .toc...). Right-click a file for more, or drag it onto the files to add it to the project.">Written by TeX</summary>
       <ul id="outputs"></ul></details>
     <div id="feedback-box" hidden>
-      <button id="feedback-sidebar" title="TeXpresso is in beta: tell us what works and what does not" hidden>Send feedback</button>
-      <button id="ai-sidebar" title="Ask the model of your provider about the document (Settings, AI assistance)" hidden>AI assistance</button>
-      <button id="chat-sidebar" title="Write to the people editing this project" hidden>Chat</button>
+      <button id="feedback-sidebar" hidden>Feedback</button>
     </div>
     <div class="hint">Drop files, folders or a .zip (or arXiv's .tar.gz) anywhere to add them.
       <button class="icon" id="reset" title="Remove all files and start again from the example">Reset…</button></div>

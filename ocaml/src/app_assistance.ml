@@ -283,6 +283,32 @@ let conversation_store : Assist.store =
         with Jv.Error e ->
           Console.warn [ Jv.of_string "AI assistance: the conversation is not kept:"; Jv.of_jstr (Jv.Error.message e) ]) }
 
+(* The buttons that open the panel (one in the sidebar, one in the header
+   of smaller screens): what it has, the messages of the chat not read *)
+let chat_unread = ref (fun () -> 0)
+let blink_buttons = ref (fun () -> ())
+let render_buttons (panel : Feedback.panel) =
+  let tabs = panel.tabs () and unread = !chat_unread () in
+  let name = function
+    | "chat" -> if unread > 0 then Printf.sprintf "Chat (%d)" unread else "Chat"
+    | "feedback" -> "Feedback" | "ai" -> "AI" | t -> t in
+  let what = function
+    | "chat" -> "write to the people editing this project" | "feedback" -> "tell us what works and what does not"
+    | "ai" -> "ask the model of your provider about the document" | _ -> "" in
+  let label = v (String.concat " · " (List.map name tabs)) in
+  let title = match tabs with
+    | [] -> ""
+    | t :: r -> String.capitalize_ascii (String.concat "; " (what t :: List.map what r)) in
+  List.iter (fun b ->
+      Dom.set_text b label;
+      Dom.set_prop b "title" (Jv.of_string title);
+      Dom.set_prop b "hidden" (Jv.of_bool (List.is_empty tabs));
+      El.set_class (v "unread") (unread > 0) b)
+    [ el "feedback-sidebar"; el "feedback-open" ];
+  Dom.set_prop (el "feedback-box") "hidden" (Jv.of_bool (List.is_empty tabs))
+let render_buttons_ref = ref (fun () -> ())
+let refresh_buttons () = !render_buttons_ref ()
+
 let setup () =
   let ed () = editor () in
   let r = Review.create ~decoration:(Cm.get "Decoration") ~view_plugin:(Cm.get "ViewPlugin")
@@ -303,30 +329,33 @@ let setup () =
           if not (source_hidden ()) then ignore (Jv.call (ed ()) "dispatch" [| Jv.obj [||] |]);
           Option.iter (fun (a : Assist.t) -> a.reviewed ()) !the_assist) in
   review := Some r;
-  let blinking = List.map el [ "feedback-sidebar"; "feedback-open"; "ai-sidebar" ] in
-  let panel = Feedback.setup_panel (el "feedback-dialog")
-      (* Closed: the buttons that open it again blink *)
-      ~closed:(Some (fun () ->
-          List.iter (fun b ->
-              if not (Js.truthy (Dom.get_prop b "hidden")) then begin
-                El.set_class (v "blink") false b;
-                ignore (Dom.get_prop b "offsetWidth"); (* restarts the animation *)
-                El.set_class (v "blink") true b
-              end) blinking)) in
+  let buttons = List.map el [ "feedback-sidebar"; "feedback-open" ] in
+  blink_buttons := (fun () ->
+      List.iter (fun b ->
+          if not (Js.truthy (Dom.get_prop b "hidden")) then begin
+            El.set_class (v "blink") false b;
+            ignore (Dom.get_prop b "offsetWidth"); (* restarts the animation *)
+            El.set_class (v "blink") true b
+          end) buttons);
+  (* Closed: the buttons that open it again blink *)
+  let panel = Feedback.setup_panel (el "feedback-dialog") ~closed:(Some (fun () -> !blink_buttons ())) in
+  (* (its tabs enabled or not: the buttons say which) *)
+  let panel = { panel with enable = (fun name on -> panel.enable name on; render_buttons panel) } in
+  render_buttons_ref := (fun () -> render_buttons panel);
   the_panel := Some panel;
-  List.iter (fun b -> ignore (Jv.call (El.to_jv b) "addEventListener" [| Jv.of_string "animationend"; Jv.callback ~arity:1 (fun _ ->
-      El.set_class (v "blink") false b; Jv.undefined) |])) blinking;
+  List.iter (fun b ->
+      ignore (Jv.call (El.to_jv b) "addEventListener" [| Jv.of_string "animationend"; Jv.callback ~arity:1 (fun _ ->
+          El.set_class (v "blink") false b; Jv.undefined) |]);
+      (* (at the chat when it has new messages) *)
+      Dom.on' b Ev.click (fun _ -> panel.open_ (if !chat_unread () > 0 then Some "chat" else None)))
+    buttons;
   let bundle = (bundle ()) in
   if Js.truthy (Config.get "FEEDBACK_URL") then begin
     Feedback.setup_feedback (panel_pane "feedback") ~url:(Jv.to_string (Config.get "FEEDBACK_URL"))
       ~version:(Jstr.to_string (str (Config.get "VERSION"))) ~bundle:(fun () -> str (Jv.get bundle "name"))
       ~crashes:(Js.truthy (Config.get "CRASH_URL"))
       ~settings:(Some (fun () -> ignore (Jv.call (El.to_jv (el "settings")) "click" [||])));
-    panel.enable "feedback" true;
-    List.iter (fun id -> Dom.on' (el id) Ev.click (fun _ -> panel.open_ (Some "feedback")))
-      [ "feedback-sidebar"; "feedback-open" ];
-    Dom.set_prop (el "feedback-sidebar") "hidden" Jv.false';
-    Dom.set_prop (el "feedback-open") "hidden" Jv.false'
+    panel.enable "feedback" true
   end;
   the_assist := Some (Assist.setup (panel_pane "ai")
       ~provider:ai_provider
@@ -345,7 +374,7 @@ let setup () =
           dispatch [| "selection", Jv.obj [| "anchor", Jv.of_int pos |]; "effects", scroll_into_view (Jv.of_int pos) |])
       ~store:conversation_store);
   App_settings.enable_ai ();
-  Dom.on' (el "ai-sidebar") Ev.click (fun _ -> panel.open_ (Some "ai"));
+  refresh_buttons ();
   (* Open at first, as it was left since; not over the editor of a small
      screen (not on a first visit: the welcome, then the panel at the next
      one) *)
