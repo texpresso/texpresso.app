@@ -14,6 +14,9 @@ val enable_ai : unit -> unit
 val show_settings : Jv.t -> unit
 (** The dialog, a topic open (its name, or a falsy value) *)
 
+val show_topic : string -> unit
+(** The dialog, a topic open *)
+
 val change_setting : Jv.t -> Jv.t -> unit
 (** A setting (name, value) changed elsewhere (the main menu): as from the
     form *)

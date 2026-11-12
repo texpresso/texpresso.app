@@ -186,10 +186,11 @@ type hooks = {
   mutable drawn_page : unit -> unit;
   (* app_files.ml: the files pane *)
   mutable render_files : unit -> unit;
-  (* app_definitions.ml: a question to the engine (see QUERY in
-     complete.ml), its fields or null; a file of the bundle shown; whether
-     the document loads a package at a line of a file *)
-  mutable ask_engine : Json_value.t -> Json_value.t Fut.t;
+  (* app_compile.ml: a question to the engine (see QUERY in complete.ml),
+     its fields (None without an engine, or after 3 s); app_definitions.ml:
+     a file of the bundle shown; whether the document loads a package at a
+     line of a file *)
+  mutable ask_engine : Engine_messages.Page.question -> Jstr.t list option Fut.t;
   mutable show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit;
   mutable package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t;
   (* app_tags.ml: the line of the cursor shown in the preview (whether it

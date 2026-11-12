@@ -261,6 +261,8 @@ let show_settings topic =
     Dom.set_prop (Option.get (Dom.query (form ()) (Printf.sprintf "details[data-topic=%s]" (Jv.to_string topic)))) "open" Jv.true';
   ignore (Jv.call (El.to_jv (el "settings-dialog")) "showModal" [||])
 
+let show_topic topic = show_settings (Jv.of_string topic)
+
 let change_ai target =
   let f = field in
   let ai = setting "ai" and provider = value (f "aiProvider") in

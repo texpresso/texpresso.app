@@ -494,3 +494,8 @@ let misspelled_at view pos =
         Jv.undefined) |]);
     !found
   end
+
+(* B2 group 2: typed for app_spelling.ml *)
+let spell_checking kind lang = Cm_jv.to_extension (spell_checking kind (Js.nullable Jv.of_string lang))
+let custom_spelling t kind = Cm_jv.to_extension (custom_spelling t kind)
+let misspelled_at view pos = misspelled_at (Cm_jv.view view) pos

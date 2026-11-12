@@ -1,16 +1,12 @@
 (** Questions to the engine (tex_query, see worker.ml), and what they give
     the editor: completion (complete.ml), the hints of control sequences
     (hints.ml), going to definitions (in the project, or shown from the
-    distribution). Sets the hooks ask_engine, show_bundle_file and
-    package_loaded of App. *)
+    distribution). Sets the hooks show_bundle_file and package_loaded of
+    App. *)
 
 val ask : Jv.t -> Jv.t Fut.t
-(** A question to the engine (see QUERY in complete.ml): its answer, or
-    null *)
-
-val answered : Jv.t -> unit
-(** The answer of the worker to a question (its message:
-    [{ qid, fields }]) *)
+(** A question to the engine (see QUERY in complete.ml, asked by
+    {!App.ask_engine}): its answer, or null *)
 
 val is_tex_file : Jv.t -> bool
 (** Whether a path (a value of JavaScript) is a TeX source, whose
