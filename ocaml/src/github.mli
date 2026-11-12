@@ -20,40 +20,46 @@
 
     Access is a personal access token (fine-grained: Contents read and
     write, on the repositories of the projects), kept in this browser, for
-    all its projects. The link, the answers of the API and the errors
-    (GitHubError: an Error with status) are values of JavaScript. *)
+    all its projects. The errors: GitHubError, an Error with status
+    (Js_exn.status). *)
 
 (** {1 The account} *)
 
-val connect : Jv.t -> (Jv.t, Jv.Error.t) result Fut.t
+val connect : Jstr.t -> Jstr.t Fut.or_error
 (** [connect token]: the token (a personal access token) checked, then
     kept: the login of its user. *)
 
-val connected : unit -> (bool, Jv.Error.t) result Fut.t
+val connected : unit -> bool Fut.or_error
 
-val login : unit -> (Jv.t, Jv.Error.t) result Fut.t
-(** The login of the account (a string), or null. *)
+val login : unit -> Jstr.t option Fut.or_error
+(** The login of the account, if any. *)
 
 val disconnect : unit -> unit Fut.or_error
 (** Forget the token. *)
 
 (** {1 Repositories} *)
 
-val repos : unit -> (Jv.t, Jv.Error.t) result Fut.t
-(** The repositories the token reaches, last pushed first:
-    [[{ name, branch }]] (branch: the default one). *)
+(** A repository: owner/name, its default branch *)
+type repo = { name : Jstr.t; branch : Jstr.t }
 
-val repo_info : Jstr.t -> (Jv.t, Jv.Error.t) result Fut.t
-(** [{ name, branch (the default), push (allowed) }] of "owner/name". *)
+val repos : unit -> repo list Fut.or_error
+(** The repositories the token reaches, last pushed first. *)
 
-val branches : Jstr.t -> (Jv.t, Jv.Error.t) result Fut.t
+(** A repository: owner/name, its default branch, whether the token may
+    push to it *)
+type repo_info = { full_name : Jstr.t; default_branch : Jstr.t; push : bool }
+
+val repo_info : Jstr.t -> repo_info Fut.or_error
+(** Of "owner/name". *)
+
+val branches : Jstr.t -> Jstr.t list Fut.or_error
 (** The names of the branches of a repository. *)
 
-val head : Jstr.t -> Jstr.t -> (Jv.t, Jv.Error.t) result Fut.t
-(** [head repo branch]: the commit at the head of a branch, or null (no such
-    branch; an empty repository). *)
+val head : Jstr.t -> Jstr.t -> Jstr.t option Fut.or_error
+(** [head repo branch]: the commit at the head of a branch, or None (no
+    such branch; an empty repository). *)
 
-val create_branch : Jstr.t -> Jstr.t -> Jv.t -> (unit, Jv.Error.t) result Fut.t
+val create_branch : Jstr.t -> Jstr.t -> Jstr.t -> unit Fut.or_error
 (** [create_branch repo branch sha]: a new branch, at the commit sha. *)
 
 (** {1 The repository of a project} *)
@@ -61,17 +67,17 @@ val create_branch : Jstr.t -> Jstr.t -> Jv.t -> (unit, Jv.Error.t) result Fut.t
 type t
 (** A project and its link. *)
 
-val make : Project.t -> Jv.t -> Sync.hooks -> t
-(** [make project link hooks] (hooks as those of sync.ml: before, apply,
-    remove_paths). *)
+val make : Project.t -> Brr.Json.t -> Sync.hooks -> t
+(** [make project link hooks]: link as stored (JSON, see above); hooks as
+    those of sync.ml: before, apply, remove_paths. *)
 
 val where : t -> Jstr.t
 (** "owner/name/dir (branch)", in sentences. *)
 
 (** A file of a commit. *)
-type entry = { sha : Jv.t; mode : Jv.t }
+type entry = { sha : Jstr.t; mode : Jstr.t }
 
-val list : t -> Jv.t -> (Jv.t * (Jstr.t * entry) list, Jv.Error.t) result Fut.t
+val list : t -> Jstr.t -> (Jstr.t * (Jstr.t * entry) list) Fut.or_error
 (** [list repo commit]: the tree of a commit, and its files under dir that
     are synced (path in the project, entry), in the order of the tree. *)
 
@@ -82,9 +88,9 @@ type change = {
   data : Brr.Tarray.uint8 option;
 }
 
-val changes : t -> (change list, Jv.Error.t) result Fut.t
+val changes : t -> change list Fut.or_error
 
-val behind : t -> (bool, Jv.Error.t) result Fut.t
+val behind : t -> bool Fut.or_error
 (** Whether the branch moved since the last pull or commit. *)
 
 (** What a pull did: files written, removed, and in conflict. *)
@@ -92,15 +98,12 @@ type pulled = { applied : int; removed : int; conflicts : int }
 
 val pull : t -> pulled Fut.or_error
 
-val commit : t -> Jv.t -> (Jv.t * int * pulled option) Fut.or_error
+val commit : t -> Jstr.t -> (Jstr.t option * int * pulled option) Fut.or_error
 (** [commit repo message]: the project's changes as one commit on the
     branch (pulled first if it moved; a conflict then: no commit): the sha
-    of the commit (or null), the number of files, the pull. *)
+    of the commit (None: none made), the number of files, the pull. *)
 
 (** {1 For the other modules} *)
-
-val text : Jv.t -> Jstr.t
-(** [String(x)] *)
 
 val js_compare : Jstr.t -> Jstr.t -> int
 (** The order of [<] on strings of JavaScript (UTF-16 units). *)
