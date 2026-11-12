@@ -171,6 +171,16 @@ let show () =
   !on_show ();
   (* (Share: as the button of the header, when there is one) *)
   El.set_prop El.Prop.hidden (El.prop El.Prop.hidden (el "share")) (el "project-share");
+  (* (the links, as the buttons of the bar of the files say them) *)
+  let links = Dom.query_all (el "project-links") "button" in
+  let offered = List.filter_map (fun b ->
+      let link = Option.map (fun id -> el (Jstr.to_string id)) (Dom.data b "link") in
+      let hidden = match link with Some l -> El.prop El.Prop.hidden l | None -> true in
+      El.set_prop El.Prop.hidden hidden b;
+      Option.iter (fun l ->
+          El.set_at (v "aria-pressed") (Some (Option.value (El.at (v "aria-pressed") l) ~default:(v "false"))) b) link;
+      if hidden then None else Some b) links in
+  El.set_prop El.Prop.hidden (List.is_empty offered) (el "project-links");
   Dom_more.show_modal (el "projects-dialog")
 
 (* Another bundle or engine for the project: the page opens again with it,
@@ -198,6 +208,11 @@ let setup () =
   Dom.on' (el "project") Ev.click (fun _ -> show ());
   Dom.on' (el "projects-new") Ev.click (fun _ -> El.click (el "new-project"));
   Dom.on' (el "projects-join") Ev.click (fun _ -> ask_join ());
+  List.iter (fun b ->
+      Dom.on' b Ev.click (fun _ ->
+          Dom_more.close_with (el "projects-dialog") Jstr.empty;
+          Option.iter (fun id -> El.click (el (Jstr.to_string id))) (Dom.data b "link")))
+    (Dom.query_all (el "project-links") "button");
   Dom.on' (el "project-share") Ev.click (fun _ ->
       Dom_more.close_with (el "projects-dialog") Jstr.empty;
       El.click (el "share"));
