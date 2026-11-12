@@ -141,7 +141,7 @@ let glyphs_of_layout (r : Xdv.result) : Tags.glyph array =
     r.ptagged
 let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 = r.y1 }
 
-let start ~main ~engine ~urls bundle =
+let start ~app ~main ~engine ~urls bundle =
   let field k = Jv.to_string (Jv.get bundle k) in
   (* Bundle files of the renderer (fonts, pictures), as in app_preview.ml *)
   let list = Prefetch.load_list ~delays:Prefetch.startup_delays ~list:(field "list") ~files:(field "files") () in
@@ -184,6 +184,10 @@ let start ~main ~engine ~urls bundle =
       "for (const k of ['warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', text: 'worker ' + k + ': ' + a.map(x => x && x.stack || String(x)).join(' ') }); }; }\n\
        globalThis.texpresso_urls = %s;\n\
        globalThis.texpresso_params = { engine: %s };\n\
+       const loading = new Map(); let loads = 0;\n\
+       globalThis.texpresso_load = path => new Promise((resolve, reject) => { loading.set(++loads, [resolve, reject]); postMessage({ cmd: 'load', id: loads, path }); });\n\
+       globalThis.texpresso_run_script = text => import(URL.createObjectURL(new Blob([text + '\\n;if (typeof hljs !== \\'undefined\\') globalThis.hljs = hljs;'], { type: 'text/javascript' })));\n\
+       addEventListener('message', e => { const d = e.data, l = d && loading.get(d.loaded); if (!l) return; e.stopImmediatePropagation(); loading.delete(d.loaded); if (d.error) l[1](new Error(d.error)); else l[0](d.text); });\n\
        const bundle = %s;\n\
        import(texpresso_urls['ocaml-worker.js']).then(() => texpresso_ocaml.worker.main(new Map([[bundle.name, bundle]]), bundle.name))\n\
        .catch(e => postMessage({ cmd: 'error', message: 'loading the engine: ' + e }));"
@@ -276,6 +280,17 @@ let start ~main ~engine ~urls bundle =
           send [| "cmd", Jv.of_string "files"; "put", put () |];
           send [| "cmd", Jv.of_string "start"; "id", Jv.of_int 1; "name", main |]
         | "console" -> status (Jv.to_string (Jv.get data "text"))
+        | "load" ->
+          (* (a file of media/app/ the worker asks for, by texpresso_load:
+             those of minted) *)
+          let id = Jv.get data "id" and path = Jv.to_string (Jv.get data "path") in
+          let reply fields = ignore (Jv.call worker "postMessage" [| Jv.obj (Array.append [| "loaded", id |] fields) |]) in
+          Fut.await (Fut.bind (Js.await_js (Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string (app ^ path) |])) (function
+              | Ok r when Jv.to_bool (Jv.get r "ok") -> Js.await_js (Jv.call r "text" [||])
+              | Ok r -> Fut.error (Jv.Error.v (Jstr.v (Printf.sprintf "%s: HTTP %d" path (Jv.to_int (Jv.get r "status")))))
+              | Error e -> Fut.error e)) (function
+              | Ok text -> reply [| "text", text |]
+              | Error e -> reply [| "error", Jv.of_jstr (Jv.Error.message e) |])
         | "file" -> Prefetch.put bundle_files (Jv.to_string (Jv.get data "name")) (Tarray.of_jv (Jv.get data "data"))
         | "page" -> draw ()
         | "done" ->
@@ -317,7 +332,7 @@ let () =
          started := Some (fun m -> Fut.await handler (fun f -> f m));
          let engine = Jv.to_string (Jv.get data "engine") in
          Fut.await (Fut.bind (Js.await_js (Js.import (script_url cache_fetch))) (fun _ -> worker_urls app engine)) (function
-             | Ok urls -> set (start ~main:(Jv.get data "main") ~engine ~urls (Jv.get data "bundle"))
+             | Ok urls -> set (start ~app ~main:(Jv.get data "main") ~engine ~urls (Jv.get data "bundle"))
              | Error e -> status ("error: loading the engine: " ^ Jstr.to_string (Jv.Error.message e)))
        | "files" ->
          put (Jv.get data "put");

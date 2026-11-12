@@ -887,7 +887,20 @@ let main bundles default_bundle =
           | Some s -> answer_jv (poll s (Jv.to_int reason) (Jv.to_int cycle))
           | None -> Jv.throw (Jstr.v "poll without a session"));
       "minted", Jv.callback ~arity:2 (fun args data ->
-          Jv.of_int (minted (Jv.to_jstr_array args) (Jv.to_option Jv.to_jstr data)));
+          let args = Jv.to_jstr_array args and data = Jv.to_option Jv.to_jstr data in
+          (* (a source missing: the engine waits for it, then runs again) *)
+          let rec answer () =
+            match minted args data with
+            | n -> Now n
+            | exception Minted.Need path ->
+              Later (Jv.Promise.create (fun resolve reject ->
+                  Fut.await (Minted.load path) (fun () ->
+                      (* (another error: thrown to the engine, as before) *)
+                      match answer () with
+                      | a -> resolve (promise_of a)
+                      | exception Jv.Error e -> reject (Jv.repr e)
+                      | exception e -> reject (Jv.of_string (Printexc.to_string e))))) in
+          answer_jv (answer ()));
       "mintedFetch", Jv.callback ~arity:2 (fun ptr size -> minted_fetch (Jv.to_int ptr) (Jv.to_int size); Jv.undefined);
     |] in
 
@@ -954,6 +967,13 @@ let main bundles default_bundle =
     attempt 0 in
   let instantiate_wasm compiled =
     Jv.callback ~arity:2 (fun imports receive ->
+        (* (host_minted may wait for the sources of minted: a suspending
+           import, as the glue makes those of files and polls; JSPI
+           changes nothing in the wasm) *)
+        let env = Jv.get imports "env" in
+        let minted = Jv.get env "host_minted" in
+        if Jv.is_some minted then
+          Jv.set env "host_minted" (Jv.new' (Jv.get (Jv.get global "WebAssembly") "Suspending") [| minted |]);
         ignore (Jv.call (Jv.call (Jv.get global "WebAssembly") "instantiate" [| compiled; imports |]) "then" [| receive |]);
         Jv.obj [||]) in
 
