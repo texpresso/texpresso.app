@@ -1,16 +1,25 @@
 (* The preview of the VS Code extension (vscode/), in its webview: the
    engine's worker of the app (worker.ml) compiles the files the extension
    sends, and the pages are drawn as in the app (render.ml, preview.ml).
+   The scripts and the data come from an app server (a webview's own
+   resources are not available to its workers), cached by the browser.
 
-   The extension sends { type: 'init', server, main, files } (server: the
-   address of the app, whose config.js gives the bundles and whose worker.js
-   starts the engine; files: path → text), then { type: 'files', put } as
-   files change. The scripts and the data come from the server (a webview's
-   own resources are not available to its workers), cached by the browser. The view tells it { type:
-   'status', text }.
+   From the extension:
+   - { type: 'init', server, main, files }: server, the address of the app,
+     whose config.js gives the bundles and whose worker.js starts the
+     engine; files, path → text (a string) or contents (Uint8Array)
+   - { type: 'files', put }: files changed
+   - { type: 'cursor', path, line, column, offset }: the cursor of the
+     editor (line from 1, column in code points from 0; offset in bytes,
+     for the engine), marked on the pages
 
-   A spike: the editor's cursor, clicks on the pages, the errors and a
-   cache of our own (the browser's HTTP cache only) are not there yet. *)
+   To it:
+   - { type: 'loaded' }, then { type: 'status', text }
+   - { type: 'reveal', path, line, column }: a click on the pages, at the
+     source of the glyph clicked
+   - { type: 'problems', problems: [{ severity, path, line, column,
+     message }] } once the document is finished (column: in bytes from 1,
+     or null) *)
 
 open Brr
 
@@ -18,9 +27,59 @@ let v = Jstr.v
 let vscode = lazy (Jv.call Jv.global "acquireVsCodeApi" [||])
 let tell fields = ignore (Jv.call (Lazy.force vscode) "postMessage" [| Jv.obj fields |])
 let status text = tell [| "type", Jv.of_string "status"; "text", Jv.of_string text |]
+let json x = Jv.to_string (Jv.call Dom.json "stringify" [| x |])
 
-let files : Jv.t Js.Strings.t = Js.Strings.create 16 (* path → text *)
+(* The files: path → a text (string) or contents (Uint8Array) *)
+let files : Jv.t Js.Strings.t = Js.Strings.create 16
+let bytes_of x =
+  if Jv.instanceof x ~cons:(Jv.get Jv.global "Uint8Array") then Tarray.of_jv x else Js.encode (Jv.to_jstr x)
+(* The bytes of a file as last sent to the engine (for the tags) *)
+let encoded : (Jv.t * Tarray.uint8) Js.Strings.t = Js.Strings.create 16
+let text_of path =
+  let path = Jstr.to_string path in
+  match Js.Strings.find_opt files path with
+  | None -> None
+  | Some x ->
+    match Js.Strings.find_opt encoded path with
+    | Some (y, b) when Jv.strict_equal x y -> Some b
+    | _ -> let b = bytes_of x in Js.Strings.replace encoded path (x, b); Some b
+
+(* A name TeX was given, as a path of the workspace (chapter → chapter.tex) *)
+let dots = lazy (Js.re {|^(?:\.\/+)+|})
+let project_file name =
+  let name = Jstr.to_string (Js.replace (Lazy.force dots) ~by:"" name) in
+  let has n = Js.Strings.mem files n in
+  Jstr.v (if has name then name
+          else match List.find_opt (fun ext -> has (name ^ ext)) [ ".tex"; ".sty"; ".cls"; ".bib" ] with
+            | Some ext -> name ^ ext
+            | None -> name)
+
+(* The outputs of the engine, by channel (see App.channels) *)
 let dvi = Output.create ()
+let log = Output.create ~separator:10 ()
+let diag = Output.create ~separator:0 ()
+let clock_out = Output.create () and files_out = Output.create () and calls_out = Output.create ()
+let channels = [ 0, dvi; 1, log; 4, diag; 5, clock_out; 6, files_out; 7, calls_out ]
+
+(* The tags, up to date with the outputs (see app_index.ml) *)
+let tags = lazy (Tags.create ~resolve:project_file ())
+let tags_version = ref ""
+let tag_index () =
+  let t = Lazy.force tags in
+  let version = Printf.sprintf "%d %d %d" clock_out.version files_out.version calls_out.version in
+  if version <> !tags_version then begin
+    tags_version := version;
+    Tags.update t (Output.data clock_out) (Output.data files_out) (Output.data calls_out)
+  end;
+  if Tags.empty t then None else Some t
+
+let outline = Outline.create ()
+
+let glyphs_of_layout (r : Xdv.result) : Tags.glyph array =
+  Array.map (fun (g : Xdv.tagged) ->
+      { Tags.x0 = g.tx0; x1 = g.tx1; y0 = g.ty0; y1 = g.ty1; baseline = g.baseline; tag = g.tag; context = g.context })
+    r.ptagged
+let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 = r.y1 }
 
 let start config bundle =
   let server = Jv.to_string (Jv.get config "server") in
@@ -35,12 +94,26 @@ let start config bundle =
           | _ -> Fut.return (Ok None))) in
   let load name =
     match Js.Strings.find_opt files name with
-    | Some text -> Fut.return (Some (Js.encode (Jv.to_jstr text)))
+    | Some x -> Fut.return (Some (bytes_of x))
     | None -> Prefetch.get bundle_files name in
   let viewer = Render.create load in
   let pages = Option.get (Document.find_el_by_id G.document (v "pages")) in
   let preview = Preview.create pages viewer
       ~on_page:(fun _ _ -> ()) ~on_zoom:(fun _ _ -> ()) ~on_link:(fun _ -> ()) ~on_draw:(fun _ _ -> ()) in
+  (* The glyphs of a page, laid out for the output shown *)
+  let glyphs = Js.Ints.create 16 and glyphs_bytes = ref None in
+  let page_glyphs index : Tags.glyph array Fut.t =
+    let bytes = viewer.bytes in
+    if not (match !glyphs_bytes with Some b -> b == bytes | None -> false) then begin
+      glyphs_bytes := Some bytes;
+      Js.Ints.reset glyphs
+    end;
+    match Js.Ints.find_opt glyphs index with
+    | Some f -> f
+    | None ->
+      let f = Fut.map (function Ok l -> glyphs_of_layout l | Error _ -> [||]) (Render.layout viewer index) in
+      Js.Ints.replace glyphs index f;
+      f in
   (* The engine's worker: the app's (worker.js, with the bundles of the
      server's config.js), from a blob, as a webview's scripts are on another
      origin. Its warnings and errors are told to the extension. (VS Code's
@@ -48,12 +121,65 @@ let start config bundle =
      30 s, its port mapping waiting for an answer: serve on another
      address, as 127.0.0.2, see test.sh) *)
   let source = Printf.sprintf "for (const k of ['warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', text: 'worker ' + k + ': ' + a.map(x => x && x.stack || String(x)).join(' ') }); }; } import(%s).catch(e => postMessage({ cmd: 'error', message: 'loading the engine: ' + e }));"
-      (Jv.to_string (Jv.call Dom.json "stringify" [| Jv.of_string (server ^ "worker.js") |])) in
+      (json (Jv.of_string (server ^ "worker.js"))) in
   let blob = Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Jv.of_string [ source ]; Jv.obj [| "type", Jv.of_string "text/javascript" |] |] in
   let url = Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| blob |] in
   let worker = Jv.new' (Jv.get Jv.global "Worker") [| url; Jv.obj [| "type", Jv.of_string "module" |] |] in
   let send fields = ignore (Jv.call worker "postMessage" [| Jv.obj fields |]) in
   let put () = Jv.obj (Array.of_list (Js.Strings.fold (fun k x acc -> (k, x) :: acc) files [])) in
+
+  (* The cursor of the editor, marked on the pages: the pages showing its
+     line first, else all of them *)
+  let cursor = ref None in
+  let mark () =
+    match !cursor, tag_index () with
+    | Some (path, line, column), Some tags ->
+      let count = Preview.count preview in
+      let showing = Tags.pages_of tags (Array.map (fun (p : Xdv.page) -> Some p.tags) viewer.doc.pages) path line line text_of in
+      let order = List.filter (fun i -> i >= 0 && i < count) showing in
+      let order = if List.is_empty order then List.init count Fun.id else order in
+      Fut.await (Fut.of_list (List.map page_glyphs order)) (fun gs ->
+          let pages = List.map2 (fun index glyphs -> { Tags.index; glyphs }) order gs in
+          match Tags.caret tags pages path line column text_of with
+          | Some caret ->
+            status (Printf.sprintf "caret on page %d" (caret.page + 1));
+            Preview.mark ~scroll:true ~kind:"caret" ~focus:(List.map xdv_rect caret.rects) preview (Some caret.page)
+              (List.map xdv_rect caret.rects)
+          | None -> Preview.mark preview None [])
+    | _ -> () in
+  (* A click: the source of the glyph there, in the editor *)
+  Dom.on' pages Ev.click (fun e ->
+      let e = Ev.to_jv e in
+      match Preview.point_at preview (Jv.to_float (Jv.get e "clientX")) (Jv.to_float (Jv.get e "clientY")), tag_index () with
+      | Some (index, x, y), Some tags ->
+        Fut.await (page_glyphs index) (fun glyphs ->
+            match Tags.source_at ~caret:true tags glyphs x y text_of with
+            | Some place ->
+              tell [| "type", Jv.of_string "reveal"; "path", Jv.of_jstr (project_file place.file);
+                      "line", Jv.of_int place.line; "column", Jv.of_int place.column |]
+            | None -> ())
+      | _ -> ());
+  (* The problems, for VS Code's *)
+  let tell_problems () =
+    let problems = Diagnostics.collect_problems (Output.shown diag) (Js.decode (Output.shown log)) None in
+    tell [| "type", Jv.of_string "problems";
+            "problems", Jv.of_list (fun (_, (p : Diagnostics.problem)) ->
+                Jv.obj [| "severity", Jv.of_string (Diagnostics.severity_name p.severity);
+                          "path", (match p.file with Some f -> Jv.of_jstr (project_file f) | None -> Jv.null);
+                          "line", Js.nullable Jv.of_int p.line; "column", Js.nullable Jv.of_int p.column;
+                          "message", Jv.of_jstr p.message |]) problems |] in
+
+  (* The outline, for VS Code's (the sections as TeX ran them) *)
+  let tell_outline () =
+    let entries = match tag_index () with
+      | Some tags -> Outline.entries outline tags text_of
+      | None -> [] in
+    tell [| "type", Jv.of_string "outline";
+            "entries", Jv.of_list (fun (e : Outline.entry) ->
+                Jv.obj [| "level", Jv.of_int e.level; "kind", Jv.of_string e.kind; "path", Jv.of_jstr e.file;
+                          "line", Jv.of_int e.line; "column", Jv.of_int e.column; "title", Jv.of_jstr e.title |])
+                entries |] in
+
   (* Drawn as the DVI grows, one update at a time *)
   let busy = ref false and again = ref false in
   let rec draw () =
@@ -68,16 +194,17 @@ let start config bundle =
           if !again then draw ())
     end in
   Jv.set worker "onerror" (Jv.callback ~arity:1 (fun e ->
-      status ("worker error: " ^ Jv.to_string (Jv.call Jv.global "String" [| Jv.get e "message" |])); Jv.undefined));
+      status ("error: the worker: " ^ Jv.to_string (Jv.call Jv.global "String" [| Jv.get e "message" |])); Jv.undefined));
   Jv.set worker "onmessage" (Jv.callback ~arity:1 (fun e ->
       let data = Jv.get e "data" in
       let cmd = Jv.get data "cmd" in
       if Jv.strict_equal (Jv.get data "command") (Jv.of_string "output") then begin
-        if Jv.to_int (Jv.get data "channel") = 0 then begin
-          Output.write dvi (Jv.to_int (Jv.get data "offset"))
+        match List.assoc_opt (Jv.to_int (Jv.get data "channel")) channels with
+        | Some output ->
+          Output.write output (Jv.to_int (Jv.get data "offset"))
             (Tarray.of_jv (Jv.new' (Jv.get Jv.global "Uint8Array") [| Jv.get data "data" |]));
-          draw ()
-        end
+          if output == dvi then draw ()
+        | None -> ()
       end else if Js.truthy cmd then begin
         match Jv.to_string cmd with
         | "ready" ->
@@ -88,14 +215,27 @@ let start config bundle =
         | "file" -> Prefetch.put bundle_files (Jv.to_string (Jv.get data "name")) (Tarray.of_jv (Jv.get data "data"))
         | "page" -> draw ()
         | "done" ->
+          List.iter (fun (_, o) -> Output.finish o) channels;
           Fut.await (Preview.update preview (Output.data dvi)) (fun _ ->
+              tell_problems ();
+              tell_outline ();
+              mark ();
               status (Printf.sprintf "%d page(s), %d bytes" (Preview.count preview) (Tarray.length (Output.data dvi))))
-        | "error" | "failed" -> status ("error: " ^ Jv.to_string (Jv.call Jv.global "String" [| Jv.get data "message" |]))
+        | "error" | "failed" ->
+          tell_problems ();
+          status ("error: " ^ Jv.to_string (Jv.call Jv.global "String" [| Jv.get data "message" |]))
         | _ -> ()
       end;
       Jv.undefined));
-  fun put_files ->
-    send [| "cmd", Jv.of_string "files"; "put", put_files |]
+  fun message ->
+    match Jv.to_string (Jv.get message "type") with
+    | "files" -> send [| "cmd", Jv.of_string "files"; "put", Jv.get message "put" |]
+    | "cursor" ->
+      let path = Jv.get message "path" in
+      cursor := Some (Jv.to_jstr path, Jv.to_int (Jv.get message "line"), Jv.to_int (Jv.get message "column"));
+      send [| "cmd", Jv.of_string "cursor"; "path", path; "offset", Jv.get message "offset" |];
+      mark ()
+    | _ -> ()
 
 let () =
   let started = ref None in
@@ -104,22 +244,23 @@ let () =
       let put o = List.iter (fun k -> Js.Strings.replace files (Jv.to_string k) (Jv.get o (Jv.to_string k)))
           (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "keys" [| o |])) in
       (match Jv.to_string (Jv.get data "type") with
-      | "init" when Option.is_none !started ->
-        put (Jv.get data "files");
-        (* (the bundles of the server: its default one) *)
-        let server = Jv.to_string (Jv.get data "server") in
-        (* (the page's imports, as vendor/opentype.module.js: from there) *)
-        Jv.set Jv.global "texpresso_base" (Jv.of_string server);
-        let started_f, set = Fut.create () in
-        started := Some (fun put -> Fut.await started_f (fun f -> f put));
-        Fut.await (Js.await_js (Js.import (server ^ "config.js"))) (function
-            | Ok config ->
-              let bundle = Jv.call (Jv.get config "BUNDLES") "get" [| Jv.get config "DEFAULT_BUNDLE" |] in
-              set (start data bundle)
-            | Error e -> status ("loading the app's config.js: " ^ Jstr.to_string (Jv.Error.message e)))
-      | "files" ->
-        put (Jv.get data "put");
-        Option.iter (fun f -> f (Jv.get data "put")) !started
-      | _ -> ());
+       | "init" when Option.is_none !started ->
+         put (Jv.get data "files");
+         let server = Jv.to_string (Jv.get data "server") in
+         (* (the page's imports, as vendor/opentype.module.js: from there) *)
+         Jv.set Jv.global "texpresso_base" (Jv.of_string server);
+         let handler, set = Fut.create () in
+         started := Some (fun m -> Fut.await handler (fun f -> f m));
+         (* (the bundles of the server: its default one) *)
+         Fut.await (Js.await_js (Js.import (server ^ "config.js"))) (function
+             | Ok config ->
+               let bundle = Jv.call (Jv.get config "BUNDLES") "get" [| Jv.get config "DEFAULT_BUNDLE" |] in
+               set (start data bundle)
+             | Error e -> status ("error: loading the app's config.js: " ^ Jstr.to_string (Jv.Error.message e)))
+       | "files" ->
+         put (Jv.get data "put");
+         Option.iter (fun f -> f data) !started
+       | "cursor" -> Option.iter (fun f -> f data) !started
+       | _ -> ());
       Jv.undefined) |]);
   tell [| "type", Jv.of_string "loaded" |]
