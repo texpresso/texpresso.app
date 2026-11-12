@@ -3,24 +3,10 @@
 open Brr
 open App
 
-let tags : Tags.t option ref = ref None
-let tags_version = ref Jstr.empty
 let strict = Jv.strict_equal
 let raf f = Jv.call Jv.global "requestAnimationFrame" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |]
 let caf id = ignore (Jv.call Jv.global "cancelAnimationFrame" [| id |])
 let num x = Jv.to_float x
-
-(* The index, or None without the clock *)
-let tag_index () =
-  match !tags with
-  | None -> None
-  | Some t ->
-    let version = Jstr.v (Printf.sprintf "%d %d %d" clock_out.version files_out.version calls_out.version) in
-    if not (Js.Str.equal version !tags_version) then begin
-      tags_version := version;
-      Tags.update t (Output.data clock_out) (Output.data files_out) (Output.data calls_out)
-    end;
-    if Tags.empty t then None else Some t
 
 (* The bytes of a file of the project as the engine read them (the text
    last sent): path → (source, bytes) *)
@@ -43,56 +29,11 @@ let text_of (path : Jstr.t) : Tarray.uint8 option =
       Js.Tbl.replace sent_bytes path (source, bytes);
       Some bytes
 
-(* The glyphs of a page for the tags *)
-let glyphs_of_layout (r : Xdv.result) : Tags.glyph array =
-  Array.map (fun (g : Xdv.tagged) ->
-      { Tags.x0 = g.tx0; x1 = g.tx1; y0 = g.ty0; y1 = g.ty1; baseline = g.baseline; tag = g.tag; context = g.context })
-    r.ptagged
-
-(* The tagged glyphs of a page (xdv.ml), for the pages drawn: page_glyphs
-   lays the page out, glyphs_now has the pages laid out (or drawn,
-   drawn_glyphs) for the output shown *)
-let glyph_bytes : Tarray.uint8 option ref = ref None
-let glyph_cache : Tags.glyph array Fut.t Js.Ints.t = Js.Ints.create 64
-let glyphs_now : Tags.glyph array Js.Ints.t = Js.Ints.create 64
-let current_glyphs () =
-  let bytes = (viewer ()).bytes in
-  if not (match !glyph_bytes with Some b -> b == bytes | None -> false) then begin
-    glyph_bytes := Some bytes;
-    Js.Ints.reset glyph_cache;
-    Js.Ints.reset glyphs_now
-  end
-let page_glyphs index : Tags.glyph array Fut.t =
-  current_glyphs ();
-  match Js.Ints.find_opt glyph_cache index with
-  | Some f -> f
-  | None ->
-    let bytes = !glyph_bytes in
-    let f = Fut.map (fun r ->
-        let glyphs = match r with Ok l -> glyphs_of_layout l | Error _ -> [||] in
-        (match !glyph_bytes, bytes with Some a, Some b when a == b -> Js.Ints.replace glyphs_now index glyphs | _ -> ());
-        glyphs)
-        (Render.layout (viewer ()) index) in
-    Js.Ints.replace glyph_cache index f;
-    f
-let drawn_glyphs index (page : Xdv.result) =
-  current_glyphs ();
-  let glyphs = glyphs_of_layout page in
-  Js.Ints.replace glyphs_now index glyphs;
-  Js.Ints.replace glyph_cache index (Fut.return glyphs)
-
-(* The pages showing lines line0 to line1 of a file (by the tags) *)
-let pages_showing (path : Jstr.t) line0 line1 =
-  match tag_index () with
-  | None -> []
-  | Some tags ->
-    let pages = Array.map (fun (p : Xdv.page) -> Some p.tags) (viewer ()).doc.pages in
-    Tags.pages_of tags pages path line0 line1 text_of
-(* The page of a line of a file nearest to the page shown, or None *)
-let preview_at path line =
-  match pages_showing path line line with
-  | [] -> None
-  | first :: rest ->
-    let current = Int.max 0 (preview ()).current in
-    Some (List.fold_left (fun a b -> if abs (b - current) < abs (a - current) then b else a) first rest)
-
+(* The tags and the glyphs of the preview (page_index.ml) *)
+let index = Page_index.create ~viewer ~text_of ~clock:clock_out ~files:files_out ~calls:calls_out ()
+let tag_index () = Page_index.index index
+let current_glyphs () = Page_index.current_glyphs index
+let page_glyphs i = Page_index.page_glyphs index i
+let drawn_glyphs i page = Page_index.drawn_glyphs index i page
+let pages_showing path line0 line1 = Page_index.pages_showing index path line0 line1
+let preview_at path line = Page_index.page_at index ~current:(preview ()).current path line

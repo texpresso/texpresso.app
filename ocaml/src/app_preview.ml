@@ -3,8 +3,6 @@
 open Brr
 open App
 
-let ok = Sync.ok
-
 let leading_dots = lazy (Js.re {|^(?:\.\/+)+|})
 
 (* The project file with this name, or one whose name differs only by case
@@ -174,31 +172,11 @@ end
 
 (* Links of the document (hyperref): web addresses open in a new tab, others
    go to their destination *)
-let web_re = lazy (Js.re ~flags:"i" "^(https?|mailto|ftp):")
-let follow_link (action : Xdv.action option) : unit Fut.or_error =
-  match action with
-  | None -> ok ()
-  | Some (Uri uri) ->
-    if Js.test (Lazy.force web_re) uri then
-      ignore (Jv.call Jv.global "open" [| Jv.of_jstr uri; Jv.of_string "_blank"; Jv.of_string "noopener" |])
-    else notify (Jstr.append (v "Link to ") uri);
-    ok ()
-  | Some (Dest dest) ->
-    let viewer = viewer () in
-    let index = Render.dest_page viewer dest in
-    if index < 0 then begin notify (Jstr.append (v "Destination not found: ") dest); ok () end
-    else
-      Fut.map (fun r ->
-          let y = match r with
-            | Ok (page : Xdv.result) ->
-              (match List.find_opt (fun (name, _) -> Js.Str.equal name dest) page.pdests with
-               (* hyperref puts destinations a little above their material *)
-               | Some (_, (d : Xdv.dest)) -> Float.max 0. (d.dy -. 10.)
-               | None -> 0.)
-            | Error _ -> 0. in
-          Preview.goto_point (preview ()) index y;
-          Ok ())
-        (Render.layout viewer index)
+let follow_link action : unit Fut.or_error =
+  Fut.map Result.ok
+    (Page_bar.follow_link (preview ()) ~notify
+       ~open_uri:(fun uri -> ignore (Jv.call Jv.global "open" [| Jv.of_jstr uri; Jv.of_string "_blank"; Jv.of_string "noopener" |]))
+       action)
 
 (* (the theme's colors, as rgb(): those of the body) *)
 let page_colors () =
@@ -226,13 +204,11 @@ let setup () =
   ignore (Ev.listen (Ev.Type.void (v "pagehide"))
             (fun _ -> if Detach.is_open () then ignore (Jv.call !Detach.win "close" [||]))
             (Window.as_target G.window));
-  let zoom_select = el "zoom" and page_input = el "page-input" in
+  let bar = Page_bar.of_ids el in
   let overlay () = Option.get !the_overlay in
   let preview = Preview.create (el "pages") viewer
       ~on_page:(fun current count ->
-          if not (Jv.strict_equal (Jv.get (Jv.get (El.to_jv page_input) "ownerDocument") "activeElement") (El.to_jv page_input)) then
-            Dom.set_prop page_input "value" (Jv.of_int (current + 1));
-          Dom.set_prop (el "page-count") "textContent" (Jv.of_int count);
+          Page_bar.show_page bar current count;
           hooks.send_view ())
       ~on_draw:(fun index page ->
           if index = !waiting_draw then hooks.drawn_page ();
@@ -243,18 +219,14 @@ let setup () =
               Overlay.drawn (overlay ()) index page;
               Overlay.update (overlay ()))
             page)
-      ~on_zoom:(fun mode scale ->
-          let mode = Preview.mode_js mode in
-          let custom = Option.get (Dom.query zoom_select "option[value=custom]") in
-          let options = Jv.to_list El.of_jv (Jv.call (Jv.get Jv.global "Array") "from" [| Dom.get_prop zoom_select "options" |]) in
-          let known = List.find_opt (fun o -> o != custom && Jv.strict_equal (Dom.get_prop o "value") (Jv.of_jstr (str mode))) options in
-          Dom.set_prop custom "hidden" (Jv.of_bool (Option.is_some known));
-          Dom.set_text custom (Jstr.append (str (Jv.call (Jv.get Jv.global "Math") "round" [| Jv.of_float (scale *. 100.) |])) (v "%"));
-          Dom.set_prop zoom_select "value" (match known with Some o -> Dom.get_prop o "value" | None -> Jv.of_string "custom");
+      ~on_zoom:(fun m scale ->
+          Page_bar.show_zoom bar m scale;
+          let mode = Preview.mode_js m in
           if not !App_slides.slides && not (Jv.strict_equal (Jv.get (project ()).meta "zoom") mode) then
             Project.set_meta (project ()) (Jv.obj [| "zoom", mode |]))
       ~on_link:(fun a -> ignore (Sync.guard (fun () -> follow_link a))) in
   the_preview := Some preview;
+  Page_bar.attach (fun () -> preview) bar;
   page_colors ();
   let editor_state () = Jv.get (editor ()) "state" in
   let overlay = Overlay.create preview viewer

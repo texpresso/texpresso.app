@@ -145,7 +145,7 @@ let open_file path line column =
   App_files.render_files ();
   App_slides.update_frames ();
   App_slides.follow ();
-  App_tags.cursor_moved := true;
+  App_tags.cursor_moved ();
   ignore (App_tags.mark_cursor ())
 
 let setup () =

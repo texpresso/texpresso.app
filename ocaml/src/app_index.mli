@@ -18,32 +18,22 @@ val num : Jv.t -> float
 
 (** {1 The tags} *)
 
-val tags : Tags.t option ref
-(** The tags of the run, with the clock *)
+val index : Page_index.t
+(** The tags and the glyphs of the preview *)
 
 val tag_index : unit -> Tags.t option
-(** The tags, up to date with the outputs; None without the clock *)
+(** The tags, up to date with the outputs; None without the clock or
+    before they are made (app_tags.ml) *)
 
 val text_of : Jstr.t -> Brr.Tarray.uint8 option
 (** The bytes of a file of the project as the engine read them (the text
     last sent) *)
 
-(** {1 The glyphs of the pages}
-
-    For the output shown: those laid out ({!page_glyphs}) or drawn
-    ({!drawn_glyphs}), all forgotten when the output changes. *)
-
-val glyphs_now : Tags.glyph array Js.Ints.t
-(** page → its glyphs, for the pages laid out or drawn *)
+(** {1 The glyphs of the pages} (see page_index.mli) *)
 
 val current_glyphs : unit -> unit
-(** The glyphs forgotten if the output changed *)
-
 val page_glyphs : int -> Tags.glyph array Fut.t
-(** The glyphs of a page, laid out if need be *)
-
 val drawn_glyphs : int -> Xdv.result -> unit
-(** The glyphs of a page drawn *)
 
 val pages_showing : Jstr.t -> int -> int -> int list
 (** The pages showing lines line0 to line1 of a file (by the tags) *)
