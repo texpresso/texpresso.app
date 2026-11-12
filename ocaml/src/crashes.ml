@@ -34,7 +34,7 @@ let save log =
   let kept = Jv.call sorted "slice" [| Jv.of_int 0; Jv.of_int sent_max |] in
   Dom.save sent_key (Jv.call (Jv.get Jv.global "Object") "fromEntries" [| kept |])
 
-let setup ~url ~version ~bundle ~backend ~enabled =
+let setup ~url ~version ~bundle ~enabled =
   let sent = ref 0 in
   let report kind message stack =
     if enabled () then begin
@@ -62,7 +62,7 @@ let setup ~url ~version ~bundle ~backend ~enabled =
         let body = Jv.obj [|
             "kind", Jv.of_string kind; "message", Jv.of_jstr message; "stack", Jv.of_jstr stack; "repeats", repeats;
             "uid", Jv.of_jstr (Feedback.browser_uid ()); "version", Jv.of_string version;
-            "bundle", Jv.of_jstr (bundle ()); "backend", backend ();
+            "bundle", Jv.of_jstr (bundle ());
             "agent", Jv.get (Jv.get Jv.global "navigator") "userAgent" |] in
         let request = Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string url; Jv.obj [|
             "method", Jv.of_string "POST"; "headers", Jv.obj [| "Content-Type", Jv.of_string "application/json" |];

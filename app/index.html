@@ -640,21 +640,12 @@
                 border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: 6px;
                 padding: .7rem .9rem; box-shadow: 0 4px 24px rgba(0,0,0,.2); font-size: .9rem; }
   #keep-offer p { margin: 0 0 .5rem; }
-  /* Without JSPI: a warning once, then a discreet link in the header */
-  #no-jspi { color: var(--muted); font-size: .8rem; white-space: nowrap; text-decoration: none; }
-  #no-jspi:hover { color: var(--warning); text-decoration: underline; }
-  #jspi-warning { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 18;
-                  width: min(30rem, calc(100vw - 2rem)); box-sizing: border-box; background: var(--bg);
-                  border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: 6px;
-                  padding: .7rem .9rem; box-shadow: 0 4px 24px rgba(0,0,0,.2); font-size: .9rem; }
-  #jspi-warning p { margin: 0 0 .5rem; }
-  #jspi-warning .buttons { display: flex; justify-content: flex-end; gap: .8rem; align-items: center; }
   /* A feature this browser lacks: shown greyed, explained on hover or click */
   button.icon.unavailable { opacity: .4; }
   button.icon.unavailable:hover { color: var(--muted); }
   #keep-offer small { color: var(--muted); }
   #keep-offer .buttons { display: flex; justify-content: flex-end; gap: .5rem; }
-  #keep-offer button.primary, #share-keep button.primary, #jspi-warning button.primary { background: var(--info); border-color: var(--info); color: white; }
+  #keep-offer button.primary, #share-keep button.primary { background: var(--info); border-color: var(--info); color: white; }
   #share-keep { border-top: 1px solid var(--border); margin-top: .7rem; padding-top: .5rem; }
   #share-keep p { margin: .3rem 0; }
 </style>
@@ -676,8 +667,6 @@
   <button id="share" title="Edit this project with others">Share</button>
   <span id="engine-menu" class="secondary"></span>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
-  <a id="no-jspi" class="secondary" href="manual.html#jspi" target="_blank" hidden
-     title="This browser compiles the whole document at each change. Recent Chrome, Edge, Firefox and Safari compile only what follows an edit.">(JSPI not available)</a>
   <span id="downloads" hidden></span>
   <span id="notice" aria-live="polite"></span>
   <!-- (right of the notice, which takes the room left: at the right) -->
@@ -792,13 +781,6 @@
       <select id="lock-project"></select><button id="lock-open">Open</button>
       <button class="secondary" id="lock-new">New project</button></div>
   </div>
-</div>
-<div id="jspi-warning" role="alertdialog" aria-labelledby="jspi-warning-text" hidden>
-  <p id="jspi-warning-text"><strong>This browser lacks WebAssembly JSPI.</strong> TeXpresso still works, but
-    compiles the whole document at each change instead of only what follows an edit: slower on long
-    documents. Updating the browser should help; the latest Chrome, Edge, Firefox and Safari have it.</p>
-  <div class="buttons"><a href="manual.html#jspi" target="_blank">What is JSPI?</a>
-    <button class="primary" id="jspi-ok">OK</button></div>
 </div>
 <div id="keep-offer" role="alertdialog" aria-labelledby="keep-offer-text" hidden>
   <p id="keep-offer-text"></p>

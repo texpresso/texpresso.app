@@ -5,19 +5,15 @@
    2. the bundle of the project (`worker.js?bundle=NAME`, the default
       otherwise): the files of its list, fetched where config.js says.
 
-   The engine runs synchronously, so bundle fetches need one of:
-   - "jspi": the engine is linked with JSPI (dxetex-bin-jspi.js). Lookups
-     return Promises and the wasm stack is suspended while they are pending.
-   - "sync": the plain build, fetching with synchronous XHR (allowed in
-     workers). Works everywhere, but blocks the worker during fetches.
+   The engine runs synchronously: it is linked with JSPI (dxetex-bin-jspi.js),
+   so lookups return Promises and the wasm stack is suspended while they are
+   pending (the page requires JSPI, see app_main.ml).
 
-   The backend can be forced with `worker.js?backend=jspi|sync`.
-
-   With JSPI, runs are incremental: when the document is finished, the engine
-   waits (suspended) for changes to the user files, rolls back to the latest
+   Runs are incremental: when the document is finished, the engine waits
+   (suspended) for changes to the user files, rolls back to the latest
    snapshot before the first change, and continues from there. File changes
    are also applied while the engine runs: it polls regularly, yielding to the
-   event loop. With the sync backend, each run starts from scratch.
+   event loop.
 
    worker.js calls main with the bundles of config.js (which a deployment
    replaces: it stays JavaScript). The engine (its Emscripten module) calls
@@ -41,10 +37,6 @@ let param name =
   let params = Jv.new' (Jv.get global "URLSearchParams") [| Jv.get (Jv.get global "location") "search" |] in
   Jv.to_option Jv.to_string (Jv.call params "get" [| Jv.of_string name |])
 
-let pick_backend () =
-  match param "backend" with
-  | Some forced when forced <> "" -> forced
-  | _ -> if Js.Str.equal (Jv.typeof (Jv.get (Jv.get global "WebAssembly") "Suspending")) (Jstr.v "function") then "jspi" else "sync"
 
 (* A Map of JavaScript: its keys in the order they were first set *)
 module Ordered = struct
@@ -128,11 +120,6 @@ let font name =
 
 let share_font name data =
   if font name then post [| "cmd", Jv.of_string "file"; "name", Jv.of_string name; "data", Brr.Tarray.to_jv data |]
-
-(* Waiting in the synchronous backend: the worker has nothing else to do *)
-let sleeper = lazy (Jv.new' (Jv.get global "Int32Array") [| Jv.new' (Jv.get global "SharedArrayBuffer") [| Jv.of_int 4 |] |])
-let sleep_sync ms =
-  ignore (Jv.call (Jv.get global "Atomics") "wait" [| Lazy.force sleeper; Jv.of_int 0; Jv.of_int 0; Jv.of_int ms |])
 
 (* An error of JavaScript, its message and stack *)
 let error_fields (e : Jv.Error.t) =
@@ -689,11 +676,6 @@ let main bundles default_bundle =
         prefetch_list (Option.value (Js.Strings.find_opt d "*") ~default:[]))
       text in
 
-  (* The sync backend blocks the worker while TeX runs, and downloads cannot
-     complete then: its first run waits for the startup set. *)
-  let startup_set () =
-    Fut.bind bundle_deps (fun () -> Fut.bind bundle_set (fun _ -> Prefetch.idle prefetcher)) in
-
   (* A file TeX reads: download what it leads to, with it *)
   let follow name = Option.iter prefetch_list (Js.Strings.find_opt !deps name) in
 
@@ -718,57 +700,7 @@ let main bundles default_bundle =
         end)
       (entries put) in
 
-  let fetch_sync name =
-    let detail = ref "" and result = ref None and stop = ref false and attempt = ref 0 in
-    let n = List.length Prefetch.retry_delays in
-    while not !stop do
-      let url = Prefetch.retry_url (file_url name) !attempt in
-      let xhr = Jv.new' (Jv.get global "XMLHttpRequest") [||] in
-      ignore (Jv.call xhr "open" [| Jv.of_string "GET"; Jv.of_string url; Jv.false' |]);
-      Jv.set xhr "responseType" (Jv.of_string "arraybuffer");
-      (try
-         ignore (Jv.call xhr "send" [||]);
-         let status = Jv.to_int (Jv.get xhr "status") in
-         if status = 200 then begin
-           let bytes = Brr.Tarray.of_buffer Brr.Tarray.Uint8 (Brr.Tarray.Buffer.of_jv (Jv.get xhr "response")) in
-           let data = if (!bundle_list).hashed then Prefetch.unhash bytes ~sha256:Sha256.sha256 else Some bytes in
-           match data with
-           | Some data ->
-             Prefetch.put prefetcher name data;
-             share_font name data;
-             result := Some (Some data); stop := true
-           | None ->
-             Prefetch.forget url;
-             detail := Printf.sprintf "contents (%d bytes) do not match their sha256" (Brr.Tarray.length bytes)
-         end
-         else if not (Prefetch.retryable status) then (result := Some None; stop := true)
-         else detail := Printf.sprintf "HTTP %d" status
-       with Jv.Error e ->
-         detail := Jstr.to_string (Jv.Error.name e) ^ ": " ^ Jstr.to_string (Jv.Error.message e));
-      if not !stop then begin
-        if !attempt = n then stop := true
-        else begin
-          Brr.Console.warn [ Jstr.v (Printf.sprintf "Bundle: %s: %s, trying again" name !detail) ];
-          sleep_sync (List.nth Prefetch.retry_delays !attempt);
-          incr attempt
-        end
-      end
-    done;
-    match !result with
-    | Some r -> r
-    | None -> download_failed name !detail; None in
-
-  let fetch_bundle_file_sync name =
-    follow name;
-    match Prefetch.ready prefetcher name with
-    | Some ready -> Some ready
-    | None ->
-      (* Blocking: the page is told now (timers do not run until it returns) *)
-      let others = if Option.equal String.equal (fst !reported) (Some name) then snd !reported - 1 else snd !reported in
-      post (downloads (Some name, others + 1));
-      Fun.protect ~finally:(fun () -> post (downloads !reported)) (fun () -> fetch_sync name) in
-
-  let fetch_bundle_file_async name =
+  let fetch_bundle_file name =
     follow name;
     Prefetch.get prefetcher name in
 
@@ -796,19 +728,11 @@ let main bundles default_bundle =
   (* Lower-case name → name, for case-insensitive lookups in the bundle *)
   let bundle_nocase = ref None in
 
-  let backend = pick_backend () in
-  console_log (Printf.sprintf "🟢 Worker: using %s backend" backend);
-
   (* Called by the engine (host_poll): non-zero to stop it, or a promise of
-     that with JSPI. *)
+     that. *)
   let poll s reason cycle =
     if reason = poll_done then post_outputs engine_files s;
-    if backend <> "jspi" then begin
-      (* No way to receive changes: stop at the end of the document. *)
-      if reason = poll_done then post [| "cmd", Jv.of_string "done"; "id", s.id |];
-      Now (if reason = poll_done || reason = poll_failed then 1 else 0)
-    end
-    else if s.stop_requested then Now 1
+    if s.stop_requested then Now 1
     else begin
       let now_ = now () in
       if not (List.is_empty s.held) && now_ -. s.held_since > hold_max_ms then ignore (release s);
@@ -857,7 +781,7 @@ let main bundles default_bundle =
       end
     end in
 
-  let make_host m (set : Prefetch.list) fetch_bundle_file (session : session option) =
+  let make_host m (set : Prefetch.list) (session : session option) =
     let found = ref None and minted_answer = ref None in
     (* (the export of the PDF has no session) *)
     let text_of path = match session with Some s -> text_of s path | None -> Ordered.find user_files path in
@@ -871,10 +795,7 @@ let main bundles default_bundle =
         let on_data = function
           | None -> try_bundle candidates (i + 1)
           | Some data -> found := Some data; Now (n + i) in
-        (* A promise with JSPI, the contents otherwise. *)
-        match fetch_bundle_file candidates.(i) with
-        | `Now data -> on_data data
-        | `Later fut -> then_ (promise_of_fut fut) (fun v -> on_data (Obj.magic v : bytes option))
+        then_ (promise_of_fut (fetch_bundle_file candidates.(i))) (fun v -> on_data (Obj.magic v : bytes option))
       end in
     let exts v = Jv.to_list Jv.to_string v in
     let lookup path exts =
@@ -1034,7 +955,7 @@ let main bundles default_bundle =
      reports, see start). *)
   let stderr_tail = Queue.create () in
   let engine_build = if luatex then "dluatex-bin" else "dxetex-bin" in
-  let build = if backend = "jspi" then engine_build ^ "-jspi" else engine_build in
+  let build = engine_build ^ "-jspi" in
   let ( let* ) = Fut.Result_syntax.( let* ) in
   (* (an exception in a future would leave it pending: an error instead) *)
   let guard f = try f () with e -> Fut.return (Error (error_of_exn e)) in
@@ -1053,8 +974,6 @@ let main bundles default_bundle =
       let* set = bundle_set in
       let* _ = format in (* ready when the engine is *)
       let* () = engine_cache in
-      let fetch_bundle_file name =
-        if backend = "jspi" then `Later (fetch_bundle_file_async name) else `Now (fetch_bundle_file_sync name) in
       let instantiate () =
         let options = Jv.obj [|
             "printErr", Jv.callback ~arity:1 (fun text ->
@@ -1066,12 +985,12 @@ let main bundles default_bundle =
         Fut.map (Result.map (fun m ->
             let s = new_session m in
             Jv.set m "session" (session_js s);
-            Jv.set m "host" (make_host m set fetch_bundle_file (Some s));
+            Jv.set m "host" (make_host m set (Some s));
             m, s))
           (Js.await_js (Jv.apply (Jv.get factory "default") [| options |])) in
       console_log "🟢 Worker: WASM runtime ready";
       (* Tell the main thread we are ready *)
-      post [| "cmd", Jv.of_string "ready"; "backend", Jv.of_string backend |];
+      post [| "cmd", Jv.of_string "ready" |];
       Fut.return (Ok instantiate) in
     Fut.map (fun r ->
         (match r with
@@ -1085,9 +1004,8 @@ let main bundles default_bundle =
   (* -------------------------------------------------------------
      PDF export: xdvipdfmx (engine/src/xdvipdfmx), a module of its own,
      downloaded the first time. It keeps global state: an instance per
-     export. Files are looked up as TeX's, bundle files fetched
-     synchronously: the export blocks the worker for its duration (a run of
-     TeX waits). *)
+     export. Files are looked up as TeX's: it is linked with JSPI too, its
+     export suspended while bundle files download. *)
   let xdvipdfmx = ref None in
   let export_pdf (xdv : bytes) : (bytes option * Jstr.t, Jv.Error.t) result Fut.t =
     let module_ = match !xdvipdfmx with
@@ -1106,12 +1024,13 @@ let main bundles default_bundle =
     let* set = bundle_set in
     let* m = Js.await_js (Jv.apply (Jv.get factory "default") [| Jv.obj [| "instantiateWasm", instantiate_wasm compiled |] |]) in
     guard @@ fun () ->
-    Jv.set m "host" (make_host m set (fun name -> `Now (fetch_bundle_file_sync name)) None);
+    Jv.set m "host" (make_host m set None);
     let n = Brr.Tarray.length xdv in
     let ptr = mint m "_malloc" [| n |] in
     Brr.Tarray.set_tarray (heap m) ~dst:ptr xdv;
-    let failed = Jv.to_int (Jv.call m "_xdvipdfmx_export"
-                              [| Jv.of_int ptr; Jv.of_int n; Jv.of_float (date_now () /. 1000.); Jv.of_int 1 |]) in
+    let* failed = Js.await_js (Jv.call m "_xdvipdfmx_export"
+                                 [| Jv.of_int ptr; Jv.of_int n; Jv.of_float (date_now () /. 1000.); Jv.of_int 1 |]) in
+    let failed = Jv.to_int failed in
     let log = Jv.to_jstr (Jv.call m "UTF8ToString" [| mcall m "_xdvipdfmx_log" [||] |]) in
     let at = mint m "_xdvipdfmx_pdf" [||] in
     let pdf = if failed <> 0 then None
@@ -1148,8 +1067,7 @@ let main bundles default_bundle =
     else begin
       Brr.Tarray.set_tarray (heap m) ~dst:fmt_ptr fmt;
       let time = int_of_float (Float.floor (date_now () /. 1000.)) in
-      (* Returns a promise with JSPI, a plain value otherwise. When the
-         engine unwinds (fatal error, or changes during a cycle), the stack
+      (* Returns a promise. When the engine unwinds (fatal error, or changes during a cycle), the stack
          pointer is restored and the engine resumes on the same heap: it
          rolls back to a snapshot, after waiting for a change in case of
          fatal error. *)
@@ -1173,7 +1091,6 @@ let main bundles default_bundle =
               loop (fun () -> Jv.call m "_tex_resume" [||])
             | Error e -> Fut.return (Error e)) in
       Fut.map (Result.map (fun result ->
-          (* Without JSPI, a fatal error ends the run. *)
           let fatal = if result = tex_failed then s.fatal else None in
           console_log (Printf.sprintf "Start function returned: %d%s" result
                          (match fatal with Some f -> Printf.sprintf " (fatal: %s)" f | None -> ""));
@@ -1314,7 +1231,7 @@ let main bundles default_bundle =
           let ready =
             let* instantiate = wasm in
             let* fmt = format in
-            Fut.map (fun () -> Ok (instantiate, fmt)) (if backend = "sync" then startup_set () else Fut.return ()) in
+            Fut.return (Ok (instantiate, fmt)) in
           Fut.await (Fut.bind ready (function
               | Ok (instantiate, fmt) -> start instantiate fmt (Jv.to_string (get "name")) id seeds
               | Error e -> Fut.return (Error e)))

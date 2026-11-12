@@ -62,15 +62,16 @@ XDVIPDFMX_OBJECTS := $(patsubst src/%.c,$(XDVIPDFMX_DIR)/%.o, \
 XDVIPDFMX_FLAGS := -Oz -sUSE_FREETYPE=1 -sUSE_ICU=1 -sUSE_LIBPNG=1 -DNO_FONTCONFIG -sSUPPORT_LONGJMP=wasm
 LDFLAGS_xdvipdfmx_wasm = -sINITIAL_MEMORY=64MB \
   -sEXPORTED_FUNCTIONS=_xdvipdfmx_export,_xdvipdfmx_pdf,_xdvipdfmx_pdf_size,_xdvipdfmx_log,_malloc,_free \
-  -sEXPORTED_RUNTIME_METHODS=HEAPU8,UTF8ToString
+  -sEXPORTED_RUNTIME_METHODS=HEAPU8,UTF8ToString \
+  -sJSPI -sJSPI_IMPORTS=fs_lookup -sJSPI_EXPORTS=xdvipdfmx_export
 
 $(XDVIPDFMX_DIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(CC_wasm) $(XDVIPDFMX_FLAGS) -std=gnu11 -iquote src/xdvipdfmx/bridge -iquote src/xdvipdfmx/pdf_io \
 	  -Wno-pointer-sign -Wno-format-truncation -Wno-unknown-warning-option -c -o $@ $<
 
-$(RETCON_DIR)/xdvipdfmx.js: $(XDVIPDFMX_OBJECTS)
-	$(LD_wasm) -o $@ $^ -lm -lz $(XDVIPDFMX_FLAGS) $(LDFLAGS_wasm) $(LDFLAGS_xdvipdfmx_wasm)
+$(RETCON_DIR)/xdvipdfmx.js: $(XDVIPDFMX_OBJECTS) Makefile
+	$(LD_wasm) -o $@ $(XDVIPDFMX_OBJECTS) -lm -lz $(XDVIPDFMX_FLAGS) $(LDFLAGS_wasm) $(LDFLAGS_xdvipdfmx_wasm)
 
 profile-retcon: $(RETCON_DIR)/xdvipdfmx.js
 endif

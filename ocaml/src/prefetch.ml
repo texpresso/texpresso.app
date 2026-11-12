@@ -131,12 +131,6 @@ let hash_line = 65 (* 64 hex digits and \n *)
 (* The bytes as a string of OCaml (latin-1) *)
 let to_string (b : bytes) = String.init (Brr.Tarray.length b) (fun i -> Char.chr (Js.byte b i))
 
-let unhash bytes ~sha256 =
-  if Brr.Tarray.length bytes < hash_line || Js.byte bytes (hash_line - 1) <> 10 then None
-  else
-    let data = Brr.Tarray.sub ~start:hash_line bytes in
-    if sha256 data = to_string (Brr.Tarray.sub ~start:0 ~stop:(hash_line - 1) bytes) then Some data else None
-
 let unhash_async bytes : bytes option Fut.or_error =
   if Brr.Tarray.length bytes < hash_line || Js.byte bytes (hash_line - 1) <> 10 then Fut.return (Ok None)
   else begin

@@ -91,8 +91,8 @@ In this repository, `.gitignore` ignores `*.conf` (but the example) and
    This creates the bucket and sets its CORS policy: GET and HEAD from
    the app's origin and `EXTRA_ORIGINS`, added to the origins already
    allowed (those of another deployment on the bucket, see "A test
-   deployment"; `CORS_REPLACE=1` allows only these). The app is cross-origin isolated (COEP:
-   require-corp), so it can only read the bucket with CORS. With `ZONE_ID`
+   deployment"; `CORS_REPLACE=1` allows only these). The app reads the bucket with
+   fetch, from another origin: it needs CORS. With `ZONE_ID`
    set, it also connects `DATA_URL`'s host to the bucket. Without
    `ZONE_ID`, do that in the dashboard: R2 > bucket > Settings > Custom
    Domains > Add.
@@ -232,8 +232,7 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
     engine; the app caches the others as it runs. Other bundles are
     offered with XeLaTeX only.
 - `app` builds the site in
-  `build/deploy/app`, writes its `config.js`, `_headers`
-  (COOP/COEP) and `wrangler.jsonc`, makes the app's tables in the
+  `build/deploy/app`, writes its `config.js`, `_headers` and `wrangler.jsonc`, makes the app's tables in the
   database (`app/cloudflare/schema.sql`, if `DATABASE_NAME` is set), and
   runs `wrangler deploy`. The Worker's script is `app/cloudflare/worker.js`
   (see Shared projects and The site and the feedback below).
@@ -248,7 +247,7 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
   `BUILD_ONLY=1` works as for `app`.
 - `check` fetches what a browser would and reports `ok` or `FAIL` for each
   item:
-  - the page and its COOP/COEP headers;
+  - the page;
   - the redirect from `/path` to `/path/`;
   - the Content-Type of the wasm files;
   - `config.js`, and its default bundle;
@@ -704,15 +703,14 @@ into `app/config.js`.
   the bucket once (no egress fees).
 - **"cf-cache-status ... on a second request"**: the cache rule is
   missing, or does not match `DATA_URL`'s host.
-- **COOP/COEP missing**: the page is not served by the Worker's assets.
+- **"FAIL index.html"**: the page is not served by the Worker's assets.
   Check the routes in Workers & Pages > texpresso > Settings > Domains &
   Routes.
 - **"FAIL signal/"**: the Worker does not run for `APP_URL/signal/...`.
   Check the routes, and that `wrangler deploy` reported the `ROOMS`
   Durable Object binding.
-- **In the browser**, "SharedArrayBuffer is not defined" or a blocked
-  request in the console means the cross-origin isolation is broken. Look
-  for the request that has no CORS header.
+- **In the browser**, a blocked request in the console: look for the
+  request that has no CORS header.
 
 ## The app alone, before the bucket
 

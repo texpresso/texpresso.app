@@ -76,13 +76,10 @@ $(RETCON_DIR)/%_wasm.o: src/%.c $(RETCON_wasm)/include/compartment.h
 RETCON_WASM_LINK = $(RETCON_WASM_OBJS) $(RETCON_wasm)/texpresso-retcon.a \
   $(shell cat $(RETCON_wasm)/libs) $(RETCON_WASM_FLAGS) $(LDFLAGS_wasm) -O2
 
-$(RETCON_DIR)/dxetex-bin.js: $(RETCON_WASM_OBJS) $(RETCON_wasm)/texpresso-retcon.a
-	$(LD_wasm) -o $@ $(RETCON_WASM_LINK)
-
 $(RETCON_DIR)/dxetex-bin-jspi.js: $(RETCON_WASM_OBJS) $(RETCON_wasm)/texpresso-retcon.a
 	$(LD_wasm) -o $@ $(RETCON_WASM_LINK) $(LDFLAGS_jspi)
 
-profile-retcon: $(RETCON_DIR)/dxetex-bin.js $(RETCON_DIR)/dxetex-bin-jspi.js
+profile-retcon: $(RETCON_DIR)/dxetex-bin-jspi.js
 
 endif
 endif
@@ -147,9 +144,6 @@ $(RETCON_DIR)/luatex/prims_wasm.o: $(LUATEX_wasm)/prims.c
 LUATEX_WASM_LINK = $(LUATEX_WASM_OBJS) $(LUATEX_wasm)/luatex-retcon.a \
   $(shell cat $(LUATEX_wasm)/libs) $(RETCON_WASM_FLAGS) $(LDFLAGS_wasm) -O2 -sSTACK_SIZE=8MB
 
-$(RETCON_DIR)/dluatex-bin.js: $(LUATEX_WASM_OBJS) $(LUATEX_wasm)/luatex-retcon.a
-	$(LD_wasm) -o $@ $(LUATEX_WASM_LINK)
-
 $(RETCON_DIR)/dluatex-bin-jspi.js: $(LUATEX_WASM_OBJS) $(LUATEX_wasm)/luatex-retcon.a
 	$(LD_wasm) -o $@ $(LUATEX_WASM_LINK) $(LDFLAGS_jspi)
 
@@ -165,7 +159,7 @@ $(RETCON_DIR)/dluatex-node.js: $(RETCON_DIR)/luatex/rmain_node.o $(LUATEX_WASM_O
 	  $(shell cat $(LUATEX_wasm)/libs) $(RETCON_WASM_FLAGS) -O2 -sSTACK_SIZE=8MB -sNODERAWFS=1 \
 	  -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sEXIT_RUNTIME=1 -sENVIRONMENT=node
 
-profile-retcon: $(RETCON_DIR)/dluatex-bin.js $(RETCON_DIR)/dluatex-bin-jspi.js $(RETCON_DIR)/dluatex-node.js
+profile-retcon: $(RETCON_DIR)/dluatex-bin-jspi.js $(RETCON_DIR)/dluatex-node.js
 endif
 endif
 

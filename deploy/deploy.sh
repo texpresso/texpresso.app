@@ -345,7 +345,7 @@ format_name() {
 has_luatex() {
   [ -f "$BDIR/lualatex.ini" ] && [ -f "$BDIR/luaotfload.sty" ] && [ -f "$BDIR/luaotfload-main.lua" ]
 }
-LUATEX_FILES="dluatex-bin.js dluatex-bin.wasm dluatex-bin-jspi.js dluatex-bin-jspi.wasm"
+LUATEX_FILES="dluatex-bin-jspi.js dluatex-bin-jspi.wasm"
 luatex_engine() {
   for f in $LUATEX_FILES dluatex-bin.exe dluatex-node.js dluatex-node.wasm; do
     [ -f "$ENGINE_BUILD/$f" ] || return 1
@@ -696,7 +696,7 @@ app() {
     "$APP/ocaml.js" "$APP/ocaml-worker.js" "$APP/ocaml-spell.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
     "$APP/vendor" "$dir/"
-  for f in dxetex-bin.js dxetex-bin.wasm dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
+  for f in dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
   done
   # The LuaTeX engine, if built
@@ -780,12 +780,10 @@ EOF
     done
   }
 
-  # The headers: SharedArrayBuffer and JSPI need a cross-origin isolated
-  # page, and the app runs wasm and workers, and reads the bucket, which a
-  # policy of the site (for its own pages) would forbid
+  # The app's headers in the site's rule (see below): none of the site's
+  # policies, as the app runs wasm and workers, and reads the bucket, which
+  # they (for its own pages) would forbid
   cat > "$OUT/app-headers" <<EOF
-  Cross-Origin-Opener-Policy: same-origin
-  Cross-Origin-Embedder-Policy: require-corp
   ! Content-Security-Policy
   ! X-Frame-Options
 EOF
@@ -794,7 +792,6 @@ EOF
     # leads to it
     {
       echo "/*"
-      grep -v '^  !' "$OUT/app-headers"
       echo "  X-Content-Type-Options: nosniff"
       echo "  Referrer-Policy: strict-origin-when-cross-origin"
       page_rules
@@ -810,7 +807,6 @@ EOF
     # import.html is shown in a frame by the page of the former address only
     {
       echo "/*"
-      grep -v '^  !' "$OUT/app-headers"
       echo "  X-Content-Type-Options: nosniff"
       echo "  Referrer-Policy: strict-origin-when-cross-origin"
       # (Cloudflare answers import.html with a redirect to /import)
@@ -916,14 +912,12 @@ check() {
   say "app $APP_URL"
   h=$(get "$APP_URL")
   [ "$(printf '%s\n' "$h" | head -1 | tr -d '\r' | cut -d' ' -f2)" = 200 ] && ok "index.html" || ko "index.html: $(printf '%s\n' "$h" | head -1)"
-  [ "$(printf '%s\n' "$h" | header cross-origin-opener-policy)" = same-origin ] && ok "COOP" || ko "Cross-Origin-Opener-Policy missing"
-  [ "$(printf '%s\n' "$h" | header cross-origin-embedder-policy)" = require-corp ] && ok "COEP" || ko "Cross-Origin-Embedder-Policy missing"
   if [ -n "$APP_PATH" ]; then
     loc=$(get "${APP_URL%/}" | header location)
     case $loc in */"$APP_PATH"/) ok "${APP_URL%/} redirects to $loc" ;; *) ko "${APP_URL%/} does not redirect to $APP_URL" ;; esac
   fi
-  wasms="dxetex-bin.wasm dxetex-bin-jspi.wasm xdvipdfmx.wasm"
-  ! luatex_engine || wasms="$wasms dluatex-bin.wasm dluatex-bin-jspi.wasm"
+  wasms="dxetex-bin-jspi.wasm xdvipdfmx.wasm"
+  ! luatex_engine || wasms="$wasms dluatex-bin-jspi.wasm"
   for f in $wasms; do
     t=$(get "$APP_URL$f" | header content-type)
     [ "$t" = application/wasm ] && ok "$f: $t" || ko "$f: Content-Type '$t', expected application/wasm"
