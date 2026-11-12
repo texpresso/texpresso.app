@@ -28,7 +28,9 @@ wrong or new, and its consequences. Known problems are in
   its devicePixelRatio are those of the window it is in
   (`Preview.moved`), and `App.el` finds its elements there. ⧉ in its bar
   there, closing the window, or another choice of panes puts it back
-  (Window is not remembered: opening a window needs a click). It replaces the slide window (one
+  (Window is not remembered: opening a window needs a click). On narrower
+  screens, Window is among the buttons at the bottom (not on phones), for
+  a laptop with a second screen. It replaces the slide window (one
   slide drawn again in a popup), which kept the document's colors in a
   dark theme: the detached preview follows the setting.
 - **The engine needs JSPI.** Without it, the worker ran the engine

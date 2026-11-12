@@ -85,7 +85,8 @@ let menus () =
         ~action:(fun () -> App_layout.toggle_files ());
       item "Editor only" ~checked:(panes "edit" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "edit");
       item "Editor and preview" ~checked:(panes "both" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "both");
-      item "Preview in a window" ~checked:!preview_detached ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "window");
+      item "Preview in a window" ~checked:!preview_detached ~hidden:(!App_layout.mode = "single")
+        ~action:(fun () -> if wide then App_layout.set_panes "window" else App_layout.set_view "window");
       item "Preview only" ~checked:(panes "pdf" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "pdf");
       item "Preview on the left" ~checked:(flag (s "swap")) ~action:(fun () -> change_setting "swap" (Jv.of_bool (not (flag (s "swap")))));
       item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:(click "toggle-bottom");
