@@ -55,3 +55,7 @@ val use_cache : unit -> unit Fut.t
 val count_cache : unit -> (int, Jv.Error.t) result Fut.t
 
 val fetch_text : string -> (string, Jv.Error.t) result Fut.t
+
+val set_base : Jstr.t -> unit
+(** [globalThis.texpresso_base]: the address of the app's files (media/app/
+    in the webview), against which its imports are resolved (Js.url) *)

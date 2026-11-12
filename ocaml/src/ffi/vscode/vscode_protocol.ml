@@ -62,6 +62,8 @@ let by_of = function "word" -> Word | "line" -> Line | _ -> Char
 let actions = [ Cut; Copy; Paste; Undo; Redo; Select_all ]
 let action_of name = List.find_opt (fun a -> action_name a = name) actions
 
+(* A field of the bundle (as the BUNDLES of config.js) *)
+let bundle_field (b : Jv.t) k = Jv.to_string (Jv.get b k)
 let file_js = function Text t -> Jv.of_jstr t | Bytes b -> Brr.Tarray.to_jv b
 let file_of j = if Jv.instanceof j ~cons:(Jv.get Jv.global "Uint8Array") then Bytes (Brr.Tarray.of_jv j) else Text (Jv.to_jstr j)
 let files_js l = Jv.obj (Array.of_list (List.map (fun (path, f) -> Jstr.to_string path, file_js f) l))

@@ -148,3 +148,5 @@ let cursor w path offset = send w [| "cmd", Jv.of_string "cursor"; "path", Jv.of
 let loaded w id = function
   | Ok text -> send w [| "loaded", id; "text", Jv.of_string text |]
   | Error e -> send w [| "loaded", id; "error", Jv.of_jstr (Jv.Error.message e) |]
+
+let set_base app = Jv.set Jv.global "texpresso_base" (Jv.of_jstr app)

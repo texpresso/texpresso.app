@@ -426,7 +426,7 @@ let activate context =
   let bundle = A.read_bundle (A.join (A.extension_uri context) "media/app/bundle.json") in
   let show () = Fut.await bundle (function
       | Ok b -> show_pages context b
-      | Error e -> A.error_message ("TeXpresso: no engine in the extension (vscode/pack.sh): " ^ Jstr.to_string (Jv.Error.message e))) in
+      | Error e -> A.error_message ("TeXpresso: no engine in the extension (vscode/pack.sh): " ^ Jstr.to_string (Js_error.message e))) in
   A.subscribe context (A.disposable_of_diagnostics (Lazy.force diagnostics));
   A.subscribe context (A.disposable_of_status (Lazy.force status));
   A.subscribe context (A.document_symbols ~language:"latex" document_symbols);
