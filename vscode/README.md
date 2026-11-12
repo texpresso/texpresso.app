@@ -30,6 +30,10 @@ sessions.
   puts the cursor at its source.
 - The errors and warnings of a run are VS Code's problems; its sections
   and frames the outline (the document's symbols).
+- LuaLaTeX when the main file asks for it (`% !TEX program = lualatex` in
+  its first lines, as in the app) and the bundle has a LuaTeX format: the
+  page is loaded again with that engine (`pack.sh` packs it then; the page
+  reads only the files of the engine used).
 - Locally: `./pack.sh ../app http://127.0.0.2:PORT/beta/`, the bundle of
   `app/config.js` served by `app/server.py` (it allows any origin), on an
   address other than localhost or 127.0.0.1, which VS Code's webview
@@ -37,9 +41,10 @@ sessions.
 - `test.sh`: VS Code and xvfb-run from nixpkgs, the extension in web mode
   (packed with the local app), a document shown, the cursor marked, an
   edit with an error, the outline, the cache, a click on the pages
-  (`click.mjs`, through DevTools); no script from the server.
+  (`click.mjs`, through DevTools), then LuaLaTeX asked for (with the
+  LuaTeX format of a deployment's build, `build/deploy/formats/`, if
+  there is one); no script from the server.
 
-Not there yet: LuaLaTeX (the extension compiles with XeLaTeX; its engine
-is not packed), the highlighting of minted (its files, read synchronously
+Not there yet: the highlighting of minted (its files, read synchronously
 by the worker, are not packed), the bucket allowing any origin deployed
 (`setup`, then a purge of its host's cache).

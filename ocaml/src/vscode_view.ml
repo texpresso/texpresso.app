@@ -6,10 +6,11 @@
    kept in a cache (cache_fetch).
 
    From the extension:
-   - { type: 'init', main, files, app, bundle }: files, path → text (a
-     string) or contents (Uint8Array); app, the address of media/app/ in
-     the webview; bundle, the one of the engine (media/app/bundle.json, as
-     the BUNDLES of config.js)
+   - { type: 'init', main, files, app, bundle, engine }: files, path →
+     text (a string) or contents (Uint8Array); app, the address of
+     media/app/ in the webview; bundle, the one of the engine
+     (media/app/bundle.json, as the BUNDLES of config.js); engine, "xetex"
+     or "luatex" (the extension reloads the page for another)
    - { type: 'files', put }: files changed
    - { type: 'cursor', path, line, column, offset }: the cursor of the
      editor (line from 1, column in code points from 0; offset in bytes,
@@ -40,10 +41,11 @@ let script_url source =
   Jv.to_string (Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| blob |])
 
 (* The files of the engine's worker, from media/app/, as blobs: name →
-   address *)
-let worker_files = [ "ocaml-worker.js", "text/javascript";
-                     "dxetex-bin-jspi.js", "text/javascript"; "dxetex-bin-jspi.wasm", "application/wasm" ]
-let worker_urls app : (Jv.t, Jv.Error.t) result Fut.t =
+   address (those of the engine used only) *)
+let worker_files engine =
+  let build = if engine = "luatex" then "dluatex-bin-jspi" else "dxetex-bin-jspi" in
+  [ "ocaml-worker.js", "text/javascript"; build ^ ".js", "text/javascript"; build ^ ".wasm", "application/wasm" ]
+let worker_urls app engine : (Jv.t, Jv.Error.t) result Fut.t =
   let one (name, type_) =
     let blob = Fut.bind (Js.await_js (Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string (app ^ name) |])) (function
         | Ok r when Jv.to_bool (Jv.get r "ok") -> Js.await_js (Jv.call r "blob" [||])
@@ -57,7 +59,7 @@ let worker_urls app : (Jv.t, Jv.Error.t) result Fut.t =
           | Error e, _ | _, Error e -> Error e
           | Ok l, Ok x -> Ok (x :: l)) (Ok []) l
       |> Result.map (fun l -> Jv.obj (Array.of_list l)))
-    (Fut.of_list (List.map one worker_files))
+    (Fut.of_list (List.map one (worker_files engine)))
 
 (* The cache of what comes from the servers, in the page and in the worker:
    a webview has no service worker of its own, so fetch does what the
@@ -139,7 +141,7 @@ let glyphs_of_layout (r : Xdv.result) : Tags.glyph array =
     r.ptagged
 let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 = r.y1 }
 
-let start ~main ~urls bundle =
+let start ~main ~engine ~urls bundle =
   let field k = Jv.to_string (Jv.get bundle k) in
   (* Bundle files of the renderer (fonts, pictures), as in app_preview.ml *)
   let list = Prefetch.load_list ~delays:Prefetch.startup_delays ~list:(field "list") ~files:(field "files") () in
@@ -181,10 +183,11 @@ let start ~main ~urls bundle =
   let source = cache_fetch ^ Printf.sprintf
       "for (const k of ['warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', text: 'worker ' + k + ': ' + a.map(x => x && x.stack || String(x)).join(' ') }); }; }\n\
        globalThis.texpresso_urls = %s;\n\
+       globalThis.texpresso_params = { engine: %s };\n\
        const bundle = %s;\n\
        import(texpresso_urls['ocaml-worker.js']).then(() => texpresso_ocaml.worker.main(new Map([[bundle.name, bundle]]), bundle.name))\n\
        .catch(e => postMessage({ cmd: 'error', message: 'loading the engine: ' + e }));"
-      (json urls) (json bundle) in
+      (json urls) (json (Jv.of_string engine)) (json bundle) in
   let worker = Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_string (script_url source); Jv.obj [| "type", Jv.of_string "module" |] |] in
   let send fields = ignore (Jv.call worker "postMessage" [| Jv.obj fields |]) in
   let put () = Jv.obj (Array.of_list (Js.Strings.fold (fun k x acc -> (k, x) :: acc) files [])) in
@@ -269,7 +272,7 @@ let start ~main ~urls bundle =
       end else if Js.truthy cmd then begin
         match Jv.to_string cmd with
         | "ready" ->
-          status "engine ready";
+          status (if engine = "luatex" then "engine ready: LuaLaTeX" else "engine ready: XeLaTeX");
           send [| "cmd", Jv.of_string "files"; "put", put () |];
           send [| "cmd", Jv.of_string "start"; "id", Jv.of_int 1; "name", main |]
         | "console" -> status (Jv.to_string (Jv.get data "text"))
@@ -312,8 +315,9 @@ let () =
          Jv.set Jv.global "texpresso_base" (Jv.of_string app);
          let handler, set = Fut.create () in
          started := Some (fun m -> Fut.await handler (fun f -> f m));
-         Fut.await (Fut.bind (Js.await_js (Js.import (script_url cache_fetch))) (fun _ -> worker_urls app)) (function
-             | Ok urls -> set (start ~main:(Jv.get data "main") ~urls (Jv.get data "bundle"))
+         let engine = Jv.to_string (Jv.get data "engine") in
+         Fut.await (Fut.bind (Js.await_js (Js.import (script_url cache_fetch))) (fun _ -> worker_urls app engine)) (function
+             | Ok urls -> set (start ~main:(Jv.get data "main") ~engine ~urls (Jv.get data "bundle"))
              | Error e -> status ("error: loading the engine: " ^ Jstr.to_string (Jv.Error.message e)))
        | "files" ->
          put (Jv.get data "put");

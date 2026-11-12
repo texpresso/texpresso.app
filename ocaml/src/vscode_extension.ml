@@ -219,6 +219,20 @@ let bundle_origins bundle =
         | exception Jv.Error _ -> None)
   |> List.sort_uniq compare
 
+(* The engine a document asks for: "% !TEX program = lualatex" (or
+   TS-program) in its first 20 lines, as in the app (app_engine.ml);
+   XeLaTeX otherwise, and when the bundle has no format for LuaLaTeX *)
+let magic_re = lazy (Jv.new' (Jv.get Jv.global "RegExp")
+                       [| str {|^%\s*!TEX\s+(?:TS-)?program\s*=\s*(\w+)|}; str "im" |])
+let engine_of bundle doc =
+  let first = call (call (call doc "getText" [||]) "split" [| str "\n"; Jv.of_int 20 |]) "join" [| str "\n" |] in
+  let m = call (Lazy.force magic_re) "exec" [| first |] in
+  let asked = if Jv.is_null m then "" else String.lowercase_ascii (Jv.to_string (Jv.Jarray.get m 1)) in
+  match asked with
+  | "lualatex" | "luatex" when truthy (Jv.get bundle "luatexFormat") -> "luatex", None
+  | "lualatex" | "luatex" -> "xetex", Some "LuaLaTeX is not available with the bundle of the extension: XeLaTeX"
+  | _ -> "xetex", None
+
 let show_pages context bundle =
   let editor = Jv.get window "activeTextEditor" in
   let doc = if Jv.is_some editor then Jv.get editor "document" else Jv.undefined in
@@ -236,7 +250,22 @@ let show_pages context bundle =
       panel := p;
       let webview = Jv.get p "webview" in
       let web path = Jv.to_string (call (call webview "asWebviewUri" [| call (ns [ "Uri" ]) "joinPath" [| extension_uri; str path |] |]) "toString" [||]) in
-      Jv.set webview "html" (str (page_html ~web ~src:(Jv.to_string (Jv.get webview "cspSource")) ~data:(String.concat " " (bundle_origins bundle))));
+      let html = str (page_html ~web ~src:(Jv.to_string (Jv.get webview "cspSource")) ~data:(String.concat " " (bundle_origins bundle))) in
+      Jv.set webview "html" html;
+      (* The engine of the main file; another one asked: the page again,
+         with it *)
+      let engine = ref "" in
+      let choose () =
+        let e, note = engine_of bundle doc in
+        Option.iter (fun n -> set_status n folder) note;
+        let changed = !engine <> "" && e <> !engine in
+        engine := e;
+        if changed && Jv.is_some !panel then begin
+          outline_sent ();
+          Jv.set webview "html" (str "");
+          Jv.set webview "html" html
+        end in
+      choose ();
       ignore (call p "onDidDispose" [| Jv.callback ~arity:1 (fun _ ->
           panel := Jv.null; ignore (call !status "hide" [||]); ignore (call !diagnostics "clear" [||]); Jv.undefined) |]);
       (* The cursor of the editor, marked on the pages *)
@@ -270,6 +299,9 @@ let show_pages context bundle =
                let list = match r with Ok l when Jv.is_some l -> to_list l | _ -> [] in
                set_status ("outline: " ^ String.concat ", " (List.map names list)) folder;
                post [| "type", str "cache" |])
+        end else if truthy test && pages && !tested = "lualatex" then begin
+          tested := "done";
+          set_status ("lualatex: " ^ text) folder
         end else if truthy test && String.length text >= 5 && String.sub text 0 5 = "caret" && !tested = "cursor" then begin
           tested := "edit";
           let text_doc = Jv.to_jstr (call doc "getText" [||]) in
@@ -284,9 +316,19 @@ let show_pages context bundle =
            | "loaded" ->
              set_status "loaded" folder;
              Fut.await (read_files folder) (fun files ->
-                 post [| "type", str "init"; "main", str main; "files", files; "app", str (web "media/app" ^ "/"); "bundle", bundle |];
+                 post [| "type", str "init"; "main", str main; "files", files; "app", str (web "media/app" ^ "/"); "bundle", bundle;
+                         "engine", str !engine |];
                  send_cursor (Jv.get window "activeTextEditor"))
-           | "reveal" -> reveal folder column m
+           | "reveal" ->
+             reveal folder column m;
+             (* (tests, after the click: LuaLaTeX asked for, when the
+                bundle has it) *)
+             if truthy (config "testEdit") && !tested = "outline" && truthy (Jv.get bundle "luatexFormat") then begin
+               tested := "lualatex";
+               let edit = Jv.new' (Jv.get vscode "WorkspaceEdit") [||] in
+               ignore (call edit "insert" [| Jv.get doc "uri"; position 0 0; str "% !TEX program = lualatex\n" |]);
+               ignore_promise (call workspace "applyEdit" [| edit |])
+             end
            | "outline" -> outline_received folder (Jv.get m "entries")
            | "problems" ->
              let problems = Jv.get m "problems" in
@@ -318,6 +360,7 @@ let show_pages context bundle =
             changed := (path, d) :: List.remove_assoc path !changed;
             clear_timeout !timer;
             timer := set_timeout 50 (fun () ->
+                if Jv.strict_equal d doc then choose ();
                 let put = obj [||] in
                 List.iter (fun (path, d) -> Jv.set put path (call d "getText" [||])) !changed;
                 changed := [];
