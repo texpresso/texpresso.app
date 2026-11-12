@@ -31,9 +31,10 @@ let menus () =
     item "Export PDF" ~action:(click "export-pdf") ~disabled:(disabled "export-pdf");
     item "Download as .zip" ~action:(click "download");
     Menubar.Separator;
-    item "Sync with a folder…" ~action:(click "link-folder") ~hidden:(not (shown "link-folder")) ~checked:(pressed "link-folder");
-    item "Sync with Dropbox…" ~action:(click "link-dropbox") ~hidden:(not (shown "link-dropbox")) ~checked:(pressed "link-dropbox");
-    item "GitHub…" ~action:(click "link-github") ~hidden:(not (shown "link-github")) ~checked:(pressed "link-github");
+    (* (as This project says them: Synced with) *)
+    item "Sync with" ~hidden:(not (List.exists shown [ "link-folder"; "link-dropbox"; "link-github" ]))
+      ~submenu:(List.map (fun (id, label) -> item label ~action:(click id) ~hidden:(not (shown id)) ~checked:(pressed id))
+                  [ "link-folder", "A folder…"; "link-dropbox", "Dropbox…"; "link-github", "GitHub…" ]);
     Menubar.Separator;
     item "Projects…" ~action:App_projects.show;
     item "Settings…" ~action:(click "settings");
