@@ -278,7 +278,7 @@ let commit () =
                                             (if Option.is_some pulled then v ", after pulling its changes" else Jstr.empty) ]));
                    ok ())))
 
-let start link =
+let start link = let link = Idb.Value.to_jv link in
   let repo = Github.make (project ()) link hooks in
   github := Some repo;
   behind := false;
@@ -335,15 +335,15 @@ let link_clicked () : unit Fut.or_error =
                           let name = Jstr.concat [ str (g "repo"); (if Js.truthy (g "dir") then Jstr.append (v "/") (str (g "dir")) else Jstr.empty);
                                                    v " ("; str (g "branch"); v ")" ] in
                           let* prefer = Fut.map (fun p -> Ok p) (App_folder.ask_folder ~kind:"github" name (List.length there) (size ()) has_document) in
-                          if not (Js.truthy prefer) then ok false
-                          else if Jv.strict_equal prefer (Jv.of_string "replace") then
-                            let* () = Project.clear (project ()) in ok true
-                          else (Jv.set link "prefer" prefer; ok true)
+                          (match prefer with
+                           | None -> ok false
+                           | Some "replace" -> let* () = Project.clear (project ()) in ok true
+                           | Some prefer -> Jv.set link "prefer" (Jv.of_string prefer); ok true)
                         else ok true in
                       if not go then ok ()
                       else
                         let* () = Project.set_state (state_key ()) (Idb.Value.option_of_jv link) in
-                        start link;
+                        start (Idb.Value.of_jv link);
                         if Js.truthy (g "head") then Fut.map (fun () -> Ok ()) (pull ())
                         else Fut.map (fun () -> Ok ()) (refresh ()))))
 

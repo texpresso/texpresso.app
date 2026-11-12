@@ -86,7 +86,7 @@ let show_binary path data =
               Canvas.append box drawable.source
             | _ -> ())
             (Images.get (viewer ()).images (Jv.to_string path) 1 1.5))
-      else if App_files.archive_kind p data then
+      else if App_files.archive_kind p (Tarray.of_jv data) then
         ignore (Fut.map (function
             | Error err ->
               ignore (Jv.call (El.to_jv box) "append" [| Jv.of_jstr (Jstr.concat [ v " Cannot read the archive: "; str (Jv.get (Jv.repr err) "message"); v "." ]) |])

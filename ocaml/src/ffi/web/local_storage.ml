@@ -11,3 +11,7 @@ let load k fallback =
     | Some s -> let v = Jv.call json "parse" [| Jv.of_jstr s |] in if Jv.is_none v then fallback else v
   with Jv.Error _ -> fallback
 let save k v = try set_item k (Jv.to_jstr (Jv.call json "stringify" [| v |])) with Jv.Error _ -> ()
+
+(* B2 group 1: an item removed; read, failing when blocked *)
+let remove_item k = try ignore (Jv.call (storage ()) "removeItem" [| Jv.of_string k |]) with Jv.Error _ -> ()
+let get_item_exn k = Jv.to_option Jv.to_jstr (Jv.call (storage ()) "getItem" [| Jv.of_string k |])
