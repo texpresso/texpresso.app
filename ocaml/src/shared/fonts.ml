@@ -228,7 +228,7 @@ let load ?(quiet = false) t (files : 'a files) name (parse : bytes -> 'a Fut.or_
 
 let sync f bytes = Fut.return (match f bytes with
     | Ok v -> Ok v
-    | Error msg -> Error (Js_error.v msg))
+    | Error msg -> Error (Js_error.v (Jstr.v msg)))
 
 let latin1 bytes = Jstr.to_string (Js.latin1 bytes)
 
