@@ -19,7 +19,7 @@ Optional arguments:
 import sys
 import os
 import argparse
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import HTTPServer, ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import unquote, urlsplit, parse_qs
 import socket
 import json
@@ -37,7 +37,7 @@ from mailboxd import Mailbox
 MAILBOX = None
 
 
-class ReuseAddrHTTPServer(HTTPServer):
+class ReuseAddrHTTPServer(ThreadingHTTPServer):
     """HTTPServer with SO_REUSEADDR enabled."""
     allow_reuse_address = True
 
@@ -176,6 +176,9 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
     csp_app = None
 
     def end_headers(self):
+        # (any origin may read: the webview of the VS Code extension, vscode/,
+        # loads the app's scripts and data from here)
+        self.send_header("Access-Control-Allow-Origin", "*")
         page = urlsplit(self.path).path
         if self.csp and self.csp_app and (page.endswith('/') or page.endswith('.html')):
             name = 'Content-Security-Policy' + ('-Report-Only' if self.csp == 'report-only' else '')
