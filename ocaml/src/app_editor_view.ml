@@ -1,100 +1,87 @@
 (* (A port of a section of the script of index.html.) *)
 
 open App
-open App_jv
 
-let cm = Cm_jv.get
+let is_tex_open () = App_definitions.is_tex_file (open_path ())
 
-let is_tex_open () = App_definitions.is_tex_file (Js.nullable Jv.of_jstr (open_path ()))
-let tex_completion = lazy (Jv.of_list Fun.id [ Jv.obj [| "autocomplete", Jv.callback ~arity:1 (fun context ->
-    if is_tex_open () then Jv.apply (Lazy.force App_definitions.tex_complete) [| context |] else Jv.null) |] ])
-
-let key k run = Jv.obj [| "key", Jv.of_string k; "run", Jv.callback ~arity:1 (fun _ -> Jv.of_bool (run ())) |]
-let keymap keys = Jv.call (cm "keymap") "of" [| Jv.of_list Fun.id keys |]
+let key k run = Cm.Keymap.binding k (fun _ -> run ())
 
 let common = lazy (
   let review = Option.get !App_assistance.review in
-  [ Jv.call (Lazy.force editor_theme) "of" [| Jv.of_list Fun.id [] |];
-    Cm_jv.extension review.extension;
+  [ Cm.Compartment.of_ (Lazy.force editor_theme) (Cm.Extension.list []);
+    review.extension;
     (* (before the keys of vim, which move by pages too) *)
-    Jv.call (cm "Prec") "highest" [| keymap [ key "PageDown" (fun () -> App_slides.slide_page 1);
-                                              key "PageUp" (fun () -> App_slides.slide_page (-1)) ] |];
-    Jv.call (Lazy.force editor_keys) "of" [| Jv.of_list Fun.id [] |];
-    Jv.call (Lazy.force editor_spell) "of" [| Jv.of_list Fun.id [] |];
-    keymap [ cm "indentWithTab";
-             key "Alt-Enter" (fun () -> ignore (App_tags.show_in_preview ()); true);
-             key "F12" (fun () -> ignore (App_definitions.go_to_definition None); true);
-             key "Alt-." (fun () -> ignore (App_definitions.go_to_definition None); true);
-             key "Alt-," App_definitions.go_back ];
+    Cm.Extension.highest (Cm.Keymap.of_ [ key "PageDown" (fun () -> App_slides.slide_page 1);
+                                          key "PageUp" (fun () -> App_slides.slide_page (-1)) ]);
+    Cm.Compartment.of_ (Lazy.force editor_keys) (Cm.Extension.list []);
+    Cm.Compartment.of_ (Lazy.force editor_spell) (Cm.Extension.list []);
+    Cm.Setup.keymap ~exports:[ "indentWithTab" ]
+      [ key "Alt-Enter" (fun () -> ignore (App_tags.show_in_preview ()); true);
+        key "F12" (fun () -> ignore (App_definitions.go_to_definition None); true);
+        key "Alt-." (fun () -> ignore (App_definitions.go_to_definition None); true);
+        key "Alt-," App_definitions.go_back ];
     (* the completions of the engine, in TeX files (one source: the
        completion goes on while it is the same) *)
-    Jv.call (Jv.get (cm "EditorState") "languageData") "of"
-      [| Jv.callback ~arity:3 (fun _ _ _ -> Lazy.force tex_completion) |];
+    Cm.Completion.language_data (fun context ->
+        if is_tex_open () then Some (Lazy.force App_definitions.tex_complete context) else None);
     (* what a command does, the mouse staying on it *)
     Hints.hover_hints (fun view target ->
         if not (is_tex_open ()) then Fut.return None
-        else Fut.map (function Ok h -> h | Error _ -> None) (App_definitions.hint_at (Jv.get view "state") (Some target)));
-    Jv.call (cm "StreamLanguage") "define" [| cm "stex" |];
-    Jv.get (cm "EditorView") "lineWrapping";
-    Jv.call (Jv.get (cm "EditorView") "updateListener") "of" [| Jv.callback ~arity:1 (fun update ->
-        let changes = Jv.get update "changes" in
-        if Js.truthy (Jv.get update "docChanged") then begin
-          let before = Jv.get (Jv.get update "startState") "doc" in
+        else Fut.map (function Ok h -> h | Error _ -> None) (App_definitions.hint_at (Cm.View.state view) (Some target)));
+    Cm.Setup.stex ();
+    Cm.Extension.export "lineWrapping";
+    Cm.Update.listener (fun update ->
+        let changes = Cm.Update.changes update in
+        if Cm.Update.doc_changed update then begin
+          let before = Cm.State.doc (Cm.Update.start_state update) in
           (match !the_overlay, open_path () with
-           | Some o, Some path ->
-             Overlay.edited o path (Cm_jv.to_changes changes) (Cm_jv.to_text before) (Cm_jv.to_text (Jv.get (Jv.get update "state") "doc"))
+           | Some o, Some path -> Overlay.edited o path changes before (Cm.State.doc (Cm.Update.state update))
            | _ -> ());
           App_editor.on_edit changes;
           (* (after on_edit: the outline waits from this edit) *)
-          Option.iter (fun path -> App_outline.edited path (Cm_jv.to_changes changes) (Cm_jv.to_text before)) (open_path ())
+          Option.iter (fun path -> App_outline.edited path changes before) (open_path ())
         end
-        else if Js.truthy (Jv.get update "selectionSet") then
-          App_editor.on_cursor (List.exists (fun t -> Jv.to_bool (Jv.call t "isUserEvent" [| Jv.of_string "select.preview" |]))
-                                  (Jv.to_list Fun.id (Jv.get update "transactions")));
-        Jv.undefined) |] ])
-let extensions = lazy (Jv.of_list Fun.id (cm "basicSetup" :: Lazy.force common))
-let create_state doc extensions =
-  Jv.call (cm "EditorState") "create" [| Jv.obj [| "doc", doc; "extensions", extensions |] |]
+        else if Cm.Update.selection_set update then
+          App_editor.on_cursor (List.exists (fun t -> Cm.Transaction.is_user_event t "select.preview")
+                                  (Cm.Update.transactions update))) ])
+let extensions = lazy (Cm.Extension.list (Cm.Extension.export "basicSetup" :: Lazy.force common))
 let make_editor () =
-  Jv.new' (cm "EditorView")
-    [| Jv.obj [| "parent", Brr.El.to_jv (el "source");
-                 "state", Jv.call (cm "EditorState") "create" [| Jv.obj [| "extensions", Lazy.force extensions |] |] |] |]
+  Cm.View.create ~parent:(el "source") (Cm.State.create ~doc:Jstr.empty (Lazy.force extensions))
 
 (* The files of a shared project are edited in their Y.Text, with an
    undo history of the edits made here (collab.ml) *)
 let state_of path =
-  let state = Jv.call states "get" [| Jv.of_jstr path |] in
+  let state = Js_map.find_opt states path in
   let shared = shared () in
-  let ytext = match shared with Some sh -> Js.nullable Yjs.Text.to_jv (Collab.text sh path) | None -> Jv.null in
-  let known = Jv.call state_texts "get" [| Jv.of_jstr path |] in
-  let known = if Jv.is_none known then Jv.null else known in
-  let state = if Js.truthy state && not (Jv.strict_equal known ytext) then Jv.null else state in
-  if Js.truthy state then state
-  else begin
+  let ytext = match shared with Some sh -> Collab.text sh path | None -> None in
+  let same = match Js_map.find_opt state_texts path, ytext with
+    | Some known, Some ytext -> known == ytext
+    | None, None -> true
+    | _ -> false in
+  match state with
+  | Some state when same -> state
+  | _ ->
     let state =
-      match shared with
-      | Some sh when Js.truthy ytext ->
-        create_state (Jv.call ytext "toString" [||]) (Jv.of_list Fun.id (
-            cm "collabSetup"
-            :: Jv.apply (cm "yCollab") [| ytext; Yjs.Awareness.to_jv sh.sawareness;
-                                         Jv.obj [| "undoManager", Yjs.Undo_manager.to_jv (Collab.undo_manager sh path) |] |]
-            :: Cm_jv.extension (Authors.authorship (Yjs.Text.of_jv ytext) sh (fun () -> !App_sharing.show_authors))
+      match shared, ytext with
+      | Some sh, Some ytext ->
+        Cm.State.create ~doc:(Yjs.Text.to_jstr ytext) (Cm.Extension.list (
+            Cm.Extension.export "collabSetup"
+            :: Cm.Setup.y_collab ytext sh.sawareness ~undo_manager:(Collab.undo_manager sh path)
+            :: Authors.authorship ytext sh (fun () -> !App_sharing.show_authors)
             :: Lazy.force common))
       | _ ->
-        create_state (Jv.of_jstr (Project.decode_text (Option.get (file path))))
-          (Lazy.force extensions) in
-    ignore (Jv.call states "set" [| Jv.of_jstr path; state |]);
-    ignore (Jv.call state_texts "set" [| Jv.of_jstr path; ytext |]);
+        Cm.State.create ~doc:(Project.decode_text (Option.get (file path))) (Lazy.force extensions) in
+    Js_map.replace states path state;
+    (* (none: as null) *)
+    (match ytext with Some ytext -> Js_map.replace state_texts path ytext | None -> ignore (Js_map.remove state_texts path));
     state
-  end
 
-let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
-let get_text () = Jv.call (doc ()) "toString" [||]
+let doc () = Cm.State.doc (Cm.View.state (editor ()))
+let get_text () = Cm.Text.to_string (doc ())
 let set_text text =
-  ignore (Jv.call (editor ()) "dispatch"
-            [| Jv.obj [| "changes", Jv.obj [| "from", Jv.of_int 0; "to", Jv.get (doc ()) "length"; "insert", text |] |] |])
+  Cm.View.dispatch ~changes:[ { from = 0; to_ = Some (Cm.Text.length (doc ())); insert = text } ] (editor ())
 
 let setup () =
-  the_editor := Some (Cm_jv.to_view (make_editor ()))
+  the_editor := Some (make_editor ())
 
-let () = hooks.state_of <- (fun path -> Cm_jv.to_state (state_of path))
+let () = hooks.state_of <- state_of

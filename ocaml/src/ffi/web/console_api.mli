@@ -51,8 +51,8 @@ type t = {
   (** openFile(path, line, column), each may be null *)
   compile : unit -> unit Fut.t;
   idle : unit -> Jv.t;
-  get_text : unit -> Jv.t;
-  set_text : Jv.t -> unit;
+  get_text : unit -> Jstr.t;
+  set_text : Jstr.t -> unit;
   editor : Cm.View.t;
   preview : preview;
   render_pages : unit -> Jv.t;
@@ -82,10 +82,10 @@ type t = {
   pages_showing : Jstr.t -> int -> int -> int list;
   (** pagesShowing(path, line0, line1): [] for a falsy path *)
   show_in_preview : unit -> bool;
-  ask_engine : Jv.t -> Jv.t Fut.t;
+  ask_engine : Json_value.t -> Json_value.t Fut.t;
   go_to_definition : int option -> unit Fut.t;
   go_back : unit -> bool;
-  outline : unit -> Jv.t list;
+  outline : unit -> Json_value.t list;
   go_to_source : int * float * float -> unit;
   (** goToSource({ index, x, y }) *)
   problems : unit -> Jv.t list;

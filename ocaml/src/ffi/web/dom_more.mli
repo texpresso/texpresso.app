@@ -94,3 +94,11 @@ val set_handler : Brr.El.t -> string -> (unit -> unit) -> unit
 val on_attributes : Brr.El.t -> string list -> (unit -> unit) -> unit
 (** [f ()] when these attributes of the element change (a
     MutationObserver), for good. *)
+
+(* B2 group 3: the editor *)
+
+val contains_target : Brr.El.t -> Brr.Ev.target option -> bool
+(** [el.contains(node)] (false for none). *)
+
+val platform : unit -> Jstr.t
+(** [navigator.platform] *)

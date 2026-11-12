@@ -350,3 +350,118 @@ val state_read_only : State.t -> bool
 val state_changes : State.t -> change list -> Changes.t
 (** [state.changes(specs)]: the changes, as a set (to map positions through
     them before they are made). *)
+
+(* B2 group 3: the editor (texts, states, keys, setups, completion, plugins
+   with handlers) *)
+
+(** More of texts. *)
+module Text_chunks : sig
+  val iter : Text.t -> (Jstr.t -> bool) -> unit
+  (** [iter text f]: [f chunk] for the chunks of the text in order
+      ([text.iter()]: the lines, their breaks apart), while it gives
+      true. *)
+end
+
+(** More of states and views. *)
+module Editing : sig
+  val read_only : State.t -> bool
+  (** [state.readOnly] *)
+
+  val char_categorizer : State.t -> int -> Jstr.t -> int
+  (** [state.charCategorizer(pos)]: the CharCategory of a character there
+      (0 word, 1 space, 2 other). *)
+
+  val replace_selection : View.t -> Jstr.t -> user_event:string -> unit
+  (** [view.dispatch(state.replaceSelection(text), { userEvent,
+      scrollIntoView: true })] *)
+
+  val run_bound : View.t -> platform:string -> (Jstr.t -> bool) -> bool
+  (** The commands of the keymaps of the view's state ([state.facet(keymap)],
+      in order) whose key ([binding[platform]], else [binding.key]) is one
+      of these run, as if typed, until one returns true(thy): whether one
+      did. *)
+
+  val pos_near_coords : View.t -> x:float -> y:float -> int
+  (** [view.posAtCoords({ x, y }, false)]: the position nearest. *)
+
+  val destroy : View.t -> unit
+  (** [view.destroy()] *)
+end
+
+(** Extensions of the bundle, and made of values. *)
+module Setup : sig
+  val stex : unit -> Extension.t
+  (** [StreamLanguage.define(stex)]: (La)TeX. *)
+
+  val read_only : bool -> Extension.t
+  (** [EditorState.readOnly.of(b)] *)
+
+  val content_attributes : (string * Jstr.t) list -> Extension.t
+  (** [EditorView.contentAttributes.of(attributes)] *)
+
+  val base_theme : (string * (string * string) list) list -> Extension.t
+  (** [EditorView.baseTheme(spec)]: the styles of selectors. *)
+
+  val keymap : exports:string list -> Keymap.binding list -> Extension.t
+  (** [keymap.of(bindings)], the bindings the bundle exports first
+      ("indentWithTab"...). *)
+
+  val y_collab : Yjs.text -> Yjs.Awareness.t -> undo_manager:Yjs.Undo_manager.t -> Extension.t
+  (** [yCollab(ytext, awareness, { undoManager })]: the text edited in a
+      Y.Text. *)
+end
+
+(** Completion: a source, given as the language data of the states. *)
+module Completion : sig
+  type context
+
+  val state : context -> State.t
+  val pos : context -> int
+  val explicit : context -> bool
+  val aborted : context -> bool
+
+  (** An option: [{ label, type, detail, boost, info }] (info: an element
+      shown beside, or none). *)
+  type option_ = {
+    label : Jstr.t;
+    type_ : string;
+    detail : Jstr.t;
+    boost : float option;
+    info : (unit -> Brr.El.t option Fut.or_error) option;
+  }
+
+  (** A result: [{ from, to, options, validFor }] *)
+  type result = { from : int; to_ : int option; options : option_ list; valid_for : Brr.Regexp.t option }
+
+  val language_data : (context -> result option Fut.or_error option) -> Extension.t
+  (** [EditorState.languageData.of(() => [{ autocomplete: source }])], one
+      array made once (the completion goes on while its source is the
+      same); [source context]: a promise of its result (an error rejects
+      it), or null (None) at once. *)
+end
+
+(** More of decorations. *)
+module Decorations : sig
+  val mark_attributes : Decoration.api -> (string * Jstr.t) list -> Decoration.t
+  (** [Decoration.mark({ attributes })] *)
+
+  val between : Decoration.set -> int -> int -> (int -> int -> unit) -> unit
+  (** [set.between(from, to, f)]: [f from to] for the decorations there. *)
+end
+
+(** View plugins in full: [ViewPlugin.fromClass(cls, { decorations,
+    eventHandlers, provide })]. *)
+module Plugin : sig
+  type 'a handler
+
+  val handler : 'e Brr.Ev.type' -> ('a -> 'e Brr.Ev.t -> unit) -> 'a handler
+  (** A handler of the events of the content (of the state of the plugin
+      of the view, [view.plugin(spec)]). *)
+
+  val make :
+    ?decorations:('a -> Decoration.set) -> ?handlers:'a handler list -> ?provide:(unit -> Extension.t) ->
+    create:(View.t -> 'a) -> update:('a -> Update.t -> unit) -> destroy:('a -> unit) -> unit -> Extension.t
+  (** A plugin with a state: [create] of the view, [update] of the state at
+      each update, [destroy] at the end; the decorations it shows, its
+      handlers, the extensions it provides. *)
+end
