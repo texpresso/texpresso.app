@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 (* The engine a document asks for: "% !TEX program = lualatex" (or
    TS-program, of TeXShop) in its first lines, else None *)

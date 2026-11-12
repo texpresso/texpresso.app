@@ -155,7 +155,7 @@ type 'm api = {
 
 let export api =
   let promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) (Js_error.guard f) in
-  Jv.obj [|
+  Exports.of_jv @@ Jv.obj [|
     "Mailbox", Jv.callback ~arity:4 (fun urls share doc o ->
         let urls = Jv.call (Jv.of_list Fun.id [ urls ]) "flat" [||] in
         let f k = Jv.get o k in

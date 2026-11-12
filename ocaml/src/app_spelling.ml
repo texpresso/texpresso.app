@@ -1,6 +1,7 @@
 (* (A port of a section of the script of index.html.) *)
 
 open App
+open App_jv
 
 let spell_kinds = [ "tex", "latex"; "ltx", "latex"; "txt", "prose"; "md", "prose"; "markdown", "prose" ]
 
@@ -15,7 +16,7 @@ let spell_mode () =
   | _ -> "browser"
 
 let speller = lazy (Spell.speller (fun () ->
-    ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Cm.Effect.of_ (Lazy.force Spell.recheck) Jv.null |] |])))
+    ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Cm_jv.effect_ (Cm.Effect.signal (Lazy.force Spell.recheck)) |] |])))
 
 let dictionaries = ref None (* a promise of [{ file, code, name }] *)
 let dictionary_list () =
@@ -27,6 +28,16 @@ let dictionary_list () =
         "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.of_list Fun.id []) |] in
     dictionaries := Some p;
     p
+
+let dictionaries_fut = ref None
+let dictionary_fut () =
+  match !dictionaries_fut with
+  | Some f -> f
+  | None ->
+    let f = Fut.map (function Ok d -> List.map Json_value.of_json (Jv.to_list Fun.id d) | Error _ -> [])
+        (Js_error.await (dictionary_list ())) in
+    dictionaries_fut := Some f;
+    f
 
 let main_source () =
   match Option.bind (main ()) (fun m -> Option.map (fun d -> m, d) (file m)) with
@@ -127,5 +138,5 @@ let setup () =
 
 let () =
   hooks.spell_mode <- spell_mode;
-  hooks.dictionary_list <- dictionary_list;
+  hooks.dictionary_list <- dictionary_fut;
   hooks.set_spell <- set_spell

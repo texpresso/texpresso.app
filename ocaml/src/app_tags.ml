@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 
 open App_index
@@ -78,7 +79,7 @@ let run_key names =
           List.exists (fun n -> strict k (Jv.of_string n)) names
           && (let run = Jv.get b "run" in not (Jv.is_none run) && Js.truthy (Jv.apply run [| ed |])))
         (Jv.to_list Fun.id bindings))
-    (Jv.to_list Fun.id (Jv.call (Jv.get ed "state") "facet" [| Cm.get "keymap" |]))
+    (Jv.to_list Fun.id (Jv.call (Jv.get ed "state") "facet" [| Cm_jv.get "keymap" |]))
 let selected_text () =
   let state = Jv.get (editor ()) "state" in
   let ranges = Jv.to_list Fun.id (Jv.get (Jv.get state "selection") "ranges") in
@@ -141,7 +142,7 @@ let cm_editor : E.t = {
       if is_open path then begin
         let pos = cm_pos (editor_doc ()) p in
         dispatch [| "selection", Jv.obj [| "anchor", Jv.of_int pos |];
-                    "effects", Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj [| "y", Jv.of_string "center" |] |] |]
+                    "effects", Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj [| "y", Jv.of_string "center" |] |] |]
       end;
       App_layout.reveal "edit");
   place_caret = (fun _ p ->
@@ -253,8 +254,8 @@ let setup () =
                           back for them), the tags are those of the text
                           before: the mark stays *)
                        if not !busy then changes_untaken := false;
-                       Js.truthy !debounce || !dirty || Jv.to_int (Jv.get edited "size") > 0 || !changes_untaken)
-                   ~pending:(fun () -> !busy || !dirty || Js.truthy !debounce)
+                       Option.is_some !debounce || !dirty || Jv.to_int (Jv.get edited "size") > 0 || !changes_untaken)
+                   ~pending:(fun () -> !busy || !dirty || Option.is_some !debounce)
                    ~menu ());
   Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); ignore (Jv.call (editor ()) "focus" [||]))
 

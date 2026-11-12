@@ -3,20 +3,14 @@
 open Brr
 
 let v = Jstr.v
-(* String(x), `${x}` *)
-let str x = Jv.to_jstr (Jv.call Jv.global "String" [| x |])
 
 (* $(id): document.getElementById (null when missing, as in JavaScript) *)
 (* The document of the window of the preview, when detached (app_preview.ml):
    the elements of its pane are there *)
-let preview_document = ref Jv.null
-let el id =
-  let e = Jv.call (Jv.get Jv.global "document") "getElementById" [| Jv.of_string id |] in
-  El.of_jv (if Jv.is_null e && not (Jv.is_null !preview_document)
-            then Jv.call !preview_document "getElementById" [| Jv.of_string id |] else e)
+let preview_document : Document.t option ref = ref None
+let el id = Dom_more.element_by_id ?also:!preview_document id
 
-let decoder = lazy (Jv.new' (Jv.get Jv.global "TextDecoder") [||])
-let decode bytes = Jv.to_jstr (Jv.call (Lazy.force decoder) "decode" [| bytes |])
+let decode = Js.decode
 
 (* The project open (project.ml), its files *)
 let the_project : Project.t option ref = ref None
@@ -51,7 +45,7 @@ let terminal = Output.create ~separator:newline ()
 let diag = Output.create ~separator:record_end ()
 let clock_out = Output.create () and files_out = Output.create () and calls_out = Output.create ()
 let channels = [ 0, dvi; 1, log; 3, terminal; 4, diag; 5, clock_out; 6, files_out; 7, calls_out ]
-let log_shown () = Tarray.to_jv (Output.shown log)
+let log_shown () = Output.shown log
 
 (* The problems of the run shown, with their index in the order of the
    diagnostics then the log (app_problems.ml) *)
@@ -64,19 +58,19 @@ let problems : (int * Diagnostics.problem) list ref = ref []
    TeX left no error, see app_problems.ml), the time of the last edit, the
    page waited for to be drawn, the version of the texts that bytes of the
    output are made of (a WeakMap) *)
-let worker = ref Jv.null
+let worker : Brr_webworkers.Worker.t option ref = ref None
 let busy = ref false
 let dirty = ref false
-let debounce = ref Jv.null
+let debounce : G.timer_id option ref = ref None
 let need_restart = ref false
-let fatal_message = ref Jv.null
+let fatal_message : Jstr.t option ref = ref None
 let last_edit = ref Float.neg_infinity
 let waiting_draw = ref (-1)
-let text_version_of = Jv.new' (Jv.get Jv.global "WeakMap") [||]
+let text_version_of : (Tarray.uint8, int) Weak_map.t = Weak_map.create ()
 (* The paths put and removed since the files were last sent to the worker
    (Sets) *)
-let pending_put = Jv.new' (Jv.get Jv.global "Set") [||]
-let pending_remove = Jv.new' (Jv.get Jv.global "Set") [||]
+let pending_put = Js_set.create ()
+let pending_remove = Js_set.create ()
 (* Changes sent, the engine not rolled back for them yet (app_tags.ml) *)
 let changes_untaken = ref false
 (* The preview is in a window of its own (app_preview.ml); bring that
@@ -87,10 +81,7 @@ let focus_preview_window = ref (fun () -> ())
 let detach_preview = ref (fun (_ : bool) -> ())
 
 (* The outputs of the engine (diagnostics, log): their bytes shown *)
-let diag_shown () = Tarray.to_jv (Output.shown diag)
-
-let set_timeout f ms = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
-let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
+let diag_shown () = Output.shown diag
 
 (* The state of the document, as a mark that changes only when the state
    lasts, not at every keystroke: compiling shows after a second, errors
@@ -99,30 +90,30 @@ let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let mark = function "busy" -> "⋯" | "ok" -> "✓" | _ -> "✕"
 let mark_delay = function "busy" -> 1000 | "error" -> 1500 | _ -> 0
 let mark_state = ref "busy"
-let mark_timer = ref Jv.null
+let mark_timer = ref 0
 let set_status state text =
   let status = el "status" in
-  Dom.set_prop status "title" (Jv.of_jstr text);
+  El.set_at (v "title") (Some text) status;
   El.set_at (v "aria-label") (Some text) status;
-  clear_timeout !mark_timer;
+  G.stop_timer !mark_timer;
   if state <> !mark_state then begin
     let show () =
       mark_state := state;
       Dom.set_text status (v (mark state));
-      Dom.set_prop status "className" (Jv.of_string state) in
-    if mark_delay state <> 0 then mark_timer := set_timeout show (mark_delay state)
+      El.set_at (v "class") (Some (v state)) status in
+    if mark_delay state <> 0 then mark_timer := G.set_timeout ~ms:(mark_delay state) show
     else show ()
   end
 
 (* Messages about what the user did: shown for a while, then faded out *)
-let notice_timer = ref Jv.null
+let notice_timer = ref 0
 let notify ?(is_error = false) text =
   let notice = el "notice" in
   Dom.set_text notice text;
   El.set_class (v "error") is_error notice;
   El.set_class (v "shown") true notice;
-  clear_timeout !notice_timer;
-  notice_timer := set_timeout (fun () -> El.set_class (v "shown") false notice) (if is_error then 8000 else 4000)
+  G.stop_timer !notice_timer;
+  notice_timer := G.set_timeout ~ms:(if is_error then 8000 else 4000) (fun () -> El.set_class (v "shown") false notice)
 
 (* Settings of this browser (the ⚙ dialog): the place of the cursor in the
    preview (null until set: shown with the tags, see showCursor), the
@@ -146,37 +137,37 @@ let first_visit = ref false
 
 (* The editor (app_editor_view.ml): the CodeMirror EditorView, the file
    open in it *)
-let the_editor : Jv.t option ref = ref None
+let the_editor : Cm.View.t option ref = ref None
 let editor () = Option.get !the_editor
 let the_open_path : Jstr.t option ref = ref None
 let open_path () = !the_open_path
 let is_open path = match !the_open_path with Some p -> Js.Str.equal p path | None -> false
 (* path → EditorState of the text files (a Map) *)
-let states = Jv.new' (Jv.get Jv.global "Map") [||]
+let states : Cm.State.t Js_map.t = Js_map.create ()
 (* path → the Y.Text of the state of a file of a shared project (a Map) *)
-let state_texts = Jv.new' (Jv.get Jv.global "Map") [||]
+let state_texts : Yjs.text Js_map.t = Js_map.create ()
 (* The paths edited, not yet saved in the project (a Set) *)
-let edited = Jv.new' (Jv.get Jv.global "Set") [||]
+let edited = Js_set.create ()
 (* The texts of the edited files that the worker has, so that changes can
-   be sent as patches: path → { doc, ascii, changes } (see app_editor.ml) *)
-let sent_texts = Jv.new' (Jv.get Jv.global "Map") [||]
+   be sent as patches (see app_editor.ml) *)
+type sent_text = { mutable doc : Cm.Text.t; mutable ascii : bool; mutable changes : Cm.Changes.t option }
+let sent_texts : sent_text Js.Tbl.t = Js.Tbl.create 16
 (* The version of the texts sent to the worker (the output says which it
    is made of) *)
 let text_version = ref 0
 (* The parts of the editor's configuration that change: the theme, the
    keys, the spelling *)
-let compartment = lazy (fun () -> Jv.new' (Cm.get "Compartment") [||])
-let editor_theme = lazy (Lazy.force compartment ())
-let editor_keys = lazy (Lazy.force compartment ())
-let editor_spell = lazy (Lazy.force compartment ())
+let editor_theme = lazy (Cm.Compartment.create ())
+let editor_keys = lazy (Cm.Compartment.create ())
+let editor_spell = lazy (Cm.Compartment.create ())
 (* The state of a file: the editor's for the file open *)
 let editor_state path =
-  if is_open path then Jv.get (editor ()) "state" else Jv.call states "get" [| Jv.of_jstr path |]
+  if is_open path then Some (Cm.View.state (editor ())) else Js_map.find_opt states path
 (* The functions of the sections that those before them call: set by
    their sections as they load *)
 type hooks = {
   (* app_editor_view.ml: the state of a text file, made if need be *)
-  mutable state_of : Jstr.t -> Jv.t;
+  mutable state_of : Jstr.t -> Cm.State.t;
   (* app_views.ml: a file in the editor (none: no file), at a line and a
      column (in bytes from 1, as the engine has it) *)
   mutable open_file : Jstr.t option -> int option -> int option -> unit;
@@ -198,7 +189,7 @@ type hooks = {
   (* app_definitions.ml: a question to the engine (see QUERY in
      complete.ml), its fields or null; a file of the bundle shown; whether
      the document loads a package at a line of a file *)
-  mutable ask_engine : Jv.t -> Jv.t Fut.t;
+  mutable ask_engine : Json_value.t -> Json_value.t Fut.t;
   mutable show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit;
   mutable package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t;
   (* app_tags.ml: the line of the cursor shown in the preview (whether it
@@ -210,7 +201,7 @@ type hooks = {
   (* app_spelling.ml: the mode of the spelling, the dictionaries there
      are (a promise), the spelling set again *)
   mutable spell_mode : unit -> string;
-  mutable dictionary_list : unit -> Jv.t;
+  mutable dictionary_list : unit -> Json_value.t list Fut.t;
   mutable set_spell : unit -> unit;
 }
 let unset _ = failwith "App.hooks: not set"
@@ -263,9 +254,7 @@ let leaving = ref false
 
 
 (* The parameters of the address after #, as URLSearchParams *)
-let hash_params () =
-  let hash = Jv.to_jstr (Jv.get (Jv.get Jv.global "location") "hash") in
-  Jv.new' (Jv.get Jv.global "URLSearchParams") [| Jv.of_jstr (Jstr.slice ~start:1 hash) |]
+let hash_params () = Uri.Params.of_jstr (Jstr.slice ~start:1 (Dom_more.location_hash ()))
 
 (* The key of the conversation of AI assistance about a project, kept in
    this browser *)
@@ -274,10 +263,8 @@ let ai_conversation_key id = Jstr.append (v "texpresso.ai.conversation.") id
 (* BUNDLES of config.js: name → { title, ... } *)
 let bundle_title name = match Config.bundle name with Some b -> Jstr.v b.title | None -> name
 
-let session_set key value =
-  try ignore (Jv.call (Jv.get Jv.global "sessionStorage") "setItem" [| Jv.of_string key; Jv.of_jstr value |])
-  with Jv.Error _ -> ()
-let reload () = ignore (Jv.call (Jv.get Jv.global "location") "reload" [||])
+let session_set = Dom_more.session_set
+let reload = Dom_more.reload
 
 (* The sync of the project with a folder on disk or of Dropbox (sync.ml),
    if any *)
@@ -285,13 +272,13 @@ let folder_sync : Sync.t option ref = ref None
 
 (* Files written by TeX: those of the current run (a Map: path → bytes),
    and those kept for the next visit ({ keep, files, over }, JSON) *)
-let written = Jv.new' (Jv.get Jv.global "Map") [||]
+let written : Tarray.uint8 Js_map.t = Js_map.create ()
 let outputs () = written
-let the_kept = ref Jv.null
+let the_kept = ref Idb.Value.null
 let kept () = !the_kept
 
 
-let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
+let performance_now = Dom_more.performance_now
 
 (* The viewer of the document, the pages in the preview, the overlay of the
    edits (set up by app_preview.ml) *)

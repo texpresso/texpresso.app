@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let typing_idle_ms = 300. (* as in worker.ml *)
 let engine_held = ref false
@@ -116,7 +117,7 @@ let render ?(t = App_index.tag_index ()) () =
                                       [| Jv.of_int 0; Jv.of_int e.column |]) "join" [| Jv.of_string "" |] in
               let at = Jv.to_int (Jv.get line "from")
                        + Int.min (Jv.to_int (Jv.get prefix "length")) (Jv.to_int (Jv.get line "length")) in
-              let scroll = Jv.call (Cm.get "EditorView") "scrollIntoView"
+              let scroll = Jv.call (Cm_jv.get "EditorView") "scrollIntoView"
                   [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "start"; "yMargin", Jv.of_int 40 |] |] in
               ignore (Jv.call editor "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int at |];
                                                             "effects", scroll |] |]);
@@ -160,7 +161,7 @@ let rec update ?(done_ = false) () =
          yet: the entries stay, moved by the edits) *)
       let busy = !busy in
       if not busy then changes_untaken := false;
-      let pending = Js.truthy !debounce || !dirty
+      let pending = Option.is_some !debounce || !dirty
                     || Jv.to_int (Jv.get edited "size") > 0 || !changes_untaken in
       if not done_ && pending then render ()
       else begin

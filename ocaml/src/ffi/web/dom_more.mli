@@ -24,3 +24,19 @@ module Media_query : sig
   val on_change : t -> (unit -> unit) -> unit
   (** [f ()] when it matches or stops matching, for good. *)
 end
+
+val element_by_id : ?also:Brr.Document.t -> string -> Brr.El.t
+(** [document.getElementById(id)], else in [also]: null when missing, as
+    in JavaScript (for the code that tests it as such). *)
+
+val location_hash : unit -> Jstr.t
+(** [location.hash] *)
+
+val session_set : string -> Jstr.t -> unit
+(** [sessionStorage.setItem(k, v)] (failures ignored) *)
+
+val performance_now : unit -> float
+(** [performance.now()] (performance as it is at the call) *)
+
+val reload : unit -> unit
+(** [location.reload()] *)

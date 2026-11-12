@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
@@ -70,7 +71,7 @@ let open_project () : unit Fut.or_error =
     | None -> raise (Jv.Error (Jv.Error.v (v "no bundle"))) in
   let engines = List.filter (fun name -> not (Js.Str.equal name (v "luatex")) || has_luatex) (engine_names ()) in
   let engine = if List.exists (Js.Str.equal t.engine) engines then t.engine else v "xetex" in
-  the_kept := kept;
+  the_kept := Idb.Value.of_jv kept;
   the_bundle := bundle;
   the_engines := engines;
   the_engine := engine;

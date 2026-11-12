@@ -1,8 +1,9 @@
 (* (A port of a section of the script of index.html.) *)
 
 open App
+open App_jv
 
-let cm = Cm.get
+let cm = Cm_jv.get
 
 let is_tex_open () = App_definitions.is_tex_file (Js.nullable Jv.of_jstr (open_path ()))
 let tex_completion = lazy (Jv.of_list Fun.id [ Jv.obj [| "autocomplete", Jv.callback ~arity:1 (fun context ->
@@ -14,7 +15,7 @@ let keymap keys = Jv.call (cm "keymap") "of" [| Jv.of_list Fun.id keys |]
 let common = lazy (
   let review = Option.get !App_assistance.review in
   [ Jv.call (Lazy.force editor_theme) "of" [| Jv.of_list Fun.id [] |];
-    Cm_extension.to_jv review.extension;
+    Cm_jv.extension review.extension;
     (* (before the keys of vim, which move by pages too) *)
     Jv.call (cm "Prec") "highest" [| keymap [ key "PageDown" (fun () -> App_slides.slide_page 1);
                                               key "PageUp" (fun () -> App_slides.slide_page (-1)) ] |];
@@ -40,7 +41,8 @@ let common = lazy (
         if Js.truthy (Jv.get update "docChanged") then begin
           let before = Jv.get (Jv.get update "startState") "doc" in
           (match !the_overlay, open_path () with
-           | Some o, Some path -> Overlay.edited o path changes before (Jv.get (Jv.get update "state") "doc")
+           | Some o, Some path ->
+             Overlay.edited o path (Cm_jv.to_changes changes) (Cm_jv.to_text before) (Cm_jv.to_text (Jv.get (Jv.get update "state") "doc"))
            | _ -> ());
           App_editor.on_edit changes;
           (* (after on_edit: the outline waits from this edit) *)
@@ -76,7 +78,7 @@ let state_of path =
             cm "collabSetup"
             :: Jv.apply (cm "yCollab") [| ytext; Yjs.Awareness.to_jv sh.sawareness;
                                          Jv.obj [| "undoManager", Yjs.Undo_manager.to_jv (Collab.undo_manager sh path) |] |]
-            :: Cm_extension.to_jv (Authors.authorship (Yjs.Text.of_jv ytext) sh (fun () -> !App_sharing.show_authors))
+            :: Cm_jv.extension (Authors.authorship (Yjs.Text.of_jv ytext) sh (fun () -> !App_sharing.show_authors))
             :: Lazy.force common))
       | _ ->
         create_state (Jv.of_jstr (Project.decode_text (Option.get (file path))))
@@ -93,6 +95,6 @@ let set_text text =
             [| Jv.obj [| "changes", Jv.obj [| "from", Jv.of_int 0; "to", Jv.get (doc ()) "length"; "insert", text |] |] |])
 
 let setup () =
-  the_editor := Some (make_editor ())
+  the_editor := Some (Cm_jv.to_view (make_editor ()))
 
-let () = hooks.state_of <- state_of
+let () = hooks.state_of <- (fun path -> Cm_jv.to_state (state_of path))

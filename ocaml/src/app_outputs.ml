@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let kept_by_default = [ "aux"; "toc"; "lof"; "lot"; "out"; "nav"; "snm"; "bbl" ]
 

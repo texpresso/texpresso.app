@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 (* The path of the file open, or null *)
 let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
@@ -15,7 +16,7 @@ let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
 let questions : (Jv.t -> unit) Js.Ints.t = Js.Ints.create 8
 let question_id = ref 0
 let ask question : Jv.t Fut.t =
-  let worker = !worker in
+  let worker = (worker_jv ()) in
   if not (Js.truthy worker) then Fut.return Jv.null
   else begin
     incr question_id;
@@ -124,7 +125,7 @@ let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_erro
 
 let scroll_to view at =
   ignore (Jv.call view "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int at |];
-                                               "effects", Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "center" |] |] |] |])
+                                               "effects", Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "center" |] |] |] |])
 let line_of doc n = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min n (Jv.to_int (Jv.get doc "lines")))) |]
 (* The position of a column in bytes of a line *)
 let at_column line column =
@@ -144,15 +145,15 @@ let show_bundle_file ~name ~path ~line:def_line ~column =
         let dialog = el "definition-dialog" in
         let close_keys = Jv.of_list (fun key -> Jv.obj [| "key", Jv.of_string key; "run", Jv.callback ~arity:1 (fun _ ->
             ignore (Jv.call (El.to_jv dialog) "close" [||]); Jv.true') |]) [ "Escape"; "Alt-," ] in
-        let view_ = Cm.get "EditorView" and state_ = Cm.get "EditorState" in
+        let view_ = Cm_jv.get "EditorView" and state_ = Cm_jv.get "EditorState" in
         definition_view := Jv.new' view_ [| Jv.obj [|
             "parent", El.to_jv (el "definition-view");
             "state", Jv.call state_ "create" [| Jv.obj [| "doc", Jv.of_jstr doc; "extensions", Jv.of_list Fun.id [
                 (* (Escape closes, also with a selection; Alt+, as from a definition) *)
-                Jv.call (Cm.get "Prec") "highest" [| Jv.call (Cm.get "keymap") "of" [| close_keys |] |];
-                Cm.get "basicSetup"; Jv.call (Cm.get "StreamLanguage") "define" [| Cm.get "stex" |];
+                Jv.call (Cm_jv.get "Prec") "highest" [| Jv.call (Cm_jv.get "keymap") "of" [| close_keys |] |];
+                Cm_jv.get "basicSetup"; Jv.call (Cm_jv.get "StreamLanguage") "define" [| Cm_jv.get "stex" |];
                 Jv.call (Jv.get state_ "readOnly") "of" [| Jv.true' |]; Jv.get view_ "lineWrapping";
-                (if is_dark () then Cm.get "oneDark" else Jv.of_list Fun.id []) ] |] |] |] |];
+                (if is_dark () then Cm_jv.get "oneDark" else Jv.of_list Fun.id []) ] |] |] |] |];
         let named = not (Jstr.is_empty name) in
         Dom.set_text (el "definition-title")
           (Jstr.concat [ (if named then Jstr.append name (v " in ") else Jstr.empty); file; v (Printf.sprintf ", line %d" def_line) ]);
@@ -280,6 +281,6 @@ let setup () =
       Jv.undefined) |])
 
 let () =
-  hooks.ask_engine <- ask;
+  hooks.ask_engine <- (fun q -> Fut.map Json_value.of_json (ask (Json_value.to_json q)));
   hooks.show_bundle_file <- (fun ~name ~path ~line ~column -> ignore (show_bundle_file ~name ~path ~line ~column));
   hooks.package_loaded <- (fun name line path -> package_loaded ~path name line)

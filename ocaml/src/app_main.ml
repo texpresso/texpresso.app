@@ -50,7 +50,7 @@ let console_api () =
     "idle", thunk App_compile.idle;
     "getText", thunk App_editor_view.get_text;
     "setText", Jv.callback ~arity:1 (fun text -> App_editor_view.set_text text; Jv.undefined);
-    "editor", App.editor (); "preview", preview_js ();
+    "editor", Cm_jv.view (App.editor ()); "preview", preview_js ();
     "renderPages", thunk App_compile.render_pages; "run", Jv.callback ~arity:1 App_compile.run;
     "setFile", Jv.callback ~arity:2 (fun path contents -> Jv.call project "put" [| path; contents |]);
     "removeFile", Jv.callback ~arity:1 (fun path -> Jv.call project "remove" [| path |]);
@@ -158,5 +158,5 @@ let main () : unit Fut.or_error =
   ok ()
 
 (* The entry point of index.html: texpresso_ocaml.app.main () *)
-let exports = Jv.callback ~arity:1 (fun _ ->
+let exports = Exports.of_jv @@ Jv.callback ~arity:1 (fun _ ->
     Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard main))

@@ -5,7 +5,7 @@
     what the peers wrote since they opened the project is marked, and
     nothing is stored. Used by the editor of a shared project. *)
 
-val authorship : Yjs.text -> Collab.shared -> (unit -> bool) -> Cm_extension.t
+val authorship : Yjs.text -> Collab.shared -> (unit -> bool) -> Cm.Extension.t
 (** [authorship ytext shared enabled]: the editor extension marking the text
     of the Y.Text [ytext] as [enabled ()] says. *)
 

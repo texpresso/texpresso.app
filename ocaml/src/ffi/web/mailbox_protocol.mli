@@ -111,6 +111,6 @@ type 'm api = {
   get_local : 'm -> local;
 }
 
-val export : 'm api -> Jv.t
+val export : 'm api -> Exports.t
 (** [{ Mailbox(urls, share, doc, { user, authorOf, peers, onState, onAway }) }]:
     the object made is the origin of the transactions of the updates read. *)

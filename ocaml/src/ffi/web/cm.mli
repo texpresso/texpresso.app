@@ -1,53 +1,45 @@
-(** CodeMirror 6, as the bundle of vendor/codemirror exports it: typed views
-    of its values, for the modules of the editor (spelling, overlay of the
-    edits, hints...). index.html imports the bundle and gives it once
-    ({!set_bundle}, as texpresso_ocaml.codemirror(cm)). The views are
-    values of JavaScript: their types are [Jv.t], for the code that still
-    handles them as such. *)
+(** CodeMirror 6, as the bundle of vendor/codemirror exports it: its values
+    as abstract types, and what the app does with them (the editor, its
+    states and texts, transactions and their changes, extensions,
+    decorations, plugins). index.html imports the bundle and gives it once
+    ({!set_bundle}, as texpresso_ocaml.codemirror(cm)). (Cm_jv converts
+    them for the sections not typed yet.) *)
 
-val get : Jv.prop -> Jv.t
-(** An export of the bundle ("EditorView", "StateEffect"...). *)
-
-val set_bundle : Jv.t
+val set_bundle : Exports.t
 (** The function of JavaScript that sets the bundle. *)
 
-(** The text of a state (Text). *)
+(** The text of a state (Text): positions in UTF-16 units, lines from 1. *)
 module Text : sig
-  type t = Jv.t
+  type t
+
   val length : t -> int
-  (** In UTF-16 units. *)
-end
+  val lines : t -> int
+  (** The number of lines. *)
 
-(** An EditorState. *)
-module State : sig
-  type t = Jv.t
-  val doc : t -> Text.t
-end
+  (** A line: its start and end (before the line break), its number. *)
+  type line = { from : int; to_ : int; number : int }
 
-(** A StateEffect type, and its effects. *)
-module Effect : sig
-  type t = Jv.t
-  type type_ = Jv.t
-  val define : unit -> type_
-  (** [StateEffect.define()] *)
+  val line : t -> int -> line
+  (** [doc.line(n)] (n from 1). *)
 
-  val of_ : type_ -> Jv.t -> t
-  (** An effect of the type, of a value. *)
+  val line_at : t -> int -> line
+  (** [doc.lineAt(pos)] *)
 
-  val is : t -> type_ -> bool
-end
+  val slice_string : t -> int -> int -> Jstr.t
+  (** [text.sliceString(from, to)] *)
 
-(** An EditorView. *)
-module View : sig
-  type t = Jv.t
-  val state : t -> State.t
-  val dispatch_effects : t -> Effect.t list -> unit
-  (** A transaction of these effects only. *)
+  val to_string : t -> Jstr.t
+  (** [text.toString()] *)
+
+  val equal : t -> t -> bool
+  (** The same text ([===]: texts are immutable, shared by the states that
+      did not change them). *)
 end
 
 (** The changes of a transaction (ChangeSet). *)
 module Changes : sig
-  type t = Jv.t
+  type t
+
   val map_pos : t -> int -> int -> int
   (** [map_pos c pos assoc]: [c.mapPos(pos, assoc)] (assoc -1 or 1: the
       side a position at an insertion sticks to). *)
@@ -55,40 +47,225 @@ module Changes : sig
   val iter_changed_ranges : t -> (int -> int -> int -> int -> unit) -> unit
   (** [f from_a to_a from_b to_b] for each range changed (a: before, b:
       after). *)
+
+  val iter_changes : t -> (int -> int -> int -> int -> Text.t -> unit) -> unit
+  (** [f from_a to_a from_b to_b inserted] for each change. *)
+
+  val compose : t -> t -> t
+  (** [a.compose(b)]: a then b. *)
+
+  val invert : t -> Text.t -> t
+  (** [changes.invert(doc)]: the changes back to doc, the text they apply
+      to. *)
+
+  val length : t -> int
+  (** [changes.length]: the length of the text they apply to. *)
+
+  val empty : t -> bool
+end
+
+(** A change to make: [{ from, to, insert }] (to: none for an insertion). *)
+type change = { from : int; to_ : int option; insert : Jstr.t }
+
+(** Effects (StateEffect), of types made with {!define}: signals, without
+    a value. *)
+module Effect : sig
+  type t
+  type type_
+
+  val define : unit -> type_
+  (** [StateEffect.define()] *)
+
+  val signal : type_ -> t
+  (** An effect of the type (of no value: null). *)
+
+  val is : t -> type_ -> bool
+end
+
+(** Selections (EditorSelection) and their ranges. *)
+module Selection : sig
+  type t
+  type range
+
+  val main : t -> range
+  val ranges : t -> range list
+  val anchor : range -> int
+  val head : range -> int
+  val from : range -> int
+  val to_ : range -> int
+  val empty : range -> bool
+
+  val cursor : int -> range
+  (** [EditorSelection.cursor(pos)] *)
+
+  val range : int -> int -> range
+  (** [EditorSelection.range(anchor, head)] *)
+
+  val create : ?main:int -> range list -> t
+  (** [EditorSelection.create(ranges, main)] *)
+
+  val single : ?head:int -> int -> t
+  (** [EditorSelection.single(anchor, head)] *)
+end
+
+(** Extensions of the editor (a plugin, a keymap, a theme, a list of
+    them...). *)
+module Extension : sig
+  type t
+
+  val empty : t
+  (** [[]], no extension. *)
+
+  val list : t list -> t
+  val highest : t -> t
+  (** [Prec.highest(e)] *)
+
+  val export : string -> t
+  (** An extension the bundle exports as such ("basicSetup", "oneDark",
+      "lineWrapping"...: of the bundle, or of EditorView when it has it). *)
+end
+
+(** Compartments: parts of the configuration that change. *)
+module Compartment : sig
+  type t
+
+  val create : unit -> t
+  (** [new Compartment()] *)
+
+  val of_ : t -> Extension.t -> Extension.t
+  (** The extension in the compartment ([c.of(e)]). *)
+end
+
+(** An EditorState. *)
+module State : sig
+  type t
+
+  val doc : t -> Text.t
+  val selection : t -> Selection.t
+  val slice_doc : t -> int -> int -> Jstr.t
+  (** [state.sliceDoc(from, to)] *)
+
+  val line_break : t -> Jstr.t
+
+  val create : ?selection:Selection.t -> doc:Jstr.t -> Extension.t -> t
+  (** [EditorState.create({ doc, selection, extensions })] *)
+
+  val equal : t -> t -> bool
+  (** [===] *)
 end
 
 (** A Transaction. *)
 module Transaction : sig
-  type t = Jv.t
+  type t
+
   val is_user_event : t -> string -> bool
   val effects : t -> Effect.t list
-end
-
-(** A ViewUpdate. *)
-module Update : sig
-  type t = Jv.t
-  val view : t -> View.t
   val doc_changed : t -> bool
   val changes : t -> Changes.t
+  val start_state : t -> State.t
+  val state : t -> State.t
+end
+
+(** An EditorView. *)
+module View : sig
+  type t
+
+  val state : t -> State.t
+
+  val dispatch :
+    ?changes:change list -> ?selection:Selection.t -> ?anchor:int -> ?head:int -> ?effects:Effect.t list ->
+    ?scroll_into_view:bool -> ?user_event:string -> t -> unit
+  (** A transaction: [view.dispatch({ changes, selection, effects,
+      scrollIntoView, userEvent })] (a selection by [anchor] and [head]: [{
+      anchor, head }]). *)
+
+  val dispatch_effects : t -> Effect.t list -> unit
+  (** A transaction of these effects only. *)
+
+  val set_state : t -> State.t -> unit
+  val focus : t -> unit
+  val has_focus : t -> bool
+  val dom : t -> Brr.El.t
+  val content_dom : t -> Brr.El.t
+  val scroll_dom : t -> Brr.El.t
+
+  val pos_at_coords : t -> x:float -> y:float -> int option
+  (** [view.posAtCoords({ x, y })] *)
+
+  val coords_at_pos : t -> int -> Dom.rect option
+  (** [view.coordsAtPos(pos)] (its left, right, top, bottom; width and
+      height 0) *)
+
+  (** A block of lines: [view.lineBlockAtHeight(h)]... *)
+  type block = { from : int; to_ : int; top : float; height : float }
+
+  val line_block_at_height : t -> float -> block
+  val document_top : t -> float
+
+  val visible_ranges : t -> (int * int) list
+  (** [view.visibleRanges]: from, to. *)
+
+  val scroll_snapshot : t -> Effect.t
+  (** [view.scrollSnapshot()]: an effect that scrolls back there. *)
+
+  val scroll_into_view : ?y:string -> ?y_margin:int -> int -> Effect.t
+  (** [EditorView.scrollIntoView(pos, { y, yMargin })] *)
+
+  val reconfigure : Compartment.t -> Extension.t -> Effect.t
+  (** [c.reconfigure(e)] *)
+
+  val create : ?parent:Brr.El.t -> State.t -> t
+  (** [new EditorView({ state, parent })] *)
+end
+
+(** A ViewUpdate (of the editor, or of a view plugin). *)
+module Update : sig
+  type t
+
+  val view : t -> View.t
+  val state : t -> State.t
+  val start_state : t -> State.t
+  val doc_changed : t -> bool
+  val selection_set : t -> bool
+  val viewport_changed : t -> bool
+  val focus_changed : t -> bool
+  val changes : t -> Changes.t
   val transactions : t -> Transaction.t list
+
+  val listener : (t -> unit) -> Extension.t
+  (** [EditorView.updateListener.of(f)] *)
+end
+
+(** Keymaps: [keymap.of(bindings)]. *)
+module Keymap : sig
+  (** A key and its command (true: handled). *)
+  type binding = { key : string; run : View.t -> bool; shift : (View.t -> bool) option; prevent_default : bool }
+
+  val binding : ?shift:(View.t -> bool) -> ?prevent_default:bool -> string -> (View.t -> bool) -> binding
+  val of_ : binding list -> Extension.t
 end
 
 (** Widgets: objects with the methods of WidgetType (which the bundle does
     not export). *)
 module Widget : sig
-  type t = Jv.t
+  type t
   val make : kind:string -> eq:('a -> 'a -> bool) -> to_dom:(unit -> Brr.El.t) -> 'a -> t
   (** A widget of a value, drawn by [to_dom]: equal to the widgets of the
       same [kind] whose values are equal by [eq]. *)
 end
 
-(** Decorations, made with the Decoration of the bundle ([api]). *)
+(** Decorations, made with a Decoration ([api]: the bundle's, or another
+    given to the module that makes them). *)
 module Decoration : sig
-  type api = Jv.t
-  type t = Jv.t
-  type range = Jv.t
-  type set = Jv.t
-  val mark : ?attributes:(Jv.prop * Jstr.t) list -> api -> class_:string -> t
+  type api
+  type t
+  type range
+  type set
+
+  val default : unit -> api
+  (** The Decoration of the bundle. *)
+
+  val mark : ?attributes:(string * Jstr.t) list -> api -> class_:string -> t
   val none : api -> set
   val map : set -> Changes.t -> set
   (** The set moved by changes. *)
@@ -100,12 +277,17 @@ module Decoration : sig
   val set : api -> ?sort:bool -> range list -> set
 end
 
-(** View plugins, made with the ViewPlugin of the bundle ([api]). *)
+(** View plugins, made with a ViewPlugin ([api]: the bundle's, or another
+    given to the module that makes them). *)
 module View_plugin : sig
-  type api = Jv.t
+  type api
+
+  val default : unit -> api
+  (** The ViewPlugin of the bundle. *)
+
   val with_decorations :
     ?destroy:('a -> unit) -> api -> create:(View.t -> 'a) -> update:('a -> Update.t -> unit) ->
-    decorations:('a -> Decoration.set) -> Jv.t
+    decorations:('a -> Decoration.set) -> Extension.t
   (** A plugin with a state: [create] of the view, [update] of the state at
       each update, [decorations] it shows now. *)
 end

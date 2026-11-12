@@ -5,7 +5,7 @@
 let refresh = lazy (Cm.Effect.define ())
 let delay = 150 (* ms after an edit: the marks are computed again *)
 
-let refresh_authors view = Cm.View.dispatch_effects view [ Cm_extension.signal (Lazy.force refresh) ]
+let refresh_authors view = Cm.View.dispatch_effects view [ Cm.Effect.signal (Lazy.force refresh) ]
 
 (* The text as runs of (from, to, client) *)
 let runs ytext =
@@ -23,7 +23,7 @@ let mark user =
   match Js.Tbl.find_opt marks key with
   | Some m -> m
   | None ->
-    let m = Cm.Decoration.mark (Cm.get "Decoration") ~class_:"cm-author"
+    let m = Cm.Decoration.mark (Cm.Decoration.default ()) ~class_:"cm-author"
         ~attributes:[ "style", Jstr.append (Jstr.v "--author: ") color; "title", name ] in
     Js.Tbl.replace marks key m;
     m
@@ -41,7 +41,7 @@ let authorship ytext (shared : Collab.shared) enabled =
   let awareness = shared.sawareness in
   let build p view =
     p.known <- Collab_protocol.Client_users.size (authors ());
-    let decoration = Cm.get "Decoration" in
+    let decoration = Cm.Decoration.default () in
     (* Local edits reach the Y.Text after the editor: wait until both agree *)
     if not (enabled ()) || Yjs.Text.length ytext <> Cm.Text.length (Cm.State.doc (Cm.View.state view)) then
       Cm.Decoration.none decoration
@@ -58,9 +58,9 @@ let authorship ytext (shared : Collab.shared) enabled =
   let schedule p =
     Brr.G.stop_timer p.timer;
     p.timer <- Brr.G.set_timeout ~ms:delay (fun () -> refresh_authors p.view) in
-  Cm_extension.view_plugin
+  Cm.View_plugin.with_decorations (Cm.View_plugin.default ())
     ~create:(fun view ->
-        let p = { view; timer = 0; known = 0; decorations = Cm.Decoration.none (Cm.get "Decoration"); on_awareness = None } in
+        let p = { view; timer = 0; known = 0; decorations = Cm.Decoration.none (Cm.Decoration.default ()); on_awareness = None } in
         p.decorations <- build p view;
         (* A new author: their text gets marked *)
         p.on_awareness <- Some (Yjs.Awareness.on_change awareness (fun () ->
@@ -78,4 +78,3 @@ let authorship ytext (shared : Collab.shared) enabled =
     ~destroy:(fun p ->
         Brr.G.stop_timer p.timer;
         Option.iter (Yjs.Awareness.off_change awareness) p.on_awareness)
-    ()

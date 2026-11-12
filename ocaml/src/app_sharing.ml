@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
@@ -17,7 +18,7 @@ let self u = Js.truthy (Jv.get u "self")
 let notify_error text = notify ~is_error:true text
 let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_string text |])
 let share_dialog () = el "share-dialog"
-let refresh_authors () = Authors.refresh_authors (editor ())
+let refresh_authors () = Authors.refresh_authors (App.editor ())
 
 (* The shared project, if its changes can be kept on the server *)
 let keepable () = match shared () with Some sh when Collab.can_keep sh -> Some sh | _ -> None

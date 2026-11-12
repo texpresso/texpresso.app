@@ -4,7 +4,7 @@ open Brr
 
 type doc = Yjs.Doc.t
 
-let y () = Cm.get "Y"
+let y () = Cm_bundle.get "Y"
 let j = Yjs.Doc.to_jv
 let client_id d = Jv.to_float (Jv.get (j d) "clientID")
 let encode_state_vector d = Tarray.of_jv (Jv.call (y ()) "encodeStateVector" [| j d |])

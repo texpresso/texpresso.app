@@ -13,7 +13,7 @@ val to_js : Project.t -> Jv.t
 val class_js : Jv.t
 (** The functions on all projects the tests use: list, create, update. *)
 
-val exports : Jv.t
+val exports : Exports.t
 (** The functions of the import page (import.html): bring (a project
     brought from the app at its former address: false when a project of
     its id is here already), bringState (entries of the state store not

@@ -246,7 +246,7 @@ let languages_of text =
 
 let language_of text = match languages_of text with l :: _ -> Some l | [] -> None
 
-let decoration () = Cm.get "Decoration"
+let decoration () = Cm_jv.get "Decoration"
 let no_check = lazy (Jv.call (decoration ()) "mark" [| Jv.obj [| "attributes", Jv.obj [| "spellcheck", Jv.of_string "false" |] |] |])
 (* (beyond this size, only the visible lines are read, and math or verbatim
    started above them is not known) *)
@@ -279,11 +279,11 @@ let prose_marks view =
   set (List.rev !marks)
 
 let latex_prose = lazy (
-  Cm.View_plugin.with_decorations (Cm.get "ViewPlugin")
-    ~create:(fun view -> ref (prose_marks view))
+  Cm.View_plugin.with_decorations (Cm.View_plugin.default ())
+    ~create:(fun view -> ref (prose_marks (Cm_jv.view view)))
     ~update:(fun d u ->
-        if Cm.Update.doc_changed u || Js.truthy (Jv.get u "viewportChanged") then d := prose_marks (Cm.Update.view u))
-    ~decorations:(fun d -> !d))
+        if Cm.Update.doc_changed u || Cm.Update.viewport_changed u then d := prose_marks (Cm_jv.view (Cm.Update.view u)))
+    ~decorations:(fun d -> Cm_jv.to_decoration_set !d))
 
 let spell_checking kind lang =
   let attributes = Jv.obj (Array.append
@@ -291,8 +291,8 @@ let spell_checking kind lang =
                                 "autocapitalize", Jv.of_string "off" |]
                              (if Js.truthy lang then [| "lang", lang |] else [||])) in
   Jv.of_list Fun.id
-    [ Jv.call (Jv.get (Cm.get "EditorView") "contentAttributes") "of" [| attributes |];
-      (if kind = "latex" then Lazy.force latex_prose else Jv.Jarray.create 0) ]
+    [ Jv.call (Jv.get (Cm_jv.get "EditorView") "contentAttributes") "of" [| attributes |];
+      (if kind = "latex" then Cm_jv.extension (Lazy.force latex_prose) else Jv.Jarray.create 0) ]
 
 (* TeXpresso's spell checker *)
 
@@ -383,7 +383,7 @@ let add_word t word =
 
 let recheck = lazy (Cm.Effect.define ())
 let redraw = lazy (Cm.Effect.define ())
-let misspelled = lazy (Cm.Decoration.mark (decoration ()) ~class_:"cm-misspelled")
+let misspelled = lazy (Cm_jv.decoration (Cm.Decoration.mark (Cm_jv.to_decoration_api (decoration ())) ~class_:"cm-misspelled"))
 let word_re = Js.re ~flags:"gu" {|[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*|}
 let digit_re = Js.re ~flags:"u" {|[\p{N}_]|}
 
@@ -451,16 +451,18 @@ let custom_spelling t kind =
           p.decorations <- set (List.filter_map (fun w ->
               if wrong t w.word then Some (Jv.call (Lazy.force misspelled) "range" [| Jv.of_int w.from; Jv.of_int w.to_ |]) else None)
               words);
-          Cm.View.dispatch_effects view [ Cm.Effect.of_ (Lazy.force redraw) Jv.null ]
+          Cm.View.dispatch_effects (Cm_jv.to_view view) [ Cm.Effect.signal (Lazy.force redraw) ]
         end) in
   let cls = Jv.callback ~arity:1 (fun view ->
       let o = Jv.obj [||] in
-      let p = { pview = view; decorations = Cm.Decoration.none (decoration ()); timer = 0; destroyed = false; js = o } in
+      let p = { pview = view; decorations = Cm_jv.decoration_set (Cm.Decoration.none (Cm_jv.to_decoration_api (decoration ()))); timer = 0; destroyed = false; js = o } in
       Jv.set o "_ml" (Jv.repr p);
       ignore (Jv.call (Lazy.force instances) "set" [| view; o |]);
       Jv.set o "update" (Jv.callback ~arity:1 (fun u ->
-          if Cm.Update.doc_changed u then p.decorations <- Cm.Decoration.map p.decorations (Cm.Update.changes u);
-          if Cm.Update.doc_changed u || Js.truthy (Jv.get u "viewportChanged")
+          let u = Cm_jv.to_update u in
+          if Cm.Update.doc_changed u then
+            p.decorations <- Cm_jv.decoration_set (Cm.Decoration.map (Cm_jv.to_decoration_set p.decorations) (Cm.Update.changes u));
+          if Cm.Update.doc_changed u || Cm.Update.viewport_changed u
              || List.exists (fun tr -> List.exists (fun e -> Cm.Effect.is e (Lazy.force recheck)) (Cm.Transaction.effects tr))
                (Cm.Update.transactions u) then
             schedule p delay;
@@ -476,9 +478,9 @@ let custom_spelling t kind =
   let theme = Jv.obj [| ".cm-misspelled", Jv.obj [| "textDecoration", Jv.of_string "underline wavy #e5484d";
                                                      "textDecorationSkipInk", Jv.of_string "none";
                                                      "textUnderlineOffset", Jv.of_string "2px" |] |] in
-  Jv.call (Cm.get "ViewPlugin") "fromClass" [| cls; Jv.obj [|
+  Jv.call (Cm_jv.get "ViewPlugin") "fromClass" [| cls; Jv.obj [|
       "decorations", Jv.callback ~arity:1 (fun o -> (Obj.magic (Jv.get o "_ml") : plugin).decorations);
-      "provide", Jv.callback ~arity:1 (fun _ -> Jv.call (Cm.get "EditorView") "baseTheme" [| theme |]) |] |]
+      "provide", Jv.callback ~arity:1 (fun _ -> Jv.call (Cm_jv.get "EditorView") "baseTheme" [| theme |]) |] |]
 
 let misspelled_at view pos =
   let o = Jv.call (Lazy.force instances) "get" [| view |] in

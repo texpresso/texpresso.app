@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
@@ -209,7 +210,7 @@ let key (p : Diagnostics.problem) =
     Diagnostics.field_text p.of_log p.error ]
 
 let update () =
-  let collected = Diagnostics.collect_problems (Tarray.of_jv (diag_shown ())) (decode (log_shown ())) (let m = !fatal_message in if Js.truthy m then Some (Jv.to_jstr m) else None) in
+  let collected = Diagnostics.collect_problems (Tarray.of_jv (diag_shown ())) (decode (log_shown ())) (match !fatal_message with Some m when not (Jstr.is_empty m) -> Some m | _ -> None) in
   problems := List.map (fun (i, (p : Diagnostics.problem)) ->
       i, { p with file = Option.map App_engine.project_file p.file }) collected;
   let all = List.map snd !problems in

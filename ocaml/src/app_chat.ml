@@ -8,11 +8,12 @@
 
 open Brr
 open App
+open App_jv
 
 let max_messages = 500 (* the oldest are dropped beyond *)
 let quote_length = 80
 
-let y () = Cm.get "Y"
+let y () = Cm_jv.get "Y"
 let now () = Jv.to_float (Jv.call (Jv.get Jv.global "Date") "now" [||])
 let date at = Jv.new' (Jv.get Jv.global "Date") [| Jv.of_float at |]
 let time at = Jv.to_jstr (Jv.call (date at) "toLocaleTimeString"
@@ -144,7 +145,7 @@ let go_to place =
         let from = Int.min from len and to_ = Int.min to_ len in
         ignore (Jv.call ed "dispatch" [| Jv.obj [|
             "selection", Jv.obj [| "anchor", Jv.of_int from; "head", Jv.of_int to_ |];
-            "effects", Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int from; Jv.obj [| "y", Jv.of_string "center" |] |];
+            "effects", Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| Jv.of_int from; Jv.obj [| "y", Jv.of_string "center" |] |];
             "userEvent", Jv.of_string "select.chat" |] |]);
         ignore (Jv.call ed "focus" [||]);
         send_cursor ()

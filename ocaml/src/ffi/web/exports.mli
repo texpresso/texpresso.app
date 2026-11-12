@@ -1,0 +1,16 @@
+(** What the page gives JavaScript (globalThis.texpresso_ocaml, see
+    page.ml): functions and objects of the bindings, as values of their
+    own. *)
+
+type t
+(** A value given to JavaScript. *)
+
+val obj : (string * t) list -> t
+(** An object of these fields. *)
+
+val register : string -> t -> unit
+(** [globalThis[name] = x] *)
+
+val of_jv : Jv.t -> t
+(** (for the bindings, and the sections not typed yet: their objects of
+    JavaScript) *)

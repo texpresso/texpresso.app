@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 (* The path of the file open, or null *)
 let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
@@ -16,7 +17,7 @@ let doc () = Jv.get (Jv.get (editor ()) "state") "doc"
 let dispatch o = ignore (Jv.call (editor ()) "dispatch" [| Jv.obj o |])
 let error text = Jv.Error.v text
 let new_promise f = Jv.new' (Jv.get Jv.global "Promise") [| Jv.callback ~arity:1 (fun resolve -> f resolve; Jv.undefined) |]
-let scroll_into_view pos = Jv.call (Cm.get "EditorView") "scrollIntoView" [| pos; Jv.obj [| "y", Jv.of_string "center" |] |]
+let scroll_into_view pos = Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| pos; Jv.obj [| "y", Jv.of_string "center" |] |]
 let panel_pane tab = Option.get (Dom.query (el "feedback-dialog") (Printf.sprintf ".pane[data-tab=%s]" tab))
 let line_number doc pos = Jv.to_int (Jv.get (Jv.call doc "lineAt" [| Jv.of_int pos |]) "number")
 
@@ -313,7 +314,7 @@ let refresh_buttons () = !render_buttons_ref ()
 
 let setup () =
   let ed () = editor () in
-  let r = Review.create ~decoration:(Cm.get "Decoration") ~view_plugin:(Cm.get "ViewPlugin")
+  let r = Review.create ~decoration:(Cm.Decoration.default ()) ~view_plugin:(Cm.View_plugin.default ())
       ~path:(fun () -> Jv.to_jstr (open_path_js ()))
       ~restore:(fun path from to_ text ->
           show_file_keeping_focus (Jv.of_jstr path);

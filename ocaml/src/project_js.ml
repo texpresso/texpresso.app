@@ -63,7 +63,7 @@ let class_js =
 
 let exports =
   let both a b = value a, value b in
-  Jv.obj [|
+  Exports.of_jv @@ Jv.obj [|
     "bring", Jv.callback ~arity:1 (fun o ->
         promise Jv.of_bool (fun () ->
             bring ~record:(value (Jv.get o "record")) ~meta:(value (Jv.get o "meta"))
