@@ -7,7 +7,7 @@
     are incremental: the engine rolls back to the snapshot before the first
     change. Started by engine_worker.ml. *)
 
-val main : Jv.t -> Jv.t -> unit
-(** [main bundles default_bundle]: run, with the bundles of config.js (a
-    Map of JavaScript, name → bundle) and the name of the default one
-    ([worker.js?bundle=NAME] chooses another). *)
+val main : Engine_messages.bundles -> string -> unit
+(** [main bundles default_bundle]: run, with the bundles of config.js and
+    the name of the default one ([worker.js?bundle=NAME] chooses
+    another). *)

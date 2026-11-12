@@ -45,3 +45,9 @@ let status e =
   else None
 
 let throw_if_aborted s = ignore (Jv.call (Brr.Abort.Signal.to_jv s) "throwIfAborted" [||])
+let of_any = function Jv.Error e -> e | e -> Jv.Error.v (Jstr.v (Printexc.to_string e))
+let stack = Jv.Error.stack
+let set_stack e s = Jv.set (Jv.repr e) "stack" (Jv.of_jstr s)
+
+(* (last: Error is the constructor of result above) *)
+exception Error = Jv.Error

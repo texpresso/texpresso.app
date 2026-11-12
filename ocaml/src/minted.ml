@@ -72,17 +72,13 @@ let field o k = match o with Dict d -> find d (v k) | _ -> None
 let truthy = function Some (Str s) -> not (Jstr.is_empty s) | Some _ -> true | None -> false
 
 (* JSON of a value *)
-let rec to_jv = function
-  | Str s -> Jv.of_jstr s
-  | List l -> Jv.of_list to_jv l
+let rec to_json = function
+  | Str s -> Js_json.of_jstr s
+  | List l -> Js_json.of_list (List.map to_json l)
   | Dict d ->
     (* (keys set as strings of JavaScript: any text) *)
-    let o = Jv.obj [||] in
-    List.iter (fun (k, x) -> Jv.set' o k (to_jv x)) (entries (Dict d));
-    o
-let json ?indent x =
-  let args = match indent with Some n -> [| x; Jv.null; Jv.of_int n |] | None -> [| x |] in
-  Jv.to_jstr (Jv.call (Jv.get Jv.global "JSON") "stringify" args)
+    Js_json.obj (List.map (fun (k, x) -> k, to_json x) (entries (Dict d)))
+let json = Js_json.stringify
 
 (* \s of JavaScript *)
 let is_space c =
@@ -132,7 +128,7 @@ let parse_python ?(origins = false) text =
           let hex k =
             let h = slice ~start:!i ~stop:(!i + k) text in
             i := !i + k;
-            Jv.to_jstr (Jv.call (Jv.get Jv.global "String") "fromCodePoint" [| Jv.of_float (Js.parse_int ~radix:16 h) |]) in
+            Js_string.from_code_point (Js.parse_int ~radix:16 h) in
           match Jstr.to_string e with
           | "\n" -> ()
           | "n" -> add (v "\n") | "t" -> add (v "\t") | "r" -> add (v "\r")
@@ -143,8 +139,7 @@ let parse_python ?(origins = false) text =
             if is_octal e then begin
               let o = ref e in
               while len !o < 3 && is_octal (c !i) do o := Jstr.append !o (c !i); incr i done;
-              add (Jv.to_jstr (Jv.call (Jv.get Jv.global "String") "fromCharCode"
-                                 [| Jv.of_float (Js.parse_int ~radix:8 !o) |]))
+              add (Js_string.from_char_code (Js.parse_int ~radix:8 !o))
             end else add (Jstr.append (v "\\") e)
         end;
         loop ()
@@ -410,65 +405,45 @@ let source path =
   | None when Js.Strings.mem unavailable path -> raise (Fail (path ^ ": not available"))
   | None -> raise (Need path)
 
-(* A source fetched: next to the app, or by texpresso_load (path → a
-   promise of its text), which the VS Code extension gives its worker *)
-let fetch_source path : (Jstr.t, Jv.Error.t) result Fut.t =
-  let hook = Jv.get Jv.global "texpresso_load" in
-  if Jv.is_some hook then Fut.map (Result.map Jv.to_jstr) (Js.await_js (Jv.apply hook [| Jv.of_string path |]))
-  else
-    Fut.bind (Js.await_js (Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string (Js.url path) |])) (function
-        | Ok r when Jv.to_bool (Jv.get r "ok") -> Fut.map (Result.map Jv.to_jstr) (Js.await_js (Jv.call r "text" [||]))
-        | Ok r -> Fut.return (Error (Jv.Error.v (Jstr.v (Printf.sprintf "%s: HTTP %d" path (Jv.to_int (Jv.get r "status"))))))
-        | Error e -> Fut.return (Error e))
-
-(* A script (highlight.js, its languages: classic scripts, their globals
-   in the worker's) is run once loaded: by eval, or by texpresso_run_script
-   (its text → a promise), which the VS Code extension gives its worker,
-   whose CSP forbids eval *)
-let run_script text : (unit, Jv.Error.t) result Fut.t =
-  let hook = Jv.get Jv.global "texpresso_run_script" in
-  if Jv.is_some hook then Fut.map (Result.map ignore) (Js.await_js (Jv.apply hook [| Jv.of_jstr text |]))
-  else Fut.return (match Jv.apply (Jv.get Jv.global "eval") [| Jv.of_jstr text |] with
-      | _ -> Ok ()
-      | exception Jv.Error e -> Error e)
-
 let load path : unit Fut.t =
-  let fail e = Brr.Console.warn [ Jv.of_string "minted:"; Jv.Error.message e ]; Js.Strings.replace unavailable path () in
-  Fut.bind (fetch_source path) (function
+  let fail e = Brr.Console.warn [ Jstr.v "minted:"; Js_error.message e ]; Js.Strings.replace unavailable path () in
+  (* (next to the app, or by the hooks the VS Code extension gives its
+     worker: see Scripts) *)
+  Fut.bind (Scripts.fetch_text path) (function
       | Error e -> fail e; Fut.return ()
       | Ok text when String.ends_with ~suffix:".js" path ->
-        Fut.map (function Ok () -> Js.Strings.replace sources path text | Error e -> fail e) (run_script text)
+        Fut.map (function Ok () -> Js.Strings.replace sources path text | Error e -> fail e) (Scripts.run text)
       | Ok text -> Js.Strings.replace sources path text; Fut.return ())
 
 (* (a value made of sources, once they are there: not a lazy, which would
    keep the Need it raised) *)
 let once f = let v = ref None in fun () -> match !v with Some x -> x | None -> let x = f () in v := Some x; x
 
-let parse_json s = Jv.call (Jv.get Jv.global "JSON") "parse" [| Jv.of_jstr s |]
+let parse_json = Js_json.parse
 let lexers = once (fun () -> parse_json (source "minted/lexers.json"))
 let styles = once (fun () -> parse_json (source "minted/styles.json"))
 let loaded_languages = Js.Strings.create 16
 
 (* (a script: run when loaded) *)
 let script path = ignore (source path)
-let hljs = once (fun () -> script "vendor/highlight/highlight.min.js"; Jv.get Jv.global "hljs")
+let hljs = once (fun () -> script "vendor/highlight/highlight.min.js"; Highlight_js.get ())
 
-let warn e = Brr.Console.warn [ Jv.of_string "minted:"; e ]
-let exn_jv = function Jv.Error e -> Jv.repr e | e -> Jv.of_string (Printexc.to_string e)
+let warn e = Brr.Console.warn [ Jstr.v "minted:"; e ]
+let warn_exn = function Js_error.Error e -> warn e | e -> warn (Jstr.v (Printexc.to_string e))
 
 (* The highlight.js language of a Pygments lexer name, loaded: `Plain for
    plain text; `Unknown if unknown *)
 let language name =
   let lex = lexers () in
   let lower = Jstr.lowercased name in
-  let candidates = match Jv.find' (Jv.get lex "lexers") lower with
-    | Some c -> Jv.to_list Jv.to_jstr c
+  let candidates = match Js_json.member (Js_json.get lex "lexers") lower with
+    | Some c -> Js_json.to_jstr_list c
     | None -> [ lower ] in
   if (match candidates with c :: _ -> Js.Str.equal c (v "plaintext") | [] -> false) then `Plain
   else begin
     let h = hljs () in
-    let has c = Js.truthy (Jv.call h "getLanguage" [| Jv.of_jstr c |]) in
-    let files = Jv.to_list Jv.to_jstr (Jv.get lex "languages") in
+    let has c = Highlight_js.has_language h c in
+    let files = Js_json.to_jstr_list (Js_json.get lex "languages") in
     let rec first = function
       | [] -> `Unknown
       | c :: rest ->
@@ -477,7 +452,7 @@ let language name =
           (* (offline, a language never fetched is missing: plain text) *)
           match script ("vendor/highlight/languages/" ^ Jstr.to_string c ^ ".min.js") with
           | exception (Need _ as e) -> raise e
-          | exception e -> warn (exn_jv e); `Unknown
+          | exception e -> warn_exn e; `Unknown
           | () ->
             Js.Strings.replace loaded_languages (Jstr.to_string c) ();
             if has c then `Lang c else first rest
@@ -495,19 +470,18 @@ let tokenize code lang =
   (match lang with
    | None -> Dynarray.add_last out ("Text", code)
    | Some lang ->
-     let result = Jv.call (hljs ()) "highlight"
-         [| Jv.of_jstr code; Jv.obj [| "language", Jv.of_jstr lang; "ignoreIllegals", Jv.true' |] |] in
-     let is_text n = Js.Str.equal (Jv.typeof n) (v "string") in
-     let children n = Jv.to_list Fun.id (Jv.get n "children") in
-     let rec text n = if is_text n then Jv.to_jstr n else Jstr.concat (List.map text (children n)) in
+     let root = Highlight_js.highlight (hljs ()) code ~language:lang in
+     let rec text : Highlight_js.node -> Jstr.t = function
+       | Text s -> s
+       | Scope { children; _ } -> Jstr.concat (List.map text children) in
      let lang_s = Jstr.to_string lang in
      (* type: that of the enclosing scope, as a Pygments type (None: none),
         from the whole text of the scope (numbers, comments); inside strings
         and comments, the scopes keep it *)
-     let rec walk node typ =
-       List.iter (fun child ->
-           if is_text child then begin
-             let s = Jv.to_jstr child in
+     let rec walk children typ =
+       List.iter (fun (child : Highlight_js.node) ->
+           match child with
+           | Text s -> begin
              match typ with
              | Some "Name.Tag" ->
                (* the brackets of a tag: punctuation, as in Pygments *)
@@ -517,17 +491,15 @@ let tokenize code lang =
                  (Js.match_all tag_re s)
              | Some t -> Dynarray.add_last out (t, s)
              | None -> if List.exists (String.equal lang_s) prose then Dynarray.add_last out ("Text", s) else split_plain s out
-           end else begin
-             let scope = Jv.get child "scope" in
-             if (match typ with Some t -> is_comment t || is_string t | None -> false) || not (Js.truthy scope)
-             then walk child typ
-             else
-               let scope = Jv.to_string scope in
-               if List.exists (String.equal scope) containers then walk child None
-               else walk child (Some (scope_type scope (text child) (Some lang_s)))
-           end)
-         (children node) in
-     walk (Jv.get (Jv.get result "_emitter") "rootNode") None);
+           end
+           | Scope { scope; children } ->
+             match scope with
+             | Some scope when not (match typ with Some t -> is_comment t || is_string t | None -> false) ->
+               if List.exists (String.equal scope) containers then walk children None
+               else walk children (Some (scope_type scope (text child) (Some lang_s)))
+             | _ -> walk children typ)
+         children in
+     walk (match root with Scope { children; _ } -> children | Text _ -> []) None);
   Dynarray.to_list out
 
 (* ----------------------------------------------------------------
@@ -579,7 +551,7 @@ let preprocess error code o =
         let flags = "g" ^ (if is o "rangeregexdotall" "true" then "s" else "")
                     ^ (if is o "rangeregexmultiline" "true" then "m" else "") in
         match Brr.Regexp.create ~flags:(v flags) source with
-        | exception Jv.Error _ -> error "Failed to compile \"rangeregex\" regular expression"; false
+        | exception Js_error.Error _ -> error "Failed to compile \"rangeregex\" regular expression"; false
         | re ->
           let matches = Js.match_all re !code in
           let n = Js.parse_int (Option.value (opt o "rangeregexmatchnumber") ~default:(v "1")) in
@@ -892,7 +864,7 @@ let highlight_code (r : request) read_file error warning =
       else if is o "stripnl" "true" then Jstr.append (Js.replace strip_nl_re ~by:"" code) (v "\n")
       else code in
     let lang = try language (Option.value (opt o "lexer") ~default:(v "text"))
-      with Need _ as e -> raise e | e -> warn (exn_jv e); `Unknown in
+      with Need _ as e -> raise e | e -> warn_exn e; `Unknown in
     if (match lang with `Unknown -> true | `Lang _ | `Plain -> false) then
       warning (Printf.sprintf {|Pygments lexer \detokenize{"%s"} is not supported in the browser; the code is not highlighted|}
                          (Jstr.to_string (str (field o "lexer"))));
@@ -915,7 +887,7 @@ let chardef_re = Js.re ~flags:"g" {|\\def\\(PYGZ[a-z]+)\{\\char`(\\.)\}|}
 
 let style_def d error =
   let styles = styles () in
-  match Jv.find' styles (str (field d "style")) with
+  match Js_json.member styles (str (field d "style")) with
   | None ->
     error (Printf.sprintf {|Pygments style \detokenize{"%s"} was not found|} (Jstr.to_string (str (field d "style"))));
     None
@@ -923,10 +895,10 @@ let style_def d error =
     (* The escapes (\def\PYGZob{\char`\{}) made \chardef: the same
        character, typeset at the place of the escape in the highlight (that
        of the character in the code, see places), not in this file *)
-    let t = Js.replace chardef_re ~by:{|\chardef\$1=`$2|} (Jv.to_jstr s) in
+    let t = Js.replace chardef_re ~by:{|\chardef\$1=`$2|} (Js_json.to_jstr s) in
     match get d "commandprefix" with
     | Some p when not (Jstr.is_empty p) && not (Js.Str.equal p (v "PYG")) ->
-      Some (Jv.to_jstr (Jv.call (Jv.of_jstr t) "replaceAll" [| Jv.of_string "PYG"; Jv.of_jstr p |]))
+      Some (Js_string.replace_all t ~sub:(v "PYG") ~by:p)
     | _ -> Some t
 
 (* ----------------------------------------------------------------
@@ -958,7 +930,7 @@ let message_file messages =
   Jstr.concat ~sep:(v "\n") !lines
 
 (* The request of a highlight (JSON) → its highlight, or None *)
-let cache : Jv.t = Jv.new' (Jv.get Jv.global "Map") [||]
+let cache : highlight option Js.Tbl.t = Js.Tbl.create 16
 
 (* The places of a highlight in bytes, for the engine (lio_latexminted): the
    characters of the code at their offsets in the data file, code: (offset
@@ -990,14 +962,12 @@ let places (r : request) (h : highlight) =
     Some { code; text }
   | _ -> None
 
-let index_file md5 d timestamp (files : Jv.t list) =
-  let files = Jv.call (Jv.get Jv.global "Array") "from"
-      [| Jv.new' (Jv.get Jv.global "Set") [| Jv.of_list Fun.id files |] |] in
-  json ~indent:2 (Jv.obj [|
-      "jobname", (match field d "jobname" with Some x -> to_jv x | None -> Jv.undefined);
-      "md5", Jv.of_jstr md5;
-      "timestamp", Js.nullable Jv.of_jstr timestamp;
-      "cachefiles", Jv.call files "sort" [||] |])
+let index_file md5 d timestamp (files : Js_json.t list) =
+  json ~indent:2 (Js_json.obj [
+      v "jobname", (match field d "jobname" with Some x -> to_json x | None -> Js_json.undefined);
+      v "md5", Js_json.of_jstr md5;
+      v "timestamp", (match timestamp with Some t -> Js_json.of_jstr t | None -> Js_json.null);
+      v "cachefiles", Js_json.unique_sorted files ])
 
 (* The files latexminted removes cannot be removed in the engine: they are
    given a comment, which inputs as nothing (an empty file would be an empty
@@ -1096,35 +1066,36 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
                 | Dict d -> Dict { d with items = List.filter (fun (k, _) ->
                     not (List.exists (String.equal (Jstr.to_string k)) [ "jobname"; "timestamp"; "currentfilepath"; "currentfile"; "inputlineno" ])) d.items }
                 | x -> x in
-              let key = Jv.of_jstr (json (to_jv request)) in
+              let key = json (to_json request) in
               let h =
-                if Jv.to_bool (Jv.call cache "has" [| key |]) then (Obj.magic (Jv.call cache "get" [| key |]) : highlight option)
-                else begin
+                match Js.Tbl.find_opt cache key with
+                | Some h -> h
+                | None -> begin
                   let before = List.length messages.errors + List.length messages.warnings in
                   let h =
                     try highlight_code r read_file error warning
                     with
                     | Need _ as e -> raise e
                     | e ->
-                      warn (exn_jv e);
+                      warn_exn e;
                       let message = match e with
-                        | Jv.Error e -> Jv.Error.message e | Fail m -> v m | e -> v (Printexc.to_string e) in
+                        | Js_error.Error e -> Js_error.message e | Fail m -> v m | e -> v (Printexc.to_string e) in
                       error (Printf.sprintf {|Failed due to unexpected error: \detokenize{%s}|}
                                (Jstr.to_string (Js.replace (Js.re ~flags:"g" {|[{}\\]|}) ~by:"" message)));
                       None in
                   (* (not cached when it gave messages: they are given again) *)
                   if List.length messages.errors + List.length messages.warnings = before then
-                    ignore (Jv.call cache "set" [| key; Jv.repr h |]);
+                    Js.Tbl.replace cache key h;
                   h
                 end in
               Option.iter (fun (h : highlight) -> add (plus (field r.d "cachepath") (field r.d "highlightfilename"), h.text, places r h)) h
             | Some c when Js.Str.equal c (v "clean") ->
               let cachepath = str (field r.d "cachepath") in
               let cached = match field r.d "cachefiles" with
-                | Some (List l) -> List.map to_jv l
-                | Some (Str s) -> List.init (len s) (fun i -> Jv.of_jstr (ch s i))
+                | Some (List l) -> List.map to_json l
+                | Some (Str s) -> List.init (len s) (fun i -> Js_json.of_jstr (ch s i))
                 | _ -> [] in
-              let written = List.rev_map (fun (f, _, _) -> Jv.of_jstr (slice ~start:(len cachepath) f)) !files in
+              let written = List.rev_map (fun (f, _, _) -> Js_json.of_jstr (slice ~start:(len cachepath) f)) !files in
               add (Jstr.concat [ cachepath; name ".index.minted" ], index_file md5 r.d timestamp (cached @ written), None)
             | _ -> ())
           (match d with `Batch l -> l | `One r -> [ r ]);

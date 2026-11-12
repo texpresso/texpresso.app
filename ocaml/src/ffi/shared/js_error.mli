@@ -6,6 +6,9 @@ type t = Jv.Error.t
 (** An error of JavaScript (what was thrown: any value), the error of
     [Fut.or_error]. *)
 
+exception Error of t
+(** A JavaScript exception, as js_of_ocaml raises it (Jv.Error). *)
+
 val guard : (unit -> 'a Fut.or_error) -> 'a Fut.or_error
 (** [f ()], an exception of JavaScript it raises as an error. *)
 
@@ -60,3 +63,13 @@ val status : t -> int option
 val throw_if_aborted : Brr.Abort.Signal.t -> unit
 (** [signal.throwIfAborted()]: throws its reason (an AbortError) once
     aborted. *)
+
+val of_any : exn -> t
+(** The error of a JavaScript exception, or an Error with the text of an
+    OCaml exception. *)
+
+val stack : t -> Jstr.t
+(** Its [stack]. *)
+
+val set_stack : t -> Jstr.t -> unit
+(** [e.stack = s] *)
