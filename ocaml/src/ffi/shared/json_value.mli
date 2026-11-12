@@ -19,6 +19,10 @@ val of_bool : bool -> t
 val obj : (string * t) list -> t
 (** An object, its properties in this order. *)
 
+val obj' : (Jstr.t * t) list -> t
+(** An object, its keys set in this order (keys of array indices first, as
+    always in JavaScript). *)
+
 val array : t list -> t
 
 (** {1 Tests} *)
@@ -51,6 +55,10 @@ val get' : t -> Jstr.t -> t
 val field : t -> string -> t
 (** [o?.k] *)
 
+val member : t -> Jstr.t -> t option
+(** [o[k]], None when null or undefined (keys of the prototype included,
+    as in JavaScript). *)
+
 val ( |? ) : t -> t -> t
 (** [x ?? d] *)
 
@@ -78,6 +86,9 @@ val to_int32 : t -> int
 
 val to_list : t -> t list
 (** The elements of an array. *)
+
+val to_jstr_list : t -> Jstr.t list
+(** The strings of an array of strings. *)
 
 val length : t -> int
 (** [a.length] of an array. *)
@@ -113,8 +124,15 @@ val push : t -> t -> unit
 val parse : Jstr.t -> t option
 (** [JSON.parse(s)], None when it is not JSON. *)
 
-val stringify : t -> Jstr.t
-(** [JSON.stringify(x)] *)
+val parse_exn : Jstr.t -> t
+(** [JSON.parse(s)]. @raise Js_error.Error when not JSON. *)
+
+val stringify : ?indent:int -> t -> Jstr.t
+(** [JSON.stringify(x, null, indent)] *)
+
+val unique_sorted : t list -> t
+(** [Array.from(new Set(l)).sort()]: an array without repeats, sorted as
+    strings. *)
 
 (** {1 Of Brr} *)
 

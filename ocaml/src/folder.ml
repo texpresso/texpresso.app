@@ -53,8 +53,6 @@ let upgrade_folder_link link =
     (V.values (V.get link "base"));
   link
 
-let name_of err = Js_more.error_name (Untyped.error err)
-
 let remote handle : Sync.remote =
   let name () = Fs_access.name handle in
   { name;
@@ -86,14 +84,14 @@ let remote handle : Sync.remote =
         ok (Some (stamp_of file)));
     remove = (fun path _ ->
         Fut.map (function
-            | Error err when Option.equal String.equal (Js_more.error_name err) (Some "NotFoundError") -> Ok ()
+            | Error err when Option.equal Js.Str.equal (Js_error.name err) (Some (Jstr.v "NotFoundError")) -> Ok ()
             | r -> r)
           (guard (fun () ->
                let* dir, name = parent_of handle path false in
                let* () = Fs_access.remove_entry dir name in
                ok ())));
     failure = (fun err ->
-        match name_of (Jv.of_error err) with
+        match Option.map Jstr.to_string (Js_error.name err) with
         | Some "NotAllowedError" -> Some "permission"
         | Some "NotFoundError" -> Some "gone"
         | _ -> None);

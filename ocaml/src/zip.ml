@@ -7,7 +7,7 @@ type entries = (Jstr.t * bytes) list
 
 let get = Js.byte
 let length = Tarray.length
-let fail msg = Error (Js_more.error msg)
+let fail msg = Error (Js_error.v (Jstr.v msg))
 
 (* CRC-32 on ints (32 bits in js_of_ocaml), its table in an Int32Array
    (words over 2^30 in arrays are boxed numbers in V8) *)
@@ -23,7 +23,7 @@ let crc32 bytes =
   let table = Lazy.force crc_table in
   let c = ref (-1) in
   for i = 0 to length bytes - 1 do
-    c := Js_more.int32_get table ((!c lxor get bytes i) land 0xff) lxor (!c lsr 8)
+    c := Words.get table ((!c lxor get bytes i) land 0xff) lxor (!c lsr 8)
   done;
   Int32.of_int (!c lxor -1)
 
@@ -32,12 +32,12 @@ let deflate bytes : bytes option Fut.or_error =
   else Fut.map (Result.map Option.some) (Compression_streams.compress Deflate_raw bytes)
 
 (* MS-DOS date and time *)
-let dos_time (d : Js_more.local_time) =
+let dos_time (d : Js_date.local_time) =
   (d.hours lsl 11 lor d.minutes lsl 5 lor d.seconds asr 1,
    (d.year - 1980) lsl 9 lor (d.month + 1) lsl 5 lor d.day)
 
 let make_zip (entries : entries) : Blob.t Fut.or_error =
-  let time, day = dos_time (Js_more.local_time ()) in
+  let time, day = dos_time (Js_date.local_time ()) in
   let open Fut.Result_syntax in
   let rec loop entries parts central offset =
     match entries with
@@ -86,7 +86,7 @@ let make_zip (entries : entries) : Blob.t Fut.or_error =
   Tarray.Data_view.set_uint16_le view 10 n;
   Tarray.Data_view.set_uint32_le view 12 (Int32.of_int size);
   Tarray.Data_view.set_uint32_le view 16 (Int32.of_int offset);
-  Js_more.blob ~type':(Jstr.v "application/zip") (parts @ central @ [end_])
+  Uint8.to_blob ~type':(Jstr.v "application/zip") (parts @ central @ [end_])
 
 let decompress = Compression_streams.decompress
 let inflate = decompress Deflate_raw

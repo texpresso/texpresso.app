@@ -9,7 +9,7 @@ let str (x : Jv.t) = Jv.to_jstr x
 let value = Untyped.value
 let encoder = lazy (Jv.new' (Jv.get Jv.global "TextEncoder") [||])
 
-let promise ok f = Fut.to_promise ~ok (Js_more.guard f)
+let promise ok f = Fut.to_promise ~ok (Js_error.guard f)
 let undefined () = Jv.undefined
 let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 let pairs v f = List.map (fun p -> f (Jv.Jarray.get p 0) (Jv.Jarray.get p 1)) (Jv.to_list Fun.id v)

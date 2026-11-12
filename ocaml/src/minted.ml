@@ -73,12 +73,12 @@ let truthy = function Some (Str s) -> not (Jstr.is_empty s) | Some _ -> true | N
 
 (* JSON of a value *)
 let rec to_json = function
-  | Str s -> Js_json.of_jstr s
-  | List l -> Js_json.of_list (List.map to_json l)
+  | Str s -> Json_value.of_jstr s
+  | List l -> Json_value.array (List.map to_json l)
   | Dict d ->
     (* (keys set as strings of JavaScript: any text) *)
-    Js_json.obj (List.map (fun (k, x) -> k, to_json x) (entries (Dict d)))
-let json = Js_json.stringify
+    Json_value.obj' (List.map (fun (k, x) -> k, to_json x) (entries (Dict d)))
+let json = Json_value.stringify
 
 (* \s of JavaScript *)
 let is_space c =
@@ -419,7 +419,7 @@ let load path : unit Fut.t =
    keep the Need it raised) *)
 let once f = let v = ref None in fun () -> match !v with Some x -> x | None -> let x = f () in v := Some x; x
 
-let parse_json = Js_json.parse
+let parse_json = Json_value.parse_exn
 let lexers = once (fun () -> parse_json (source "minted/lexers.json"))
 let styles = once (fun () -> parse_json (source "minted/styles.json"))
 let loaded_languages = Js.Strings.create 16
@@ -436,14 +436,14 @@ let warn_exn = function Js_error.Error e -> warn e | e -> warn (Jstr.v (Printexc
 let language name =
   let lex = lexers () in
   let lower = Jstr.lowercased name in
-  let candidates = match Js_json.member (Js_json.get lex "lexers") lower with
-    | Some c -> Js_json.to_jstr_list c
+  let candidates = match Json_value.member (Json_value.get lex "lexers") lower with
+    | Some c -> Json_value.to_jstr_list c
     | None -> [ lower ] in
   if (match candidates with c :: _ -> Js.Str.equal c (v "plaintext") | [] -> false) then `Plain
   else begin
     let h = hljs () in
     let has c = Highlight_js.has_language h c in
-    let files = Js_json.to_jstr_list (Js_json.get lex "languages") in
+    let files = Json_value.to_jstr_list (Json_value.get lex "languages") in
     let rec first = function
       | [] -> `Unknown
       | c :: rest ->
@@ -887,7 +887,7 @@ let chardef_re = Js.re ~flags:"g" {|\\def\\(PYGZ[a-z]+)\{\\char`(\\.)\}|}
 
 let style_def d error =
   let styles = styles () in
-  match Js_json.member styles (str (field d "style")) with
+  match Json_value.member styles (str (field d "style")) with
   | None ->
     error (Printf.sprintf {|Pygments style \detokenize{"%s"} was not found|} (Jstr.to_string (str (field d "style"))));
     None
@@ -895,7 +895,7 @@ let style_def d error =
     (* The escapes (\def\PYGZob{\char`\{}) made \chardef: the same
        character, typeset at the place of the escape in the highlight (that
        of the character in the code, see places), not in this file *)
-    let t = Js.replace chardef_re ~by:{|\chardef\$1=`$2|} (Js_json.to_jstr s) in
+    let t = Js.replace chardef_re ~by:{|\chardef\$1=`$2|} (Json_value.as_jstr s) in
     match get d "commandprefix" with
     | Some p when not (Jstr.is_empty p) && not (Js.Str.equal p (v "PYG")) ->
       Some (Js_string.replace_all t ~sub:(v "PYG") ~by:p)
@@ -962,12 +962,12 @@ let places (r : request) (h : highlight) =
     Some { code; text }
   | _ -> None
 
-let index_file md5 d timestamp (files : Js_json.t list) =
-  json ~indent:2 (Js_json.obj [
-      v "jobname", (match field d "jobname" with Some x -> to_json x | None -> Js_json.undefined);
-      v "md5", Js_json.of_jstr md5;
-      v "timestamp", (match timestamp with Some t -> Js_json.of_jstr t | None -> Js_json.null);
-      v "cachefiles", Js_json.unique_sorted files ])
+let index_file md5 d timestamp (files : Json_value.t list) =
+  json ~indent:2 (Json_value.obj' [
+      v "jobname", (match field d "jobname" with Some x -> to_json x | None -> Json_value.undefined);
+      v "md5", Json_value.of_jstr md5;
+      v "timestamp", (match timestamp with Some t -> Json_value.of_jstr t | None -> Json_value.null);
+      v "cachefiles", Json_value.unique_sorted files ])
 
 (* The files latexminted removes cannot be removed in the engine: they are
    given a comment, which inputs as nothing (an empty file would be an empty
@@ -1093,9 +1093,9 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
               let cachepath = str (field r.d "cachepath") in
               let cached = match field r.d "cachefiles" with
                 | Some (List l) -> List.map to_json l
-                | Some (Str s) -> List.init (len s) (fun i -> Js_json.of_jstr (ch s i))
+                | Some (Str s) -> List.init (len s) (fun i -> Json_value.of_jstr (ch s i))
                 | _ -> [] in
-              let written = List.rev_map (fun (f, _, _) -> Js_json.of_jstr (slice ~start:(len cachepath) f)) !files in
+              let written = List.rev_map (fun (f, _, _) -> Json_value.of_jstr (slice ~start:(len cachepath) f)) !files in
               add (Jstr.concat [ cachepath; name ".index.minted" ], index_file md5 r.d timestamp (cached @ written), None)
             | _ -> ())
           (match d with `Batch l -> l | `One r -> [ r ]);

@@ -11,6 +11,10 @@ let of_float = Jv.of_float
 let of_bool = Jv.of_bool
 let obj l = Jv.obj (Array.of_list l)
 let array l = Jv.of_list Fun.id l
+let obj' fields =
+  let o = Jv.obj [||] in
+  List.iter (fun (k, x) -> Jv.set' o k x) fields;
+  o
 
 let is_none = Jv.is_none
 let is_undefined = Jv.is_undefined
@@ -25,6 +29,7 @@ let equal_jstr x s = Jv.strict_equal x (Jv.of_jstr s)
 let get o k = Jv.get o k
 let get' o k = Jv.get' o k
 let field o k = if Jv.is_none o then Jv.undefined else Jv.get o k
+let member o k = Jv.find' o k
 let ( |? ) x d = if Jv.is_none x then d else x
 let string x = if is_string x then Some (Jv.to_jstr x) else None
 let as_jstr = Jv.to_jstr
@@ -34,6 +39,7 @@ let text x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
 let number x = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| x |])
 let to_int32 x = Js.to_int32 x
 let to_list a = Jv.to_list Fun.id a
+let to_jstr_list a = Jv.to_list Jv.to_jstr a
 let length a = Jv.Jarray.length a
 let nth a i = Jv.Jarray.get a i
 let keys o = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Object") "keys" [| o |])
@@ -47,7 +53,13 @@ let push a x = ignore (Jv.call a "push" [| x |])
 
 let json = lazy (Jv.get Jv.global "JSON")
 let parse s = try Some (Jv.call (Lazy.force json) "parse" [| Jv.of_jstr s |]) with Jv.Error _ -> None
-let stringify x = Jv.to_jstr (Jv.call (Lazy.force json) "stringify" [| x |])
+let parse_exn s = Jv.call (Lazy.force json) "parse" [| Jv.of_jstr s |]
+let stringify ?indent x =
+  let args = match indent with Some n -> [| x; Jv.null; Jv.of_int n |] | None -> [| x |] in
+  Jv.to_jstr (Jv.call (Lazy.force json) "stringify" args)
+let unique_sorted l =
+  Jv.call (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.new' (Jv.get Jv.global "Set") [| Jv.of_list Fun.id l |] |])
+    "sort" [||]
 
 let of_json x = x
 let to_json x = x

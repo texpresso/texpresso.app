@@ -137,7 +137,7 @@ let skip_operands r op version on_font_def =
 let bp_per = [ "pt", 72. /. 72.27; "bp", 1.; "in", 72.; "cm", 72. /. 2.54; "mm", 72. /. 25.4;
                "pc", 12. *. 72. /. 72.27; "dd", 1238. /. 1157. *. 72. /. 72.27;
                "cc", 12. *. 1238. /. 1157. *. 72. /. 72.27; "sp", 72. /. 72.27 /. 65536. ]
-let parse_float = Js_lib.parse_float
+let parse_float = Js_number.parse_float
 let true_re = Js.re "^true"
 let to_bp value unit =
   let unit = Jstr.to_string (Js.replace true_re ~by:"" unit) in
@@ -350,9 +350,9 @@ let common_prefix (a : bytes) (b : bytes) =
   let i = ref 0 in
   (* Compare 4 bytes at a time when the arrays allow it *)
   if Brr.Tarray.byte_offset a mod 4 = 0 && Brr.Tarray.byte_offset b mod 4 = 0 then begin
-    let a32 = Js_lib.Words.of_bytes a (n lsr 2) and b32 = Js_lib.Words.of_bytes b (n lsr 2) in
+    let a32 = Words.of_bytes a (n lsr 2) and b32 = Words.of_bytes b (n lsr 2) in
     let m = n lsr 2 in
-    while !i < m && Js_lib.Words.get a32 !i = Js_lib.Words.get b32 !i do incr i done;
+    while !i < m && Words.get a32 !i = Words.get b32 !i do incr i done;
     i := !i lsl 2
   end;
   while !i < n && get_u8 a !i = get_u8 b !i do incr i done;
