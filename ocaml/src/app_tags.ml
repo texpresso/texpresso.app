@@ -97,7 +97,7 @@ let write_clipboard text : bool Fut.t =
   Fut.map (function
       | Ok _ -> true
       | Error _ -> notify_error "The browser refused to copy: use the keyboard (Ctrl+C) instead"; false)
-    (Sync.guard (fun () -> Sync.await_js (Jv.call (clipboard ()) "writeText" [| Jv.of_jstr text |])))
+    (Sync.guard (fun () -> Js_error.await (Jv.call (clipboard ()) "writeText" [| Jv.of_jstr text |])))
 let editing = [
   "cut", (fun () -> let t = selected_text () in
            if not (Jstr.is_empty t) then
@@ -107,7 +107,7 @@ let editing = [
       ignore (Fut.map (function
           | Ok text -> replace_selection (Jv.to_jstr text) "input.paste"
           | Error _ -> notify_error "The browser refused to paste: use the keyboard (Ctrl+V) instead")
-          (Sync.guard (fun () -> Sync.await_js (Jv.call (clipboard ()) "readText" [||])))));
+          (Sync.guard (fun () -> Js_error.await (Jv.call (clipboard ()) "readText" [||])))));
   "undo", (fun () -> ignore (run_key [ "Mod-z" ]));
   "redo", (fun () -> ignore (run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ]));
   "selectAll", (fun () -> ignore (run_key [ "Mod-a" ])) ]

@@ -60,7 +60,7 @@ let spell_files () : Jstr.t list Fut.t =
             | Some d -> [ file d ]
             | None -> (match dicts with d :: _ -> [ file d ] | [] -> []) in
         List.fold_left (fun acc f -> if List.exists (Js.Str.equal f) acc then acc else acc @ [ f ]) [] files)
-    (Sync.await_js (dictionary_list ()))
+    (Js_error.await (dictionary_list ()))
 
 let no_dictionaries = ref false
 let use_spell_languages () =

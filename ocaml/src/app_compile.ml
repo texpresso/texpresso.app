@@ -234,7 +234,7 @@ let rec compile () : unit Fut.t =
         change_start := now ();
         idle_ms := 0.;
         set_status "busy" (v "Compiling…");
-        Fut.bind (Sync.await_js (run name)) (fun r ->
+        Fut.bind (Js_error.await (run name)) (fun r ->
             let result, failure = match r with
               | Ok result -> result, None
               | Error err ->
@@ -261,7 +261,7 @@ let rec compile () : unit Fut.t =
                     | None ->
                       report ~error:true (Jstr.concat [ v "Stopped after "; v (ms_text ()); v ": ";
                                                         (match tex_error with Some e -> e | None -> str fatal) ]))
-                  (Sync.await_js (schedule_render ()))
+                  (Js_error.await (schedule_render ()))
               end else Fut.return () in
             Fut.bind failed (fun () -> if !dirty then compile () else (notify_idle (); Fut.return ())))
       end
@@ -298,7 +298,7 @@ let on_done () =
        | Some e -> report ~error:true (Jstr.concat [ v (Printf.sprintf "%d page(s) in %d ms, with errors: " count (int_of_float ms)); e ])
        | None -> report (v (Printf.sprintf "%d page(s) in %d ms" count (int_of_float ms))));
       notify_idle ())
-      (Sync.await_js (schedule_render ())))
+      (Js_error.await (schedule_render ())))
 
 (* Low power mode: the pages up to page done, the engine waits for a later
    one to be shown *)
@@ -311,7 +311,7 @@ let on_shown page =
       report ~error (Jstr.concat [ v (Printf.sprintf "%d page(s) in %s; low power: the next ones as you scroll" (page + 1) (ms_text ()));
                                    tex_error_suffix ", with errors: " ]);
       notify_idle ())
-      (Sync.await_js (schedule_render ())))
+      (Js_error.await (schedule_render ())))
 
 (* The engine seems to loop, it waits for a change. *)
 let on_paused () =
@@ -322,7 +322,7 @@ let on_paused () =
                                         (match App_engine.first_error () with Some e -> Jstr.concat [ v " ("; e; v ")" ] | None -> Jstr.empty);
                                         v "; waiting for an edit" ]);
       notify_idle ())
-      (Sync.await_js (schedule_render ())))
+      (Js_error.await (schedule_render ())))
 
 (* Fatal error: the engine waits for a change, then rolls back. *)
 let on_failed message =
@@ -335,7 +335,7 @@ let on_failed message =
                                         (match App_engine.first_error () with Some e -> e | None -> str message);
                                         v "; waiting for an edit" ]);
       notify_idle ())
-      (Sync.await_js (schedule_render ())))
+      (Js_error.await (schedule_render ())))
 
 (* Resolves once all changes have been compiled and rendered. *)
 let idle () =
@@ -360,9 +360,9 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
           (* In low power mode, the whole document (a stop at the pages shown
              may have been said before the worker heard it: asked again) *)
           if low_power () then want_whole ();
-          let* _ = Sync.await_js (idle ()) in
+          let* _ = Js_error.await (idle ()) in
           let rec whole () =
-            if !shown_at >= 0 then begin want_whole (); let* _ = Sync.await_js (idle ()) in whole () end else ok () in
+            if !shown_at >= 0 then begin want_whole (); let* _ = Js_error.await (idle ()) in whole () end else ok () in
           let* () = whole () in
           if dvi.length = 0 || not (Js.truthy !worker) then begin
             notify_error (v "Nothing to download yet: no page");
@@ -374,7 +374,7 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
                the XDV of the other engines can have) *)
             let data = Output.data dvi in
             let xdv = Tarray.to_jv (Tarray.slice (if clock_out.length > 0 then Xdv.strip_tags data else data)) in
-            let* result = Sync.await_js (new_promise (fun resolve _ ->
+            let* result = Js_error.await (new_promise (fun resolve _ ->
                 exported := Some (fun r -> ignore (Jv.apply resolve [| r |]));
                 post_message ~transfer:[ Jv.get xdv "buffer" ]
                   (Jv.obj [| "cmd", Jv.of_string "export"; "id", Jv.of_int !next_id; "xdv", xdv |]))) in

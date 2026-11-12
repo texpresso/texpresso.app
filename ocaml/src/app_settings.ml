@@ -72,7 +72,7 @@ let set_keys () : unit Fut.t =
             Console.warn [ Jv.repr err ];
             notify ~is_error:true ((v "Vim keys could not be loaded: check the connection."));
             false)
-        (Sync.await_js (Js.import' (Jv.of_string "vendor/codemirror/vim.js")))
+        (Js_error.await (Js.import' (Jv.of_string "vendor/codemirror/vim.js")))
     else Fut.return true in
   Fut.map (fun go ->
       if go then begin
