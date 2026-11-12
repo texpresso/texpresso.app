@@ -281,6 +281,16 @@ let show_pages context bundle =
       (* (tests, once the pages are there: the cursor on line 3, then
          texpresso.testEdit inserted, then the outline and the cache) *)
       let tested = ref "" in
+      let insert edits =
+        let edit = Jv.new' (Jv.get vscode "WorkspaceEdit") [||] in
+        List.iter (fun (at, text) -> ignore (call edit "insert" [| Jv.get doc "uri"; at; str text |])) edits;
+        ignore_promise (call workspace "applyEdit" [| edit |]) in
+      (* (after minted: LuaLaTeX asked for, when the bundle has it) *)
+      let ask_lualatex () =
+        if truthy (Jv.get bundle "luatexFormat") then begin
+          tested := "lualatex";
+          insert [ position 0 0, "% !TEX program = lualatex\n" ]
+        end else tested := "done" in
       let test_step text =
         let test = config "testEdit" in
         let pages = Jv.to_bool (call (str text) "includes" [| str "page(s)" |]) in
@@ -299,6 +309,9 @@ let show_pages context bundle =
                let list = match r with Ok l when Jv.is_some l -> to_list l | _ -> [] in
                set_status ("outline: " ^ String.concat ", " (List.map names list)) folder;
                post [| "type", str "cache" |])
+        end else if truthy test && pages && !tested = "minted" then begin
+          set_status ("minted: " ^ text) folder;
+          ask_lualatex ()
         end else if truthy test && pages && !tested = "lualatex" then begin
           tested := "done";
           set_status ("lualatex: " ^ text) folder
@@ -321,13 +334,13 @@ let show_pages context bundle =
                  send_cursor (Jv.get window "activeTextEditor"))
            | "reveal" ->
              reveal folder column m;
-             (* (tests, after the click: LuaLaTeX asked for, when the
-                bundle has it) *)
-             if truthy (config "testEdit") && !tested = "outline" && truthy (Jv.get bundle "luatexFormat") then begin
-               tested := "lualatex";
-               let edit = Jv.new' (Jv.get vscode "WorkspaceEdit") [||] in
-               ignore (call edit "insert" [| Jv.get doc "uri"; position 0 0; str "% !TEX program = lualatex\n" |]);
-               ignore_promise (call workspace "applyEdit" [| edit |])
+             (* (tests, after the click: a listing of minted) *)
+             if truthy (config "testEdit") && !tested = "outline" then begin
+               tested := "minted";
+               let stop = Jv.to_int (call (call doc "getText" [||]) "indexOf" [| str {|\end{document}|} |]) in
+               insert [ position 1 0, "\\usepackage{minted}\n";
+                        call doc "positionAt" [| Jv.of_int stop |],
+                        "\\begin{minted}{python}\ndef f(x):\n    return x + 1\n\\end{minted}\n" ]
              end
            | "outline" -> outline_received folder (Jv.get m "entries")
            | "problems" ->

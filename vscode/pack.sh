@@ -13,8 +13,10 @@
 # made for that build of the engine: they go together. The bundle's files
 # are read from where config.js says (CORS: any origin, see
 # deploy/deploy.sh setup). From this tree: the engine's worker
-# (ocaml-worker.js, as the view: make -C ../ocaml vscode), and the page's
-# scripts (vendor/opentype.module.js, vendor/pdfjs/).
+# (ocaml-worker.js, as the view: make -C ../ocaml vscode), the page's
+# scripts (vendor/opentype.module.js, vendor/pdfjs/), and the sources of
+# minted (minted/, vendor/highlight/: the worker asks the page for those it
+# needs).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(dirname "$HERE")
@@ -28,7 +30,9 @@ mkdir -p "$OUT/vendor"
 cp -L "$APP/dxetex-bin-jspi.js" "$APP/dxetex-bin-jspi.wasm" "$OUT/"
 cp -L "$REPO/app/ocaml-worker.js" "$OUT/"
 cp -L "$REPO/app/vendor/opentype.module.js" "$OUT/vendor/"
-cp -rL "$REPO/app/vendor/pdfjs" "$OUT/vendor/"
+cp -rL "$REPO/app/vendor/pdfjs" "$REPO/app/vendor/highlight" "$OUT/vendor/"
+mkdir -p "$OUT/minted"
+cp -L "$REPO/app/minted/lexers.json" "$REPO/app/minted/styles.json" "$OUT/minted/"
 
 # The default bundle, its addresses absolute (config.js resolves them
 # against its own address: given BASE)

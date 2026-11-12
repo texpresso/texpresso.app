@@ -393,25 +393,65 @@ let split_plain text out =
     (Js.match_all plain text)
 
 (* ----------------------------------------------------------------
-   The sources: synchronous requests, which the worker allows (the engine
-   waits for the answer) *)
+   The sources (minted/*.json, highlight.js and its languages), by their
+   path in the app: a run needing one not loaded yet raises Need, and the
+   worker loads it then runs again (the engine waits: host_minted is a
+   suspending import of JSPI, see worker.ml). One that could not be loaded
+   (offline, never fetched) fails: the code is not highlighted. *)
 
-let load_text url =
-  let x = Jv.new' (Jv.get Jv.global "XMLHttpRequest") [||] in
-  ignore (Jv.call x "open" [| Jv.of_string "GET"; Jv.of_string url; Jv.false' |]);
-  ignore (Jv.call x "send" [||]);
-  let status = Jv.to_int (Jv.get x "status") in
-  if status <> 200 && status <> 0 then Jv.throw (Jstr.v (Printf.sprintf "%s: HTTP %d" url status));
-  Jv.to_jstr (Jv.get x "responseText")
+exception Need of string
+
+let sources : Jstr.t Js.Strings.t = Js.Strings.create 8
+let unavailable : unit Js.Strings.t = Js.Strings.create 8
+
+let source path =
+  match Js.Strings.find_opt sources path with
+  | Some text -> text
+  | None when Js.Strings.mem unavailable path -> raise (Fail (path ^ ": not available"))
+  | None -> raise (Need path)
+
+(* A source fetched: next to the app, or by texpresso_load (path → a
+   promise of its text), which the VS Code extension gives its worker *)
+let fetch_source path : (Jstr.t, Jv.Error.t) result Fut.t =
+  let hook = Jv.get Jv.global "texpresso_load" in
+  if Jv.is_some hook then Fut.map (Result.map Jv.to_jstr) (Js.await_js (Jv.apply hook [| Jv.of_string path |]))
+  else
+    Fut.bind (Js.await_js (Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string (Js.url path) |])) (function
+        | Ok r when Jv.to_bool (Jv.get r "ok") -> Fut.map (Result.map Jv.to_jstr) (Js.await_js (Jv.call r "text" [||]))
+        | Ok r -> Fut.return (Error (Jv.Error.v (Jstr.v (Printf.sprintf "%s: HTTP %d" path (Jv.to_int (Jv.get r "status"))))))
+        | Error e -> Fut.return (Error e))
+
+(* A script (highlight.js, its languages: classic scripts, their globals
+   in the worker's) is run once loaded: by eval, or by texpresso_run_script
+   (its text → a promise), which the VS Code extension gives its worker,
+   whose CSP forbids eval *)
+let run_script text : (unit, Jv.Error.t) result Fut.t =
+  let hook = Jv.get Jv.global "texpresso_run_script" in
+  if Jv.is_some hook then Fut.map (Result.map ignore) (Js.await_js (Jv.apply hook [| Jv.of_jstr text |]))
+  else Fut.return (match Jv.apply (Jv.get Jv.global "eval") [| Jv.of_jstr text |] with
+      | _ -> Ok ()
+      | exception Jv.Error e -> Error e)
+
+let load path : unit Fut.t =
+  let fail e = Brr.Console.warn [ Jv.of_string "minted:"; Jv.Error.message e ]; Js.Strings.replace unavailable path () in
+  Fut.bind (fetch_source path) (function
+      | Error e -> fail e; Fut.return ()
+      | Ok text when String.ends_with ~suffix:".js" path ->
+        Fut.map (function Ok () -> Js.Strings.replace sources path text | Error e -> fail e) (run_script text)
+      | Ok text -> Js.Strings.replace sources path text; Fut.return ())
+
+(* (a value made of sources, once they are there: not a lazy, which would
+   keep the Need it raised) *)
+let once f = let v = ref None in fun () -> match !v with Some x -> x | None -> let x = f () in v := Some x; x
 
 let parse_json s = Jv.call (Jv.get Jv.global "JSON") "parse" [| Jv.of_jstr s |]
-let lexers = lazy (parse_json (load_text (Js.url "minted/lexers.json")))
-let styles = lazy (parse_json (load_text (Js.url "minted/styles.json")))
+let lexers = once (fun () -> parse_json (source "minted/lexers.json"))
+let styles = once (fun () -> parse_json (source "minted/styles.json"))
 let loaded_languages = Js.Strings.create 16
 
-(* (a classic script: its globals in the worker's) *)
-let eval text = ignore (Jv.apply (Jv.get Jv.global "eval") [| Jv.of_jstr text |])
-let hljs = lazy (eval (load_text (Js.url "vendor/highlight/highlight.min.js")); Jv.get Jv.global "hljs")
+(* (a script: run when loaded) *)
+let script path = ignore (source path)
+let hljs = once (fun () -> script "vendor/highlight/highlight.min.js"; Jv.get Jv.global "hljs")
 
 let warn e = Brr.Console.warn [ Jv.of_string "minted:"; e ]
 let exn_jv = function Jv.Error e -> Jv.repr e | e -> Jv.of_string (Printexc.to_string e)
@@ -419,14 +459,14 @@ let exn_jv = function Jv.Error e -> Jv.repr e | e -> Jv.of_string (Printexc.to_s
 (* The highlight.js language of a Pygments lexer name, loaded: `Plain for
    plain text; `Unknown if unknown *)
 let language name =
-  let lex = Lazy.force lexers in
+  let lex = lexers () in
   let lower = Jstr.lowercased name in
   let candidates = match Jv.find' (Jv.get lex "lexers") lower with
     | Some c -> Jv.to_list Jv.to_jstr c
     | None -> [ lower ] in
   if (match candidates with c :: _ -> Js.Str.equal c (v "plaintext") | [] -> false) then `Plain
   else begin
-    let h = Lazy.force hljs in
+    let h = hljs () in
     let has c = Js.truthy (Jv.call h "getLanguage" [| Jv.of_jstr c |]) in
     let files = Jv.to_list Jv.to_jstr (Jv.get lex "languages") in
     let rec first = function
@@ -435,7 +475,8 @@ let language name =
         if has c then `Lang c
         else if List.exists (Js.Str.equal c) files && not (Js.Strings.mem loaded_languages (Jstr.to_string c)) then begin
           (* (offline, a language never fetched is missing: plain text) *)
-          match eval (load_text (Js.url ("vendor/highlight/languages/" ^ Jstr.to_string c ^ ".min.js"))) with
+          match script ("vendor/highlight/languages/" ^ Jstr.to_string c ^ ".min.js") with
+          | exception (Need _ as e) -> raise e
           | exception e -> warn (exn_jv e); `Unknown
           | () ->
             Js.Strings.replace loaded_languages (Jstr.to_string c) ();
@@ -454,7 +495,7 @@ let tokenize code lang =
   (match lang with
    | None -> Dynarray.add_last out ("Text", code)
    | Some lang ->
-     let result = Jv.call (Lazy.force hljs) "highlight"
+     let result = Jv.call (hljs ()) "highlight"
          [| Jv.of_jstr code; Jv.obj [| "language", Jv.of_jstr lang; "ignoreIllegals", Jv.true' |] |] in
      let is_text n = Js.Str.equal (Jv.typeof n) (v "string") in
      let children n = Jv.to_list Fun.id (Jv.get n "children") in
@@ -851,7 +892,7 @@ let highlight_code (r : request) read_file error warning =
       else if is o "stripnl" "true" then Jstr.append (Js.replace strip_nl_re ~by:"" code) (v "\n")
       else code in
     let lang = try language (Option.value (opt o "lexer") ~default:(v "text"))
-      with e -> warn (exn_jv e); `Unknown in
+      with Need _ as e -> raise e | e -> warn (exn_jv e); `Unknown in
     if (match lang with `Unknown -> true | `Lang _ | `Plain -> false) then
       warning (Printf.sprintf {|Pygments lexer \detokenize{"%s"} is not supported in the browser; the code is not highlighted|}
                          (Jstr.to_string (str (field o "lexer"))));
@@ -873,7 +914,7 @@ let highlight_code (r : request) read_file error warning =
 let chardef_re = Js.re ~flags:"g" {|\\def\\(PYGZ[a-z]+)\{\\char`(\\.)\}|}
 
 let style_def d error =
-  let styles = Lazy.force styles in
+  let styles = styles () in
   match Jv.find' styles (str (field d "style")) with
   | None ->
     error (Printf.sprintf {|Pygments style \detokenize{"%s"} was not found|} (Jstr.to_string (str (field d "style"))));
@@ -1062,7 +1103,9 @@ let run (args : Jstr.t array) (data : Jstr.t option) read_file =
                   let before = List.length messages.errors + List.length messages.warnings in
                   let h =
                     try highlight_code r read_file error warning
-                    with e ->
+                    with
+                    | Need _ as e -> raise e
+                    | e ->
                       warn (exn_jv e);
                       let message = match e with
                         | Jv.Error e -> Jv.Error.message e | Fail m -> v m | e -> v (Printexc.to_string e) in

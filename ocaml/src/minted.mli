@@ -34,8 +34,17 @@
     backslash). *)
 type places = { code : (int * int * int) list; text : (int * int * int * bool) list }
 
+(** A source missing for the run (minted/*.json, highlight.js, one of
+    its languages: a path in the app): load it, then run again. *)
+exception Need of string
+
+(** [load path]: a source fetched (next to the app, or by the
+    texpresso_load of the worker: see the VS Code extension), or noted as
+    unavailable (a run then goes without it). *)
+val load : string -> unit Fut.t
+
 (** [run args data read_file]: args, the arguments of latexminted; data,
     the text of _MD5.data.minted (None if missing); read_file name, a file
     of the user, or None. The status and the files to write (name, text,
-    the places of a highlight). *)
+    the places of a highlight). Raises Need. *)
 val run : Jstr.t array -> Jstr.t option -> (Jstr.t -> Jstr.t option) -> int * (Jstr.t * Jstr.t * places option) list
