@@ -191,3 +191,7 @@ let export api =
         Js.getter self "local" (fun () -> local_to_jv (api.get_local t));
         self);
   |]
+
+(* B2 group 4: sharing *)
+
+let expires s = Jv.to_float (Jv.call (Jv.new' (Jv.get Jv.global "Date") [| Jv.get s "expires" |]) "getTime" [||])

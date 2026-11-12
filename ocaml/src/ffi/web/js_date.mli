@@ -15,3 +15,9 @@ val time : float -> Jstr.t
 val day : float -> Jstr.t
 (** The day of a time ([toLocaleDateString]: short weekday, day, short
     month). *)
+
+(* B2 group 4: the chat *)
+
+val date : float -> Jstr.t
+(** The date of a time as the browser writes it by default
+    ([toLocaleDateString()]). *)

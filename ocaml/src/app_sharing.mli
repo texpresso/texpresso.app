@@ -20,7 +20,7 @@ val stop_sharing : unit -> unit Fut.or_error
 val show_authors : bool ref
 (** Who wrote what: the text of the others underlined with their color *)
 
-val example : Jv.t ref
+val example : Jstr.t option ref
 (** The text of the example a new project starts with, as seeded *)
 
 val seed : unit -> unit Fut.or_error

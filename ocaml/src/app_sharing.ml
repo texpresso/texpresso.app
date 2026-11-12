@@ -2,7 +2,6 @@
 
 open Brr
 open App
-open App_jv
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
@@ -12,13 +11,16 @@ let others_before = ref []
 let keep_declined = ref false
 
 let is_shared () = Option.is_some (shared ())
-let users () = match shared () with Some sh -> List.map Collab_protocol.User.to_jv (Collab.users sh) | None -> []
-let name u = str (Jv.get u "name")
-let self u = Js.truthy (Jv.get u "self")
+let users () = match shared () with Some sh -> Collab.users sh | None -> []
+let name = Collab_protocol.User.name
+let self = Collab_protocol.user_self
 let notify_error text = notify ~is_error:true text
-let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_string text |])
+let confirm text = Dom_more.confirm (v text)
 let share_dialog () = el "share-dialog"
 let refresh_authors () = Authors.refresh_authors (App.editor ())
+let hidden = El.Prop.hidden
+let set_hidden id b = El.set_prop hidden b (el id)
+let share_of_project (p : Project.t) = Option.get (Collab_protocol.share_of_value p.share)
 
 (* The shared project, if its changes can be kept on the server *)
 let keepable () = match shared () with Some sh when Collab.can_keep sh -> Some sh | _ -> None
@@ -26,58 +28,56 @@ let keepable () = match shared () with Some sh when Collab.can_keep sh -> Some s
 (* The changes kept on the server for those who come back (the mailbox,
    see mailbox.ml): offered when the last other person leaves, and in the
    Share dialog *)
-let kept_until state =
-  str (Jv.call (Jv.new' (Jv.get Jv.global "Date") [| Jv.get state "expires" |]) "toLocaleDateString"
-         [| Jv.of_list Fun.id []; Jv.obj [| "weekday", Jv.of_string "short"; "day", Jv.of_string "numeric"; "month", Jv.of_string "short" |] |])
+let kept_until state = Js_date.day (Mailbox_protocol.expires state)
 
 let render_kept () =
   let sh = keepable () in
-  Dom.set_prop (el "share-keep") "hidden" (Jv.of_bool (Option.is_none sh));
+  set_hidden "share-keep" (Option.is_none sh);
   Option.iter (fun sh ->
-    let kept = Js.nullable Collab_protocol.Room.to_jv (Collab.kept sh) and button = el "share-keep-button" in
+    let kept = Collab.kept sh and button = el "share-keep-button" in
     Dom.set_text (el "share-keep-text")
-      (if not (Js.truthy kept) then
+      (match kept with
+       | None ->
          v "Changes go from browser to browser only while both are open. Keep them on the server, encrypted, \
             for those who come back while nobody else is online?"
-       else if Js.truthy (Jv.get kept "full") then v "This project is too big for its changes to be kept on the server."
-       else Jstr.concat [ v "Changes are kept on the server, encrypted, until "; kept_until kept;
-                          v " (7 days after the last one), without guarantee: the copy in each browser stays the reference." ]);
-    Dom.set_text button (v (if Js.truthy kept then "Stop keeping" else "Keep changes"));
-    Dom.set_prop button "className" (Jv.of_string (if Js.truthy kept then "" else "primary")))
+       | Some kept when Mailbox_protocol.full kept -> v "This project is too big for its changes to be kept on the server."
+       | Some kept -> Jstr.concat [ v "Changes are kept on the server, encrypted, until "; kept_until kept;
+                                    v " (7 days after the last one), without guarantee: the copy in each browser stays the reference." ]);
+    Dom.set_text button (v (if Option.is_some kept then "Stop keeping" else "Keep changes"));
+    El.set_prop (El.Prop.jstr (v "className")) (v (if Option.is_some kept then "" else "primary")) button)
     sh
 
 let render_share () =
   let button = el "share" in
   let on = is_shared () in
   let users = users () and peers = match shared () with Some sh -> Collab.peers sh | None -> 0 in
-  if not on then Dom.set_prop (el "keep-offer") "hidden" Jv.true';
-  Dom.set_prop (el "authors") "hidden" (Jv.of_bool (not on));
+  if not on then set_hidden "keep-offer" true;
+  set_hidden "authors" (not on);
   El.set_class (v "on") on button;
   Dom.set_text button (if not on then v "Share" else if peers > 0 then v (Printf.sprintf "Shared · %d" (peers + 1)) else v "Shared");
-  Dom.set_prop button "title" (Jv.of_jstr (
+  El.set_prop El.Prop.title (
       if not on then v "Edit this project with others"
       else if peers > 0 then
         let others = List.filter_map (fun u -> if self u then None else Some (name u)) users in
         Jstr.append (v "Editing with ")
           (if List.is_empty others then v (Printf.sprintf "%d other(s)" peers) else Jstr.concat ~sep:(v ", ") others)
-      else v "Shared: nobody else has it open"));
+      else v "Shared: nobody else has it open") button;
   let dialog = share_dialog () in
-  if Js.truthy (Dom.get_prop dialog "open") then begin
+  if Dom_more.is_open dialog then begin
     El.set_class (v "on") on dialog;
     if on then begin
-      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (Option.get (Collab_protocol.Share.of_jv (Idb.Value.nullable_to_jv (project ()).share)))));
-      let active = Jv.get (Jv.get Jv.global "document") "activeElement" in
-      if not (Jv.strict_equal active (El.to_jv (el "share-name"))) then
-        Dom.set_prop (el "share-name") "value" (Jv.get (Collab_protocol.User.to_jv (Collab.get_user ())) "name");
+      El.set_prop El.Prop.value (Collab.share_link (share_of_project (project ()))) (el "share-link");
+      let share_name = el "share-name" in
+      if not (match Document.active_el G.document with Some a -> a == share_name | None -> false) then
+        El.set_prop El.Prop.value (name (Collab.get_user ())) share_name;
       render_kept ();
       let spans = if peers = 0 then [] else List.map (fun user ->
-          let e = Dom.el "span" in
-          Dom.set_prop e "className" (Jv.of_string "user");
-          ignore (Jv.call (Jv.get (El.to_jv e) "style") "setProperty" [| Jv.of_string "--color"; Jv.get user "color" |]);
+          let e = Dom.el ~cls:"user" "span" in
+          El.set_inline_style (v "--color") (Collab_protocol.User.color user) e;
           Dom.set_text e (if self user then Jstr.append (name user) (v " (you)") else name user);
-          El.to_jv e) users in
-      ignore (Jv.call (El.to_jv (el "share-users")) "replaceChildren"
-                (Array.of_list (Jv.of_string (if peers > 0 then "Here: " else "Nobody else has the project open.") :: spans)))
+          e) users in
+      El.set_children (el "share-users")
+        (El.txt (v (if peers > 0 then "Here: " else "Nobody else has the project open.")) :: spans)
     end
   end
 
@@ -85,12 +85,12 @@ let render_share () =
 let offer_keep peers =
   let unkept = match keepable () with Some sh -> Option.is_none (Collab.kept sh) | None -> false in
   if peers > 0 then others_before := List.filter_map (fun u -> if self u then None else Some (name u)) (users ())
-  else if !peers_before > 0 && unkept && not !keep_declined && Js.truthy (Jv.get (Jv.get Jv.global "navigator") "onLine") then begin
+  else if !peers_before > 0 && unkept && not !keep_declined && Navigator.online G.navigator then begin
     let who = if List.is_empty !others_before then v "The others" else Jstr.concat ~sep:(v ", ") !others_before in
     Dom.set_text (el "keep-offer-text") (Jstr.append who (v " left. Keep your changes for them on the server?"));
-    Dom.set_prop (el "keep-offer") "hidden" Jv.false'
+    set_hidden "keep-offer" false
   end;
-  if peers > 0 then Dom.set_prop (el "keep-offer") "hidden" Jv.true';
+  if peers > 0 then set_hidden "keep-offer" true;
   peers_before := peers
 
 let start_shared ?(seed = false) () : unit Fut.or_error =
@@ -100,19 +100,21 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   let why what = Jstr.concat [ v "\""; project.name; v "\" is now compiled with "; what;
                                v ", chosen by another person editing it." ] in
   let run f = ignore (Sync.guard f) in
-  let sh = Collab.create project (Option.get (Collab_protocol.Share.of_jv (Idb.Value.nullable_to_jv project.share)))
+  let sh = Collab.create project (share_of_project project)
       ~is_open:(fun path ->
-          let text = Jv.call state_texts "get" [| Jv.of_jstr path |] in
-          is_open path && Js.truthy text
-          && (match shared () with Some sh -> Jv.strict_equal text (Js.nullable Yjs.Text.to_jv (Collab.text sh path)) | None -> false))
+          is_open path
+          && (match Js_map.find_opt state_texts path, shared () with
+              | Some text, Some sh -> (match Collab.text sh path with Some t -> t == text | None -> false)
+              | _ -> false))
       ~signaling:(Config.signaling_url ()) ~ice_servers:(Config.ice_servers ())
       ~on_peers:(fun count -> offer_keep count; render_share ())
       ~mailbox:(Config.mailbox_urls ())
       ~on_kept:(fun state ->
-          let state = Js.nullable Collab_protocol.Room.to_jv state in
-          if Js.truthy state then Dom.set_prop (el "keep-offer") "hidden" Jv.true';
-          if Js.truthy state && Js.truthy (Jv.get state "full") then
-            notify_error (v "This shared project is too big for its changes to be kept on the server.");
+          if Option.is_some state then set_hidden "keep-offer" true;
+          (match state with
+           | Some state when Mailbox_protocol.full state ->
+             notify_error (v "This shared project is too big for its changes to be kept on the server.")
+           | _ -> ());
           render_share ())
       ~on_away:(fun users ->
           notify (Jstr.concat [ v "Changes made by "; Jstr.concat ~sep:(v ", ") (List.map Collab_protocol.User.name users);
@@ -135,8 +137,8 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
 (* The editor states, made again (shared or not) *)
 let rebind_states () =
   flush_edits ();
-  ignore (Jv.call states "clear" [||]);
-  ignore (Jv.call state_texts "clear" [||]);
+  Js_map.clear states;
+  Js_map.clear state_texts;
   let path = open_path () in
   the_open_path := None;
   hooks.open_file path None None
@@ -145,7 +147,7 @@ let start_sharing () : unit Fut.or_error =
   if is_shared () || not (App_lock.held ()) then ok ()
   else begin
     flush_edits ();
-    let* () = Project.set_share (project ()) (Idb.Value.option_of_jv (Collab_protocol.Share.to_jv (Collab.new_share ()))) in
+    let* () = Project.set_share (project ()) (Some (Collab_protocol.share_to_value (Collab.new_share ()))) in
     let* () = start_shared ~seed:true () in
     rebind_states ();
     render_share ();
@@ -174,82 +176,80 @@ let confirm_stop_sharing () =
   then stop_sharing () else ok ()
 
 let keep_changes () : unit Fut.t =
-  Dom.set_prop (el "keep-offer") "hidden" Jv.true';
+  set_hidden "keep-offer" true;
   Fut.map (fun r ->
       (match r with
        | Ok _ -> notify (Jstr.concat [ v "Changes are kept until ";
-                                       kept_until (match shared () with Some sh -> Js.nullable Collab_protocol.Room.to_jv (Collab.kept sh) | None -> Jv.null); v "." ])
-       | Error err -> notify_error (Jstr.concat [ v "The changes cannot be kept: "; str (Jv.get (Jv.repr err) "message"); v "." ]));
+                                       kept_until (match Option.bind (shared ()) Collab.kept with
+                                           | Some r -> r | None -> Collab_protocol.Room.missing "expires"); v "." ])
+       | Error err -> notify_error (Jstr.concat [ v "The changes cannot be kept: "; Js_error.message err; v "." ]));
       render_share ())
     (match shared () with Some sh -> Sync.guard (fun () -> Collab.keep sh) | None -> Sync.ok ())
 
 let open_share_dialog () =
   let dialog = share_dialog () in
-  Dom.set_prop dialog "returnValue" (Jv.of_string "");
-  ignore (Jv.call (El.to_jv dialog) "showModal" [||]);
+  Dom_more.set_return_value dialog Jstr.empty;
+  Dom_more.show_modal dialog;
   render_share ()
 
 (* A new project starts with the example document *)
-let example = ref Jv.null (* the text of the example, as seeded *)
+let example = ref None (* the text of the example, as seeded *)
 let size () = Project.size (project ())
 let seed () : unit Fut.or_error =
   if size () > 0 then ok ()
   else
-    let* r = Js_error.await (Jv.call Jv.global "fetch" [| Jv.of_string "manual.tex" |]) in
-    let* text = Js_error.await (Jv.call r "text" [||]) in
+    let* r = Fetch_now.url (v "manual.tex") in
+    let* text = Brr_io.Fetch.Body.text (Brr_io.Fetch.Response.as_body r) in
     if size () > 0 then ok ()
     else begin
-      example := text;
-      Project.put_text (project ()) (v "manual.tex") (Jv.to_jstr text);
+      example := Some text;
+      Project.put_text (project ()) (v "manual.tex") text;
       open_file (v "manual.tex");
       ok ()
     end
 
-let author_tip_timer = ref Jv.null
+let author_tip_timer = ref None
 let hide_author_tip () =
-  ignore (Jv.call Jv.global "clearTimeout" [| !author_tip_timer |]);
-  Dom.set_prop (el "author-tip") "hidden" Jv.true'
+  Option.iter G.stop_timer !author_tip_timer;
+  set_hidden "author-tip" true
 
 let set_pressed () = El.set_at (v "aria-pressed") (Some (v (string_of_bool !show_authors))) (el "authors")
 
+let px x = Jstr.append (v (Js.num_str x)) (v "px")
+
 let setup () =
-  (try show_authors := not (Jv.strict_equal (Jv.call (Jv.get Jv.global "localStorage") "getItem" [| Jv.of_string "texpresso.authors" |])
-                              (Jv.of_string "off"))
-   with Jv.Error _ -> ());
+  show_authors := (match Local_storage.get_item "texpresso.authors" with Some s -> not (Jstr.equal s (v "off")) | None -> true);
   set_pressed ();
   Dom.on' (el "authors") Ev.click (fun _ ->
       show_authors := not !show_authors;
-      (try ignore (Jv.call (Jv.get Jv.global "localStorage") "setItem"
-                     [| Jv.of_string "texpresso.authors"; Jv.of_string (if !show_authors then "on" else "off") |])
-       with Jv.Error _ -> ());
+      Local_storage.set_item "texpresso.authors" (v (if !show_authors then "on" else "off"));
       set_pressed ();
       refresh_authors ());
   (* Without a pointer to hover the text, a tap shows its author's name *)
-  ignore (Jv.call (El.to_jv (el "source")) "addEventListener" [| Jv.of_string "pointerup"; Jv.callback ~arity:1 (fun e ->
+  Dom.on' (el "source") Ev.pointerup (fun e ->
       hide_author_tip ();
-      let target = Jv.get e "target" in
       let mark =
-        if Jv.strict_equal (Jv.get e "pointerType") (Jv.of_string "mouse") || Jv.is_none (Jv.get target "closest") then Jv.null
-        else Jv.call target "closest" [| Jv.of_string ".cm-author" |] in
-      if Js.truthy mark then begin
-        let rects = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call mark "getClientRects" [||] |]) in
-        let y = Jv.to_float (Jv.get e "clientY") and x = Jv.to_float (Jv.get e "clientX") in
-        let rect = match List.find_opt (fun r -> y >= Jv.to_float (Jv.get r "top") && y <= Jv.to_float (Jv.get r "bottom")) rects with
-          | Some r -> r | None -> (match rects with r :: _ -> r | [] -> Jv.undefined) in
+        if Jstr.equal (Ev.Pointer.type' (Ev.as_type e)) (v "mouse") then None
+        else Option.bind (Dom.target e) (fun t -> Dom.closest t ".cm-author") in
+      match mark with
+      | None -> ()
+      | Some mark ->
+        let rects = Dom_more.client_rects mark in
+        let mouse = Ev.Pointer.as_mouse (Ev.as_type e) in
+        let y = Ev.Mouse.client_y mouse and x = Ev.Mouse.client_x mouse in
+        let rect = match List.find_opt (fun (r : Dom.rect) -> y >= r.top && y <= r.bottom) rects with
+          | Some r -> Some r | None -> (match rects with r :: _ -> Some r | [] -> None) in
         let tip = el "author-tip" in
-        Dom.set_prop tip "textContent" (Jv.get mark "title");
-        let style = Jv.get (El.to_jv tip) "style" in
-        ignore (Jv.call style "setProperty" [| Jv.of_string "--author"; Jv.call (Jv.get mark "style") "getPropertyValue" [| Jv.of_string "--author" |] |]);
-        let inner = Jv.to_float (Jv.get Jv.global "innerWidth") in
-        let num f = str (Jv.of_float f) in
-        Jv.set style "left" (Jv.of_jstr (Jstr.append (num (Float.min (Float.max x 60.) (inner -. 60.))) (v "px")));
-        Jv.set style "top" (Jv.of_jstr (Jstr.append (num (Jv.to_float (Jv.get rect "top") -. 4.)) (v "px")));
-        Dom.set_prop tip "hidden" Jv.false';
-        author_tip_timer := Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> hide_author_tip (); Jv.undefined); Jv.of_int 2000 |]
-      end;
-      Jv.undefined) |]);
-  ignore (Jv.call (El.to_jv (el "source")) "addEventListener" [| Jv.of_string "scroll"; Jv.callback ~arity:1 (fun _ -> hide_author_tip (); Jv.undefined);
-                                                                 Jv.obj [| "capture", Jv.true'; "passive", Jv.true' |] |]);
+        Dom.set_text tip (El.prop El.Prop.title mark);
+        El.set_inline_style (v "--author") (Dom_more.style_property mark (v "--author")) tip;
+        let inner = Dom.inner_width () in
+        El.set_inline_style (v "left") (px (Float.min (Float.max x 60.) (inner -. 60.))) tip;
+        (* (no box: not shown) *)
+        Option.iter (fun (rect : Dom.rect) ->
+            El.set_inline_style (v "top") (px (rect.top -. 4.)) tip;
+            set_hidden "author-tip" false;
+            author_tip_timer := Some (G.set_timeout ~ms:2000 hide_author_tip)) rect);
+  Dom.on' ~opts:(Ev.listen_opts ~capture:true ~passive:true ()) (el "source") Ev.scroll (fun _ -> hide_author_tip ());
   Dom.on' (el "share-keep-button") Ev.click (fun _ ->
       match shared () with
       | None -> ()
@@ -260,38 +260,36 @@ let setup () =
           ignore (Fut.map (fun r ->
               (match r with
                | Ok _ -> ()
-               | Error err -> notify_error (Jstr.concat [ v "Not stopped: "; str (Jv.get (Jv.repr err) "message"); v "." ]));
+               | Error err -> notify_error (Jstr.concat [ v "Not stopped: "; Js_error.message err; v "." ]));
               render_share ())
               (Sync.guard (fun () -> Collab.stop_keeping sh))));
   Dom.on' (el "keep-yes") Ev.click (fun _ -> ignore (keep_changes ()));
-  Dom.on' (el "keep-no") Ev.click (fun _ -> keep_declined := true; Dom.set_prop (el "keep-offer") "hidden" Jv.true');
+  Dom.on' (el "keep-no") Ev.click (fun _ -> keep_declined := true; set_hidden "keep-offer" true);
   Dom.on' (el "share") Ev.click (fun _ -> open_share_dialog ());
   let dialog = share_dialog () in
-  ignore (Jv.call (El.to_jv dialog) "addEventListener" [| Jv.of_string "close"; Jv.callback ~arity:1 (fun _ ->
-      let r = Dom.get_prop dialog "returnValue" in
-      if Jv.strict_equal r (Jv.of_string "share") then
+  Dom.on' dialog Ev.close (fun _ ->
+      let r = Dom_more.return_value dialog in
+      if Jstr.equal r (v "share") then
         ignore (let* () = start_sharing () in open_share_dialog (); ok ())
-      else if Jv.strict_equal r (Jv.of_string "stop") then ignore (confirm_stop_sharing ());
-      Jv.undefined) |]);
+      else if Jstr.equal r (v "stop") then ignore (confirm_stop_sharing ()));
   Dom.on' (el "share-copy") Ev.click (fun _ ->
-      let link = El.to_jv (el "share-link") in
-      ignore (Jv.call link "select" [||]);
+      let link = el "share-link" in
+      El.select_text link;
       ignore (Fut.map (function
           | Ok _ -> notify (v "Link copied")
-          | Error _ -> ignore (Jv.call (Jv.get Jv.global "document") "execCommand" [| Jv.of_string "copy" |]))
-          (Sync.guard (fun () -> Js_error.await (Jv.call (Jv.get (Jv.get Jv.global "navigator") "clipboard") "writeText" [| Jv.get link "value" |])))));
+          | Error _ -> Dom_more.exec_copy ())
+          (Sync.guard (fun () ->
+               Brr_io.Clipboard.write_text (Brr_io.Clipboard.of_navigator G.navigator) (El.prop El.Prop.value link)))));
   (* The system's sharing (phones, the installed app), where there is one *)
-  let navigator = Jv.get Jv.global "navigator" in
-  if not (Jv.is_none (Jv.get navigator "share")) then begin
-    Dom.set_prop (el "share-send") "hidden" Jv.false';
+  if Dom_more.can_share () then begin
+    set_hidden "share-send" false;
     Dom.on' (el "share-send") Ev.click (fun _ ->
-        let data = Jv.obj [| "title", Jv.of_jstr (project ()).name;
-                             "text", Jv.of_jstr (Jstr.concat [ v "Edit “"; (project ()).name; v "” with me in TeXpresso:" ]);
-                             "url", Dom.get_prop (el "share-link") "value" |] in
-        ignore (Jv.call (Jv.call navigator "share" [| data |]) "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.undefined) |]))
+        Dom_more.share ~title:(project ()).name
+          ~text:(Jstr.concat [ v "Edit “"; (project ()).name; v "” with me in TeXpresso:" ])
+          ~url:(El.prop El.Prop.value (el "share-link")))
   end;
-  ignore (Jv.call (El.to_jv (el "share-name")) "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun e ->
-      let name = Jstr.trim (Jv.to_jstr (Jv.get (Jv.get e "target") "value")) in
+  let share_name = el "share-name" in
+  Dom.on' share_name Ev.change (fun _ ->
+      let name = Jstr.trim (El.prop El.Prop.value share_name) in
       if not (Jstr.is_empty name) then Option.iter (fun sh -> Collab.set_user_name sh name) (shared ());
-      render_share ();
-      Jv.undefined) |])
+      render_share ())

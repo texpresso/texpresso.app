@@ -277,3 +277,44 @@ module Persistence : sig
   (** [indexedDB.deleteDatabase(name)]: done when it succeeds, fails or is
       blocked. *)
 end
+
+(* B2 group 4: the chat (app_chat.ml): its messages, places in texts *)
+
+(** Arrays (Y.Array) of values of JSON. *)
+module Json_array : sig
+  type t
+  type observer
+
+  val get : doc -> string -> t
+  (** [doc.getArray(name)] *)
+
+  val to_list : t -> Json_value.t list
+  (** [array.toArray()] *)
+
+  val length : t -> int
+
+  val push : t -> Json_value.t list -> unit
+  (** At the end. *)
+
+  val delete : t -> int -> int -> unit
+  (** [delete a at length] *)
+
+  val observe : t -> (local:bool -> added:(unit -> Json_value.t list) -> unit) -> observer
+  (** [array.observe(f)]: [f ~local ~added] at each change; [local], made
+      here; [added ()], the values added. *)
+
+  val unobserve : t -> observer -> unit
+end
+
+(** Relative positions: a place in a text that follows its changes, as
+    JSON. *)
+module Relative_position : sig
+  val of_index : text -> int -> assoc:int -> Json_value.t
+  (** [relativePositionToJSON(createRelativePositionFromTypeIndex(text,
+      index, assoc))] (assoc: 0, after; -1, before). *)
+
+  val index : doc -> Json_value.t -> int option
+  (** Where it is now in the document
+      ([createAbsolutePositionFromRelativePosition(createRelativePositionFromJSON(json),
+      doc).index]), if it still is. *)
+end

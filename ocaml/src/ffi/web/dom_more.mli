@@ -41,10 +41,56 @@ val performance_now : unit -> float
 val reload : unit -> unit
 (** [location.reload()] *)
 
-(* B2 group 6: modal dialogs, confirm *)
+(* B2 groups 4 and 6: dialogs, forms, sharing *)
+
+val confirm : Jstr.t -> bool
+(** [confirm(text)]: whether the user said yes. *)
 
 val show_modal : Brr.El.t -> unit
 (** [dialog.showModal()] *)
 
-val confirm : Jstr.t -> bool
-(** [confirm(text)]: whether the user said yes. *)
+val close_with : Brr.El.t -> Jstr.t -> unit
+(** [dialog.close(returnValue)] *)
+
+val return_value : Brr.El.t -> Jstr.t
+(** [dialog.returnValue] *)
+
+val set_return_value : Brr.El.t -> Jstr.t -> unit
+
+val submitter : 'a Brr.Ev.t -> Brr.El.t option
+(** [e.submitter] of a submit event: the button that submitted the form. *)
+
+val request_submit : Brr.El.t -> unit
+(** [form.requestSubmit()] *)
+
+val form_element : Brr.El.t -> string -> Brr.El.t
+(** [form.elements[name]] *)
+
+val contains : Brr.El.t -> Brr.El.t -> bool
+(** [contains a b]: [a.contains(b)] *)
+
+val client_rects : Brr.El.t -> Dom.rect list
+(** [el.getClientRects()]: the boxes of an inline element, line by line. *)
+
+val style_property : Brr.El.t -> Jstr.t -> Jstr.t
+(** [el.style.getPropertyValue(name)] (custom properties too, unlike
+    Brr's El.inline_style). *)
+
+val exec_copy : unit -> unit
+(** [document.execCommand("copy")] *)
+
+val can_share : unit -> bool
+(** Whether the system can share ([navigator.share]: phones, installed
+    apps). *)
+
+val share : title:Jstr.t -> text:Jstr.t -> url:Jstr.t -> unit
+(** [navigator.share({ title, text, url })], its failure (cancelled)
+    ignored. *)
+
+val set_handler : Brr.El.t -> string -> (unit -> unit) -> unit
+(** [el["on" + type] = f]: the one handler of an event (another replaces
+    it). *)
+
+val on_attributes : Brr.El.t -> string list -> (unit -> unit) -> unit
+(** [f ()] when these attributes of the element change (a
+    MutationObserver), for good. *)
