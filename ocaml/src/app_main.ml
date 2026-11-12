@@ -90,7 +90,7 @@ let console_api () =
         Fut.to_promise ~ok:(fun () -> Jv.undefined)
           (Fut.map Result.ok (App_definitions.go_to_definition (if Jv.is_none pos then None else Some (Jv.to_int pos)))));
     "goBack", thunk (fun () -> Jv.of_bool (App_definitions.go_back ()));
-    "outline", thunk (fun () -> Jv.of_list App_outline.shown_js !App_outline.outline_shown);
+    "outline", thunk (fun () -> Jv.of_list (fun s -> Json_value.to_json (App_outline.shown_json s)) !App_outline.outline_shown);
     "goToSource", Jv.callback ~arity:1 (fun p ->
         App_tags.go_to_source (Jv.to_int (Jv.get p "index"), Jv.to_float (Jv.get p "x"), Jv.to_float (Jv.get p "y"));
         Jv.undefined);
@@ -135,12 +135,12 @@ let main () : unit Fut.or_error =
   App_outputs.setup ();
   App_outline.setup ();
   App_engine.setup ();
-  let layout = App_layout.setup () in
+  App_layout.setup ();
   App_preview.setup ();
   App_slides.setup ();
   App_tags.setup ();
   (* (the side shown last: the outline needs the state above) *)
-  if Jv.strict_equal (Jv.get layout "side") (Jv.of_string "outline") then App_outline.show_side (Jstr.v "outline");
+  if App_layout.side_is "outline" then App_outline.show_side (Jstr.v "outline");
   App_compile.setup ();
   (* The engine needs JSPI (see worker.ml) *)
   if not (Js.Str.equal (Jv.typeof (Jv.get (Jv.get Jv.global "WebAssembly") "Suspending")) (Jstr.v "function")) then
