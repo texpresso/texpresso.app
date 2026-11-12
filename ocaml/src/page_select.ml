@@ -1,0 +1,423 @@
+open Brr
+module E = Page_editor
+module D = Page_dom
+
+type item =
+  | Separator of { cls : string option; visible : unit -> bool }
+  | Item of { label : string; key : string option; cls : string option;
+              enabled : text:bool -> read_only:bool -> bool; visible : unit -> bool;
+              run : unit -> unit }
+
+let mod_ = if D.is_mac then "⌘" else "Ctrl+"
+
+let edit_items (editor : E.t) =
+  let always () = true in
+  let item ?(enabled = fun ~text:_ ~read_only:_ -> true) label key action =
+    Item { label; key = Some key; cls = None; enabled; visible = always;
+           run = (fun () -> editor.focus (); editor.edit action) } in
+  [ item "Cut" "X" E.Cut ~enabled:(fun ~text ~read_only -> text && not read_only);
+    item "Copy" "C" E.Copy ~enabled:(fun ~text ~read_only:_ -> text);
+    item "Paste" "V" E.Paste ~enabled:(fun ~text:_ ~read_only -> not read_only);
+    Separator { cls = None; visible = always };
+    item "Undo" "Z" E.Undo; item "Redo" (if D.is_mac then "⇧Z" else "Y") E.Redo;
+    Separator { cls = None; visible = always };
+    item "Select all" "A" E.Select_all ]
+
+type drag = {
+  pointer : D.pointer; x : float; y : float; point : int * float * float;
+  mutable by : E.by; mutable moved : bool; mutable extend : bool;
+  anchor_path : Jstr.t option;
+  mutable place : (Tags.place * Jstr.t) option; mutable seq : int; mutable frame : D.frame;
+  mutable pressed : bool; mutable cancelled : bool }
+
+type t = {
+  preview : Preview.t; index : Page_index.t; editor : E.t; pages : El.t;
+  resolve : Jstr.t -> Jstr.t; stale : unit -> bool; pending : unit -> bool;
+  (* where the caret was drawn, or where the pages were clicked last: of
+     the places of a text written several times, the caret takes the one
+     nearest it *)
+  mutable hint : Tags.hint option;
+  mutable drag : drag option;
+  mutable moved : bool; (* since the pages last scrolled to the mark *)
+  mutable request : int;
+  mutable hover : float * float; mutable hover_frame : D.frame;
+  menu : El.t; mutable menu_items : (El.t * item) list; mutable menu_page : int;
+}
+
+let point_at t x y = Preview.point_at t.preview x y
+let index t = Page_index.index t.index
+let text_of t = Page_index.text_of t.index
+let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 = r.y1 }
+let pos (p : Tags.place) = { E.line = p.line; column = p.column }
+
+let go_to_source t (index_, x, y) =
+  match index t with
+  | None -> ()
+  | Some tags ->
+    ignore (Fut.map (fun glyphs ->
+        match Tags.source_at tags glyphs x y (text_of t) with
+        | None -> ()
+        | Some found -> t.editor.go_to (t.resolve found.file) (pos found))
+        (Page_index.page_glyphs t.index index_))
+
+let to_source t x y =
+  match point_at t x y with
+  | None -> false
+  | Some point -> go_to_source t point; true
+
+(* The place at a point of the pages, and the path of its file in the
+   project. With caret, between two characters (as a click places the
+   caret), otherwise of the character there *)
+let caret_at ?(caret = true) t point : (Tags.place * Jstr.t) option Fut.t =
+  match point, index t with
+  | Some (page, x, y), Some tags ->
+    Fut.map (fun glyphs ->
+        match Tags.source_at ~caret tags glyphs x y (text_of t) with
+        | Some found ->
+          t.hint <- Some { page; x; y };
+          Some (found, t.resolve found.file)
+        | None -> None)
+      (Page_index.page_glyphs t.index page)
+  | _ -> Fut.return None
+
+let is_drag t d = match t.drag with Some x -> x == d | None -> false
+
+(* The selection of a drag, to the place head: from the character, word or
+   line of its start (or the anchor of the editor, with Shift) to that of
+   head, in the file shown (opened if it is that of the start) *)
+let select_to t d ((head, head_path) : Tags.place * Jstr.t) =
+  let same_path () = match d.place with Some (_, p) -> Jstr.equal p head_path | None -> false in
+  let shown =
+    t.editor.is_open head_path
+    || (not d.extend && same_path () && (t.editor.open_file head_path; t.editor.is_open head_path)) in
+  if shown && (if d.extend then Option.equal Jstr.equal d.anchor_path (Some head_path) else same_path ()) then
+    t.editor.select head_path
+      (if d.extend then E.Editor else E.Place (pos (fst (Option.get d.place)))) (pos head) d.by
+
+(* The text cursor over the text that clicks place the caret in: a glyph
+   with a place in the project, the pointer level with it and less than a
+   space away (words of a line make one area). Links keep the hand (an
+   inline style of the preview), the rest the arrow *)
+let rec over_text t x y =
+  match index t with
+  | None -> false
+  | Some tags ->
+    match point_at t x y with
+    | None -> false
+    | Some (page, px, py) ->
+      Page_index.current_glyphs t.index;
+      match Page_index.glyphs_now t.index page with
+      | None ->
+        ignore (Fut.map (fun _ -> let x, y = t.hover in hover_at t x y) (Page_index.page_glyphs t.index page));
+        false
+      | Some glyphs ->
+        let space = 4. and pad = 1. in (* bp *)
+        Array.exists (fun (g : Tags.glyph) ->
+            py >= g.y0 -. pad && py <= g.y1 +. pad && px >= g.x0 -. space && px <= g.x1 +. space
+            && Option.is_some (Tags.place_of_glyph tags g (text_of t)))
+          glyphs
+and hover_at t x y =
+  t.hover <- (x, y);
+  D.cancel_frame t.hover_frame;
+  t.hover_frame <- D.request_frame (fun () ->
+      El.set_class (Jstr.v "over-text") (Option.is_some t.drag || over_text t x y) t.pages)
+
+let pressed t d =
+  if not (d.pressed || d.cancelled) then begin
+    d.pressed <- true;
+    ignore (Fut.map (fun place ->
+        (* (a quick click may be over: drag None) *)
+        match place with
+        | Some place when is_drag t d || Option.is_none t.drag ->
+          d.place <- Some place;
+          if not d.moved then select_to t d place
+        | _ -> ())
+        (caret_at ~caret:(d.by = E.Char) t (Some d.point)))
+  end
+
+(* ----------------------------------------------------------------
+   The mark *)
+
+let unmark t = Preview.mark t.preview None []
+let cursor_moved t = t.moved <- true
+
+(* The mark with the pages laid out, or the pages it needs *)
+let mark_now t scroll =
+  if t.stale () then None
+  else match index t, t.editor.selection () with
+    | None, _ | _, None -> None
+    | Some tags, Some { path; anchor; head } ->
+      Page_index.current_glyphs t.index;
+      let preview = t.preview in
+      let count = Preview.count preview in
+      let near = match Page_index.page_at t.index ~current:preview.current path head.line with
+        | Some p -> p | None -> preview.current in
+      (* (the page of the hint first: the text may be there too) *)
+      let hint = match t.hint with None -> [] | Some h -> [ h.page ] in
+      let order = List.fold_left (fun acc i -> if List.mem i acc then acc else acc @ [ i ]) [] (hint @ [ near; near - 1; near + 1 ]) in
+      let order = List.filter (fun i -> i >= 0 && i < count) order in
+      let missing l = List.filter (fun i -> not (Page_index.has_glyphs t.index i)) l in
+      let glyphs i = Option.get (Page_index.glyphs_now t.index i) in
+      let pages_of l = List.map (fun i -> { Tags.index = i; glyphs = glyphs i }) l in
+      let caret_of l = Tags.caret ?hint:t.hint tags (pages_of l) path head.line head.column (text_of t) in
+      let exact = function Some (c : Tags.caret) -> c.exact | None -> false in
+      match missing order with
+      | _ :: _ as l -> Some l
+      | [] ->
+        let caret = caret_of order in
+        let result =
+          if exact caret then `Caret caret
+          else
+            let rest = List.filter (fun i -> not (List.mem i order)) (List.init count Fun.id) in
+            match missing rest with
+            | _ :: _ as l -> `Missing l
+            | [] ->
+              let all = caret_of (order @ rest) in
+              `Caret (if Option.is_some all && (Option.is_none caret || exact all) then all else caret) in
+        match result with
+        | `Missing l -> Some l
+        | `Caret caret ->
+          (* While the engine works, the place may not be in the pages yet *)
+          if t.pending () && not (exact caret) then None
+          else match caret with
+            | None -> unmark t; None
+            | Some caret ->
+              let rects = ref caret.rects and kind = ref "caret" in
+              if anchor <> head then begin
+                let a, b = if (anchor.line, anchor.column) < (head.line, head.column) then anchor, head else head, anchor in
+                let selected = Tags.range_rects tags (glyphs caret.page) path a.line a.column b.line b.column (text_of t) in
+                if not (List.is_empty selected) then (rects := selected; kind := "selection")
+              end;
+              Preview.mark ~scroll:(scroll || t.moved) ~kind:!kind ~focus:(List.map xdv_rect caret.rects)
+                preview (Some caret.page) (List.map xdv_rect !rects);
+              (match caret.rects with
+               | c :: _ -> t.hint <- Some { page = caret.page; x = c.x0; y = (c.y0 +. c.y1) /. 2. }
+               | [] -> ());
+              t.moved <- false;
+              None
+
+let mark ?(scroll = false) t =
+  t.request <- t.request + 1;
+  let request = t.request in
+  (* pages laid out each time: a bound in case the output changes *)
+  let rec try_ tries =
+    if tries >= 4 then Fut.return ()
+    else match mark_now t scroll with
+      | None -> Fut.return ()
+      | Some missing ->
+        Fut.bind (Fut.of_list (List.map (Page_index.page_glyphs t.index) missing)) (fun _ ->
+            if request <> t.request then Fut.return () else try_ (tries + 1)) in
+  ignore (try_ 0)
+
+let show_line t path line =
+  match Page_index.page_at t.index ~current:t.preview.current path line with
+  | None -> false
+  | Some page ->
+    ignore (Fut.map (fun glyphs ->
+        let rects = match index t with
+          | Some tags -> Tags.range_rects tags glyphs path line 0 (line + 1) 0 (text_of t)
+          | None -> [] in
+        let pages = t.preview.viewer.doc.pages in
+        let w, h = if page < Array.length pages then pages.(page).size.width, pages.(page).size.height else 0., 0. in
+        Preview.highlight t.preview page
+          (match rects with
+           | [] -> [ { Xdv.x0 = 0.; y0 = 0.; x1 = w; y1 = h } ]
+           | _ -> List.map xdv_rect rects))
+        (Page_index.page_glyphs t.index page));
+    true
+
+(* ----------------------------------------------------------------
+   The menu *)
+
+let menu_page t = t.menu_page
+let close_menu t = El.set_at (Jstr.v "hidden") (Some Jstr.empty) t.menu
+
+(* A right click outside the selection first puts the caret there, as in
+   the editor. Over a link, or without a text file, the browser's menu. *)
+let open_menu t e =
+  let x, y = D.client e in
+  if Option.is_some (t.editor.selection ()) && Option.is_none (Preview.link_at t.preview x y) then begin
+    D.prevent_default e;
+    ignore (Fut.map (fun place ->
+        (match place with
+         | Some ((place : Tags.place), path) when t.editor.is_open path -> t.editor.place_caret path (pos place)
+         | _ -> ());
+        let text = not (Jstr.is_empty (t.editor.selected_text ())) and read_only = t.editor.read_only () in
+        t.menu_page <- (match point_at t x y with Some (page, _, _) -> page | None -> t.preview.current);
+        List.iter (fun (el, item) ->
+            match item with
+            | Item i ->
+              El.set_at (Jstr.v "hidden") (if i.visible () then None else Some Jstr.empty) el;
+              El.set_at (Jstr.v "disabled") (if i.enabled ~text ~read_only then None else Some Jstr.empty) el
+            | Separator s -> El.set_at (Jstr.v "hidden") (if s.visible () then None else Some Jstr.empty) el)
+          t.menu_items;
+        El.set_at (Jstr.v "hidden") None t.menu;
+        D.place_popup t.menu e x y;
+        Option.iter (fun (el, _) -> D.focus ~prevent_scroll:true el)
+          (List.find_opt (fun (el, item) -> match item with
+               | Item _ -> El.at (Jstr.v "disabled") el = None && El.at (Jstr.v "hidden") el = None
+               | Separator _ -> false) t.menu_items))
+        (caret_at t (point_at t x y)))
+  end
+
+let build_menu t items =
+  let menu = t.menu in
+  El.set_at (Jstr.v "id") (Some (Jstr.v "preview-menu")) menu;
+  El.set_at (Jstr.v "role") (Some (Jstr.v "menu")) menu;
+  close_menu t;
+  t.menu_items <- List.map (fun item ->
+      let el = match item with
+        | Separator s ->
+          El.hr ~at:(Option.to_list (Option.map (fun c -> At.class' (Jstr.v c)) s.cls)) ()
+        | Item i ->
+          let b = El.button ~at:(At.v (Jstr.v "role") (Jstr.v "menuitem")
+                                 :: Option.to_list (Option.map (fun c -> At.class' (Jstr.v c)) i.cls))
+              (El.txt' i.label :: Option.to_list (Option.map (fun k -> El.kbd [ El.txt' (mod_ ^ k) ]) i.key)) in
+          ignore (Ev.listen Ev.click (fun _ -> close_menu t; i.run ()) (El.as_target b));
+          b in
+      el, item) items;
+  El.set_children menu (List.map fst t.menu_items);
+  El.append_children (Document.body G.document) [ menu ];
+  D.on_press_outside menu (fun () -> if El.at (Jstr.v "hidden") menu = None then close_menu t);
+  D.on (D.of_el menu) "keydown" (fun e ->
+      let buttons = List.filter_map (fun (el, item) -> match item with
+          | Item _ when El.at (Jstr.v "disabled") el = None && El.at (Jstr.v "hidden") el = None -> Some el
+          | _ -> None) t.menu_items in
+      let n = List.length buttons in
+      let rec find i = function [] -> -1 | b :: r -> if D.is_focused b then i else find (i + 1) r in
+      let i = find 0 buttons in
+      match D.key e with
+      | "Escape" | "Tab" -> D.prevent_default e; close_menu t; t.editor.focus ()
+      | ("ArrowDown" | "ArrowUp") as k when n > 0 ->
+        D.prevent_default e;
+        let down = k = "ArrowDown" in
+        let j = if i < 0 then (if down then 0 else n - 1) else (i + (if down then 1 else n - 1)) mod n in
+        D.focus (List.nth buttons j)
+      | _ -> ())
+
+(* ----------------------------------------------------------------
+   The events of the pages *)
+
+let listen t =
+  let pages = D.of_el t.pages in
+  let editable () = Option.is_some (t.editor.selection ()) in
+  D.on pages "dblclick" (fun e ->
+      let x, y = D.client e in
+      if Option.is_none (Preview.link_at t.preview x y) then
+        if Option.is_some t.drag || Option.is_some (index t) then D.prevent_default e
+        else if to_source t x y then D.prevent_default e);
+  D.on ~passive:true pages "pointermove" (fun e ->
+      if D.kind e <> D.Touch then let x, y = D.client e in hover_at t x y);
+  D.on pages "pointerleave" (fun _ ->
+      D.cancel_frame t.hover_frame; El.set_class (Jstr.v "over-text") false t.pages);
+  D.on pages "pointerdown" (fun e ->
+      t.drag <- None;
+      let m = D.modifiers e in
+      if D.button e = 0 && D.kind e <> D.Touch && not (m.ctrl || m.meta || m.alt) && Option.is_some (index t) then begin
+        let x, y = D.client e in
+        match point_at t x y with
+        | None -> ()
+        | Some point ->
+          let d = { pointer = D.pointer e; x; y; point; by = E.Char; moved = false; extend = m.shift;
+                    anchor_path = Option.map (fun (s : E.selection) -> s.path) (t.editor.selection ());
+                    place = None; seq = 0; frame = D.no_frame; pressed = false; cancelled = false } in
+          t.drag <- Some d;
+          D.capture t.pages d.pointer;
+          (* the mouse event that follows has the number of clicks *)
+          ignore (D.set_timeout 0 (fun () -> pressed t d))
+      end);
+  D.on pages "mousedown" (fun e ->
+      match t.drag with
+      | Some d when d.by = E.Char && D.button e = 0 ->
+        d.by <- (match (D.detail e - 1) mod 3 with 1 -> E.Word | 2 -> E.Line | _ -> E.Char);
+        let x, y = D.client e in
+        (* (the double-click of a link follows it, without selecting) *)
+        if d.by <> E.Char && Option.is_some (Preview.link_at t.preview x y) then begin
+          d.cancelled <- true;
+          t.drag <- None;
+          D.prevent_default e
+        end else if d.by <> E.Char then begin
+          d.extend <- false;
+          D.prevent_default e
+        end
+      | _ -> ());
+  D.on pages "pointermove" (fun e ->
+      match t.drag with
+      | Some d when D.same_pointer (D.pointer e) d.pointer ->
+        let x, y = D.client e in
+        if d.moved || Float.hypot (x -. d.x) (y -. d.y) >= 4. then begin
+          d.moved <- true;
+          D.cancel_frame d.frame;
+          d.frame <- D.request_frame (fun () ->
+              d.seq <- d.seq + 1;
+              let seq = d.seq in
+              ignore (Fut.map (function
+                  | Some head when is_drag t d && seq = d.seq && (Option.is_some d.place || d.extend) -> select_to t d head
+                  | _ -> ())
+                  (caret_at ~caret:(d.by = E.Char) t (point_at t x y))))
+        end
+      | _ -> ());
+  let end_drag e =
+    match t.drag with
+    | Some d when D.same_pointer (D.pointer e) d.pointer ->
+      t.drag <- None;
+      D.cancel_frame d.frame;
+      t.editor.focus ()
+    | _ -> () in
+  D.on pages "pointerup" end_drag;
+  D.on pages "pointercancel" end_drag;
+  (* On touch screens, a long press *)
+  let press = ref None in
+  let end_press () = Option.iter (fun (_, _, timer) -> D.clear_timeout timer) !press; press := None in
+  D.on ~passive:true pages "touchstart" (fun e ->
+      end_press ();
+      match D.touches e with
+      | [ (x, y) ] ->
+        let timer = D.set_timeout 500 (fun () ->
+            press := None;
+            if to_source t x y then D.vibrate 10) in
+        press := Some (x, y, timer)
+      | _ -> ());
+  D.on ~passive:true pages "touchmove" (fun e ->
+      match !press, D.touches e with
+      | Some (px, py, _), [ (x, y) ] when Float.hypot (x -. px) (y -. py) <= 10. -> ()
+      | Some _, _ -> end_press ()
+      | None, _ -> ());
+  D.on pages "touchend" (fun _ -> end_press ());
+  D.on pages "touchcancel" (fun _ -> end_press ());
+  D.on pages "contextmenu" (fun e -> if D.coarse_pointer () then D.prevent_default e else open_menu t e);
+  (* The keys, when the pages have the focus *)
+  List.iter (fun (name, cut) -> D.on pages name (fun e ->
+      let text = if editable () then t.editor.selected_text () else Jstr.empty in
+      if not (Jstr.is_empty text) then begin
+        D.prevent_default e;
+        D.set_clipboard_text e text;
+        if cut then t.editor.replace_selection Jstr.empty `Cut
+      end)) [ "copy", false; "cut", true ];
+  D.on pages "paste" (fun e ->
+      if editable () then begin
+        D.prevent_default e;
+        t.editor.replace_selection (D.clipboard_text e) `Paste
+      end);
+  D.on pages "keydown" (fun e ->
+      let m = D.modifiers e in
+      if (if D.is_mac then m.meta && not m.ctrl else m.ctrl && not m.meta) && not m.alt then begin
+        let action = match String.lowercase_ascii (D.key e) with
+          | "z" -> Some (if m.shift then E.Redo else E.Undo)
+          | "y" when not m.shift -> Some E.Redo
+          | "a" when not m.shift -> Some E.Select_all
+          | _ -> None in
+        match action with
+        | Some a when editable () -> D.prevent_default e; t.editor.edit a
+        | _ -> ()
+      end);
+  List.iter (fun (target, name) -> D.on ~passive:true target name (fun _ -> close_menu t))
+    [ D.window, "blur"; D.window, "resize"; pages, "scroll" ]
+
+let create ~preview ~index ~editor ~pages ~resolve ~stale ~pending ~menu () =
+  let t = { preview; index; editor; pages; resolve; stale; pending; hint = None; drag = None; moved = false;
+            request = 0; hover = (0., 0.); hover_frame = D.no_frame;
+            menu = El.div []; menu_items = []; menu_page = 0 } in
+  build_menu t menu;
+  listen t;
+  t

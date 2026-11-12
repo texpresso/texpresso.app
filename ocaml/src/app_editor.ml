@@ -173,7 +173,7 @@ let send_cursor () =
 let slides_timer = ref Jv.null
 let on_slides_edit ?(from_preview = false) () =
   clear_timeout !slides_timer;
-  if not from_preview then App_tags.cursor_moved := true;
+  if not from_preview then App_tags.cursor_moved ();
   slides_timer := set_timeout (fun () ->
       if (match main () with Some m -> Jv.strict_equal (open_path_js ()) (Jv.of_jstr m) | None -> Jv.is_null (open_path_js ())) then App_slides.update_slides ();
       App_slides.update_frames ();
@@ -186,7 +186,7 @@ let on_cursor from_preview =
   App_slides.paged := false;
   App_outline.when_idle "outline-mark" App_outline.mark;
   (* The caret follows at once, kept on screen *)
-  if not from_preview then App_tags.cursor_moved := true;
+  if not from_preview then App_tags.cursor_moved ();
   if App_tags.show_cursor () && Option.is_some (App_index.tag_index ()) then App_tags.mark_cursor ();
   clear_timeout !cursor_timer;
   cursor_timer := set_timeout (fun () -> send_cursor (); on_slides_edit ~from_preview ()) 300

@@ -36,9 +36,9 @@ val edit : string -> unit -> unit
 val show_in_preview : unit -> bool
 (** The line of the cursor shown in the preview (whether it could be) *)
 
-val cursor_moved : bool ref
-(** The cursor moved or the text changed since the preview last scrolled to
-    the place of the cursor (which it keeps on screen then) *)
+val cursor_moved : unit -> unit
+(** The cursor moved or the text changed: the preview keeps the place of
+    the cursor on screen, scrolled to it at the next mark *)
 
 val show_cursor : unit -> bool
 (** Whether the place of the cursor is shown in the preview: unless turned
