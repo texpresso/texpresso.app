@@ -46,7 +46,7 @@ let view : string option ref = ref None (* files, edit, both or pdf *)
 let some_is s o = match o with Some x -> String.equal x s | None -> false
 let view_is s = some_is s !view
 
-let swap () = Js.truthy (Jv.get (settings ()) "swap")
+let swap () = Option.value ~default:false (settings ()).swap
 (* f is the editor's: the preview comes first when swapped *)
 let fraction f =
   let f = if swap () then 1. -. f else f in

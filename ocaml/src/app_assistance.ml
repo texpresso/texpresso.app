@@ -100,7 +100,7 @@ let ai_edit path changes_of : (int * int) list Fut.or_error =
 
 (* The provider of AI assistance (Settings), or what it lacks *)
 let ai_provider () : Assist.provider =
-  let ai = Jv.get (settings ()) "ai" in
+  let ai = Json_value.to_json (Settings.ai_json (settings ()).ai) in
   let config = Ai.settings_config ai in
   let provider = Jv.get ai "provider" in
   let key = Ai.load_key (Jv.to_string provider) in

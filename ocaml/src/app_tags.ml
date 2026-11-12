@@ -204,8 +204,7 @@ let show_in_preview () =
 (* Shown unless turned off, with the tags (the engines without them have
    no place of the cursor) *)
 let show_cursor () =
-  let c = Jv.get (settings ()) "cursor" in
-  (Jv.is_none c || Js.truthy c) && Option.is_some (tag_index ())
+  Option.value ~default:true (settings ()).cursor && Option.is_some (tag_index ())
 
 let cursor_moved () = Option.iter Page_select.cursor_moved !pages
 

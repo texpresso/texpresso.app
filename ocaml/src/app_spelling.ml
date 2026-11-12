@@ -6,11 +6,13 @@ let spell_kinds = [ "tex", "latex"; "ltx", "latex"; "txt", "prose"; "md", "prose
 
 (* (a boolean before: the browser's, or none) *)
 let spell_mode () =
-  let s = Jv.get (settings ()) "spell" in
-  if Jv.strict_equal s Jv.false' then "off"
-  else match if Js.Str.equal (Jv.typeof s) (v "string") then Jv.to_string s else "" with
-    | ("off" | "browser" | "custom") as m -> m
-    | _ -> "browser"
+  match (settings ()).spell with
+  | Some (Spell_bool false) -> "off"
+  | Some (Spell_mode s) ->
+    (match Jstr.to_string s with
+     | ("off" | "browser" | "custom") as m -> m
+     | _ -> "browser")
+  | _ -> "browser"
 
 let speller = lazy (Spell.speller (fun () ->
     ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Cm.Effect.of_ (Lazy.force Spell.recheck) Jv.null |] |])))
@@ -48,9 +50,9 @@ let spell_files () : Jstr.t list Fut.t =
           | Some d -> Some d
           | None -> List.find_opt (fun d -> Js.Str.equal (base (code d)) (base c)) dicts in
         let s = settings () in
-        let auto = let a = Jv.get s "spellAuto" in Jv.is_none a || Js.truthy a in
+        let auto = Option.value ~default:true s.spell_auto in
         let files = if auto then List.filter_map (fun l -> Option.map file (pick (v l))) (Spell.languages_of (main_source ())) else [] in
-        let langs = let l = Jv.get s "spellLangs" in if Jv.is_none l then [] else Jv.to_list Jv.to_jstr l in
+        let langs = Option.value ~default:[] s.spell_langs in
         let files = files @ List.filter (fun f -> List.exists (fun d -> Js.Str.equal (file d) f) dicts) langs in
         let files =
           if not (List.is_empty files) then files

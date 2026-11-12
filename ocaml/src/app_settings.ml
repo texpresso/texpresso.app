@@ -6,7 +6,8 @@ open App
 let ok = Sync.ok
 
 let s () = settings ()
-let setting k = Jv.get (s ()) k
+let setting k = Json_value.to_json (Settings.get (s ()) k)
+let ai_settings () = Option.get (s ()).ai
 let form () = Option.get (Dom.query (el "settings-dialog") "form")
 let field name = Jv.get (El.to_jv (form ())) name
 let checked f = Js.truthy (Jv.get f "checked")
@@ -106,7 +107,7 @@ let ai_status ?(error = false) text =
 (* AI assistance on or off (Settings): its tab in the panel (and the
    buttons of the panel, see app_assistance.ml) *)
 let enable_ai () =
-  let enabled = Js.truthy (Jv.get (Jv.get (settings ()) "ai") "enabled") in
+  let enabled = Js.truthy (Jv.get (setting "ai") "enabled") in
   Option.iter (fun (p : Feedback.panel) -> p.enable "ai" enabled) !the_panel;
   El.set_class (v "ai") enabled (Document.body G.document);
   Option.iter (fun (a : Assist.t) -> a.configured ()) !the_assist
@@ -158,7 +159,7 @@ let fill_ai () =
   Jv.set select "value" (Jv.get ai "provider");
   if not (Js.truthy (value select)) then begin
     let id = Jv.of_string (List.hd Ai.providers).id in
-    Jv.set ai "provider" id;
+    Settings.set_ai_provider (ai_settings ()) (Jv.to_jstr id);
     Jv.set select "value" id
   end;
   ignore (Jv.call (field "aiFormat") "replaceChildren"
@@ -268,13 +269,17 @@ let change_ai target =
     ai_status Jstr.empty
   end else begin
     (* (the model field is still that of the provider before) *)
-    let model = Jv.obj [||] in
-    Jv.set' model (str (Jv.get ai "provider")) (trimmed (f "aiModel"));
-    Jv.set ai "models" (Js.merge (Jv.get ai "models") model);
-    Jv.set ai "enabled" (Jv.of_bool (checked (f "aiEnabled")));
-    Jv.set ai "provider" provider;
-    Jv.set ai "url" (trimmed (f "aiUrl"));
-    Jv.set ai "format" (value (f "aiFormat"));
+    let a = ai_settings () in
+    let key = str (Jv.get ai "provider") and model = Jv.to_jstr (trimmed (f "aiModel")) in
+    let models = Option.value ~default:[] a.models in
+    Settings.set_ai_models a
+      (if List.exists (fun (k, _) -> Js.Str.equal k key) models
+       then List.map (fun (k, m) -> k, if Js.Str.equal k key then model else m) models
+       else models @ [ key, model ]);
+    Settings.set_ai_enabled a (checked (f "aiEnabled"));
+    Settings.set_ai_provider a (Jv.to_jstr provider);
+    Settings.set_ai_url a (Jv.to_jstr (trimmed (f "aiUrl")));
+    Settings.set_ai_format a (Jv.to_jstr (value (f "aiFormat")));
     save_settings ();
     enable_ai ();
     if not (strict target (f "aiModel")) then fill_ai_provider ()
@@ -321,34 +326,35 @@ let json x = Jv.to_jstr (Jv.call (Jv.get Jv.global "JSON") "stringify" [| x |])
 (* Changes apply at once *)
 let changed e =
   let f = field in
-  let target = Jv.get e "target" and s = s () in
+  let target = Jv.get e "target" and st = s () in
+  let get k = Json_value.to_json (Settings.get st k) in
   if strict target (f "bundle") then ignore (change_bundle (value target))
   else if strict target (f "engine") then ignore (change_engine (value target))
   else
     let name = Jv.get target "name" in
     if not (Jv.is_none name) && Jstr.starts_with ~prefix:(v "ai") (Jv.to_jstr name) then change_ai target
     else begin
-      if strict target (f "cursor") then Jv.set s "cursor" (Jv.of_bool (checked (f "cursor")));
+      if strict target (f "cursor") then Settings.set_cursor st (checked (f "cursor"));
       (* (typing is shown at the cursor) *)
       Jv.set (f "predict") "disabled" (Jv.of_bool (not (checked (f "cursor"))));
-      if strict target (f "predict") then Jv.set s "predict" (Jv.of_bool (checked (f "predict")));
-      Jv.set s "swap" (Jv.get (f "swap") "checked");
-      let vim_changed = not (strict (Jv.get s "vim") (Jv.get (f "vim") "checked")) in
-      Jv.set s "vim" (Jv.get (f "vim") "checked");
-      let spell_state () = json (Jv.of_list Fun.id [ spell_mode (); Jv.get s "spellAuto"; Jv.get s "spellLangs" ]) in
+      if strict target (f "predict") then Settings.set_predict st (checked (f "predict"));
+      Settings.set_swap st (checked (f "swap"));
+      let vim_changed = not (strict (get "vim") (Jv.get (f "vim") "checked")) in
+      Settings.set_vim st (checked (f "vim"));
+      let spell_state () = json (Jv.of_list Fun.id [ spell_mode (); get "spellAuto"; get "spellLangs" ]) in
       let spell = spell_state () in
-      Jv.set s "spell" (value (f "spell"));
-      Jv.set s "spellAuto" (Jv.get (f "spellAuto") "checked");
-      Jv.set s "spellLangs" (Jv.of_list (fun i -> Dom.get_prop i "value") (Dom.query_all (form ()) "[name=spellLang]:checked"));
+      Settings.set_spell st (Jv.to_jstr (value (f "spell")));
+      Settings.set_spell_auto st (checked (f "spellAuto"));
+      Settings.set_spell_langs st (List.map (fun i -> Jv.to_jstr (Dom.get_prop i "value")) (Dom.query_all (form ()) "[name=spellLang]:checked"));
       spell_langs_enabled ();
       let spell_changed = not (Js.Str.equal spell (spell_state ())) in
-      Jv.set s "crashes" (Jv.get (f "crashes") "checked");
-      let power_changed = not (strict (Jv.get s "lowPower") (Jv.get (f "lowPower") "checked")) in
-      Jv.set s "lowPower" (Jv.get (f "lowPower") "checked");
-      Jv.set s "theme" (value (f "theme"));
-      Jv.set s "darkPages" (Jv.get (f "darkPages") "checked");
+      Settings.set_crashes st (checked (f "crashes"));
+      let power_changed = not (strict (get "lowPower") (Jv.get (f "lowPower") "checked")) in
+      Settings.set_low_power st (checked (f "lowPower"));
+      Settings.set_theme st (Jv.to_jstr (value (f "theme")));
+      Settings.set_dark_pages st (checked (f "darkPages"));
       save_settings ();
-      El.set_class (v "swap") (Js.truthy (Jv.get s "swap")) (Document.body G.document);
+      El.set_class (v "swap") (Option.value ~default:false st.swap) (Document.body G.document);
       App_layout.apply_layout ();
       set_theme ();
       if vim_changed then ignore (set_keys ());
@@ -359,12 +365,12 @@ let changed e =
     end
 
 let setup () =
-  ignore (Jv.call ((Lazy.force system_dark)) "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun _ ->
-      if strict (setting "theme") (Jv.of_string "auto") then set_theme (); Jv.undefined) |]);
+  Dom_more.Media_query.on_change (Lazy.force system_dark) (fun () ->
+      if strict (setting "theme") (Jv.of_string "auto") then set_theme ());
   if Js.truthy (setting "vim") then ignore (set_keys ());
   (* The topics open stay open *)
   List.iter (fun topic -> Dom.on' topic (Ev.Type.create (v "toggle")) (fun _ ->
-      Jv.set (s ()) "open" (Jv.of_list (fun d -> Jv.get (Dom.get_prop d "dataset") "topic") (Dom.query_all (form ()) "details[open]"));
+      Settings.set_open (s ()) (List.map (fun d -> Jv.to_jstr (Jv.get (Dom.get_prop d "dataset") "topic")) (Dom.query_all (form ()) "details[open]"));
       save_settings ()))
     (Dom.query_all (form ()) "details");
   (* (Enter in a field would close the dialog) *)

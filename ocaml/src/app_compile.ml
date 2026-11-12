@@ -71,8 +71,8 @@ let send_view () =
     if !shown_at >= 0 && !last_sent > float !shown_at then going_on ()
   end
 let send_power () =
-  if Js.truthy !worker then post_message (Jv.obj [| "cmd", Jv.of_string "power"; "low", Jv.get (settings ()) "lowPower" |]);
-  if not (Js.truthy (Jv.get (settings ()) "lowPower")) && !shown_at >= 0 then going_on ()
+  if Js.truthy !worker then post_message (Jv.obj [| "cmd", Jv.of_string "power"; "low", Json_value.to_json (Settings.get (settings ()) "lowPower") |]);
+  if not (Option.value ~default:false (settings ()).low_power) && !shown_at >= 0 then going_on ()
 let want_whole () =
   if Js.truthy !worker then post_message (Jv.obj [| "cmd", Jv.of_string "whole" |]);
   if !shown_at >= 0 then going_on ()
@@ -353,7 +353,7 @@ let export_pdf ?(download = true) () : Jv.t Fut.t =
   else begin
     let button = el "export-pdf" in
     Dom.set_prop button "disabled" Jv.true';
-    let low_power () = Js.truthy (Jv.get (settings ()) "lowPower") in
+    let low_power () = Option.value ~default:false (settings ()).low_power in
     let made : Jv.t option Fut.t =
       Fut.map (function Ok x -> x | Error _ -> None) (Sync.guard (fun () ->
           if !busy || !dirty || Js.truthy !debounce || low_power () then notify (v "The PDF, once compiled…");

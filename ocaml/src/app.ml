@@ -130,29 +130,15 @@ let notify ?(is_error = false) text =
    crash reports, the topics open in the dialog, AI assistance (off
    until enabled; its provider, and the model chosen for each provider:
    see ai.ml, which keeps the keys) *)
-let settings_key = "texpresso.settings"
-let the_settings = lazy (
-  let s = Jv.obj [|
-      "cursor", Jv.null; "swap", Jv.false'; "vim", Jv.false'; "theme", Jv.of_string "auto"; "darkPages", Jv.true';
-      "crashes", Jv.true'; "lowPower", Jv.false'; "open", Jv.of_list Jv.of_string [ "editor" ];
-      "ai", Jv.obj [| "enabled", Jv.false'; "provider", Jv.of_string (List.hd Ai.providers).id; "models", Jv.obj [||] |] |] in
-  (try
-     let saved = match Jv.call (Local_storage.storage ()) "getItem" [| Jv.of_string settings_key |] with
-       | s when Jv.is_null s -> Jv.null
-       | s -> Jv.call Dom.json "parse" [| s |] in
-     ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| s; if Jv.is_none saved then Jv.obj [||] else saved |])
-   with Jv.Error _ -> ());
-  s)
+let the_settings = lazy (Settings.load ~provider:(Jstr.v (List.hd Ai.providers).id))
 let settings () = Lazy.force the_settings
-let save_settings () =
-  try ignore (Jv.call (Local_storage.storage ()) "setItem"
-                [| Jv.of_string settings_key; Jv.call Dom.json "stringify" [| Lazy.force the_settings |] |])
-  with Jv.Error _ -> ()
-let system_dark = lazy (Jv.call Jv.global "matchMedia" [| Jv.of_string "(prefers-color-scheme: dark)" |])
+let save_settings () = Settings.save (settings ())
+let system_dark = lazy (Dom_more.Media_query.v "(prefers-color-scheme: dark)")
 let is_dark () =
-  let theme = Jv.get (Lazy.force the_settings) "theme" in
-  Jv.strict_equal theme (Jv.of_string "dark")
-  || (Jv.strict_equal theme (Jv.of_string "auto") && Js.truthy (Jv.get (Lazy.force system_dark) "matches"))
+  match (settings ()).theme with
+  | Some t when Js.Str.equal t (v "dark") -> true
+  | Some t when Js.Str.equal t (v "auto") -> Dom_more.Media_query.matches (Lazy.force system_dark)
+  | _ -> false
 
 (* A first visit: no project yet, not by a link (see the welcome in
    app_start.ml) *)

@@ -67,7 +67,7 @@ let console_api () =
                   "view", Js.nullable Jv.of_string !App_layout.view |]);
     "setView", Jv.callback ~arity:1 (fun x -> App_layout.set_view (Jv.to_string x); Jv.undefined);
     "setKeyboard", Jv.callback ~arity:1 (fun h -> App_layout.set_keyboard (Jv.to_float h); Jv.undefined);
-    "settings", App.settings ();
+    "settings", Json_value.to_json (Settings.live (App.settings ()));
     "shared", thunk (fun () -> match App.shared () with
       | Some sh -> Jv.obj [| "peers", Jv.of_int (Collab.peers sh); "users", Jv.of_list Collab_protocol.User.to_jv (Collab.users sh);
                              "kept", Js.nullable Collab_protocol.Room.to_jv (Collab.kept sh) |]
