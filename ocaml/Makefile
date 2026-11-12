@@ -14,6 +14,7 @@ all:
 # The preview of the VS Code extension (an experiment, ../vscode)
 vscode:
 	dune build --profile release ./src/vscode_view.bc.js ./src/vscode_extension.bc.js ./src/engine_worker.bc.js
+	mkdir -p ../vscode/media
 	install -m 644 _build/default/src/vscode_view.bc.js ../vscode/media/view.js
 	install -m 644 _build/default/src/vscode_extension.bc.js ../vscode/media/extension.js
 	install -m 644 _build/default/src/engine_worker.bc.js ../app/ocaml-worker.js

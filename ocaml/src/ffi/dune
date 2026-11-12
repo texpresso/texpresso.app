@@ -1,0 +1,8 @@
+; The bindings of JavaScript (see ../../FFI.md): the only modules that use
+; Jv. The others handle OCaml values (and Brr's typed modules).
+(library
+ (name texpresso_ffi)
+ (wrapped false)
+ (libraries brr texpresso_common)
+ (js_of_ocaml
+  (javascript_files runtime.js vscode_host.js)))
