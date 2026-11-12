@@ -140,6 +140,13 @@ let main () : unit Fut.or_error =
   (* (the side shown last: the outline needs the state above) *)
   if Jv.strict_equal (Jv.get layout "side") (Jv.of_string "outline") then App_outline.show_side (Jstr.v "outline");
   App_compile.setup ();
+  (* The engine runs with JSPI, or else synchronously, with a
+     SharedArrayBuffer to wait (see worker.ml): neither, it cannot *)
+  let jspi = Js.Str.equal (Jv.typeof (Jv.get (Jv.get Jv.global "WebAssembly") "Suspending")) (Jstr.v "function")
+  and shared = Js.Str.equal (Jv.typeof (Jv.get Jv.global "SharedArrayBuffer")) (Jstr.v "function")
+               && Js.truthy (Jv.get Jv.global "crossOriginIsolated") in
+  if not (jspi || shared) then
+    ignore (Jv.call (Brr.El.to_jv (App.el "engine-unsupported-dialog")) "showModal" [||]);
   Jv.set Jv.global "texpresso" (console_api ());
   (* The welcome of a first visit, the start, an installable app *)
   let* () = App_start.start () in
