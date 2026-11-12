@@ -7,7 +7,7 @@
   "license": "UNLICENSED",
   "engines": { "vscode": "^1.100.0" },
   "categories": ["Programming Languages"],
-  "browser": "./extension.js",
+  "browser": "./media/extension.js",
   "activationEvents": ["onLanguage:latex", "onStartupFinished"],
   "contributes": {
     "commands": [{ "command": "texpresso.preview", "title": "TeXpresso: Show the pages" }],
