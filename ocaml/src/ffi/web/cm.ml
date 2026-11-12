@@ -262,3 +262,15 @@ module Vim = struct
     Jv.set commands name (Jv.callback ~arity:1 (fun cm ->
         match f () with Some b -> Jv.of_bool b | None -> Jv.apply original [| cm |]))
 end
+
+(* B2 group 5: the views (app_views, app_slides, app_outline, app_layout, app_preview) *)
+
+let request_measure (v : View.t) = ignore (Jv.call v "requestMeasure" [||])
+let read_only (s : State.t) = Js.truthy (Jv.get s "readOnly")
+let change_by_range ?user_event ?scroll_into_view (v : View.t) f =
+  let spec = Jv.call (Jv.get v "state") "changeByRange" [| Jv.callback ~arity:1 (fun range ->
+      let changes, range = f range in
+      Jv.obj [| "changes", Jv.of_list change_js changes; "range", range |]) |] in
+  Option.iter (fun e -> Jv.set spec "userEvent" (Jv.of_string e)) user_event;
+  Option.iter (fun b -> Jv.set spec "scrollIntoView" (Jv.of_bool b)) scroll_into_view;
+  ignore (Jv.call v "dispatch" [| spec |])

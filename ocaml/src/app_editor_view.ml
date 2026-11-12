@@ -46,7 +46,7 @@ let common = lazy (
            | _ -> ());
           App_editor.on_edit changes;
           (* (after on_edit: the outline waits from this edit) *)
-          Option.iter (fun path -> App_outline.edited path changes before) (open_path ())
+          Option.iter (fun path -> App_outline.edited path (Cm_jv.to_changes changes) (Cm_jv.to_text before)) (open_path ())
         end
         else if Js.truthy (Jv.get update "selectionSet") then
           App_editor.on_cursor (List.exists (fun t -> Jv.to_bool (Jv.call t "isUserEvent" [| Jv.of_string "select.preview" |]))

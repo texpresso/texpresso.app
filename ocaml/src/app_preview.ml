@@ -2,7 +2,6 @@
 
 open Brr
 open App
-open App_jv
 
 let leading_dots = lazy (Js.re {|^(?:\.\/+)+|})
 
@@ -25,7 +24,7 @@ let list_of_bundle () =
     let bundle = (bundle ()) in
     let f = Fut.map (function
         | Ok list -> Some list
-        | Error msg -> Console.error [ Jv.of_string msg ]; bundle_list := None; None)
+        | Error msg -> Console.error [ Jstr.v msg ]; bundle_list := None; None)
         (Prefetch.load_list ~delays:Prefetch.startup_delays ~list:bundle.list
            ~files:bundle.files ()) in
     bundle_list := Some f;
@@ -54,17 +53,17 @@ let show_downloads () =
   let count = worker_downloads.count + page_downloads.count in
   let name = match worker_downloads.name with Some _ as n -> n | None -> page_downloads.name in
   let el = el "downloads" in
-  Dom.set_prop el "hidden" (Jv.of_bool (count = 0));
+  El.set_prop El.Prop.hidden (count = 0) el;
   if count <> 0 then begin
     let files = Printf.sprintf "%d file%s" count (if count > 1 then "s" else "") in
     match name with
     | None ->
       Dom.set_text el (v ("↓ " ^ files));
-      Dom.set_prop el "title" (Jv.of_string ("Downloading " ^ files ^ " ahead"))
+      El.set_prop El.Prop.title (v ("Downloading " ^ files ^ " ahead")) el
     | Some name ->
       Dom.set_text el (v ("↓ " ^ name));
-      Dom.set_prop el "title" (Jv.of_string ("Downloading " ^ name
-                                             ^ (if count > 1 then Printf.sprintf " (%d files in all)" count else "")))
+      El.set_prop El.Prop.title (v ("Downloading " ^ name
+                                    ^ (if count > 1 then Printf.sprintf " (%d files in all)" count else ""))) el
   end
 
 (* A file of the project (or one whose name differs only by case), else of
@@ -85,11 +84,11 @@ let project_name () = (project ()).name
    Window (app_layout.ml). Keys the pane does not take go to the page
    (its shortcuts). *)
 module Detach = struct
-  let win = ref Jv.null
+  let win : Window.t option ref = ref None
   let home = ref None (* where the pane was: its parent, its next sibling *)
-  let theme_observer = ref Jv.null
+  let theme_observer = ref Dom_views.no_observer
 
-  let is_open () = Js.truthy !win && not (Js.truthy (Jv.get !win "closed"))
+  let is_open () = match !win with Some w -> not (Window.closed w) | None -> false
 
   (* (its button, in the bar there, puts it back) *)
   let show_state () =
@@ -98,75 +97,64 @@ module Detach = struct
   let layout_changed () =
     App_layout.apply_layout ();
     Preview.moved (preview ());
-    ignore (G.request_animation_frame (fun _ -> ignore (Jv.call (editor ()) "requestMeasure" [||])));
+    ignore (G.request_animation_frame (fun _ -> Cm.request_measure (editor ())));
     show_state ()
 
   let attach () =
     if !preview_detached then begin
       preview_detached := false;
-      if not (Jv.is_none !theme_observer) then ignore (Jv.call !theme_observer "disconnect" [||]);
-      theme_observer := Jv.null;
-      (match !home with
-       | Some (parent, next) -> ignore (Jv.call parent "insertBefore" [| El.to_jv (el "preview"); next |])
-       | None -> ());
+      Dom_views.disconnect !theme_observer;
+      theme_observer := Dom_views.no_observer;
+      Option.iter (fun place -> Dom_views.put_back place (el "preview")) !home;
       preview_document := None;
       let w = !win in
-      win := Jv.null;
+      win := None;
       layout_changed ();
-      if Js.truthy w && not (Js.truthy (Jv.get w "closed")) then ignore (Jv.call w "close" [||])
+      match w with Some w when not (Window.closed w) -> Window.close w | _ -> ()
     end
 
-  let focus () = if is_open () then ignore (Jv.call !win "focus" [||])
+  let focus () = if is_open () then Option.iter Dom_views.focus_window !win
 
   let detach () =
     let pane = el "preview" in
-    let size k d = let x = Jv.to_int (Dom.get_prop pane k) in if x < 300 then d else x in
-    let features = Printf.sprintf "popup,width=%d,height=%d" (size "clientWidth" 800) (size "clientHeight" 900) in
-    let w = Jv.call Jv.global "open" [| Jv.of_string ""; Jv.of_string "texpresso-preview"; Jv.of_string features |] in
-    if not (Js.truthy w) then notify (v "The preview window was blocked: allow pop-ups for this site.")
-    else begin
-      win := w;
-      let doc = Jv.get w "document" and here = Jv.get Jv.global "document" in
-      Jv.set doc "title" (Jv.of_jstr (Jstr.append (project_name ()) (v ": preview")));
-      let head = Jv.get doc "head" in
-      ignore (Jv.call head "replaceChildren" [||]);
-      List.iter (fun node -> ignore (Jv.call head "append" [| Jv.call node "cloneNode" [| Jv.true' |] |]))
-        (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from"
-                              [| Jv.call here "querySelectorAll" [| Jv.of_string "head style, head link[rel=stylesheet], head link[rel=icon]" |] |]));
-      (* The theme of the page *)
-      let root = Jv.get here "documentElement" in
+    let size k d = let x = int_of_float (k pane) in if x < 300 then d else x in
+    let features = Printf.sprintf "popup,width=%d,height=%d" (size El.inner_w 800) (size El.inner_h 900) in
+    match Window.open' ~features:(v features) ~name:(v "texpresso-preview") G.window Jstr.empty with
+    | None -> notify (v "The preview window was blocked: allow pop-ups for this site.")
+    | Some w ->
+      win := Some w;
+      let doc = Dom_views.window_document w and here = G.document in
+      Document.set_title doc (Jstr.append (project_name ()) (v ": preview"));
+      let head = Document.head doc in
+      El.set_children head [];
+      El.append_children head
+        (List.map Dom_views.clone
+           (Dom.query_all (Document.root here) "head style, head link[rel=stylesheet], head link[rel=icon]"));
+      (* The theme of the page (dataset.theme, as JavaScript copies it:
+         "undefined" when there is none) *)
+      let root = Document.root here in
+      let theme = v "data-theme" in
       let copy_theme () =
-        Jv.set (Jv.get (Jv.get doc "documentElement") "dataset") "theme" (Jv.get (Jv.get root "dataset") "theme") in
+        El.set_at theme (Some (Option.value ~default:(v "undefined") (El.at theme root))) (Document.root doc) in
       copy_theme ();
-      theme_observer := Jv.new' (Jv.get Jv.global "MutationObserver") [| Jv.callback ~arity:1 (fun _ -> copy_theme (); Jv.undefined) |];
-      ignore (Jv.call !theme_observer "observe" [| root; Jv.obj [| "attributes", Jv.true' |] |]);
-      let body = Jv.get doc "body" in
-      ignore (Jv.call body "replaceChildren" [||]);
-      Jv.set body "className" (Jv.of_string "preview-window");
+      theme_observer := Dom_views.observe_attributes root copy_theme;
+      let body = Document.body doc in
+      El.set_children body [];
+      El.set_at At.Name.class' (Some (v "preview-window")) body;
       (* (the layout first: the drawer button leaves the bar of the preview) *)
       preview_detached := true;
       App_layout.apply_layout ();
-      home := Some (Jv.get (El.to_jv pane) "parentNode", Jv.get (El.to_jv pane) "nextSibling");
-      ignore (Jv.call body "append" [| El.to_jv pane |]);
-      preview_document := Some (Document.of_jv doc);
+      home := Some (Dom_views.place pane);
+      El.append_children body [ pane ];
+      preview_document := Some doc;
       layout_changed ();
-      let listen ev f = ignore (Jv.call w "addEventListener" [| Jv.of_string ev; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |]) in
-      listen "pagehide" (fun _ -> if Jv.strict_equal !win w then attach ());
-      listen "keydown" (fun e ->
-          let target = Jv.get e "target" in
-          let tag = Jv.to_string (Jv.get target "tagName") in
-          if not (Js.truthy (Jv.get e "defaultPrevented")) && not (List.exists (String.equal tag) [ "INPUT"; "SELECT"; "TEXTAREA" ]) then begin
-            let copy = Jv.new' (Jv.get Jv.global "KeyboardEvent")
-                [| Jv.of_string "keydown";
-                   Jv.obj (Array.map (fun k -> k, Jv.get e k)
-                             [| "key"; "code"; "ctrlKey"; "shiftKey"; "altKey"; "metaKey"; "repeat" |]);
-                |] in
-            Jv.set copy "bubbles" Jv.true';
-            ignore (Jv.call here "dispatchEvent" [| copy |]);
-            if Js.truthy (Jv.get copy "defaultPrevented") then ignore (Jv.call e "preventDefault" [||])
-          end);
-      ignore (Jv.call (El.to_jv (el "pages")) "focus" [| Jv.obj [| "preventScroll", Jv.true' |] |])
-    end
+      let listen ty f = ignore (Ev.listen ty f (Window.as_target w)) in
+      listen (Ev.Type.void (v "pagehide")) (fun _ -> match !win with Some w' when w' == w -> attach () | _ -> ());
+      listen Ev.keydown (fun e ->
+          let tag = match Dom.target e with Some t -> Jstr.to_string (El.tag_name t) | None -> "" in
+          if not (Ev.default_prevented e) && not (List.exists (String.equal tag) [ "input"; "select"; "textarea" ]) then
+            if Dom_views.redispatch_key e here then Ev.prevent_default e);
+      Page_dom.focus ~prevent_scroll:true (el "pages")
 
   let toggle () = if !preview_detached then attach () else detach ()
 end
@@ -176,7 +164,7 @@ end
 let follow_link action : unit Fut.or_error =
   Fut.map Result.ok
     (Page_bar.follow_link (preview ()) ~notify
-       ~open_uri:(fun uri -> ignore (Jv.call Jv.global "open" [| Jv.of_jstr uri; Jv.of_string "_blank"; Jv.of_string "noopener" |]))
+       ~open_uri:(fun uri -> ignore (Window.open' ~name:(v "_blank") ~features:(v "noopener") G.window uri))
        action)
 
 (* (the theme's colors, as rgb(): those of the body) *)
@@ -184,10 +172,10 @@ let page_colors () =
   match !the_preview with
   | None -> () (* (not set up yet: set_colors comes with it) *)
   | Some preview ->
-    let body = Jv.call Jv.global "getComputedStyle" [| El.to_jv (Document.body G.document) |] in
+    let body = Document.body G.document in
     let dark = is_dark () && Option.value ~default:false (settings ()).dark_pages in
     ignore (Preview.set_colors preview
-              (if dark then Color.dark_palette (Jv.to_jstr (Jv.get body "backgroundColor")) (Jv.to_jstr (Jv.get body "color"))
+              (if dark then Color.dark_palette (El.computed_style El.Style.background_color body) (El.computed_style El.Style.color body)
                else None))
 
 let setup () =
@@ -203,7 +191,7 @@ let setup () =
   focus_preview_window := Detach.focus;
   detach_preview := (fun on -> if on then Detach.detach () else Detach.attach ());
   ignore (Ev.listen (Ev.Type.void (v "pagehide"))
-            (fun _ -> if Detach.is_open () then ignore (Jv.call !Detach.win "close" [||]))
+            (fun _ -> if Detach.is_open () then Option.iter Window.close !Detach.win)
             (Window.as_target G.window));
   let bar = Page_bar.of_ids el in
   let overlay () = Option.get !the_overlay in
@@ -230,14 +218,14 @@ let setup () =
   the_preview := Some preview;
   Page_bar.attach (fun () -> preview) bar;
   page_colors ();
-  let editor_state () = Jv.get (editor ()) "state" in
+  let editor_state () = Cm.View.state (editor ()) in
   let overlay = Overlay.create preview viewer
       ~tags:(fun () -> if App_tags.show_cursor () then App_index.tag_index () else None)
       ~path:open_path
       ~doc:(fun () ->
-          if Option.is_none (open_path ()) || Js.truthy (Dom.get_prop (el "source") "hidden") then None
-          else Some (Cm_jv.to_text (Jv.get (editor_state ()) "doc")))
-      ~head:(fun () -> Jv.to_int (Jv.get (Jv.get (Jv.get (editor_state ()) "selection") "main") "head"))
+          if Option.is_none (open_path ()) || El.prop El.Prop.hidden (el "source") then None
+          else Some (Cm.State.doc (editor_state ())))
+      ~head:(fun () -> Cm.Selection.head (Cm.Selection.main (Cm.State.selection (editor_state ()))))
       ~version_of:(fun bytes ->
           Weak_map.find_opt text_version_of bytes)
       ~enabled:(fun () -> Option.value ~default:true (settings ()).predict) in

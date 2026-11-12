@@ -21,7 +21,7 @@ type shown
 val outline_shown : shown list ref
 (** The entries shown *)
 
-val shown_js : shown -> Jv.t
+val shown_json : shown -> Json_value.t
 (** An entry shown as JSON (the console API) *)
 
 val mark : unit -> unit
@@ -32,7 +32,7 @@ val update : ?done_:bool -> unit -> unit
 (** The outline from the tags, once the typing pauses (done_: the run
     finished) *)
 
-val edited : Jstr.t -> Jv.t -> Jv.t -> unit
+val edited : Jstr.t -> Cm.Changes.t -> Cm.Text.t -> unit
 (** [edited path changes before]: the entries in a file edited move with
     its text (the doc before the changes) *)
 

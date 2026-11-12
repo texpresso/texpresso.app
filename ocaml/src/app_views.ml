@@ -2,34 +2,36 @@
 
 open Brr
 open App
-open App_jv
 
-(* The path of the file open, or null *)
-let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
+(* (a path as JavaScript tests it: "" is none) *)
+let is_set = function Some p -> not (Jstr.is_empty p) | None -> false
+let same_path a b = match a, b with
+  | Some a, Some b -> Js.Str.equal a b
+  | None, None -> true
+  | _ -> false
 
-let scrolls = Jv.new' (Jv.get Jv.global "Map") [||] (* path → { effect, doc } *)
-let view_timer = ref Jv.null
-let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
-let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
+(* path → the exact scroll position, while the text is the same *)
+type scroll = { snapshot : Cm.Effect.t; doc : Cm.Text.t }
+let scrolls : scroll Js.Tbl.t = Js.Tbl.create 16
+let view_timer = ref None
+let source_hidden () = El.prop El.Prop.hidden (el "source")
+let clear_timer () = Option.iter G.stop_timer !view_timer; view_timer := None
 let views () = Option.value ~default:[] (project ()).meta.views
 let view_of path = List.find_map (fun (p, w) -> if Js.Str.equal p path then Some w else None) (views ())
-let scroll_into_view pos o = Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj o |]
-let line_of doc n = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min n (Jv.to_int (Jv.get doc "lines")))) |]
+let line_of doc n = Cm.Text.line doc (Int.max 1 (Int.min n (Cm.Text.lines doc)))
 
 let save_view () =
-  clear_timeout !view_timer;
-  view_timer := Jv.null;
-  let ed = editor () and path = open_path_js () in
-  if Js.truthy path && not (source_hidden ()) && Jv.to_int (Jv.get (Jv.get ed "scrollDOM") "clientHeight") <> 0 then begin
-    let state = Jv.get ed "state" in
-    let doc = Jv.get state "doc" in
-    ignore (Jv.call scrolls "set" [| path; Jv.obj [| "effect", Jv.call ed "scrollSnapshot" [||]; "doc", doc |] |]);
-    let height = Jv.to_float (Jv.get (Jv.call (Jv.get ed "scrollDOM") "getBoundingClientRect" [||]) "top")
-                 -. Jv.to_float (Jv.get ed "documentTop") +. 1. in
-    let block = Jv.call ed "lineBlockAtHeight" [| Jv.of_float height |] in
-    let top = Jv.to_int (Jv.get (Jv.call doc "lineAt" [| Jv.get block "from" |]) "number") in
-    let head = Jv.to_int (Jv.get (Jv.get (Jv.get state "selection") "main") "head") in
-    let path = Jv.to_jstr path in
+  clear_timer ();
+  let ed = editor () and path = open_path () in
+  match path with
+  | Some path when is_set (Some path) && not (source_hidden ()) && El.inner_h (Cm.View.scroll_dom ed) <> 0. ->
+    let state = Cm.View.state ed in
+    let doc = Cm.State.doc state in
+    Js.Tbl.replace scrolls path { snapshot = Cm.View.scroll_snapshot ed; doc };
+    let height = (Dom.rect (Cm.View.scroll_dom ed)).top -. Cm.View.document_top ed +. 1. in
+    let block = Cm.View.line_block_at_height ed height in
+    let top = (Cm.Text.line_at doc block.from).number in
+    let head = Cm.Selection.head (Cm.Selection.main (Cm.State.selection state)) in
     if not (match view_of path with Some w -> w.top = top && w.head = head | None -> false) then begin
       let fresh = List.filter (fun (p, _) -> has_file p) (views ()) in
       let view = { Project.top; head } in
@@ -39,107 +41,111 @@ let save_view () =
         else fresh @ [ path, view ] in
       Project.set_meta (project ()) [ Views fresh ]
     end
-  end
+  | _ -> ()
 
 (* fresh: the state was just made (its cursor is the saved one) *)
 let restore_view path fresh =
   let ed = editor () in
-  let doc = Jv.get (Jv.get ed "state") "doc" in
-  let scroll = Jv.call scrolls "get" [| path |] in
-  if not (Jv.is_none scroll) && Jv.strict_equal (Jv.get scroll "doc") doc then
-    ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", Jv.get scroll "effect" |] |])
-  else
-    match view_of (Jv.to_jstr path) with
-    | None ->
-      ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", scroll_into_view 0 [| "y", Jv.of_string "start" |] |] |])
+  let doc = Cm.State.doc (Cm.View.state ed) in
+  match Js.Tbl.find_opt scrolls path with
+  | Some scroll when Cm.Text.equal scroll.doc doc -> Cm.View.dispatch_effects ed [ scroll.snapshot ]
+  | _ ->
+    match view_of path with
+    | None -> Cm.View.dispatch_effects ed [ Cm.View.scroll_into_view ~y:"start" 0 ]
     | Some view ->
-      let top = Jv.get (line_of doc view.top) "from" in
-      ignore (Jv.call ed "dispatch" [| Jv.obj [|
-          "selection", (if fresh then Jv.obj [| "anchor", Jv.of_int (Int.min view.head (Jv.to_int (Jv.get doc "length"))) |]
-                        else Jv.undefined);
-          "effects", scroll_into_view (Jv.to_int top) [| "y", Jv.of_string "start"; "yMargin", Jv.of_int 0 |] |] |])
+      let top = (line_of doc view.top).from in
+      Cm.View.dispatch ed ?anchor:(if fresh then Some (Int.min view.head (Cm.Text.length doc)) else None)
+        ~effects:[ Cm.View.scroll_into_view ~y:"start" ~y_margin:0 top ]
 
 (* Preview of files that are not text *)
-let binary_url = ref Jv.null
+let binary_url = ref Dom_views.no_object_url
 let image_types = [ "png", "image/png"; "jpg", "image/jpeg"; "jpeg", "image/jpeg"; "gif", "image/gif"; "webp", "image/webp" ]
 let show_binary path data =
   let box = el "binary" in
-  if Js.truthy !binary_url then ignore (Jv.call (Jv.get Jv.global "URL") "revokeObjectURL" [| !binary_url |]);
-  binary_url := Jv.null;
-  Dom.set_text box (if Js.truthy path
-                    then Jstr.append (str path) (Jstr.append (v ": ") (Jstr.append (Jv.to_jstr (Jv.call (Jv.of_float (Jv.to_float (Jv.get data "length") /. 1024.)) "toFixed" [| Jv.of_int 1 |])) (v " KiB.")))
-                    else v "No file selected.");
-  if Js.truthy path then begin
-    let p = Jv.to_jstr path in
+  Dom_views.revoke_object_url !binary_url;
+  binary_url := Dom_views.no_object_url;
+  let length = match data with Some d -> Tarray.length d | None -> 0 in
+  Dom.set_text box (match path with
+      | Some p when is_set path ->
+        Jstr.append p (Jstr.append (v ": ") (Jstr.append (Js_number.to_fixed (float length /. 1024.) 1) (v " KiB.")))
+      | _ -> v "No file selected.");
+  match path, data with
+  | Some p, Some data when is_set path ->
     let ext = Jstr.to_string (Project.extension p) in
-    match List.find_map (fun (e, t) -> if String.equal e ext then Some t else None) image_types with
-    | Some type_ ->
-      let img = Dom.el "img" in
-      binary_url := Jv.call (Jv.get Jv.global "URL") "createObjectURL"
-          [| Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Fun.id [ data ]; Jv.obj [| "type", Jv.of_string type_ |] |] |];
-      Dom.set_prop img "src" !binary_url;
-      El.append_children box [ img ]
-    | None ->
-      if ext = "pdf" then
-        ignore (Fut.map (function
-            | Some (drawable : Images.drawable) when Jv.strict_equal (open_path_js ()) path ->
-              Canvas.append box drawable.source
-            | _ -> ())
-            (Images.get (viewer ()).images (Jv.to_string path) 1 1.5))
-      else if App_files.archive_kind p data then
-        ignore (Fut.map (function
-            | Error err ->
-              ignore (Jv.call (El.to_jv box) "append" [| Jv.of_jstr (Jstr.concat [ v " Cannot read the archive: "; str (Jv.get (Jv.repr err) "message"); v "." ]) |])
-            | Ok files ->
-              if Jv.strict_equal (open_path_js ()) path then begin
-                let button = Dom.el "button" in
-                Dom.set_text button (v "Extract…");
-                Dom.on' button Ev.click (fun _ -> ignore (App_files.extract_zip p));
-                let list = Dom.el "ul" in
-                Dom.set_prop list "className" (Jv.of_string "zip-list");
-                El.set_children list (List.map (fun (name, _) -> let li = Dom.el "li" in Dom.set_text li name; li) files);
-                ignore (Jv.call (El.to_jv box) "append" [| Jv.of_string (Printf.sprintf " %d file(s). " (List.length files));
-                                                           El.to_jv button; El.to_jv list |])
-              end)
-            (Zip.read_archive p (Tarray.of_jv data)))
-  end
+    (match List.find_map (fun (e, t) -> if String.equal e ext then Some t else None) image_types with
+     | Some type_ ->
+       let img = Dom.el "img" in
+       binary_url := Dom_views.object_url data ~type_;
+       El.set_at At.Name.src (Some (Dom_views.url !binary_url)) img;
+       El.append_children box [ img ]
+     | None ->
+       if ext = "pdf" then
+         ignore (Fut.map (function
+             | Some (drawable : Images.drawable) when same_path (open_path ()) path ->
+               Canvas.append box drawable.source
+             | _ -> ())
+             (Images.get (viewer ()).images (Jstr.to_string p) 1 1.5))
+       else if Option.is_some (Zip.archive_kind p data) then
+         ignore (Fut.map (function
+             | Error err ->
+               let message = Option.value ~default:(v "undefined") (Js_error.message_opt err) in
+               El.append_children box [ El.txt (Jstr.concat [ v " Cannot read the archive: "; message; v "." ]) ]
+             | Ok files ->
+               if same_path (open_path ()) path then begin
+                 let button = Dom.el "button" in
+                 Dom.set_text button (v "Extract…");
+                 Dom.on' button Ev.click (fun _ -> ignore (App_files.extract_zip p));
+                 let list = Dom.el "ul" in
+                 El.set_at At.Name.class' (Some (v "zip-list")) list;
+                 El.set_children list (List.map (fun (name, _) -> let li = Dom.el "li" in Dom.set_text li name; li) files);
+                 El.append_children box [ El.txt' (Printf.sprintf " %d file(s). " (List.length files)); button; list ]
+               end)
+             (Zip.read_archive p data)))
+  | _ -> ()
 
-(* (column: in bytes from 1, as the engine has it) *)
+(* (column: in bytes from 1, as the engine has it; a line or column 0 is
+   none) *)
 let open_file path line column =
-  let has p = has_file (Jv.to_jstr p) in
-  let path = if Js.truthy path && not (has path) then Jv.null else path in
-  let current = open_path_js () in
-  if Js.truthy path && not (Jv.strict_equal path current) then App_files.open_dirs_of (Jv.to_jstr path);
-  let switched = not (Jv.strict_equal path current) in
-  if Js.truthy current && switched then save_view ();
-  let ed = editor () and states = states in
-  if Js.truthy current && Jv.to_bool (Jv.call states "has" [| current |]) then
-    ignore (Jv.call states "set" [| current; Jv.get ed "state" |]);
-  the_open_path := (let p = path in if Jv.is_none p then None else Some (Jv.to_jstr p));
-  Project.set_meta (project ()) [ Open (if Jv.is_none path then None else Some (Jv.to_jstr path)) ];
-  Dom.set_text (el "file-title") (if Jv.is_none path then v "No file" else str path);
-  let data = if Js.truthy path then file (Jv.to_jstr path) else None in
-  let text = Js.truthy path && Project.is_text (Jv.to_jstr path) data in
-  Dom.set_prop (el "source") "hidden" (Jv.of_bool (not text));
-  Dom.set_prop (el "binary") "hidden" (Jv.of_bool text);
-  if text then begin
-    let fresh = not (Jv.to_bool (Jv.call states "has" [| path |])) in
-    ignore (Jv.call ed "setState" [| state_of (Jv.to_jstr path) |]);
-    ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", Jv.of_list Fun.id [
-        Jv.call (Lazy.force editor_theme) "reconfigure" [| if is_dark () then Cm_jv.get "oneDark" else Jv.of_list Fun.id [] |];
-        Jv.call (Lazy.force editor_keys) "reconfigure" [| Cm_jv.extension !App_settings.keys |];
-        Jv.call (Lazy.force editor_spell) "reconfigure" [| App_spelling.spell_for path |] ] |] |]);
-    if Js.truthy line then begin
-      let doc = Jv.get (Jv.get ed "state") "doc" in
-      let at = line_of doc (Jv.to_int line) in
-      let pos = Jv.to_int (Jv.get at "from")
-                + (if Js.truthy column then Int.min (Complete.from_bytes (Jv.to_jstr (Jv.get at "text")) (Jv.to_int column - 1)) (Jv.to_int (Jv.get at "length")) else 0) in
-      ignore (Jv.call ed "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int pos |];
-                                                 "effects", scroll_into_view pos [| "y", Jv.of_string "center" |] |] |])
-    end else if switched || fresh then restore_view path fresh;
-    ignore (Jv.call ed "focus" [||]);
-    send_cursor ()
-  end else show_binary path (match data with Some d -> Tarray.to_jv d | None -> Jv.undefined);
+  let path = match path with Some p when is_set path && not (has_file p) -> None | p -> p in
+  let current = open_path () in
+  (match path with Some p when is_set path && not (same_path path current) -> App_files.open_dirs_of p | _ -> ());
+  let switched = not (same_path path current) in
+  if is_set current && switched then save_view ();
+  let ed = editor () in
+  (match current with
+   | Some c when is_set current && Js_map.mem states c -> Js_map.replace states c (Cm.View.state ed)
+   | _ -> ());
+  the_open_path := path;
+  Project.set_meta (project ()) [ Open path ];
+  Dom.set_text (el "file-title") (match path with None -> v "No file" | Some p -> p);
+  let data = match path with Some p when is_set path -> file p | _ -> None in
+  let text = match path with Some p when is_set path -> Project.is_text p data | _ -> false in
+  El.set_prop El.Prop.hidden (not text) (el "source");
+  El.set_prop El.Prop.hidden text (el "binary");
+  (match path with
+   | Some p when text ->
+     let fresh = not (Js_map.mem states p) in
+     Cm.View.set_state ed (state_of p);
+     Cm.View.dispatch_effects ed [
+       Cm.View.reconfigure (Lazy.force editor_theme) (if is_dark () then Cm.Extension.export "oneDark" else Cm.Extension.list []);
+       (* (B2: the spelling of App_spelling as a value of JavaScript, until
+          its section is typed) *)
+       Cm.View.reconfigure (Lazy.force editor_keys) !App_settings.keys;
+       Cm.View.reconfigure (Lazy.force editor_spell) (Cm_jv.to_extension (App_spelling.spell_for (Jv.of_jstr p))) ];
+     (match line with
+      | Some line when line <> 0 ->
+        let doc = Cm.State.doc (Cm.View.state ed) in
+        let at = line_of doc line in
+        let pos = at.from
+                  + (match column with
+                      | Some column when column <> 0 ->
+                        Int.min (Complete.from_bytes (Cm.Text.slice_string doc at.from at.to_) (column - 1)) (at.to_ - at.from)
+                      | _ -> 0) in
+        Cm.View.dispatch ed ~anchor:pos ~effects:[ Cm.View.scroll_into_view ~y:"center" pos ]
+      | _ -> if switched || fresh then restore_view p fresh);
+     Cm.View.focus ed;
+     send_cursor ()
+   | _ -> show_binary path data);
   App_files.render_files ();
   App_slides.update_frames ();
   App_slides.follow ();
@@ -148,14 +154,12 @@ let open_file path line column =
 
 let setup () =
   let ed = editor () in
-  ignore (Jv.call (Jv.get ed "scrollDOM") "addEventListener" [| Jv.of_string "scroll"; Jv.callback ~arity:1 (fun _ ->
-      clear_timeout !view_timer;
-      view_timer := Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> save_view (); Jv.undefined); Jv.of_int 500 |];
-      Jv.undefined); Jv.obj [| "passive", Jv.true' |] |]);
-  ignore (Jv.call Jv.global "addEventListener" [| Jv.of_string "pagehide"; Jv.callback ~arity:1 (fun _ -> save_view (); Jv.undefined) |]);
-  ignore (Jv.call (Jv.get Jv.global "document") "addEventListener" [| Jv.of_string "visibilitychange"; Jv.callback ~arity:1 (fun _ ->
-      if Js.truthy (Jv.get (Jv.get Jv.global "document") "hidden") then save_view (); Jv.undefined) |])
+  ignore (Dom.on ~opts:(Ev.listen_opts ~passive:true ()) (Cm.View.scroll_dom ed) Ev.scroll (fun _ ->
+      clear_timer ();
+      view_timer := Some (G.set_timeout ~ms:500 save_view)));
+  ignore (Ev.listen (Ev.Type.void (v "pagehide")) (fun _ -> save_view ()) (Window.as_target G.window));
+  ignore (Ev.listen Ev.visibilitychange (fun _ ->
+      if Js.Str.equal (Document.visibility_state G.document) Document.Visibility_state.hidden then save_view ())
+      (Document.as_target G.document))
 
-let () =
-  hooks.open_file <- (fun path line column ->
-      open_file (Js.nullable Jv.of_jstr path) (Js.nullable Jv.of_int line) (Js.nullable Jv.of_int column))
+let () = hooks.open_file <- open_file

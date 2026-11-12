@@ -326,3 +326,18 @@ module Vim : sig
   (** [override commands name f]: the command runs [f] instead: its result
       as a boolean, or (None) the command as it was. *)
 end
+
+(** {1 B2 group 5: the views (app_views, app_slides, app_outline, app_layout, app_preview)} *)
+
+val request_measure : View.t -> unit
+(** [view.requestMeasure()]: the layout of the editor measured again (its
+    size changed). *)
+
+val read_only : State.t -> bool
+(** [!!state.readOnly] *)
+
+val change_by_range :
+  ?user_event:string -> ?scroll_into_view:bool -> View.t -> (Selection.range -> change list * Selection.range) -> unit
+(** A transaction of [state.changeByRange(f)] (for each range of the
+    selection, its changes and its range after them), dispatched with its
+    userEvent and scrollIntoView. *)

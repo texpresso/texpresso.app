@@ -57,7 +57,7 @@ let console_api () : Console_api.t =
   ask_engine = App_definitions.ask;
   go_to_definition = App_definitions.go_to_definition;
   go_back = App_definitions.go_back;
-  outline = (fun () -> List.map App_outline.shown_js !App_outline.outline_shown);
+  outline = (fun () -> List.map (fun s -> Json_value.to_json (App_outline.shown_json s)) !App_outline.outline_shown);
   go_to_source = App_tags.go_to_source;
   problems = (fun () -> List.map App_problems.problem_js !App.problems);
   worker = (fun () -> !App.worker);
@@ -96,13 +96,12 @@ let main () : unit Fut.or_error =
   App_outputs.setup ();
   App_outline.setup ();
   App_engine.setup ();
-  let layout = App_layout.setup () in
+  App_layout.setup ();
   App_preview.setup ();
   App_slides.setup ();
   App_tags.setup ();
   (* (the side shown last: the outline needs the state above) *)
-  if Json_value.equal_jstr (Json_value.get (Json_value.of_json layout) "side") (Jstr.v "outline") then
-    App_outline.show_side (Jstr.v "outline");
+  if App_layout.side_is "outline" then App_outline.show_side (Jstr.v "outline");
   App_compile.setup ();
   (* The engine needs JSPI (see worker.ml) *)
   if not (Engine_module.jspi ()) then Dom_more.show_modal (App.el "engine-unsupported-dialog");

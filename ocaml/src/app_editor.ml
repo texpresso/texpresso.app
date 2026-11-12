@@ -230,7 +230,7 @@ let watch_project () =
           sent_whole path (next_version ());
           if Jv.strict_equal path (open_path_js ()) then App_views.save_view ();
           if Jv.to_bool (Jv.call states "delete" [| path |]) && Jv.strict_equal path (open_path_js ()) then
-            App_views.open_file path Jv.null Jv.null)
+            App_views.open_file (Some (Jv.to_jstr path)) None None)
         put;
       List.iter (fun path ->
           ignore (Jv.call pending_remove "add" [| path |]);
@@ -244,7 +244,7 @@ let watch_project () =
       if List.exists (Jv.strict_equal open_) remove || (not (Js.truthy open_) && not (List.is_empty put)) then begin
         let p = project () in
         let target = match Project.main p with Some m -> Some m | None -> List.nth_opt (Project.paths p) 0 in
-        App_views.open_file (Js.nullable Jv.of_jstr target) Jv.null Jv.null
+        App_views.open_file target None None
       end;
       App_files.render_files ();
       App_files.render_main_select ();

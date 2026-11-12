@@ -2,7 +2,6 @@
 
 open Brr
 open App
-open App_jv
 
 let slides = ref false
 let follow_pending = ref false
@@ -10,15 +9,15 @@ let follow_pending = ref false
    the text changed, which follow then leaves *)
 let paged = ref false
 
-let state () = Jv.get (editor ()) "state"
-let doc_text () = Jv.to_jstr (Jv.call (Jv.get (state ()) "doc") "toString" [||])
+let doc () = Cm.State.doc (Cm.View.state (editor ()))
+let doc_text () = Cm.Text.to_string (doc ())
 let cursor_line () =
-  let s = state () in
-  Jv.to_int (Jv.get (Jv.call (Jv.get s "doc") "lineAt" [| Jv.get (Jv.get (Jv.get s "selection") "main") "head" |]) "number")
+  let s = Cm.View.state (editor ()) in
+  (Cm.Text.line_at (Cm.State.doc s) (Cm.Selection.head (Cm.Selection.main (Cm.State.selection s)))).number
 let current () = (preview ()).current
 let count () = Preview.count (preview ())
 let goto page = Preview.goto (preview ()) page
-let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
+let source_hidden () = El.prop El.Prop.hidden (el "source")
 
 let main_text () =
   match main () with
@@ -96,26 +95,23 @@ let update_frames () =
   let show = !slides && (match open_path () with
       | Some p -> not (source_hidden ()) && Js.Str.equal (Project.extension p) (v "tex") | None -> false) in
   frame_list := (if show then Beamer.frames (doc_text ()) else []);
-  Dom.set_prop select "hidden" (Jv.of_bool (not show || List.is_empty !frame_list));
-  Dom.set_prop (el "new-frame") "hidden" (Jv.of_bool (not show));
-  if not (Js.truthy (Dom.get_prop select "hidden")) then begin
+  El.set_prop El.Prop.hidden (not show || List.is_empty !frame_list) select;
+  El.set_prop El.Prop.hidden (not show) (el "new-frame");
+  if not (El.prop El.Prop.hidden select) then begin
     let line = cursor_line () in
     let rec index i = function
       | [] -> -1 | (f : Beamer.frame) :: r -> if line >= f.from && line <= f.to_ then i else index (i + 1) r in
     let current = index 0 !frame_list in
-    let option = Jv.get Jv.global "Option" in
+    (* (as new Option(text, value)) *)
+    let option ?(at = []) text value = El.option ~at:(At.value value :: at) [ El.txt text ] in
     let options = List.mapi (fun i (f : Beamer.frame) ->
         let title = match f.title with Some t when not (Jstr.is_empty t) -> t | _ -> v "(untitled)" in
-        Jv.new' option [| Jv.of_jstr (Jstr.concat [ v (string_of_int (i + 1)); v ". "; title ]);
-                          Jv.of_string (string_of_int i) |]) !frame_list in
+        option (Jstr.concat [ v (string_of_int (i + 1)); v ". "; title ]) (v (string_of_int i))) !frame_list in
     let options =
-      if current < 0 then begin
-        let o = Jv.new' option [| Jv.of_string "Frames…"; Jv.of_string "" |] in
-        Jv.set o "disabled" Jv.true';
-        o :: options
-      end else options in
-    El.set_children select (List.map El.of_jv options);
-    Dom.set_prop select "value" (Jv.of_string (if current < 0 then "" else string_of_int current))
+      if current < 0 then option ~at:[ At.disabled ] (v "Frames…") Jstr.empty :: options
+      else options in
+    El.set_children select options;
+    El.set_prop El.Prop.value (v (if current < 0 then "" else string_of_int current)) select
   end
 
 let update_slides () =
@@ -123,7 +119,7 @@ let update_slides () =
   if on <> !slides then begin
     slides := on;
     El.set_at (v "aria-pressed") (Some (v (if on then "true" else "false"))) (el "slides");
-    Dom.set_prop (el "present") "hidden" (Jv.of_bool (not on));
+    El.set_prop El.Prop.hidden (not on) (el "present");
     let preview = preview () in
     Preview.set_single preview on;
     Preview.set_zoom preview (if on then Fit_page else match (project ()).meta.zoom with
@@ -133,7 +129,7 @@ let update_slides () =
   end
 
 let slide_page move =
-  if not !slides || Jv.to_int (Dom.get_prop (el "pages") "clientHeight") = 0 then false
+  if not !slides || El.inner_h (el "pages") = 0. then false
   else begin
     paged := true;
     goto (Int.max 0 (Int.min (current () + move) (count () - 1)));
@@ -141,32 +137,27 @@ let slide_page move =
   end
 
 let slide_key e =
-  let m = Ev.to_jv e in
-  let flag k = Js.truthy (Jv.get m k) in
-  if not (flag "ctrlKey" || flag "altKey" || flag "metaKey") then begin
-    let key = Jstr.to_string (Jv.to_jstr (Jv.get m "key")) in
+  let k = Ev.as_type e in
+  if not (Ev.Keyboard.ctrl_key k || Ev.Keyboard.alt_key k || Ev.Keyboard.meta_key k) then begin
+    let key = Jstr.to_string (Ev.Keyboard.key k) in
     let moves = [ "ArrowDown", 1; "ArrowRight", 1; "PageDown", 1; " ", 1; "ArrowUp", -1; "ArrowLeft", -1; "PageUp", -1 ] in
     let target = match List.find_map (fun (k, m) -> if String.equal k key then Some m else None) moves with
-      | Some move -> Some (current () + (if flag "shiftKey" && key = " " then -1 else move))
+      | Some move -> Some (current () + (if Ev.Keyboard.shift_key k && key = " " then -1 else move))
       | None -> if key = "Home" then Some 0 else if key = "End" then Some (count () - 1) else None in
     Option.iter (fun target ->
         Ev.prevent_default e;
         goto (Int.max 0 (Int.min target (count () - 1)))) target
   end
 
-let scroll_into_view pos =
-  Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj [| "y", Jv.of_string "center" |] |]
+let scroll_into_view pos = Cm.View.scroll_into_view ~y:"center" pos
 
 let setup () =
   Dom.on' (el "slides") Ev.click (fun _ ->
       Project.set_meta (project ()) [ Slides (not !slides) ];
       update_slides ());
   Dom.on' (el "present") Ev.click (fun _ ->
-      let pages = El.to_jv (el "pages") in
-      let request = Jv.get pages "requestFullscreen" in
-      if not (Jv.is_none request) then
-        ignore (Jv.call (Jv.call pages "requestFullscreen" [||]) "then"
-                  [| Jv.callback ~arity:1 (fun _ -> Jv.call pages "focus" [||]); Jv.callback ~arity:1 (fun _ -> Jv.undefined) |]));
+      let pages = el "pages" in
+      Dom_views.request_fullscreen pages (fun () -> El.set_has_focus true pages));
   (* A click on a slide leaves the focus in the editor (to type at the
      place clicked), whose PageUp/PageDown move between slides (see
      slide_page). Without the editor, or in a window of its own, the preview
@@ -174,32 +165,29 @@ let setup () =
      between slides. *)
   Dom.on' (el "pages") Ev.click (fun _ ->
       if !slides then
-        if source_hidden () || !preview_detached then ignore (Jv.call (El.to_jv (el "pages")) "focus" [| Jv.obj [| "preventScroll", Jv.true' |] |])
-        else ignore (Jv.call (editor ()) "focus" [||]));
+        if source_hidden () || !preview_detached then Page_dom.focus ~prevent_scroll:true (el "pages")
+        else Cm.View.focus (editor ()));
   Dom.on' (el "pages") Ev.keydown (fun e -> if !slides then slide_key e);
   Dom.on' (el "frames") Ev.change (fun _ ->
-      let i = Js.number (Jv.to_jstr (Dom.get_prop (el "frames") "value")) in
+      let i = Js.number (El.prop El.Prop.value (el "frames")) in
       match List.nth_opt !frame_list (if Float.is_integer i && i >= 0. then int_of_float i else -1) with
       | exception Invalid_argument _ -> ()
       | None -> ()
       | Some frame ->
         let editor = editor () in
-        let pos = Jv.get (Jv.call (Jv.get (state ()) "doc") "line" [| Jv.of_int frame.from |]) "to" in
-        ignore (Jv.call editor "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", pos |];
-                                                      "effects", scroll_into_view (Jv.to_int pos) |] |]);
-        ignore (Jv.call editor "focus" [||]);
+        let pos = (Cm.Text.line (doc ()) frame.from).to_ in
+        Cm.View.dispatch editor ~anchor:pos ~effects:[ scroll_into_view pos ];
+        Cm.View.focus editor;
         send_cursor ();
         follow ());
   Dom.on' (el "new-frame") Ev.click (fun _ ->
       let editor = editor () in
-      let doc = Jv.get (state ()) "doc" in
+      let doc = doc () in
       let line = cursor_line () in
       let frame = List.find_opt (fun (f : Beamer.frame) -> line >= f.from && line <= f.to_) (Beamer.frames (doc_text ())) in
-      let at = Jv.to_int (Jv.get (Jv.call doc "line" [| Jv.of_int (match frame with Some f -> f.to_ | None -> line) |]) "to") in
+      let at = (Cm.Text.line doc (match frame with Some f -> f.to_ | None -> line)).to_ in
       let text = "\n\n\\begin{frame}{Title}\n  \n\\end{frame}" in
       let title = at + Js.index_of (v text) (v "Title") in
-      ignore (Jv.call editor "dispatch" [| Jv.obj [|
-          "changes", Jv.obj [| "from", Jv.of_int at; "insert", Jv.of_string text |];
-          "selection", Jv.obj [| "anchor", Jv.of_int title; "head", Jv.of_int (title + 5) |];
-          "effects", scroll_into_view title |] |]);
-      ignore (Jv.call editor "focus" [||]))
+      Cm.View.dispatch editor ~changes:[ { from = at; to_ = None; insert = v text } ] ~anchor:title ~head:(title + 5)
+        ~effects:[ scroll_into_view title ];
+      Cm.View.focus editor)
