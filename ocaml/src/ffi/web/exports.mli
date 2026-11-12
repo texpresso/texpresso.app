@@ -14,3 +14,9 @@ val register : string -> t -> unit
 val of_jv : Jv.t -> t
 (** (for the bindings, and the sections not typed yet: their objects of
     JavaScript) *)
+
+(* B2 group 6: an entry point *)
+
+val async : (unit -> unit Fut.or_error) -> t
+(** A function of JavaScript (its arguments ignored) that runs [f]: a
+    promise of undefined, rejected with the error. *)

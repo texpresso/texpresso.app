@@ -15,7 +15,7 @@ let item' ?action ?checked label = Menubar.Item { label; action; shortcut = None
 let flag x = Js.truthy x
 let s k = Json_value.to_json (Settings.get (settings ()) k)
 let ai_enabled () = flag (Jv.get (s "ai") "enabled")
-let change_setting name value = App_settings.change_setting (Jv.of_string name) value
+let change_setting = App_settings.change_setting
 
 let menus () =
   let platform = App_tags.platform and mod_ = App_tags.mod_ in
@@ -90,7 +90,7 @@ let menus () =
       item "Preview in a window" ~checked:!preview_detached ~hidden:(!App_layout.mode = "single")
         ~action:(fun () -> if wide then App_layout.set_panes "window" else App_layout.set_view "window");
       item "Preview only" ~checked:(panes "pdf" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "pdf");
-      item "Preview on the left" ~checked:(flag (s "swap")) ~action:(fun () -> change_setting "swap" (Jv.of_bool (not (flag (s "swap")))));
+      item "Preview on the left" ~checked:(flag (s "swap")) ~action:(fun () -> change_setting "swap" (Checked (not (flag (s "swap")))));
       item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:(click "toggle-bottom");
       item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> open_panel "ai");
       Menubar.Separator;
@@ -100,12 +100,12 @@ let menus () =
       item "Fit page" ~action:(set_zoom "fit-page");
       item "Slides (one at a time)" ~checked:(pressed "slides") ~action:(click "slides");
       Menubar.Separator;
-      item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_setting "cursor" (Jv.of_bool (not (cursor ()))));
+      item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_setting "cursor" (Checked (not (cursor ()))));
       item "Theme" ~submenu:(List.map (fun (value, label) ->
-          item label ~checked:(Jv.strict_equal theme (Jv.of_string value)) ~action:(fun () -> change_setting "theme" (Jv.of_string value)))
+          item label ~checked:(Jv.strict_equal theme (Jv.of_string value)) ~action:(fun () -> change_setting "theme" (Value (v value))))
           [ "auto", "Auto (as the system)"; "light", "Light"; "dark", "Dark" ]);
       item "Theme applies to the preview" ~checked:(flag (s "darkPages"))
-        ~action:(fun () -> change_setting "darkPages" (Jv.of_bool (not (flag (s "darkPages"))))) ] in
+        ~action:(fun () -> change_setting "darkPages" (Checked (not (flag (s "darkPages"))))) ] in
   let document_menu () =
     let main = el "main" in
     let options = Jv.to_list El.of_jv (Jv.call (Jv.get Jv.global "Array") "from" [| Dom.get_prop main "options" |]) in
@@ -123,7 +123,7 @@ let menus () =
       item "TeX Live" ~submenu:(List.map (fun (b : Engine_messages.bundle) ->
           let same = String.equal b.name bundle.name in
           item' (v b.title) ~checked:same
-            ~action:(fun () -> if not same then ignore (App_settings.change_bundle (Jv.of_string b.name)))) bundles);
+            ~action:(fun () -> if not same then ignore (App_settings.change_bundle (v b.name)))) bundles);
       Menubar.Separator;
       item "Rebuild from scratch" ~action:(click "run") ~disabled:(flag (Dom.get_prop (el "run") "disabled")) ] in
   [ { Menubar.label = v "Project"; title = None; items = project_menu };

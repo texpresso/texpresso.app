@@ -368,7 +368,7 @@ let setup () =
       ~about:(fun () ->
           Jstr.concat [ v "The project \""; (project ()).name; v "\" is compiled with ";
                         engine_title (engine ()); v " and "; v bundle.title; v "." ])
-      ~settings:(fun () -> App_settings.show_settings (Jv.of_string "ai"))
+      ~settings:(fun () -> App_settings.show_settings (Some "ai"))
       ~changed:panel.refresh
       ~review:r
       ~show:(fun (path, _, from) ->

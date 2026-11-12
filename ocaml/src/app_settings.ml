@@ -2,38 +2,55 @@
 
 open Brr
 open App
-open App_jv
 
 let ok = Sync.ok
 
 let s () = settings ()
-let setting k = Json_value.to_json (Settings.get (s ()) k)
+let flag = function Some true -> true | _ -> false
+let vim_on () = flag (s ()).vim
 let ai_settings () = Option.get (s ()).ai
+let ai_json () = Json_value.to_json (Settings.ai_json (s ()).ai)
+let ai_enabled () = match (s ()).ai with Some a -> flag a.enabled | None -> false
 let form () = Option.get (Dom.query (el "settings-dialog") "form")
-let field name = Jv.get (El.to_jv (form ())) name
-let checked f = Js.truthy (Jv.get f "checked")
-let set_checked f b = Jv.set f "checked" (Jv.of_bool b)
-let value f = Jv.get f "value"
-let trimmed f = Jv.of_jstr (Jstr.trim (Jv.to_jstr (value f)))
-let option ?value text = match value with
-  | Some v -> Jv.new' (Jv.get Jv.global "Option") [| text; v |]
-  | None -> Jv.new' (Jv.get Jv.global "Option") [| text |]
-let replace_children e children = ignore (Jv.call (El.to_jv e) "replaceChildren" (Array.of_list children))
-let strict = Jv.strict_equal
+let field name = Form_field.get (form ()) name
+let control name = match field name with Form_field.Control e -> e | Radios _ -> invalid_arg name
+
+let disabled = El.Prop.bool (v "disabled")
+let open_ = El.Prop.bool (v "open")
+let prop name = El.Prop.jstr (v name)
+let set_props e = List.iter (fun (k, x) -> El.set_prop (prop k) x e)
+let value e = El.prop El.Prop.value e
+let set_value e x = El.set_prop El.Prop.value x e
+let checked name = El.prop El.Prop.checked (control name)
+let set_checked name b = El.set_prop El.Prop.checked b (control name)
+let trimmed name = Jstr.trim (value (control name))
+
+(* The value of a field of radio buttons (RadioNodeList.value) *)
+let radio_value name = match field name with
+  | Radios rs ->
+    (match List.find_opt (El.prop El.Prop.checked) rs with Some r -> value r | None -> Jstr.empty)
+  | Control e -> value e
+let set_radio_value name x = match field name with
+  | Radios rs -> Option.iter (El.set_prop El.Prop.checked true) (List.find_opt (fun r -> Js.Str.equal (value r) x) rs)
+  | Control e -> set_value e x
+
+(* new Option(text, value) *)
+let option ?value text =
+  El.option ~at:(match value with Some x -> [ At.value x ] | None -> [])
+    (if Jstr.is_empty text then [] else [ El.txt text ])
 
 let set_theme () =
   let dark = is_dark () in
-  let root = Jv.get (Jv.get Jv.global "document") "documentElement" in
-  Jv.set (Jv.get root "dataset") "theme" (Jv.of_string (if dark then "dark" else "light"));
-  Jv.set (Jv.call (Jv.get Jv.global "document") "querySelector" [| Jv.of_string "meta[name=theme-color]" |])
-    "content" (Jv.of_string (if dark then "#1c1d20" else "#ffffff"));
-  ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [|
-      "effects", Jv.call (Lazy.force editor_theme) "reconfigure" [| (if dark then Cm_jv.get "oneDark" else Jv.of_list Fun.id []) |] |] |]);
+  El.set_at (v "data-theme") (Some (v (if dark then "dark" else "light"))) (Document.root G.document);
+  El.set_prop (prop "content") (v (if dark then "#1c1d20" else "#ffffff"))
+    (Option.get (El.find_first_by_selector (v "meta[name=theme-color]")));
+  Cm.View.dispatch_effects (editor ())
+    [ Cm.View.reconfigure (Lazy.force editor_theme) (if dark then Cm.Extension.export "oneDark" else Cm.Extension.empty) ];
   App_preview.page_colors ()
 
 (* Vim keys (vendor/codemirror/vim.js, loaded the first time they are
    turned on), before the other keys of the editor. :w saves the edits. *)
-let keys = ref (Jv.of_list Fun.id [])
+let keys = ref Cm.Extension.empty
 let vim_module = ref None
 
 (* u, Ctrl-R, :undo and :redo use the history of CodeMirror, which the files
@@ -42,64 +59,55 @@ let vim_module = ref None
    does *)
 let vim_undo_set = ref false
 let vim_shared_undo m =
-  let cm = Jv.call m "getCM" [| editor () |] in
-  let commands = if Jv.is_none cm then Jv.undefined else Jv.get (Jv.get cm "constructor") "commands" in
-  if not (!vim_undo_set || not (Js.truthy commands)) then begin
+  let commands = Cm.Vim.commands m (editor ()) in
+  match commands with
+  | Some commands when not !vim_undo_set ->
     vim_undo_set := true;
-    let undo = Jv.get commands "undo" and redo = Jv.get commands "redo" in
     let shared_file () =
       match open_path () with
-      | Some path -> Js.truthy (Jv.call state_texts "get" [| Jv.of_jstr path |])
+      | Some path -> Option.is_some (Js_map.find_opt state_texts path)
       | None -> false in
-    let run_key ks = Jv.of_bool (App_tags.run_key ks) in
-    Jv.set commands "undo" (Jv.callback ~arity:1 (fun cm ->
-        if shared_file () then run_key [ "Mod-z" ] else Jv.apply undo [| cm |]));
-    Jv.set commands "redo" (Jv.callback ~arity:1 (fun cm ->
-        if shared_file () then run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ] else Jv.apply redo [| cm |]))
-  end
+    let run_key ks () = if shared_file () then Some (App_tags.run_key ks) else None in
+    Cm.Vim.override commands "undo" (run_key [ "Mod-z" ]);
+    Cm.Vim.override commands "redo" (run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ])
+  | _ -> ()
 
 let set_keys () : unit Fut.t =
   let loaded =
-    if Js.truthy (setting "vim") && Option.is_none !vim_module then
+    if vim_on () && Option.is_none !vim_module then
       Fut.map (function
           | Ok m ->
             vim_module := Some m;
-            ignore (Jv.call (Jv.get m "Vim") "defineEx" [| Jv.of_string "write"; Jv.of_string "w"; Jv.callback ~arity:1 (fun _ ->
+            Cm.Vim.define_ex m "write" "w" (fun () ->
                 save_edits ();
                 ignore (Project.flush (project ()));
-                notify (v "Saved.");
-                Jv.undefined) |]);
+                notify (v "Saved."));
             true
           | Error err ->
-            Console.warn [ Jv.repr err ];
+            Console.warn [ err ];
             notify ~is_error:true ((v "Vim keys could not be loaded: check the connection."));
             false)
-        (Js_error.await (Js.import' (Jv.of_string "vendor/codemirror/vim.js")))
+        (Cm.Vim.load ())
     else Fut.return true in
   Fut.map (fun go ->
       if go then begin
-        let vim = Js.truthy (setting "vim") in
-        keys := (if vim then
-                   let m = Option.get !vim_module in
-                   Jv.call (Cm_jv.get "Prec") "highest" [| Jv.call m "vim" [| Jv.obj [| "status", Jv.true' |] |] |]
-                 else Jv.of_list Fun.id []);
-        ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Jv.call (Lazy.force editor_keys) "reconfigure" [| !keys |] |] |]);
+        let vim = vim_on () in
+        keys := (if vim then Cm.Extension.highest (Cm.Vim.extension (Option.get !vim_module)) else Cm.Extension.empty);
+        Cm.View.dispatch_effects (editor ()) [ Cm.View.reconfigure (Lazy.force editor_keys) !keys ];
         if vim then vim_shared_undo (Option.get !vim_module)
       end)
     loaded
 
-(* The form shows the settings (it applies them all at a change) *)
-
 (* Licenses whose works come with their sources *)
 let copyleft = Js.re "GPL|MPL|EPL|EUPL|CC-BY-SA|OFL"
 
-let spell_mode () = Jv.of_string (hooks.spell_mode ())
+let spell_mode () = hooks.spell_mode ()
 let spell_langs_enabled () =
-  let custom = not (strict (spell_mode ()) (Jv.of_string "custom")) in
-  List.iter (fun i -> Dom.set_prop i "disabled" (Jv.of_bool custom)) (Dom.query_all (el "spell-langs") "input")
+  let custom = not (String.equal (spell_mode ()) "custom") in
+  List.iter (El.set_prop disabled custom) (Dom.query_all (el "spell-langs") "input")
 
-let spell_langs () = let l = setting "spellLangs" in if Jv.is_none l then Jv.of_list Fun.id [] else l
-let includes a x = Jv.to_bool (Jv.call a "includes" [| x |])
+let spell_langs () = Option.value ~default:[] (s ()).spell_langs
+let includes l x = List.exists (Js.Str.equal x) l
 
 let ai_status ?(error = false) text =
   Dom.set_text (el "ai-status") text;
@@ -108,69 +116,71 @@ let ai_status ?(error = false) text =
 (* AI assistance on or off (Settings): its tab in the panel (and the
    buttons of the panel, see app_assistance.ml) *)
 let enable_ai () =
-  let enabled = Js.truthy (Jv.get (setting "ai") "enabled") in
+  let enabled = ai_enabled () in
   Option.iter (fun (p : Feedback.panel) -> p.enable "ai" enabled) !the_panel;
   El.set_class (v "ai") enabled (Document.body G.document);
   Option.iter (fun (a : Assist.t) -> a.configured ()) !the_assist
 
+(* URL(url).host *)
+let url_host url =
+  let u = Uri.v (v url) in
+  match Uri.port u with Some p -> Jstr.concat [ Uri.host u; v ":"; Jstr.of_int p ] | None -> Uri.host u
+
 let fill_ai_provider () =
-  let provider = Jv.to_string (value (field "aiProvider")) in
-  let ai = setting "ai" in
-  let preset = (Ai.settings_config ai).preset in
-  Dom.set_prop (el "ai-custom") "hidden" (Jv.of_bool (provider <> Ai.custom));
-  Jv.set (field "aiKey") "value" (Jv.of_string (Ai.load_key provider));
-  Jv.set (field "aiKey") "placeholder" (Jv.of_string (match preset with
+  let provider = Jstr.to_string (value (control "aiProvider")) in
+  let preset = (Ai.settings_config (ai_json ())).preset in
+  let models = match (s ()).ai with Some a -> a.models | None -> None in
+  El.set_prop El.Prop.hidden (not (String.equal provider Ai.custom)) (el "ai-custom");
+  set_value (control "aiKey") (v (Ai.load_key provider));
+  El.set_prop (prop "placeholder") (v (match preset with
       | Some p when p.local -> "None needed"
       | Some _ -> ""
-      | None -> "If the endpoint asks for one"));
-  set_checked (field "aiRemember") (Ai.key_remembered provider);
-  let models = Jv.get ai "models" in
-  let model = if Jv.is_none models then Jv.undefined else Jv.get models provider in
-  Jv.set (field "aiModel") "value" (if Jv.is_none model then Jv.of_string "" else model);
+      | None -> "If the endpoint asks for one")) (control "aiKey");
+  set_checked "aiRemember" (Ai.key_remembered provider);
+  let model = Option.bind models (List.find_map (fun (k, m) -> if Js.Str.equal k (v provider) then Some m else None)) in
+  set_value (control "aiModel") (Option.value ~default:Jstr.empty model);
   let hint = el "ai-key-hint" in
-  replace_children hint [];
+  El.set_children hint [];
   Option.iter (fun (p : Ai.provider) ->
-      Option.iter (fun note -> if note <> "" then El.append_children hint [ El.txt' note ]) p.note;
+      Option.iter (fun note -> if not (String.equal note "") then El.append_children hint [ El.txt' note ]) p.note;
       Option.iter (fun url ->
-          if url <> "" then begin
+          if not (String.equal url "") then begin
             let a = Dom.el "a" in
-            Dom.set_prop a "textContent" (Jv.get (Jv.new' (Jv.get Jv.global "URL") [| Jv.of_string url |]) "host");
-            Dom.set_prop a "href" (Jv.of_string url);
-            Dom.set_prop a "target" (Jv.of_string "_blank");
-            Dom.set_prop a "rel" (Jv.of_string "noopener");
+            set_props a [ "textContent", url_host url; "href", v url; "target", v "_blank"; "rel", v "noopener" ];
             El.append_children hint [ El.txt' "From "; a; El.txt' "; it may cost per use." ]
           end) p.key_url)
     preset;
-  Dom.set_prop hint "hidden" (Jv.of_bool (Jv.to_int (Jv.get (Dom.get_prop hint "childNodes") "length") = 0));
-  replace_children (el "ai-models") [];
+  El.set_prop El.Prop.hidden (match El.children hint with [] -> true | _ -> false) hint;
+  El.set_children (el "ai-models") [];
   ai_status Jstr.empty;
-  let enabled = Js.truthy (Jv.get ai "enabled") in
-  List.iter (fun i -> Dom.set_prop i "disabled" (Jv.of_bool (not enabled))) (Dom.query_all (el "ai-options") "input, select, button")
+  let enabled = ai_enabled () in
+  List.iter (El.set_prop disabled (not enabled)) (Dom.query_all (el "ai-options") "input, select, button")
 
 (* The provider of AI assistance: a preset, or a custom endpoint (its URL
    and format); the key and the model of each provider are kept apart, so
    that coming back to one finds them *)
 let fill_ai () =
-  let ai = setting "ai" in
-  set_checked (field "aiEnabled") (Js.truthy (Jv.get ai "enabled"));
-  let select = field "aiProvider" in
-  let choice name id = option (Jv.of_string name) ~value:(Jv.of_string id) in
-  ignore (Jv.call select "replaceChildren" (Array.of_list (
-      List.map (fun (p : Ai.provider) -> choice p.name p.id) Ai.providers @ [ choice "Custom…" Ai.custom ])));
-  Jv.set select "value" (Jv.get ai "provider");
-  if not (Js.truthy (value select)) then begin
-    let id = Jv.of_string (List.hd Ai.providers).id in
-    Settings.set_ai_provider (ai_settings ()) (Jv.to_jstr id);
-    Jv.set select "value" id
+  let a = ai_settings () in
+  let format = a.format and url = a.url in
+  set_checked "aiEnabled" (flag a.enabled);
+  let select = control "aiProvider" in
+  let choice name id = option (v name) ~value:(v id) in
+  El.set_children select (List.map (fun (p : Ai.provider) -> choice p.name p.id) Ai.providers @ [ choice "Custom…" Ai.custom ]);
+  set_value select (Option.value ~default:Jstr.empty a.provider);
+  if Jstr.is_empty (value select) then begin
+    let id = v (List.hd Ai.providers).id in
+    Settings.set_ai_provider a id;
+    set_value select id
   end;
-  ignore (Jv.call (field "aiFormat") "replaceChildren"
-            (Array.of_list (List.map (fun (f : Ai.format) -> choice f.name f.id) Ai.formats)));
-  let or_ k d = let x = Jv.get ai k in if Jv.is_none x then Jv.of_string d else x in
-  Jv.set (field "aiFormat") "value" (or_ "format" "openai");
-  Jv.set (field "aiUrl") "value" (or_ "url" "");
+  El.set_children (control "aiFormat") (List.map (fun (f : Ai.format) -> choice f.name f.id) Ai.formats);
+  set_value (control "aiFormat") (Option.value ~default:(v "openai") format);
+  set_value (control "aiUrl") (Option.value ~default:Jstr.empty url);
   fill_ai_provider ()
 
-let engine_title name = match Config.engine_title (Jv.to_jstr name) with Some t -> Jv.of_jstr t | None -> Jv.undefined
+(* The title of an engine: as the text of an option (none: empty), and as
+   String() has it in a text *)
+let engine_option name = Option.value ~default:Jstr.empty (Config.engine_title name)
+let engine_title name = match Config.engine_title name with Some t -> t | None -> v "undefined"
 
 (* The bundle of the project: compiling with another one may change the
    document, so it is asked first, and can be undone the same way *)
@@ -178,182 +188,186 @@ let render_bundles () =
   let bundles = Config.bundles () in
   let size = List.length bundles in
   let bundle = (bundle ()) and project = project () and shared = Option.is_some (shared ()) in
-  let select = field "bundle" in
-  ignore (Jv.call select "replaceChildren" (Array.of_list (List.map (fun (b : Engine_messages.bundle) ->
-      option (Jv.of_string b.title) ~value:(Jv.of_string b.name)) bundles)));
-  Jv.set select "value" (Jv.of_string bundle.name);
-  Jv.set select "disabled" (Jv.of_bool (size < 2));
+  let select = control "bundle" in
+  El.set_children select (List.map (fun (b : Engine_messages.bundle) -> option (v b.title) ~value:(v b.name)) bundles);
+  set_value select (v bundle.name);
+  El.set_prop disabled (size < 2) select;
   let everyone = if shared then v " Changed for everyone editing the project." else Jstr.empty in
   Dom.set_text (el "bundle-hint")
     (if not (Js.Str.equal (v bundle.name) project.bundle) then
        Jstr.concat [ v "This project used "; project.bundle; v ", which this version of the app does not have." ]
      else if size < 2 then v "The only version of TeX Live of this version of the app."
      else Jstr.append (v "Another version of TeX Live may typeset the document differently.") everyone);
-  let engines = (Jv.of_list Jv.of_jstr (engines ())) and engine = (Jv.of_jstr (engine ())) in
-  let n = Jv.to_int (Jv.get engines "length") in
-  let select = field "engine" in
-  ignore (Jv.call select "replaceChildren" (Array.of_list (List.map (fun name -> option (engine_title name) ~value:name)
-      (Jv.to_list Fun.id engines))));
-  Jv.set select "value" engine;
-  Jv.set select "disabled" (Jv.of_bool (n < 2));
+  let engines = engines () and engine = engine () in
+  let n = List.length engines in
+  let select = control "engine" in
+  El.set_children select (List.map (fun name -> option (engine_option name) ~value:name) engines);
+  set_value select engine;
+  El.set_prop disabled (n < 2) select;
   let title = v bundle.title in
   Dom.set_text (el "engine-hint")
-    (if not (strict engine (Jv.of_jstr project.engine)) then
-       Jstr.concat [ v "This project used "; str (engine_title (Jv.of_jstr project.engine)); v ", which "; title; v " does not have here." ]
-     else if n < 2 then Jstr.concat [ title; v " has only "; str (engine_title engine); v " here." ]
+    (if not (Js.Str.equal engine project.engine) then
+       Jstr.concat [ v "This project used "; engine_title project.engine; v ", which "; title; v " does not have here." ]
+     else if n < 2 then Jstr.concat [ title; v " has only "; engine_title engine; v " here." ]
      else Jstr.append (v "LuaLaTeX and XeLaTeX may typeset the document differently.") everyone)
 
 let fill_form () =
-  let f = field in
-  let or_true k = let x = setting k in Jv.is_none x || Js.truthy x in
-  set_checked (f "cursor") (or_true "cursor");
-  set_checked (f "predict") (or_true "predict");
-  Jv.set (f "predict") "disabled" (Jv.of_bool (not (checked (f "cursor"))));
-  Jv.set (f "swap") "checked" (setting "swap");
-  Jv.set (f "vim") "checked" (setting "vim");
-  Jv.set (f "spell") "value" (spell_mode ());
-  set_checked (f "spellAuto") (or_true "spellAuto");
+  let st = s () in
+  let or_true = function None -> true | Some b -> b in
+  set_checked "cursor" (or_true st.cursor);
+  set_checked "predict" (or_true st.predict);
+  El.set_prop disabled (not (checked "cursor")) (control "predict");
+  set_checked "swap" (flag st.swap);
+  set_checked "vim" (flag st.vim);
+  set_radio_value "spell" (v (spell_mode ()));
+  set_checked "spellAuto" (or_true st.spell_auto);
   Fut.await (hooks.dictionary_list ()) (fun dicts ->
-      let dicts = Jv.of_list Json_value.to_json dicts in
-      let chosen d = if includes (spell_langs ()) (Jv.get d "file") then 0 else 1 in
-      let dicts = List.stable_sort (fun a b -> compare (chosen a) (chosen b))
-          (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| dicts |])) in
-      replace_children (el "spell-dicts") (List.map (fun d ->
+      let get = Json_value.get and text = Json_value.text and truthy = Json_value.truthy in
+      let in_langs d = List.exists (Json_value.equal_jstr (get d "file")) (spell_langs ()) in
+      let chosen d = if in_langs d then 0 else 1 in
+      let dicts = List.stable_sort (fun a b -> Int.compare (chosen a) (chosen b)) dicts in
+      El.set_children (el "spell-dicts") (List.map (fun d ->
           let row = Dom.el "div" in
-          Dom.set_prop row "className" (Jv.of_string "dict");
-          Dom.set_prop row "innerHTML" (Jv.of_string "<label><input type=\"checkbox\" name=\"spellLang\"> </label><small></small>");
+          set_props row [ "className", v "dict";
+                          "innerHTML", v "<label><input type=\"checkbox\" name=\"spellLang\"> </label><small></small>" ];
           let input = Option.get (Dom.query row "input") in
-          Dom.set_prop input "value" (Jv.get d "file");
-          Dom.set_prop input "checked" (Jv.of_bool (includes (spell_langs ()) (Jv.get d "file")));
-          ignore (Jv.call (El.to_jv (Option.get (Dom.query row "label"))) "append" [| Jv.get d "name" |]);
+          set_value input (text (get d "file"));
+          El.set_prop El.Prop.checked (in_langs d) input;
+          El.append_children (Option.get (Dom.query row "label")) [ El.txt (text (get d "name")) ];
           (* Its license, and its sources when the license asks for them *)
           let link text href title =
             let a = Dom.el "a" in
-            List.iter (fun (k, x) -> Dom.set_prop a k x)
-              [ "textContent", text; "href", href; "title", title; "target", Jv.of_string "_blank"; "rel", Jv.of_string "noopener" ];
-            El.to_jv a in
-          let small = El.to_jv (Option.get (Dom.query row "small")) in
-          let license = Jv.get d "license" and homepage = Jv.get d "homepage" in
-          ignore (Jv.call small "append" [| link (if Js.truthy license then license else Jv.of_string "license")
-                                               (Jv.of_jstr (Jstr.concat [ v "vendor/dictionaries/"; str (Jv.get d "file"); v ".license.txt" ]))
-                                               (Jv.of_jstr (Jstr.append (v "The license of the dictionary")
-                                                              (if Js.truthy homepage then Jstr.concat [ v " ("; str homepage; v ")" ] else Jstr.empty))) |]);
-          if Js.truthy (Jv.get d "source") && Js.test copyleft (if Jv.is_none license then Jstr.empty else str license) then
-            ignore (Jv.call small "append" [| Jv.of_string " · "; link (Jv.of_string "sources") (Jv.get d "source") (Jv.of_string "The sources of the dictionary") |]);
-          El.to_jv row) dicts);
+            set_props a [ "textContent", text; "href", href; "title", title; "target", v "_blank"; "rel", v "noopener" ];
+            a in
+          let small = Option.get (Dom.query row "small") in
+          let license = get d "license" and homepage = get d "homepage" in
+          El.append_children small [ link (if truthy license then text license else v "license")
+                                       (Jstr.concat [ v "vendor/dictionaries/"; text (get d "file"); v ".license.txt" ])
+                                       (Jstr.append (v "The license of the dictionary")
+                                          (if truthy homepage then Jstr.concat [ v " ("; text homepage; v ")" ] else Jstr.empty)) ];
+          if truthy (get d "source") && Js.test copyleft (if Json_value.is_none license then Jstr.empty else text license) then
+            El.append_children small [ El.txt' " · "; link (v "sources") (text (get d "source")) (v "The sources of the dictionary") ];
+          row) dicts);
       spell_langs_enabled ());
-  Jv.set (f "crashes") "checked" (setting "crashes");
-  Jv.set (f "lowPower") "checked" (setting "lowPower");
-  let no_crashes = Jv.of_bool (Option.is_none (Config.crash_url ())) in
-  Dom.set_prop (el "crashes-hint") "hidden" no_crashes;
-  Jv.set (Jv.call (f "crashes") "closest" [| Jv.of_string "label" |]) "hidden" no_crashes;
-  Jv.set (f "theme") "value" (setting "theme");
-  Jv.set (f "darkPages") "checked" (setting "darkPages");
+  set_checked "crashes" (flag st.crashes);
+  set_checked "lowPower" (flag st.low_power);
+  let no_crashes = Option.is_none (Config.crash_url ()) in
+  El.set_prop El.Prop.hidden no_crashes (el "crashes-hint");
+  El.set_prop El.Prop.hidden no_crashes (Option.get (Dom.closest (control "crashes") "label"));
+  set_radio_value "theme" (match st.theme with Some t -> t | None -> v "undefined");
+  set_checked "darkPages" (flag st.dark_pages);
   render_bundles ();
   fill_ai ();
+  let topics = Option.value ~default:[] (s ()).open_ in
   List.iter (fun topic ->
-      Dom.set_prop topic "open" (Jv.of_bool (includes (setting "open") (Jv.get (Dom.get_prop topic "dataset") "topic"))))
+      El.set_prop open_ (match Dom.data topic "topic" with Some t -> includes topics t | None -> false) topic)
     (Dom.query_all (form ()) "details")
 
 let show_settings topic =
   fill_form ();
-  if Js.truthy topic then
-    Dom.set_prop (Option.get (Dom.query (form ()) (Printf.sprintf "details[data-topic=%s]" (Jv.to_string topic)))) "open" Jv.true';
-  ignore (Jv.call (El.to_jv (el "settings-dialog")) "showModal" [||])
+  (match topic with
+   | Some topic when not (String.equal topic "") ->
+     El.set_prop open_ true (Option.get (Dom.query (form ()) (Printf.sprintf "details[data-topic=%s]" topic)))
+   | _ -> ());
+  Dom_more.show_modal (el "settings-dialog")
 
 let change_ai target =
-  let f = field in
-  let ai = setting "ai" and provider = value (f "aiProvider") in
-  if strict target (f "aiKey") || strict target (f "aiRemember") then begin
-    Ai.save_key (Jv.to_string provider) (Jv.to_string (trimmed (f "aiKey"))) ~remember:(checked (f "aiRemember"));
+  let provider = value (control "aiProvider") in
+  if target == control "aiKey" || target == control "aiRemember" then begin
+    Ai.save_key (Jstr.to_string provider) (Jstr.to_string (trimmed "aiKey")) ~remember:(checked "aiRemember");
     Option.iter (fun (a : Assist.t) -> a.configured ()) !the_assist;
     ai_status Jstr.empty
   end else begin
     (* (the model field is still that of the provider before) *)
     let a = ai_settings () in
-    let key = str (Jv.get ai "provider") and model = Jv.to_jstr (trimmed (f "aiModel")) in
+    let key = match a.provider with Some p -> p | None -> v "undefined" and model = trimmed "aiModel" in
     let models = Option.value ~default:[] a.models in
     Settings.set_ai_models a
       (if List.exists (fun (k, _) -> Js.Str.equal k key) models
        then List.map (fun (k, m) -> k, if Js.Str.equal k key then model else m) models
        else models @ [ key, model ]);
-    Settings.set_ai_enabled a (checked (f "aiEnabled"));
-    Settings.set_ai_provider a (Jv.to_jstr provider);
-    Settings.set_ai_url a (Jv.to_jstr (trimmed (f "aiUrl")));
-    Settings.set_ai_format a (Jv.to_jstr (value (f "aiFormat")));
+    Settings.set_ai_enabled a (checked "aiEnabled");
+    Settings.set_ai_provider a provider;
+    Settings.set_ai_url a (trimmed "aiUrl");
+    Settings.set_ai_format a (value (control "aiFormat"));
     save_settings ();
     enable_ai ();
-    if not (strict target (f "aiModel")) then fill_ai_provider ()
+    if not (target == control "aiModel") then fill_ai_provider ()
   end
 
-(* A setting changed elsewhere (the main menu): as from the form *)
-let change_setting name value =
-  fill_form ();
-  let fld = field (Jv.to_string name) in
-  let input =
-    if Jv.instanceof fld ~cons:(Jv.get Jv.global "RadioNodeList") then
-      Option.get (List.find_opt (fun r -> strict (Jv.get r "value") value) (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| fld |])))
-    else fld in
-  let type_ = Jv.to_string (Jv.get input "type") in
-  if type_ = "checkbox" then Jv.set input "checked" value
-  else if type_ = "radio" then Jv.set input "checked" Jv.true'
-  else Jv.set input "value" value;
-  ignore (Jv.call input "dispatchEvent" [| Jv.new' (Jv.get Jv.global "Event") [| Jv.of_string "change"; Jv.obj [| "bubbles", Jv.true' |] |] |])
+type value = Checked of bool | Value of Jstr.t
 
-let confirm text = Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr text |])
+let change_event () = Ev.create ~init:(Ev.init ~bubbles:true ()) Ev.change
+
+(* A setting changed elsewhere (the main menu): as from the form *)
+let change_setting name x =
+  fill_form ();
+  let input = match field name, x with
+    | Radios rs, Value x -> Option.get (List.find_opt (fun r -> Js.Str.equal (value r) x) rs)
+    | Radios _, Checked _ -> raise Not_found
+    | Control e, _ -> e in
+  (match Jstr.to_string (El.prop (prop "type") input), x with
+   | "checkbox", Checked b -> El.set_prop El.Prop.checked b input
+   | "checkbox", Value x -> El.set_prop El.Prop.checked (not (Jstr.is_empty x)) input
+   | "radio", _ -> El.set_prop El.Prop.checked true input
+   | _, Checked b -> set_value input (v (string_of_bool b))
+   | _, Value x -> set_value input x);
+  ignore (Ev.dispatch (change_event ()) (El.as_target input))
+
 let project_name () = (project ()).name
 
 let change_engine name : unit Fut.or_error =
-  if not (confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; str (engine_title name);
-                                 v "? The document may change; you can come back to "; str (engine_title ((Jv.of_jstr (engine ())))); v " here." ]))
+  if not (Dom_more.confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; engine_title name;
+                                          v "? The document may change; you can come back to "; engine_title (engine ()); v " here." ]))
   then (render_bundles (); ok ())
   else begin
-    Option.iter (fun sh -> Collab.set_engine sh (str name)) (shared ());
-    App_projects.use_engine (str name) (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; str (engine_title name); v "." ])
+    Option.iter (fun sh -> Collab.set_engine sh name) (shared ());
+    App_projects.use_engine name (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; engine_title name; v "." ])
   end
 
 let change_bundle name : unit Fut.or_error =
-  let title = bundle_title (str name) in
-  if not (confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; title;
-                                 v "? The document may change; you can come back to "; v (bundle ()).title; v " here." ]))
+  let title = bundle_title name in
+  if not (Dom_more.confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; title;
+                                          v "? The document may change; you can come back to "; v (bundle ()).title; v " here." ]))
   then (render_bundles (); ok ())
   else begin
-    Option.iter (fun sh -> Collab.set_bundle sh (str name)) (shared ());
-    App_projects.use_bundle (str name) (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; title; v "." ])
+    Option.iter (fun sh -> Collab.set_bundle sh name) (shared ());
+    App_projects.use_bundle name (Jstr.concat [ v "\""; project_name (); v "\" is now compiled with "; title; v "." ])
   end
 
-let json x = Jv.to_jstr (Jv.call (Jv.get Jv.global "JSON") "stringify" [| x |])
+(* Whether a setting is not this boolean (=== of JavaScript) *)
+let differs x b = match x with Some x -> not (Bool.equal x b) | None -> true
 
 (* Changes apply at once *)
 let changed e =
-  let f = field in
-  let target = Jv.get e "target" and st = s () in
-  let get k = Json_value.to_json (Settings.get st k) in
-  if strict target (f "bundle") then ignore (change_bundle (value target))
-  else if strict target (f "engine") then ignore (change_engine (value target))
-  else
-    let name = Jv.get target "name" in
-    if not (Jv.is_none name) && Jstr.starts_with ~prefix:(v "ai") (Jv.to_jstr name) then change_ai target
+  match Dom.target e with
+  | None -> ()
+  | Some target ->
+    let st = s () in
+    if target == control "bundle" then ignore (change_bundle (value target))
+    else if target == control "engine" then ignore (change_engine (value target))
+    else if Jstr.starts_with ~prefix:(v "ai") (El.prop El.Prop.name target) then change_ai target
     else begin
-      if strict target (f "cursor") then Settings.set_cursor st (checked (f "cursor"));
+      if target == control "cursor" then Settings.set_cursor st (checked "cursor");
       (* (typing is shown at the cursor) *)
-      Jv.set (f "predict") "disabled" (Jv.of_bool (not (checked (f "cursor"))));
-      if strict target (f "predict") then Settings.set_predict st (checked (f "predict"));
-      Settings.set_swap st (checked (f "swap"));
-      let vim_changed = not (strict (get "vim") (Jv.get (f "vim") "checked")) in
-      Settings.set_vim st (checked (f "vim"));
-      let spell_state () = json (Jv.of_list Fun.id [ spell_mode (); get "spellAuto"; get "spellLangs" ]) in
-      let spell = spell_state () in
-      Settings.set_spell st (Jv.to_jstr (value (f "spell")));
-      Settings.set_spell_auto st (checked (f "spellAuto"));
-      Settings.set_spell_langs st (List.map (fun i -> Jv.to_jstr (Dom.get_prop i "value")) (Dom.query_all (form ()) "[name=spellLang]:checked"));
+      El.set_prop disabled (not (checked "cursor")) (control "predict");
+      if target == control "predict" then Settings.set_predict st (checked "predict");
+      Settings.set_swap st (checked "swap");
+      let vim_changed = differs st.vim (checked "vim") in
+      Settings.set_vim st (checked "vim");
+      let spell_auto = st.spell_auto and spell_langs = st.spell_langs and mode = spell_mode () in
+      Settings.set_spell st (radio_value "spell");
+      Settings.set_spell_auto st (checked "spellAuto");
+      Settings.set_spell_langs st (List.map value (Dom.query_all (form ()) "[name=spellLang]:checked"));
       spell_langs_enabled ();
-      let spell_changed = not (Js.Str.equal spell (spell_state ())) in
-      Settings.set_crashes st (checked (f "crashes"));
-      let power_changed = not (strict (get "lowPower") (Jv.get (f "lowPower") "checked")) in
-      Settings.set_low_power st (checked (f "lowPower"));
-      Settings.set_theme st (Jv.to_jstr (value (f "theme")));
-      Settings.set_dark_pages st (checked (f "darkPages"));
+      let spell_changed =
+        not (String.equal mode (spell_mode ()) && Option.equal Bool.equal spell_auto st.spell_auto
+             && Option.equal (List.equal Js.Str.equal) spell_langs st.spell_langs) in
+      Settings.set_crashes st (checked "crashes");
+      let power_changed = differs st.low_power (checked "lowPower") in
+      Settings.set_low_power st (checked "lowPower");
+      Settings.set_theme st (radio_value "theme");
+      Settings.set_dark_pages st (checked "darkPages");
       save_settings ();
       El.set_class (v "swap") (Option.value ~default:false st.swap) (Document.body G.document);
       App_layout.apply_layout ();
@@ -367,40 +381,38 @@ let changed e =
 
 let setup () =
   Dom_more.Media_query.on_change (Lazy.force system_dark) (fun () ->
-      if strict (setting "theme") (Jv.of_string "auto") then set_theme ());
-  if Js.truthy (setting "vim") then ignore (set_keys ());
+      match (s ()).theme with Some t when Js.Str.equal t (v "auto") -> set_theme () | _ -> ());
+  if vim_on () then ignore (set_keys ());
   (* The topics open stay open *)
   List.iter (fun topic -> Dom.on' topic (Ev.Type.create (v "toggle")) (fun _ ->
-      Settings.set_open (s ()) (List.map (fun d -> Jv.to_jstr (Jv.get (Dom.get_prop d "dataset") "topic")) (Dom.query_all (form ()) "details[open]"));
+      Settings.set_open (s ()) (List.filter_map (fun d -> Dom.data d "topic") (Dom.query_all (form ()) "details[open]"));
       save_settings ()))
     (Dom.query_all (form ()) "details");
   (* (Enter in a field would close the dialog) *)
-  List.iter (fun name -> ignore (Jv.call (field name) "addEventListener" [| Jv.of_string "keydown"; Jv.callback ~arity:1 (fun e ->
-      if strict (Jv.get e "key") (Jv.of_string "Enter") then begin
-        ignore (Jv.call e "preventDefault" [||]);
-        ignore (Jv.call (Jv.get e "target") "dispatchEvent"
-                  [| Jv.new' (Jv.get Jv.global "Event") [| Jv.of_string "change"; Jv.obj [| "bubbles", Jv.true' |] |] |])
-      end;
-      Jv.undefined) |]))
+  List.iter (fun name -> Dom.on' (control name) Ev.keydown (fun e ->
+      if Js.Str.equal (Ev.Keyboard.key (Ev.as_type e)) (v "Enter") then begin
+        Ev.prevent_default e;
+        ignore (Ev.dispatch (change_event ()) (Ev.target e))
+      end))
     [ "aiUrl"; "aiKey"; "aiModel" ];
   (* The models of the endpoint, to choose from: tells whether the URL, the
      format and the key work *)
   Dom.on' (el "ai-test") Ev.click (fun _ ->
-      let provider = value (field "aiProvider") in
+      let provider = value (control "aiProvider") in
       ai_status (v "Asking…");
-      let same () = strict (value (field "aiProvider")) provider in
+      let same () = Js.Str.equal (value (control "aiProvider")) provider in
       ignore (Fut.map (function
           | Ok models ->
             if same () then begin
               let n = List.length models in
-              replace_children (el "ai-models") (List.map (fun id -> option (Jv.of_string id)) models);
+              El.set_children (el "ai-models") (List.map (fun id -> option (v id)) models);
               ai_status (if n > 0 then v (Printf.sprintf "%d models: choose one in the Model field." n)
                          else v "It works, but lists no models: type the name of one.");
-              if n > 0 then ignore (Jv.call (field "aiModel") "focus" [||])
+              if n > 0 then El.set_has_focus true (control "aiModel")
             end
           | Error message -> if same () then ai_status ~error:true (v message))
-          (Ai.list_models (Ai.settings_config (setting "ai")) (Ai.load_key (Jv.to_string provider)))));
-  Dom.on' (el "settings") Ev.click (fun _ -> show_settings Jv.undefined);
-  ignore (Jv.call (El.to_jv (form ())) "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun e -> changed e; Jv.undefined) |])
+          (Ai.list_models (Ai.settings_config (ai_json ())) (Ai.load_key (Jstr.to_string provider)))));
+  Dom.on' (el "settings") Ev.click (fun _ -> show_settings None);
+  Dom.on' (form ()) Ev.change changed
 
-let () = hooks.change_engine <- (fun name -> ignore (change_engine (Jv.of_jstr name)))
+let () = hooks.change_engine <- (fun name -> ignore (change_engine name))

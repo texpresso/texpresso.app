@@ -130,7 +130,7 @@ let setup () =
                   else List.map (fun w -> Some (Jstr.to_string w, replace w)) words)
                  @ [ None;
                      Some (Printf.sprintf "Add “%s” to the dictionary" (Jstr.to_string hit.word), fun () -> Spell.add_word speller hit.word);
-                     Some ("Spelling settings…", fun () -> App_settings.show_settings (Jv.of_string "spelling")) ])
+                     Some ("Spelling settings…", fun () -> App_settings.show_settings (Some "spelling")) ])
                 (Jv.to_float (Jv.get e "clientX")) (Jv.to_float (Jv.get e "clientY")))
               (Spell.suggest speller hit.word))
       end;

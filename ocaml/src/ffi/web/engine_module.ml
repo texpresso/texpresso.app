@@ -139,3 +139,7 @@ let xdvipdfmx_export m ptr n time compress =
 let xdvipdfmx_log m = Jv.to_int (Jv.call m "_xdvipdfmx_log" [||])
 let xdvipdfmx_pdf m = Jv.to_int (Jv.call m "_xdvipdfmx_pdf" [||])
 let xdvipdfmx_pdf_size m = Jv.to_int (Jv.call m "_xdvipdfmx_pdf_size" [||])
+
+(* B2 group 6: whether the browser has JSPI *)
+
+let jspi () = Js.Str.equal (Jv.typeof (Jv.get (wasm ()) "Suspending")) (Jstr.v "function")
