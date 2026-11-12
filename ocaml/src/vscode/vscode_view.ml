@@ -16,20 +16,24 @@ module E = Page_editor
 let status text = W.tell (P.Status text)
 
 (* The files: path → a text (string) or contents (Uint8Array) *)
-let files : Jv.t Js.Strings.t = Js.Strings.create 16
-let put l = List.iter (fun (path, f) -> Js.Strings.replace files (Jstr.to_string path) (P.file_js f)) l
-let all_files () = Jv.obj (Array.of_list (Js.Strings.fold (fun k x acc -> (k, x) :: acc) files []))
-let bytes_of x =
-  if Jv.instanceof x ~cons:(Jv.get Jv.global "Uint8Array") then Tarray.of_jv x else Js.encode (Jv.to_jstr x)
+let files : P.file Js.Strings.t = Js.Strings.create 16
+let put l = List.iter (fun (path, f) -> Js.Strings.replace files (Jstr.to_string path) f) l
+let all_files () = P.files_js (Js.Strings.fold (fun k x acc -> (Jstr.v k, x) :: acc) files [])
+let bytes_of : P.file -> Tarray.uint8 = function Bytes b -> b | Text t -> Js.encode t
+(* (=== of their values of JavaScript) *)
+let same (a : P.file) (b : P.file) = match a, b with
+  | Text x, Text y -> Js.Str.equal x y
+  | Bytes x, Bytes y -> x == y
+  | _ -> false
 (* The bytes of a file as last sent to the engine (for the tags) *)
-let encoded : (Jv.t * Tarray.uint8) Js.Strings.t = Js.Strings.create 16
+let encoded : (P.file * Tarray.uint8) Js.Strings.t = Js.Strings.create 16
 let text_of path =
   let path = Jstr.to_string path in
   match Js.Strings.find_opt files path with
   | None -> None
   | Some x ->
     match Js.Strings.find_opt encoded path with
-    | Some (y, b) when Jv.strict_equal x y -> Some b
+    | Some (y, b) when same x y -> Some b
     | _ -> let b = bytes_of x in Js.Strings.replace encoded path (x, b); Some b
 
 (* A name TeX was given, as a path of the workspace (chapter → chapter.tex) *)
@@ -70,7 +74,7 @@ let editor : E.t = {
 let outline = Outline.create ()
 
 let start ~main ~engine ~bundle ~app =
-  let field k = Jv.to_string (Jv.get bundle k) in
+  let field k = P.bundle_field bundle k in
   (* Bundle files of the renderer (fonts, pictures), as in app_preview.ml *)
   let list = Prefetch.load_list ~delays:Prefetch.startup_delays ~list:(field "list") ~files:(field "files") () in
   let bundle_files = Prefetch.create ~jobs:6 (fun name _ ->
@@ -133,7 +137,7 @@ let start ~main ~engine ~bundle ~app =
       drawing := true;
       again := false;
       Fut.await (Preview.update preview (Output.data dvi)) (fun r ->
-          (match r with Error e -> Console.error [ Jv.of_string "view:"; Jv.of_error e ] | Ok () -> ());
+          (match r with Error e -> Console.error [ Jstr.v "view:"; e ] | Ok () -> ());
           drawing := false;
           Option.iter W.drawn !worker;
           if !again then draw ())
@@ -192,7 +196,7 @@ let () =
       | P.Init i when Option.is_none !started ->
         put i.files;
         (* (the page's imports, as vendor/opentype.module.js: from there) *)
-        Jv.set Jv.global "texpresso_base" (Jv.of_jstr i.app);
+        W.set_base i.app;
         started := Some None;
         Fut.await (Fut.bind (W.use_cache ())
                      (fun () -> start ~main:i.main ~engine:i.engine ~bundle:i.bundle ~app:(Jstr.to_string i.app)))
@@ -201,13 +205,13 @@ let () =
               started := Some (Some handle);
               List.iter handle (List.rev !pending);
               pending := []
-            | Error e -> status ("error: loading the engine: " ^ Jstr.to_string (Jv.Error.message e)))
+            | Error e -> status ("error: loading the engine: " ^ Jstr.to_string (Js_error.message e)))
       | P.Init _ -> ()
       | P.Count_cache ->
         (* (how many files are kept: for the tests) *)
         Fut.await (W.count_cache ()) (function
             | Ok n -> status (Printf.sprintf "cache: %d files" n)
-            | Error e -> status ("cache: " ^ Jstr.to_string (Jv.Error.message e)))
+            | Error e -> status ("cache: " ^ Jstr.to_string (Js_error.message e)))
       | (P.Files _ | P.Editor _) as m ->
         (match m with P.Files f -> put f | _ -> ());
         match !started with
