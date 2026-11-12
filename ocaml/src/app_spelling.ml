@@ -98,10 +98,10 @@ let spell_for path =
   | None -> Jv.of_list Fun.id []
   | Some _ when mode = "off" -> Jv.of_list Fun.id []
   | Some kind when mode = "browser" ->
-    Spell.spell_checking kind (Js.nullable Jv.of_string (Spell.language_of (main_source ())))
+    Cm_jv.extension (Spell.spell_checking kind (Spell.language_of (main_source ())))
   | Some kind ->
     use_spell_languages ();
-    Spell.custom_spelling (Lazy.force speller) kind
+    Cm_jv.extension (Spell.custom_spelling (Lazy.force speller) kind)
 
 let set_spell () =
   ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Jv.call (Lazy.force editor_spell) "reconfigure" [| spell_for (Js.nullable Jv.of_jstr (open_path ())) |] |] |])
@@ -112,7 +112,7 @@ let setup () =
   ignore (Jv.call (Jv.get ed "contentDOM") "addEventListener" [| Jv.of_string "contextmenu"; Jv.callback ~arity:1 (fun e ->
       if spell_mode () = "custom" then begin
         let pos = Jv.call ed "posAtCoords" [| Jv.obj [| "x", Jv.get e "clientX"; "y", Jv.get e "clientY" |] |] in
-        let hit = if Jv.is_null pos then None else Spell.misspelled_at ed (Jv.to_int pos) in
+        let hit = if Jv.is_null pos then None else Spell.misspelled_at (Cm_jv.to_view ed) (Jv.to_int pos) in
         match hit with
         | None -> ()
         | Some hit ->

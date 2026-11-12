@@ -3,10 +3,10 @@
     changes of AI assistance); the files of a shared project edited in
     their Y.Text. Sets the hook state_of of App and {!App.the_editor}. *)
 
-val get_text : unit -> Jv.t
+val get_text : unit -> Jstr.t
 (** The text open *)
 
-val set_text : Jv.t -> unit
+val set_text : Jstr.t -> unit
 (** The text open replaced (one change) *)
 
 val setup : unit -> unit

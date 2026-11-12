@@ -279,3 +279,123 @@ let change_by_range ?user_event ?scroll_into_view (v : View.t) f =
 
 let state_read_only (s : State.t) = Js.truthy (Jv.get s "readOnly")
 let state_changes (s : State.t) (l : change list) : Changes.t = Jv.call s "changes" [| Jv.of_list change_js l |]
+
+(* B2 group 3: the editor (see cm.mli) *)
+
+module Text_chunks = struct
+  let iter (d : Text.t) f =
+    let it = Jv.call d "iter" [||] in
+    let rec go () =
+      if not (Jv.to_bool (Jv.get (Jv.call it "next" [||]) "done")) && f (Jv.to_jstr (Jv.get it "value")) then go () in
+    go ()
+end
+
+module Editing = struct
+  let read_only (s : State.t) = Js.truthy (Jv.get s "readOnly")
+  let char_categorizer (s : State.t) pos =
+    let f = Jv.call s "charCategorizer" [| Jv.of_int pos |] in
+    fun c -> Jv.to_int (Jv.apply f [| Jv.of_jstr c |])
+  let replace_selection (v : View.t) text ~user_event =
+    let state = Jv.get v "state" in
+    ignore (Jv.call v "dispatch" [| Jv.call state "replaceSelection" [| Jv.of_jstr text |];
+                                    Jv.obj [| "userEvent", Jv.of_string user_event; "scrollIntoView", Jv.true' |] |])
+  let run_bound (v : View.t) ~platform is_key =
+    let facet = Jv.call (Jv.get v "state") "facet" [| get "keymap" |] in
+    let key b = let k = Jv.get b platform in if Js.truthy k then k else Jv.get b "key" in
+    let runs b =
+      let k = key b in
+      not (Jv.is_none k) && is_key (Jv.to_jstr k)
+      && (let run = Jv.get b "run" in not (Jv.is_none run) && Js.truthy (Jv.apply run [| v |])) in
+    List.exists (fun bindings -> List.exists runs (Jv.to_list Fun.id bindings)) (Jv.to_list Fun.id facet)
+  let pos_near_coords (v : View.t) ~x ~y =
+    Jv.to_int (Jv.call v "posAtCoords" [| Jv.obj [| "x", Jv.of_float x; "y", Jv.of_float y |]; Jv.false' |])
+  let destroy (v : View.t) = ignore (Jv.call v "destroy" [||])
+end
+
+module Setup = struct
+  let stex () : Extension.t = Jv.call (get "StreamLanguage") "define" [| get "stex" |]
+  let read_only b : Extension.t = Jv.call (Jv.get (get "EditorState") "readOnly") "of" [| Jv.of_bool b |]
+  let content_attributes attributes : Extension.t =
+    Jv.call (Jv.get (get "EditorView") "contentAttributes") "of"
+      [| Jv.obj (Array.of_list (List.map (fun (k, v) -> k, Jv.of_jstr v) attributes)) |]
+  let base_theme spec : Extension.t =
+    Jv.call (get "EditorView") "baseTheme"
+      [| Jv.obj (Array.of_list (List.map (fun (sel, styles) ->
+           sel, Jv.obj (Array.of_list (List.map (fun (k, v) -> k, Jv.of_string v) styles))) spec)) |]
+  let keymap ~exports bindings : Extension.t =
+    Jv.call (get "keymap") "of" [| Jv.of_list Fun.id (List.map get exports @ List.map Keymap.binding_js bindings) |]
+  let y_collab text awareness ~undo_manager : Extension.t =
+    Jv.apply (get "yCollab") [| Yjs.Text.to_jv text; Yjs.Awareness.to_jv awareness;
+                                Jv.obj [| "undoManager", Yjs.Undo_manager.to_jv undo_manager |] |]
+end
+
+module Completion = struct
+  type context = Jv.t
+  let state (c : context) : State.t = Jv.get c "state"
+  let pos (c : context) = int c "pos"
+  let explicit (c : context) = Js.truthy (Jv.get c "explicit")
+  let aborted (c : context) = Js.truthy (Jv.get c "aborted")
+  type option_ = {
+    label : Jstr.t;
+    type_ : string;
+    detail : Jstr.t;
+    boost : float option;
+    info : (unit -> Brr.El.t option Fut.or_error) option;
+  }
+  type result = { from : int; to_ : int option; options : option_ list; valid_for : Brr.Regexp.t option }
+  let option_js o =
+    let x = Jv.obj [| "label", Jv.of_jstr o.label; "type", Jv.of_string o.type_; "detail", Jv.of_jstr o.detail |] in
+    Option.iter (fun b -> Jv.set x "boost" (Jv.of_float b)) o.boost;
+    Option.iter (fun f -> Jv.set x "info" (Jv.callback ~arity:1 (fun _ ->
+        Fut.to_promise ~ok:(function Some e -> Brr.El.to_jv e | None -> Jv.null) (f ())))) o.info;
+    x
+  let result_js = function
+    | None -> Jv.null
+    | Some r ->
+      let x = Jv.obj [| "from", Jv.of_int r.from |] in
+      Option.iter (fun t -> Jv.set x "to" (Jv.of_int t)) r.to_;
+      Jv.set x "options" (Jv.of_list option_js r.options);
+      Option.iter (fun re -> Jv.set x "validFor" (Brr.Regexp.to_jv re)) r.valid_for;
+      x
+  let language_data source : Extension.t =
+    let data = Jv.of_list Fun.id [ Jv.obj [| "autocomplete", Jv.callback ~arity:1 (fun context ->
+        match source context with
+        | Some fut -> Fut.to_promise ~ok:result_js fut
+        | None -> Jv.null) |] ] in
+    Jv.call (Jv.get (get "EditorState") "languageData") "of" [| Jv.callback ~arity:3 (fun _ _ _ -> data) |]
+end
+
+module Decorations = struct
+  let mark_attributes (api : Decoration.api) attributes : Decoration.t =
+    Jv.call api "mark" [| Jv.obj [| "attributes", Jv.obj (Array.of_list (List.map (fun (k, v) -> k, Jv.of_jstr v) attributes)) |] |]
+  let between (s : Decoration.set) a b f =
+    ignore (Jv.call s "between" [| Jv.of_int a; Jv.of_int b; Jv.callback ~arity:2 (fun from to_ ->
+        f (Jv.to_int from) (Jv.to_int to_); Jv.undefined) |])
+end
+
+module Plugin = struct
+  type 'a handler = string * ('a -> Jv.t -> unit)
+  let handler ty f : 'a handler = Jstr.to_string (Brr.Ev.Type.name ty), (fun a e -> f a (Brr.Ev.of_jv e))
+  let make ?decorations ?(handlers = []) ?provide ~(create : View.t -> 'a) ~(update : 'a -> Update.t -> unit)
+      ~(destroy : 'a -> unit) () : Extension.t =
+    let ml o : 'a = Obj.magic (Jv.get o "_ml") in
+    (* (a constructor: ViewPlugin.fromClass makes its instances with new) *)
+    let cls = Jv.callback ~arity:1 (fun view ->
+        let state = create view in
+        Jv.obj [| "_ml", Jv.repr state;
+                  "update", Jv.callback ~arity:1 (fun u -> update state u; Jv.undefined);
+                  "destroy", Jv.callback ~arity:1 (fun _ -> destroy state; Jv.undefined) |]) in
+    let spec = ref Jv.undefined in
+    let fields = ref [] in
+    Option.iter (fun d -> fields := ("decorations", Jv.callback ~arity:1 (fun o -> d (ml o))) :: !fields) decorations;
+    if not (List.is_empty handlers) then
+      fields := ("eventHandlers", Jv.obj (Array.of_list (List.map (fun (name, f) ->
+          (* (handlers of the plugin: its instance, from the view) *)
+          name, Jv.callback ~arity:2 (fun e view ->
+              let p = Jv.call view "plugin" [| !spec |] in
+              if not (Jv.is_none p) then f (ml p) e;
+              Jv.undefined)) handlers))) :: !fields;
+    Option.iter (fun p -> fields := ("provide", Jv.callback ~arity:1 (fun _ -> p ())) :: !fields) provide;
+    spec := Jv.call (get "ViewPlugin") "fromClass" [| cls; Jv.obj (Array.of_list (List.rev !fields)) |];
+    !spec
+end

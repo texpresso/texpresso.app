@@ -54,3 +54,9 @@ let set_handler e type' f = Jv.set (jv e) ("on" ^ type') (Jv.callback ~arity:1 (
 let on_attributes e names f =
   let observer = Jv.new' (Jv.get Jv.global "MutationObserver") [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |] in
   ignore (Jv.call observer "observe" [| jv e; Jv.obj [| "attributes", Jv.true'; "attributeFilter", Jv.of_list Jv.of_string names |] |])
+
+(* B2 group 3: the editor *)
+
+let contains_target e node =
+  Jv.to_bool (Jv.call (jv e) "contains" [| match node with Some n -> Brr.Ev.target_to_jv n | None -> Jv.null |])
+let platform () = Jv.to_jstr (Jv.get (Jv.get Jv.global "navigator") "platform")

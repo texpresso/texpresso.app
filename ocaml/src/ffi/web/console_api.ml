@@ -35,8 +35,8 @@ type t = {
   open_file : Jstr.t option -> int option -> int option -> unit;
   compile : unit -> unit Fut.t;
   idle : unit -> Jv.t;
-  get_text : unit -> Jv.t;
-  set_text : Jv.t -> unit;
+  get_text : unit -> Jstr.t;
+  set_text : Jstr.t -> unit;
   editor : Cm.View.t;
   preview : preview;
   render_pages : unit -> Jv.t;
@@ -60,10 +60,10 @@ type t = {
   preview_at : Jstr.t -> int -> int option;
   pages_showing : Jstr.t -> int -> int -> int list;
   show_in_preview : unit -> bool;
-  ask_engine : Jv.t -> Jv.t Fut.t;
+  ask_engine : Json_value.t -> Json_value.t Fut.t;
   go_to_definition : int option -> unit Fut.t;
   go_back : unit -> bool;
-  outline : unit -> Jv.t list;
+  outline : unit -> Json_value.t list;
   go_to_source : int * float * float -> unit;
   problems : unit -> Jv.t list;
   worker : unit -> Brr_webworkers.Worker.t option;
@@ -120,8 +120,8 @@ let register a =
           Jv.undefined);
       "compile", thunk (fun () -> undefined_promise (Fut.map Result.ok (a.compile ())));
       "idle", thunk a.idle;
-      "getText", thunk a.get_text;
-      "setText", Jv.callback ~arity:1 (fun text -> a.set_text text; Jv.undefined);
+      "getText", thunk (fun () -> Jv.of_jstr (a.get_text ()));
+      "setText", Jv.callback ~arity:1 (fun text -> a.set_text (Jv.to_jstr text); Jv.undefined);
       "editor", Cm.view_jv a.editor; "preview", preview_js a.preview;
       "renderPages", thunk a.render_pages; "run", Jv.callback ~arity:1 a.run;
       "setFile", Jv.callback ~arity:2 (fun path contents -> Jv.call project "put" [| path; contents |]);
@@ -157,11 +157,11 @@ let register a =
       "pagesShowing", Jv.callback ~arity:3 (fun path l0 l1 ->
           Jv.of_list Jv.of_int (if Js.truthy path then a.pages_showing (Jv.to_jstr path) (Jv.to_int l0) (Jv.to_int l1) else []));
       "showInPreview", thunk (fun () -> Jv.of_bool (a.show_in_preview ()));
-      "askEngine", Jv.callback ~arity:1 (fun q -> value_promise (a.ask_engine q));
+      "askEngine", Jv.callback ~arity:1 (fun q -> value_promise (Fut.map Json_value.to_json (a.ask_engine (Json_value.of_json q))));
       "goToDefinition", Jv.callback ~arity:1 (fun pos ->
           undefined_promise (Fut.map Result.ok (a.go_to_definition (opt_int pos))));
       "goBack", thunk (fun () -> Jv.of_bool (a.go_back ()));
-      "outline", thunk (fun () -> Jv.of_list Fun.id (a.outline ()));
+      "outline", thunk (fun () -> Jv.of_list Json_value.to_json (a.outline ()));
       "goToSource", Jv.callback ~arity:1 (fun p ->
           a.go_to_source (Jv.to_int (Jv.get p "index"), Jv.to_float (Jv.get p "x"), Jv.to_float (Jv.get p "y"));
           Jv.undefined);

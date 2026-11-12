@@ -1,4 +1,5 @@
-(* The usage table (JSON) stays a value of JavaScript.
+(* The usage table (JSON) stays a value of JavaScript (Json_value), as the
+   answers of the engine.
 
    (A port of ui/complete.js.) *)
 
@@ -6,9 +7,9 @@ let v = Jstr.v
 let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let text x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
-let opt' o k = if Jv.is_none o then Jv.undefined else Jv.get' o k
-let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
+let text = Json_value.text
+let opt' o k = if Json_value.is_none o then Json_value.undefined else Json_value.get' o k
+let opt = Json_value.field
 
 let query = [ "complete", 0; "prefix", 1; "environments", 2; "definition", 3; "trace", 4 ]
 let q name = match List.find_opt (fun (k, _) -> String.equal k name) query with Some (_, n) -> n | None -> raise Not_found
@@ -63,9 +64,9 @@ let argument_context text col =
       Option.map (fun kind -> { kind; command; start = !start }) (kind_of (Jstr.to_string command))
   end
 
-let index m = Jv.to_int (Jv.get (Brr.Regexp.Result.to_jv m) "index")
+let index = Brr.Regexp.Result.start_index
 let whole m = Option.value (Js.group m 0) ~default:Jstr.empty
-let set_last_index re i = Jv.set (Brr.Regexp.to_jv re) "lastIndex" (Jv.of_int i)
+let set_last_index = Brr.Regexp.set_last_index
 
 (* The matches of a regular expression (flag g) from offset from, while f
    says to go on *)
@@ -95,29 +96,28 @@ let open_environment text end_ =
 let base path = Jstr.slice ~start:(Js.last_index_of path (v "/") + 1) path
 
 (* An item of an answer: groups of 5 fields (name, kind, path, line, text) *)
-type item = { name : Jv.t; ikind : Jv.t; path : Jv.t; line : float; itext : Jv.t }
+type item = { name : Json_value.t; ikind : Json_value.t; path : Json_value.t; line : float; itext : Json_value.t }
 
 let items ?(from = 0) fields =
-  let n = Jv.Jarray.length fields in
+  let n = Json_value.length fields in
   let rec go i acc =
     if i + 5 > n then List.rev acc
     else
-      let f k = Jv.Jarray.get fields (i + k) in
-      go (i + 5) ({ name = f 0; ikind = f 1; path = f 2;
-                    line = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| f 3 |]); itext = f 4 } :: acc) in
+      let f k = Json_value.nth fields (i + k) in
+      go (i + 5) ({ name = f 0; ikind = f 1; path = f 2; line = Json_value.number (f 3); itext = f 4 } :: acc) in
   go from []
 
 (* Where an item is defined, for its hint *)
 let where_of it =
-  Some { (Hints.defined_in (if Jv.is_none it.path then Jstr.empty else text it.path))
-         with primitive = Jv.strict_equal it.ikind (Jv.of_string "primitive") }
+  Some { (Hints.defined_in (if Json_value.is_none it.path then Jstr.empty else text it.path))
+         with primitive = Json_value.equal_jstr it.ikind (v "primitive") }
 
 let bundle_re = Js.re {|^bundle:\/\/|}
 
 (* Where an item is defined, for its detail: "file.tex:12", "format" *)
 let place it =
-  if Js.truthy it.path then Jstr.concat [ base (Js.replace bundle_re ~by:"" (text it.path)); v ":"; text (Jv.of_float it.line) ]
-  else if Jv.strict_equal it.ikind (Jv.of_string "macro") then v "format"
+  if Json_value.truthy it.path then Jstr.concat [ base (Js.replace bundle_re ~by:"" (text it.path)); v ":"; v (Js.num_str it.line) ]
+  else if Json_value.equal_jstr it.ikind (v "macro") then v "format"
   else Jstr.empty
 
 (* The groups of a macro's text at the top level ({1.2}{3}{Title}...) *)
@@ -142,7 +142,7 @@ let groups t =
 (* The detail of a label (its number and page) or a citation (its text),
    from the macro \r@NAME or \b@KEY *)
 let label_detail kind t =
-  let t' = if Jv.is_none t then Jstr.empty else text t in
+  let t' = if Json_value.is_none t then Jstr.empty else text t in
   let g = groups t' in
   let nth i = match List.nth_opt g i with Some s -> s | None -> Jstr.empty in
   if kind = "label" then
@@ -153,7 +153,7 @@ let label_detail kind t =
     let joined = Jstr.concat ~sep:(v " ") (List.filter (fun s -> not (Jstr.is_empty s)) g) in
     Jstr.append (v "citation ") (if Jstr.is_empty joined then text t else joined)
 
-let types kind = match Jv.to_option Jv.to_string kind with
+let types kind = match Option.map Jstr.to_string (Json_value.string kind) with
   | Some "macro" -> "function" | Some "primitive" -> "keyword" | _ -> "keyword"
 let max_options = 5000 (* (as the engine: more were left out) *)
 
@@ -164,11 +164,13 @@ let max_options = 5000 (* (as the engine: more were left out) *)
    of matches, by 1 per character of length within: a boost below 99 only
    orders the matches as good. *)
 let usage = Hints.shared (fun () ->
-    Fut.map (function Ok x -> x | Error _ -> Jv.null)
+    Fut.map (function Ok x -> x | Error _ -> Json_value.null)
       (guard (fun () ->
-           let url = Jv.new' (Jv.get Jv.global "URL") [| Jv.of_string (Js.url "vendor/usage/usage.json") |] in
-           let* r = Js_error.await (Jv.apply (Jv.get Jv.global "fetch") [| url |]) in
-           if Js.truthy (Jv.get r "ok") then Js_error.await (Jv.call r "json" [||]) else ok Jv.null)))
+           let* url = Fut.return (Brr.Uri.of_jstr (v (Js.url "vendor/usage/usage.json"))) in
+           let* r = Fetch_now.url (Brr.Uri.to_jstr url) in
+           if Brr_io.Fetch.Response.ok r then
+             Fut.map (Result.map Json_value.of_json) (Brr_io.Fetch.Body.json (Brr_io.Fetch.Response.as_body r))
+           else ok Json_value.null)))
 
 (* Whether offset pos of text is in math: in $…$, \[…\], \(…\), a math
    environment, out of \text{…} and the like (as vendor/usage/build.sh
@@ -267,7 +269,7 @@ let package_path_re = Js.re ~flags:"i" {|\.(sty|cls)$|}
 (* Where the cursor is, for the ranking: in math, in the preamble (or a
    package), the innermost environment, the command before *)
 let context_at state end_ path =
-  let head = Jv.to_jstr (Jv.call (Jv.get state "doc") "sliceString" [| Jv.of_int 0; Jv.of_int end_ |]) in
+  let head = Cm.Text.slice_string (Cm.State.doc state) 0 end_ in
   let environment = open_environment head end_ in
   let len = Js.Str.length head in
   let has s = Js.Str.index_of head (v s) 0 >= 0 in
@@ -279,27 +281,27 @@ let context_at state end_ path =
 
 (* How many times the document uses each command (\name) and environment
    (begin{name}): counted again every 2 s at most as it is edited *)
-let own_uses = ref (Jv.null, 0., Js.Tbl.create 0)
-let now () = Jv.to_float (Jv.call (Jv.get Jv.global "Date") "now" [||])
+let own_uses = ref (None, 0., Js.Tbl.create 0)
+let now = Js_date.now
 let uses_of doc =
   let d, time, counts = !own_uses in
-  if Jv.strict_equal d doc || (not (Jv.is_null d) && now () -. time < 2000.) then counts
+  if (match d with Some d -> Cm.Text.equal d doc || now () -. time < 2000. | None -> false) then counts
   else begin
     let counts = Js.Tbl.create 256 in
-    let t = Jv.to_jstr (Jv.call doc "toString" [||]) in
+    let t = Cm.Text.to_string doc in
     Array.iter (fun m ->
         let key = match Js.group m 1 with Some e -> Jstr.concat [ v "begin{"; e; v "}" ] | None -> Option.get (Js.group m 2) in
         Js.Tbl.replace counts key (1 + Option.value (Js.Tbl.find_opt counts key) ~default:0))
       (Js.match_all (Js.re ~flags:"g" {|\\(?:begin\s*\{([^{}\s]+)\}|([A-Za-z@]+))|}) t);
-    own_uses := (doc, now (), counts);
+    own_uses := (Some doc, now (), counts);
     counts
   end
 
-let num x = if Jv.is_none x then None else Some (Jv.to_float x)
+let num x = if Json_value.is_none x then None else Some (Json_value.as_float x)
 let key = function Some s -> s | None -> v "null"
 
 let share table kind name =
-  let documents = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| opt table "documents" |]) in
+  let documents = Json_value.number (opt table "documents") in
   let documents = if documents = 0. || Float.is_nan documents then 1. else documents in
   Option.value (num (opt' (opt table kind) name)) ~default:0. /. documents
 let round = Js.round
@@ -322,90 +324,87 @@ let rank table ctx uses kind name =
   Float.min 98. (boost table base name +. Float.min 70. (round (8. *. Float.log2 lift))
                  +. Float.min 20. (round (5. *. Float.log2 (1. +. float own))))
 
-let promise_of f = Fut.to_promise ~ok:Fun.id (guard f)
-
 let control_before_re = Js.re {|\\[^\s\\{}[\]()$&#^_%~]*$|}
 let name_end_re = Js.re {|[{},\\%\s]|}
 let valid_argument_re = Js.re {|^[^{},\\%\s]*$|}
 let valid_command_re = Js.re ~flags:"u" {|^[\p{L}@_:]*$|}
 
-let hint_info f = Jv.callback ~arity:1 (fun _ ->
-    promise_of (fun () ->
+let hint_info f = Some (fun () ->
+    guard (fun () ->
         let* h = f () in
-        ok (match h with Some h -> Brr.El.to_jv (Hints.hint_element h) | None -> Jv.null)))
+        ok (Option.map Hints.hint_element h)))
 
 (* A \label{NAME} of a source *)
 type label = { label : Jstr.t; file : Jstr.t; line : int }
 
 let tex_completion ~ask ~path ~labels ~files =
-  let source context : Jv.t Fut.or_error =
-    let state = Jv.get context "state" and pos = Jv.to_int (Jv.get context "pos") in
-    let line = Jv.call (Jv.get state "doc") "lineAt" [| Jv.of_int pos |] in
-    let line_from = Jv.to_int (Jv.get line "from") and line_text = Jv.to_jstr (Jv.get line "text") in
+  let module C = Cm.Completion in
+  let option ?boost ?info label type_ detail = { C.label; type_; detail; boost; info } in
+  let source context : C.result option Fut.or_error =
+    let state = C.state context and pos = C.pos context in
+    let doc = Cm.State.doc state in
+    let line = Cm.Text.line_at doc pos in
+    let line_from = line.from and line_text = Cm.Text.slice_string doc line.from line.to_ in
     let col = pos - line_from in
     let before = Js.Str.slice line_text 0 col in
     match path () with
-    | None -> ok Jv.null
+    | None -> ok None
     | Some path_text ->
-      let where = [ "path", Jv.of_jstr path_text; "line", Jv.get line "number"; "column", Jv.of_int col ] in
-      let question extra = Jv.obj (Array.of_list (where @ extra)) in
+      let where = [ "path", Json_value.of_jstr path_text; "line", Json_value.of_int line.number; "column", Json_value.of_int col ] in
+      let question extra = Json_value.obj (where @ extra) in
       let ask question = Fut.map Result.ok (ask question) in
       begin
       let arg = argument_context line_text col in
       let* table = Fut.map (fun x -> Ok x) (usage ()) in
-      let uses = uses_of (Jv.get state "doc") in
+      let uses = uses_of doc in
       match arg with
       | Some arg ->
         let prefix = Js.Str.slice line_text arg.start col in
         let to_ = ref col in
         while !to_ < Js.Str.length line_text && not (Js.test name_end_re (Js.Str.char_at line_text !to_)) do incr to_ done;
         let result options =
-          if List.is_empty options then Jv.null
-          else Jv.obj [| "from", Jv.of_int (line_from + arg.start); "to", Jv.of_int (line_from + !to_);
-                         "options", Jv.of_list Fun.id options; "validFor", Brr.Regexp.to_jv valid_argument_re |] in
+          if List.is_empty options then None
+          else Some { C.from = line_from + arg.start; to_ = Some (line_from + !to_); options; valid_for = Some valid_argument_re } in
         begin match arg.kind with
           | "environment" ->
-            let* fields = ask (question [ "kind", Jv.of_int (q "environments"); "arg", Jv.of_jstr prefix ]) in
-            if not (Js.truthy fields) then ok Jv.null
+            let* fields = ask (question [ "kind", Json_value.of_int (q "environments"); "arg", Json_value.of_jstr prefix ]) in
+            if not (Json_value.truthy fields) then ok None
             else begin
               let open_ =
-                if Js.Str.equal arg.command (v "end") then
-                  open_environment (Jv.to_jstr (Jv.call (Jv.get state "doc") "sliceString" [| Jv.of_int 0; Jv.of_int pos |])) pos
+                if Js.Str.equal arg.command (v "end") then open_environment (Cm.Text.slice_string doc 0 pos) pos
                 else None in
               let ctx = context_at state (line_from + arg.start) path_text in
               ok (result (List.map (fun it ->
-                  let is_open = match open_ with Some o -> Jv.strict_equal it.name (Jv.of_jstr o) | None -> false in
-                  Jv.obj [| "label", it.name; "type", Jv.of_string "class";
-                            "detail", Jv.of_jstr (if is_open then v "open environment" else Jstr.append (v "environment, ") (place it));
-                            "boost", Jv.of_float (if is_open then 99. else rank table ctx uses "environments" (text it.name));
-                            "info", hint_info (fun () -> Hints.hint_for ~kind:"environments" (text it.name) (where_of it)) |])
+                  let is_open = match open_ with Some o -> Json_value.equal_jstr it.name o | None -> false in
+                  option (Json_value.as_jstr it.name) "class"
+                    (if is_open then v "open environment" else Jstr.append (v "environment, ") (place it))
+                    ~boost:(if is_open then 99. else rank table ctx uses "environments" (text it.name))
+                    ?info:(hint_info (fun () -> Hints.hint_for ~kind:"environments" (text it.name) (where_of it))))
                   (items fields)))
             end
           | "label" | "citation" ->
             let label = arg.kind = "label" in
             let pre = if label then "r@" else "b@" in
-            let* fields = ask (question [ "kind", Jv.of_int (q "prefix"); "arg", Jv.of_jstr (Jstr.append (v pre) prefix);
-                                            "flag", Jv.of_int 1 ]) in
+            let* fields = ask (question [ "kind", Json_value.of_int (q "prefix"); "arg", Json_value.of_jstr (Jstr.append (v pre) prefix);
+                                            "flag", Json_value.of_int 1 ]) in
             let seen = Js.Tbl.create 64 and options = ref [] in
             List.iter (fun it ->
                 let name = Jstr.slice ~start:2 (text it.name) in
                 (* cleveref also defines \r@NAME@cref; \ref of an unknown
                    label makes it \relax *)
-                if not (Jstr.ends_with ~suffix:(v "@cref") name || not (Jv.strict_equal it.ikind (Jv.of_string "macro"))
+                if not (Jstr.ends_with ~suffix:(v "@cref") name || not (Json_value.equal_jstr it.ikind (v "macro"))
                         || Js.Tbl.mem seen name) then begin
                   Js.Tbl.replace seen name ();
-                  options := Jv.obj [| "label", Jv.of_jstr name; "type", Jv.of_string (if label then "variable" else "text");
-                                       "detail", Jv.of_jstr (label_detail arg.kind it.itext) |] :: !options
+                  options := option name (if label then "variable" else "text") (label_detail arg.kind it.itext) :: !options
                 end)
-              (items (if Jv.is_none fields then Jv.Jarray.create 0 else fields));
+              (items (if Json_value.is_none fields then Json_value.array [] else fields));
             (* the labels of the sources, not in the .aux read yet *)
             if label then
               List.iter (fun { label = name; file; line } ->
                   if not (Js.Tbl.mem seen name) && Jstr.starts_with ~prefix name then begin
                     Js.Tbl.replace seen name ();
-                    options := Jv.obj [| "label", Jv.of_jstr name; "type", Jv.of_string "variable";
-                                         "detail", Jv.of_jstr (Jstr.concat [ v "label, "; base file; v ":";
-                                                                             v (string_of_int line) ]) |] :: !options
+                    options := option name "variable" (Jstr.concat [ v "label, "; base file; v ":"; v (string_of_int line) ])
+                               :: !options
                   end)
                 (labels ());
             ok (result (List.rev !options))
@@ -427,49 +426,46 @@ let tex_completion ~ask ~path ~labels ~files =
                 if d <> 0. && not (Float.is_nan d) then (if d < 0. then -1 else 1)
                 else Github.js_compare a b) (List.rev !order) in
             ok (result (List.filteri (fun i _ -> i < max_options) ranked |> List.map (fun name ->
-                Jv.obj [| "label", Jv.of_jstr name; "type", Jv.of_string "namespace"; "detail", Jv.of_string arg.kind;
-                          "boost", Jv.of_float (boost table kind name);
-                          "info", hint_info (fun () ->
-                              Fut.map (fun h -> Ok (Some h)) (Hints.package_hint ~kind:arg.kind name)) |])))
-          | _ -> ok Jv.null
+                option name "namespace" (v arg.kind) ~boost:(boost table kind name)
+                  ?info:(hint_info (fun () -> Fut.map (fun h -> Ok (Some h)) (Hints.package_hint ~kind:arg.kind name))))))
+          | _ -> ok None
         end
       | None ->
         (* A control sequence: after a backslash (the engine checks the
            catcodes there) *)
-        if not (Js.test control_before_re before) && not (Js.truthy (Jv.get context "explicit")) then ok Jv.null
+        if not (Js.test control_before_re before) && not (C.explicit context) then ok None
         else begin
-          let* fields = ask (question [ "kind", Jv.of_int (q "complete"); "arg", Jv.of_jstr before ]) in
-          if not (Js.truthy fields) || Jv.Jarray.length fields = 0 || Js.truthy (Jv.get context "aborted") then ok Jv.null
+          let* fields = ask (question [ "kind", Json_value.of_int (q "complete"); "arg", Json_value.of_jstr before ]) in
+          if not (Json_value.truthy fields) || Json_value.length fields = 0 || C.aborted context then ok None
           else begin
-            let prefix = Jv.Jarray.get fields 0 and found = items ~from:1 fields in
-            if List.is_empty found then ok Jv.null
+            let prefix = Json_value.nth fields 0 and found = items ~from:1 fields in
+            if List.is_empty found then ok None
             else begin
               let* symbol = Fut.map (fun x -> Ok x) (Hints.symbols ()) in
               (* (the context before the backslash) *)
-              let prefix_length = Jv.to_int (Jv.get prefix "length") in
+              let prefix_length = Js.Str.length (Json_value.as_jstr prefix) in
               let ctx = context_at state (Int.max 0 (pos - prefix_length - 1)) path_text in
               let detail it =
                 let place = place it in
                 let kind_place = List.filter (fun s -> not (Jstr.is_empty s))
-                    [ (if Js.truthy it.ikind then text it.ikind else Jstr.empty); place ] in
-                let sym = Jv.get' symbol (text it.name) in
+                    [ (if Json_value.truthy it.ikind then text it.ikind else Jstr.empty); place ] in
+                let sym = Json_value.get' symbol (text it.name) in
                 Jstr.concat ~sep:(v "  ")
                   (List.filter (fun s -> not (Jstr.is_empty s))
-                     [ (if Js.truthy sym then text sym else Jstr.empty); Jstr.concat ~sep:(v ", ") kind_place ]) in
-              ok (Jv.obj [|
-                  "from", Jv.of_int (pos - prefix_length);
-                  "options", Jv.of_list (fun it ->
-                      Jv.obj [| "label", it.name; "type", Jv.of_string (types it.ikind);
-                                "detail", Jv.of_jstr (detail it);
-                                "boost", Jv.of_float (rank table ctx uses "commands" (text it.name));
-                                "info", hint_info (fun () -> Hints.hint_for (text it.name) (where_of it)) |]) found;
+                     [ (if Json_value.truthy sym then text sym else Jstr.empty); Jstr.concat ~sep:(v ", ") kind_place ]) in
+              ok (Some {
+                  C.from = pos - prefix_length; to_ = None;
+                  options = List.map (fun it ->
+                      option (Json_value.as_jstr it.name) (types it.ikind) (detail it)
+                        ~boost:(rank table ctx uses "commands" (text it.name))
+                        ?info:(hint_info (fun () -> Hints.hint_for (text it.name) (where_of it)))) found;
                   (* (the whole list: filtered as the name is typed; more, asked again) *)
-                  "validFor", (if List.length found < max_options then Brr.Regexp.to_jv valid_command_re else Jv.undefined) |])
+                  valid_for = (if List.length found < max_options then Some valid_command_re else None) })
             end
           end
         end
     end in
-  Jv.callback ~arity:1 (fun context -> promise_of (fun () -> source context))
+  fun context -> guard (fun () -> source context)
 
 (* The UTF-16 index of the byte offset b of text (UTF-8) *)
 let from_bytes t b =
@@ -484,17 +480,19 @@ type definition = {
 }
 
 let definition_at state pos ask path : definition option Fut.t =
-  let line = Jv.call (Jv.get state "doc") "lineAt" [| Jv.of_int pos |] in
-  let line_text = Jv.to_jstr (Jv.get line "text") in
-  let head = Js.Str.slice line_text 0 (pos - Jv.to_int (Jv.get line "from")) in
-  let column = Jv.Jarray.length (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.of_jstr head |]) in
+  let doc = Cm.State.doc state in
+  let line = Cm.Text.line_at doc pos in
+  let line_text = Cm.Text.slice_string doc line.from line.to_ in
+  let head = Js.Str.slice line_text 0 (pos - line.from) in
+  let column = Array.length (Js.chars head) in
   Fut.map (fun fields ->
-      if not (Js.truthy fields) then None
+      if not (Json_value.truthy fields) then None
       else
-        let f i = Jv.Jarray.get fields i in
-        let str i = if Js.truthy (f i) then text (f i) else Jstr.empty in
-        let number i = Jv.to_int (Jv.apply (Jv.get Jv.global "Number") [| f i |]) in
+        let f i = Json_value.nth fields i in
+        let str i = if Json_value.truthy (f i) then text (f i) else Jstr.empty in
+        let number i = Float.to_int (Json_value.number (f i)) in
         Some { name = str 0;
-               defined = (if Js.truthy (f 1) then `At (str 1, number 2, number 3) else `Not (str 2)) })
-    (ask (Jv.obj [| "kind", Jv.of_int (q "definition"); "path", Jv.of_jstr path; "line", Jv.get line "number";
-                    "column", Jv.of_int column; "arg", Jv.of_jstr line_text |]))
+               defined = (if Json_value.truthy (f 1) then `At (str 1, number 2, number 3) else `Not (str 2)) })
+    (ask (Json_value.obj [ "kind", Json_value.of_int (q "definition"); "path", Json_value.of_jstr path;
+                           "line", Json_value.of_int line.number; "column", Json_value.of_int column;
+                           "arg", Json_value.of_jstr line_text ]))
