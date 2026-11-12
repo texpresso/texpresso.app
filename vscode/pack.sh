@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# The engine of the extension, in media/app/ (with media/view.js and
+# media/extension.js, made by make -C ../ocaml vscode):
+#
+#   vscode/pack.sh [APP [BASE]]
+#
+# From APP (default: ../app; a deployment's: build/deploy/app/assets), the
+# engine (dxetex-bin-jspi.js and .wasm) and its bundle: the default one
+# of APP's config.js, written to media/app/bundle.json, its addresses
+# resolved against BASE (the address of APP, default: that of the
+# deployment, its addresses being absolute). The format of the bundle is
+# made for that build of the engine: they go together. The bundle's files
+# are read from where config.js says (CORS: any origin, see
+# deploy/deploy.sh setup). From this tree: the engine's worker
+# (ocaml-worker.js, as the view: make -C ../ocaml vscode), and the page's
+# scripts (vendor/opentype.module.js, vendor/pdfjs/).
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(dirname "$HERE")
+APP=$(cd "${1:-$REPO/app}" && pwd)
+BASE=${2:-http://invalid/}
+OUT=$HERE/media/app
+
+[ -f "$HERE/media/view.js" ] || { echo "$0: make -C ocaml vscode first" >&2; exit 1; }
+rm -rf "${OUT:?}"
+mkdir -p "$OUT/vendor"
+cp -L "$APP/dxetex-bin-jspi.js" "$APP/dxetex-bin-jspi.wasm" "$OUT/"
+cp -L "$REPO/app/ocaml-worker.js" "$OUT/"
+cp -L "$REPO/app/vendor/opentype.module.js" "$OUT/vendor/"
+cp -rL "$REPO/app/vendor/pdfjs" "$OUT/vendor/"
+
+# The default bundle, its addresses absolute (config.js resolves them
+# against its own address: given BASE)
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp:?}"' EXIT
+sed "s|import\.meta\.url|$(printf '%s' "${BASE%/}/config.js" | sed 's/[|&\\]/\\&/g' | sed "s/.*/'&'/")|g" "$APP/config.js" > "$tmp/config.mjs"
+node --input-type=module -e "
+const { BUNDLES, DEFAULT_BUNDLE } = await import('$tmp/config.mjs');
+const b = BUNDLES.get(DEFAULT_BUNDLE);
+if (Object.values(b).some(v => typeof v === 'string' && v.startsWith('http://invalid/')))
+  throw new Error('the bundle has relative addresses: give BASE, the address of APP');
+process.stdout.write(JSON.stringify(b, null, 1) + '\n');
+" > "$OUT/bundle.json"
+echo "media/app: $(du -sh "$OUT" | cut -f1), bundle $(node -e "console.log(require('$OUT/bundle.json').name)") from $APP"

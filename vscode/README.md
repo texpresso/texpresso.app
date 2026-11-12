@@ -7,13 +7,21 @@ in VS Code's web-worker extension host, and its webview runs the app's
 engine (WebAssembly with JSPI) and preview (`../ocaml/src/vscode_view.ml`,
 `media/view.js`); `make -C ../ocaml vscode` builds both.
 
-The engine and the TeX Live files come from an app server,
-`texpresso.server` (the address of the app: its `config.js`, `worker.js`
-and bundles). A webview's own resources cannot be read by its workers, so
-the extension ships no engine. The webview keeps what it fetches in a
-Cache API cache, as the app's service worker does (immutable files used
-as they are, the others offline): VS Code keeps a webview's origin across
+The extension ships its engine (`media/app/`, written by `pack.sh`): the
+engine of an app (`../app`, or a deployment's assets) and that app's
+default bundle (`media/app/bundle.json`), whose format is made for that
+engine, so they go together; the engine's worker (`ocaml-worker.js`) and
+the page's scripts (opentype.js, pdf.js) from this tree. Only the TeX Live
+files of the bundle come from its server (the app's bucket allows any
+origin: `deploy/deploy.sh setup`). The page hands the worker its files as
+blobs (a webview's workers cannot read its resources; `texpresso_urls` in
+`../ocaml/src/runtime.js`). The webview keeps what it fetches in a Cache
+API cache, as the app's service worker does (immutable files used as they
+are, the others offline): VS Code keeps a webview's origin across
 sessions.
+
+    make -C ../ocaml vscode
+    ./pack.sh ../build/deploy/app/assets    # the engine of a deployment
 
 - The extension sends the files of the workspace folder, then the texts
   as they are edited; the webview shows the pages (`TeXpresso: Show the
@@ -22,16 +30,16 @@ sessions.
   puts the cursor at its source.
 - The errors and warnings of a run are VS Code's problems; its sections
   and frames the outline (the document's symbols).
-- Locally: `app/server.py` (it allows any origin), on an address other
-  than localhost or 127.0.0.1, which VS Code's webview delays by 30 s for
-  the requests of workers (its port mapping): `-b 127.0.0.2`.
-- `test.sh`: VS Code and xvfb-run from nixpkgs, the extension in web mode,
-  a document shown, the cursor marked, an edit with an error, the outline,
-  the cache, a click on the pages (`click.mjs`, through DevTools).
+- Locally: `./pack.sh ../app http://127.0.0.2:PORT/beta/`, the bundle of
+  `app/config.js` served by `app/server.py` (it allows any origin), on an
+  address other than localhost or 127.0.0.1, which VS Code's webview
+  delays by 30 s for the requests of workers (its port mapping).
+- `test.sh`: VS Code and xvfb-run from nixpkgs, the extension in web mode
+  (packed with the local app), a document shown, the cursor marked, an
+  edit with an error, the outline, the cache, a click on the pages
+  (`click.mjs`, through DevTools); no script from the server.
 
-Not there yet: the deployed server allowing the webview's origin (a
-desktop webview is `vscode-webview://ID`, vscode.dev's
-`https://HASH.vscode-cdn.net`: `Access-Control-Allow-Origin: *` for the
-app's scripts and the bundles); the scripts (`config.js`, `worker.js`),
-imported rather than fetched, are cached by the browser's HTTP cache only,
-so a first start needs the server.
+Not there yet: LuaLaTeX (the extension compiles with XeLaTeX; its engine
+is not packed), the highlighting of minted (its files, read synchronously
+by the worker, are not packed), the bucket allowing any origin deployed
+(`setup`, then a purge of its host's cache).

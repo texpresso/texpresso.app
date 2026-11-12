@@ -5,9 +5,10 @@
    as they are edited; it shows the cursor of the editor on the pages, the
    source of a place clicked, the problems of a run and its outline.
 
-   The engine and the TeX Live files come from an app server
-   (texpresso.server: locally, app/server.py), cached by the webview: a
-   webview's own resources are not available to its workers. *)
+   The engine is the extension's (media/app/, vscode/pack.sh), with its
+   bundle of TeX Live files (media/app/bundle.json), whose files come from
+   where it says (the app's bucket, any origin may read it), kept by the
+   webview. *)
 
 (* VS Code runs a web extension in a function of module, exports and
    require (vscode_host.js) *)
@@ -182,9 +183,10 @@ let read_files folder =
                   (match r with Ok b -> Jv.set put path b | Error _ -> ()); go rest) in
         go (to_list uris))
 
-let page_html ~web ~src =
+(* (scripts and styles: the extension's; the bundle's hosts, read only) *)
+let page_html ~web ~src ~data =
   Printf.sprintf {|<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src %s blob: data:; style-src %s 'unsafe-inline'; font-src %s blob: data:; script-src %s 'wasm-unsafe-eval' blob:; worker-src blob: %s; connect-src %s blob: data:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src %s blob: data:; style-src %s 'unsafe-inline'; font-src %s blob: data:; script-src %s 'wasm-unsafe-eval' blob:; worker-src blob: %s; connect-src %s %s blob: data:;">
 <style>
   html, body { height: 100%%; margin: 0; }
   body { display: flex; flex-direction: column; background: #8a8a8a; }
@@ -192,29 +194,40 @@ let page_html ~web ~src =
   #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); user-select: none; }
   #pages .page canvas { display: block; width: 100%% !important; height: 100%% !important; }
 </style></head><body><div id="pages" tabindex="-1"></div>
-<script type="module" src="%s"></script></body></html>|} src src src src src src (web "media/view.js")
+<script type="module" src="%s"></script></body></html>|} src src src src src src data (web "media/view.js")
 
 let panel = ref Jv.null
 let post m = if Jv.is_some !panel then ignore (call (Jv.get !panel "webview") "postMessage" [| obj m |])
 let subscribe context d = ignore (call (Jv.get context "subscriptions") "push" [| d |])
 let error_message text = ignore (call window "showErrorMessage" [| str text |])
 
-let show_pages context =
+(* The bundle of the engine (as the BUNDLES of the app's config.js) *)
+let read_bundle context =
+  let uri = call (ns [ "Uri" ]) "joinPath" [| Jv.get context "extensionUri"; str "media/app/bundle.json" |] in
+  Fut.map (Result.map (fun bytes ->
+      let text = call (Jv.new' (Jv.get Jv.global "TextDecoder") [||]) "decode" [| bytes |] in
+      Jv.call (Jv.get Jv.global "JSON") "parse" [| text |]))
+    (await (call (Jv.get workspace "fs") "readFile" [| uri |]))
+
+(* The origins of its addresses (for the CSP of the webview) *)
+let bundle_origins bundle =
+  to_list (call (Jv.get Jv.global "Object") "values" [| bundle |])
+  |> List.filter_map (fun v ->
+      if Jv.to_string (Jv.typeof v |> Jv.of_jstr) <> "string" then None
+      else match Jv.new' (Jv.get Jv.global "URL") [| v |] with
+        | u -> Some (Jv.to_string (Jv.get u "origin"))
+        | exception Jv.Error _ -> None)
+  |> List.sort_uniq compare
+
+let show_pages context bundle =
   let editor = Jv.get window "activeTextEditor" in
   let doc = if Jv.is_some editor then Jv.get editor "document" else Jv.undefined in
   let folder = if Jv.is_some doc then folder_of (Jv.get doc "uri") else Jv.undefined in
   if Jv.is_none folder then error_message "TeXpresso: open a .tex file of a workspace folder"
   else
     let main = relative (Jv.get doc "uri") in
-    let server =
-      let s = Jv.to_string (config "server") in
-      let n = ref (String.length s) in
-      while !n > 0 && s.[!n - 1] = '/' do decr n done;
-      String.sub s 0 !n ^ "/" in
-    if server = "/" then error_message "TeXpresso: set texpresso.server, the address of the app"
-    else if Jv.is_some !panel then ignore (call !panel "reveal" [| Jv.get (ns [ "ViewColumn" ]) "Beside" |])
+    if Jv.is_some !panel then ignore (call !panel "reveal" [| Jv.get (ns [ "ViewColumn" ]) "Beside" |])
     else begin
-      let origin = Jv.to_string (Jv.get (Jv.new' (Jv.get Jv.global "URL") [| str server |]) "origin") in
       let extension_uri = Jv.get context "extensionUri" in
       let p = call window "createWebviewPanel"
           [| str "texpresso.pages"; str ("TeXpresso: " ^ main); Jv.get (ns [ "ViewColumn" ]) "Beside";
@@ -223,7 +236,7 @@ let show_pages context =
       panel := p;
       let webview = Jv.get p "webview" in
       let web path = Jv.to_string (call (call webview "asWebviewUri" [| call (ns [ "Uri" ]) "joinPath" [| extension_uri; str path |] |]) "toString" [||]) in
-      Jv.set webview "html" (str (page_html ~web ~src:(Jv.to_string (Jv.get webview "cspSource") ^ " " ^ origin)));
+      Jv.set webview "html" (str (page_html ~web ~src:(Jv.to_string (Jv.get webview "cspSource")) ~data:(String.concat " " (bundle_origins bundle))));
       ignore (call p "onDidDispose" [| Jv.callback ~arity:1 (fun _ ->
           panel := Jv.null; ignore (call !status "hide" [||]); ignore (call !diagnostics "clear" [||]); Jv.undefined) |]);
       (* The cursor of the editor, marked on the pages *)
@@ -271,7 +284,7 @@ let show_pages context =
            | "loaded" ->
              set_status "loaded" folder;
              Fut.await (read_files folder) (fun files ->
-                 post [| "type", str "init"; "main", str main; "server", str server; "files", files |];
+                 post [| "type", str "init"; "main", str main; "files", files; "app", str (web "media/app" ^ "/"); "bundle", bundle |];
                  send_cursor (Jv.get window "activeTextEditor"))
            | "reveal" -> reveal folder column m
            | "outline" -> outline_received folder (Jv.get m "entries")
@@ -315,6 +328,10 @@ let show_pages context =
     end
 
 let activate context =
+  let bundle = read_bundle context in
+  let show () = Fut.await bundle (function
+      | Ok b -> show_pages context b
+      | Error e -> error_message ("TeXpresso: no engine in the extension (vscode/pack.sh): " ^ Jstr.to_string (Jv.Error.message e))) in
   diagnostics := call (Jv.get vscode "languages") "createDiagnosticCollection" [| str "texpresso" |];
   status := call window "createStatusBarItem" [| Jv.get (ns [ "StatusBarAlignment" ]) "Left" |];
   Jv.set !status "command" (str "texpresso.preview");
@@ -325,9 +342,9 @@ let activate context =
                           obj [| "provideDocumentSymbols", Jv.callback ~arity:1 (fun doc ->
                               Fut.to_promise ~ok:Fun.id (Fut.map Result.ok (document_symbols doc))) |] |]);
   subscribe context (call (ns [ "commands" ]) "registerCommand"
-                       [| str "texpresso.preview"; Jv.callback ~arity:1 (fun _ -> show_pages context; Jv.undefined) |]);
+                       [| str "texpresso.preview"; Jv.callback ~arity:1 (fun _ -> show (); Jv.undefined) |]);
   if truthy (config "openOnStart") then begin
-    let rec go () = if Jv.is_some (Jv.get window "activeTextEditor") then show_pages context else ignore (set_timeout 200 go) in
+    let rec go () = if Jv.is_some (Jv.get window "activeTextEditor") then show () else ignore (set_timeout 200 go) in
     go ()
   end
 

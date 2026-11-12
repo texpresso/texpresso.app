@@ -14,8 +14,6 @@
     "configuration": {
       "title": "TeXpresso",
       "properties": {
-        "texpresso.server": { "type": "string", "default": "",
-          "description": "The address of the TeXpresso app whose engine and TeX Live files are used (they are cached by the browser)" },
         "texpresso.testEdit": { "type": "string", "default": "",
           "description": "Text inserted before \\end{document} once the pages are shown (for tests)" },
         "texpresso.openOnStart": { "type": "boolean", "default": false,

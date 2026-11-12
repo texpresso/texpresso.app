@@ -1,13 +1,15 @@
 (* The preview of the VS Code extension (vscode/), in its webview: the
    engine's worker of the app (worker.ml) compiles the files the extension
    sends, and the pages are drawn as in the app (render.ml, preview.ml).
-   The scripts and the data come from an app server (a webview's own
-   resources are not available to its workers), cached by the browser.
+   The engine and the scripts are the extension's (media/app/, from
+   vscode/pack.sh); the TeX Live files come from where its bundle says,
+   kept in a cache (cache_fetch).
 
    From the extension:
-   - { type: 'init', server, main, files }: server, the address of the app,
-     whose config.js gives the bundles and whose worker.js starts the
-     engine; files, path → text (a string) or contents (Uint8Array)
+   - { type: 'init', main, files, app, bundle }: files, path → text (a
+     string) or contents (Uint8Array); app, the address of media/app/ in
+     the webview; bundle, the one of the engine (media/app/bundle.json, as
+     the BUNDLES of config.js)
    - { type: 'files', put }: files changed
    - { type: 'cursor', path, line, column, offset }: the cursor of the
      editor (line from 1, column in code points from 0; offset in bytes,
@@ -37,7 +39,27 @@ let script_url source =
   let blob = Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Jv.of_string [ source ]; Jv.obj [| "type", Jv.of_string "text/javascript" |] |] in
   Jv.to_string (Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| blob |])
 
-(* The cache of what comes from the server, in the page and in the worker:
+(* The files of the engine's worker, from media/app/, as blobs: name →
+   address *)
+let worker_files = [ "ocaml-worker.js", "text/javascript";
+                     "dxetex-bin-jspi.js", "text/javascript"; "dxetex-bin-jspi.wasm", "application/wasm" ]
+let worker_urls app : (Jv.t, Jv.Error.t) result Fut.t =
+  let one (name, type_) =
+    let blob = Fut.bind (Js.await_js (Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string (app ^ name) |])) (function
+        | Ok r when Jv.to_bool (Jv.get r "ok") -> Js.await_js (Jv.call r "blob" [||])
+        | Ok r -> Fut.error (Jv.Error.v (Jstr.v (Printf.sprintf "%s: HTTP %d" name (Jv.to_int (Jv.get r "status")))))
+        | Error e -> Fut.error e) in
+    Fut.map (Result.map (fun b ->
+        let b = Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Fun.id [ b ]; Jv.obj [| "type", Jv.of_string type_ |] |] in
+        name, Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| b |])) blob in
+  Fut.map (fun l ->
+      List.fold_left (fun acc r -> match acc, r with
+          | Error e, _ | _, Error e -> Error e
+          | Ok l, Ok x -> Ok (x :: l)) (Ok []) l
+      |> Result.map (fun l -> Jv.obj (Array.of_list l)))
+    (Fut.of_list (List.map one worker_files))
+
+(* The cache of what comes from the servers, in the page and in the worker:
    a webview has no service worker of its own, so fetch does what the
    app's does (sw.js). An immutable copy (the files of the bundles) is
    used as it is; anything else is asked for, kept, and used offline. The
@@ -47,7 +69,9 @@ let cache_fetch = {js|{
   const network = globalThis.fetch.bind(globalThis);
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
-    if (request.method !== 'GET' || !/^https?:/.test(request.url) || request.headers.has('range')) return network(request);
+    // (not the extension's own files: they are on disk)
+    if (request.method !== 'GET' || !/^https?:/.test(request.url) || request.headers.has('range') ||
+        request.url.includes('.vscode-resource.')) return network(request);
     let cache = null, cached = null;
     try { cache = await caches.open('texpresso'); cached = await cache.match(request); } catch (e) {}
     if (cached && /\bimmutable\b/.test(cached.headers.get('Cache-Control') ?? '')) return cached;
@@ -115,8 +139,7 @@ let glyphs_of_layout (r : Xdv.result) : Tags.glyph array =
     r.ptagged
 let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 = r.y1 }
 
-let start config bundle =
-  let server = Jv.to_string (Jv.get config "server") in
+let start ~main ~urls bundle =
   let field k = Jv.to_string (Jv.get bundle k) in
   (* Bundle files of the renderer (fonts, pictures), as in app_preview.ml *)
   let list = Prefetch.load_list ~delays:Prefetch.startup_delays ~list:(field "list") ~files:(field "files") () in
@@ -148,14 +171,20 @@ let start config bundle =
       let f = Fut.map (function Ok l -> glyphs_of_layout l | Error _ -> [||]) (Render.layout viewer index) in
       Js.Ints.replace glyphs index f;
       f in
-  (* The engine's worker: the app's (worker.js, with the bundles of the
-     server's config.js), from a blob, as a webview's scripts are on another
-     origin. Its warnings and errors are told to the extension. (VS Code's
-     webview delays each request of a worker to localhost or 127.0.0.1 by
-     30 s, its port mapping waiting for an answer: serve on another
-     address, as 127.0.0.2, see test.sh) *)
-  let source = cache_fetch ^ Printf.sprintf "for (const k of ['warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', text: 'worker ' + k + ': ' + a.map(x => x && x.stack || String(x)).join(' ') }); }; } import(%s).catch(e => postMessage({ cmd: 'error', message: 'loading the engine: ' + e }));"
-      (json (Jv.of_string (server ^ "worker.js"))) in
+  (* The engine's worker: the app's (as its worker.js does, with the
+     bundle of the extension), from a blob, its files too (urls): the
+     webview's files are not available to its workers. Its warnings and
+     errors are told to the extension. (VS Code's webview delays each
+     request of a worker to localhost or 127.0.0.1 by 30 s, its port
+     mapping waiting for an answer: a local server of the bundle is on
+     another address, as 127.0.0.2, see test.sh) *)
+  let source = cache_fetch ^ Printf.sprintf
+      "for (const k of ['warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', text: 'worker ' + k + ': ' + a.map(x => x && x.stack || String(x)).join(' ') }); }; }\n\
+       globalThis.texpresso_urls = %s;\n\
+       const bundle = %s;\n\
+       import(texpresso_urls['ocaml-worker.js']).then(() => texpresso_ocaml.worker.main(new Map([[bundle.name, bundle]]), bundle.name))\n\
+       .catch(e => postMessage({ cmd: 'error', message: 'loading the engine: ' + e }));"
+      (json urls) (json bundle) in
   let worker = Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_string (script_url source); Jv.obj [| "type", Jv.of_string "module" |] |] in
   let send fields = ignore (Jv.call worker "postMessage" [| Jv.obj fields |]) in
   let put () = Jv.obj (Array.of_list (Js.Strings.fold (fun k x acc -> (k, x) :: acc) files [])) in
@@ -242,7 +271,7 @@ let start config bundle =
         | "ready" ->
           status "engine ready";
           send [| "cmd", Jv.of_string "files"; "put", put () |];
-          send [| "cmd", Jv.of_string "start"; "id", Jv.of_int 1; "name", Jv.get config "main" |]
+          send [| "cmd", Jv.of_string "start"; "id", Jv.of_int 1; "name", main |]
         | "console" -> status (Jv.to_string (Jv.get data "text"))
         | "file" -> Prefetch.put bundle_files (Jv.to_string (Jv.get data "name")) (Tarray.of_jv (Jv.get data "data"))
         | "page" -> draw ()
@@ -278,18 +307,14 @@ let () =
       (match Jv.to_string (Jv.get data "type") with
        | "init" when Option.is_none !started ->
          put (Jv.get data "files");
-         let server = Jv.to_string (Jv.get data "server") in
+         let app = Jv.to_string (Jv.get data "app") in
          (* (the page's imports, as vendor/opentype.module.js: from there) *)
-         Jv.set Jv.global "texpresso_base" (Jv.of_string server);
+         Jv.set Jv.global "texpresso_base" (Jv.of_string app);
          let handler, set = Fut.create () in
          started := Some (fun m -> Fut.await handler (fun f -> f m));
-         (* (the bundles of the server: its default one) *)
-         Fut.await (Fut.bind (Js.await_js (Js.import (script_url cache_fetch)))
-                      (fun _ -> Js.await_js (Js.import (server ^ "config.js")))) (function
-             | Ok config ->
-               let bundle = Jv.call (Jv.get config "BUNDLES") "get" [| Jv.get config "DEFAULT_BUNDLE" |] in
-               set (start data bundle)
-             | Error e -> status ("error: loading the app's config.js: " ^ Jstr.to_string (Jv.Error.message e)))
+         Fut.await (Fut.bind (Js.await_js (Js.import (script_url cache_fetch))) (fun _ -> worker_urls app)) (function
+             | Ok urls -> set (start ~main:(Jv.get data "main") ~urls (Jv.get data "bundle"))
+             | Error e -> status ("error: loading the engine: " ^ Jstr.to_string (Jv.Error.message e)))
        | "files" ->
          put (Jv.get data "put");
          Option.iter (fun f -> f data) !started
