@@ -33,13 +33,16 @@ type t = {
 }
 
 let set_attr name value el = El.set_at (Jstr.v name) (Some (Jstr.v value)) el
-let tag_name el = Jv.to_string (Jv.get (El.to_jv el) "tagName")
+let tag_name el = Jstr.to_string (El.tag_name el)
 let focus el = El.set_has_focus true el
 (* querySelectorAll, in the order of the document *)
 let select ~root sel = List.rev (El.fold_find_by_selector ~root List.cons (Jstr.v sel) [])
 let first_item root = El.find_first_by_selector ~root (Jstr.v "[role^=menuitem]:not(:disabled)")
-let inner_width () = Jv.to_float (Jv.get Jv.global "innerWidth")
-let inner_height () = Jv.to_float (Jv.get Jv.global "innerHeight")
+let inner_width = Dom.inner_width
+let inner_height = Dom.inner_height
+let disabled = El.Prop.bool (Jstr.v "disabled")
+let tab_index = El.Prop.int (Jstr.v "tabIndex")
+let aria_label = El.Prop.jstr (Jstr.v "ariaLabel")
 let px x = Jstr.v (Js.num_str x ^ "px")
 let listen ev f el = ignore (Ev.listen ev f (El.as_target el))
 
@@ -56,7 +59,7 @@ let shown t =
 let place panel x y alt =
   El.set_inline_style El.Style.left (Jstr.v "0px") panel;
   El.set_inline_style El.Style.top (Jstr.v "0px") panel;
-  let w = Jv.to_float (Jv.get (El.to_jv panel) "offsetWidth") and h = Jv.to_float (Jv.get (El.to_jv panel) "offsetHeight") in
+  let w, h = Page_dom.size panel in
   let x = if x +. w > inner_width () -. 4. then (match alt with Some a -> a -. w | None -> inner_width () -. 4. -. w) else x in
   El.set_inline_style El.Style.left (px (Float.max 4. x)) panel;
   El.set_inline_style El.Style.top (px (Float.max 4. (Float.min y (inner_height () -. h -. 4.)))) panel
@@ -87,7 +90,7 @@ let rec panel t items level =
   let panel = El.div [] in
   El.set_class (Jstr.v "menu-panel") true panel;
   set_attr "role" "menu" panel;
-  let last_is_hr () = match El.children panel with [] -> false | l -> tag_name (List.nth l (List.length l - 1)) = "HR" in
+  let last_is_hr () = match El.children panel with [] -> false | l -> String.equal (tag_name (List.nth l (List.length l - 1))) "hr" in
   List.iter (function
       | Separator -> if not (List.is_empty (El.children panel)) && not (last_is_hr ()) then El.append_children panel [ El.hr () ]
       | Heading h ->
@@ -99,7 +102,7 @@ let rec panel t items level =
         let b = El.button [] in
         set_attr "role" (if Option.is_some item.checked then "menuitemcheckbox" else "menuitem") b;
         Option.iter (fun c -> set_attr "aria-checked" (string_of_bool c) b) item.checked;
-        Jv.set (El.to_jv b) "disabled" (Jv.of_bool item.disabled);
+        El.set_prop disabled item.disabled b;
         let span cls text = let s = El.span [ El.txt text ] in El.set_class (Jstr.v cls) true s; s in
         let mark = span "menu-check" (Jstr.v (if Option.value item.checked ~default:false then "✓" else "")) in
         let label = span "menu-label" item.label in
@@ -121,7 +124,7 @@ let rec panel t items level =
            listen Ev.click (fun _ -> close t; Option.iter (fun f -> f ()) item.action) b);
         El.append_children panel [ b ])
     items;
-  (match List.rev (El.children panel) with last :: _ when tag_name last = "HR" -> El.remove last | _ -> ());
+  (match List.rev (El.children panel) with last :: _ when String.equal (tag_name last) "hr" -> El.remove last | _ -> ());
   listen Ev.keydown (fun e -> panel_key t e panel level) panel;
   El.append_children (Document.body G.document) [ panel ];
   panel
@@ -132,10 +135,8 @@ and show_sub t button items level focus_ =
     if (match o.sub with Some (_, owner) -> owner != button | None -> true) then begin
       close_sub t;
       let sub = panel t items 1 in
-      let r = El.to_jv button in
-      let rect = Jv.call r "getBoundingClientRect" [||] in
-      let f k = Jv.to_float (Jv.get rect k) in
-      place sub (f "right" -. 2.) (f "top" -. 4.) (Some (f "left" +. 2.));
+      let rect = Dom.rect button in
+      place sub (rect.right -. 2.) (rect.top -. 4.) (Some (rect.left +. 2.));
       o.sub <- Some (sub, button);
       List.iter (fun b -> El.set_class (Jstr.v "open") (b == button) b)
         (select ~root:o.panel "button");
@@ -151,18 +152,17 @@ and show ?(focus = false) t i =
   let p = panel t ((List.nth (shown t) i).items ()) 0 in
   set_attr "aria-expanded" "true" trigger;
   El.set_class (Jstr.v "open") true trigger;
-  let rect = Jv.call (El.to_jv trigger) "getBoundingClientRect" [||] in
-  let f k = Jv.to_float (Jv.get rect k) in
+  let rect = Dom.rect trigger in
   (* (below it, scrolling when the window is too short) *)
-  El.set_inline_style (Jstr.v "max-height") (px (inner_height () -. f "bottom" -. 4.)) p;
-  place p (f "left") (f "bottom") None;
+  El.set_inline_style (Jstr.v "max-height") (px (inner_height () -. rect.bottom -. 4.)) p;
+  place p rect.left rect.bottom None;
   t.opened <- Some { index = i; panel = p; trigger; sub = None };
   if focus then Option.iter (fun el -> El.set_has_focus true el) (first_item p)
 
 and panel_key t e panel level =
   let items = select ~root:panel "[role^=menuitem]:not(:disabled)" in
   let active = Document.active_el G.document in
-  let i = let rec go k = function [] -> -1 | x :: rest -> if (match active with Some a -> Jv.strict_equal (El.to_jv x) (El.to_jv a) | None -> false) then k else go (k + 1) rest in go 0 items in
+  let i = let rec go k = function [] -> -1 | x :: rest -> if (match active with Some a -> x == a | None -> false) then k else go (k + 1) rest in go 0 items in
   let n = List.length items in
   let key = Jstr.to_string (Ev.Keyboard.key (Ev.as_type e)) in
   let handled = match key with
@@ -187,7 +187,7 @@ and move t d =
     let n = Array.length t.triggers in
     let j = (o.index + d + n) mod n in
     show ~focus:true t j;
-    Jv.set (El.to_jv t.triggers.(j)) "tabIndex" (Jv.of_int 0)
+    El.set_prop tab_index 0 t.triggers.(j)
 
 let trigger_key t e i =
   let n = Array.length t.triggers in
@@ -207,12 +207,12 @@ let render t =
       El.set_class (Jstr.v "menu-trigger") true b;
       (* (b.title = b.ariaLabel = title: aria-label first) *)
       Option.iter (fun title ->
-          Jv.set (El.to_jv b) "ariaLabel" (Jv.of_jstr title);
+          El.set_prop aria_label title b;
           El.set_at At.Name.title (Some title) b) m.title;
       set_attr "role" "menuitem" b;
       set_attr "aria-haspopup" "menu" b;
       set_attr "aria-expanded" "false" b;
-      Jv.set (El.to_jv b) "tabIndex" (Jv.of_int (if i > 0 then -1 else 0));
+      El.set_prop tab_index (if i > 0 then -1 else 0) b;
       listen Ev.click (fun _ -> if (match t.opened with Some o -> o.index = i | None -> false) then close t else show t i) b;
       listen Ev.pointerenter (fun _ -> match t.opened with Some o when o.index <> i -> show t i | _ -> ()) b;
       listen Ev.keydown (fun e -> trigger_key t e i) b;
@@ -225,11 +225,11 @@ let create ?(compact = fun () -> false) ?(f10 = true) nav menus =
   set_attr "role" "menubar" nav;
   let doc = Document.as_target G.document in
   ignore (Ev.listen ~opts:(Ev.listen_opts ~capture:true ()) Ev.pointerdown (fun e ->
-      let target = Jv.repr (Ev.target e) in
-      let closest = Jv.get target "closest" in
+      let target = Dom.target e in
+      let rec inside el = el == t.nav || match El.parent el with Some p -> inside p | None -> false in
       if Option.is_some t.opened
-      && not (Jv.to_bool (Jv.call (El.to_jv t.nav) "contains" [| target |]))
-      && not (not (Jv.is_none closest) && Js.truthy (Jv.call target "closest" [| Jv.of_string ".menu-panel" |]))
+      && not (match target with Some el -> inside el | None -> false)
+      && not (match target with Some el -> Option.is_some (Dom.closest el ".menu-panel") | None -> false)
       then close t) doc);
   ignore (Ev.listen Ev.keydown (fun e ->
       let k = Ev.as_type e in

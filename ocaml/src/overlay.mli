@@ -18,25 +18,25 @@
     the font does not have are not shown before the engine: nor are the
     other edits of the page, then.
 
-    The texts and changes are CodeMirror's (values of JavaScript). *)
+    The texts and changes are CodeMirror's ({!Cm.Text}, {!Cm.Changes}). *)
 
 type t
 
 (** [create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled]:
     tags, the clock of the engine; path, the file in the editor; doc, its
-    text (a CodeMirror Text), or null; head, the place of the caret;
+    text (a CodeMirror Text), if shown; head, the place of the caret;
     version_of, the version of the texts of an output; enabled, whether to
     show the edits (the settings). *)
 val create :
   Preview.t -> Render.viewer -> tags:(unit -> Tags.t option) -> path:(unit -> Jstr.t option) ->
-  doc:(unit -> Jv.t) -> head:(unit -> int) -> version_of:(Brr.Tarray.uint8 -> int option) ->
+  doc:(unit -> Cm.Text.t option) -> head:(unit -> int) -> version_of:(Brr.Tarray.uint8 -> int option) ->
   enabled:(unit -> bool) -> t
 
 (** [edited t path changes before after]: an edit of the editor. *)
-val edited : t -> Jstr.t -> Jv.t -> Jv.t -> Jv.t -> unit
+val edited : t -> Jstr.t -> Cm.Changes.t -> Cm.Text.t -> Cm.Text.t -> unit
 
 (** [sent t path doc version]: a version of a file sent to the engine. *)
-val sent : t -> Jstr.t -> Jv.t -> int -> unit
+val sent : t -> Jstr.t -> Cm.Text.t -> int -> unit
 
 (** [drawn ?source t index page]: a page of the output drawn (its layout),
     of source (bytes, doc) if not the output itself. *)

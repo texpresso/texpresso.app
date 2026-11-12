@@ -79,51 +79,72 @@ type t = {
   mutable mark_index : int option; (* the page of the mark *)
   mutable hidden : bool;
   mutable scroll_place : (int * float) option; (* the page at the top, how far down *)
-  mutable observer : Jv.t;
-  mutable pixel_observer : Jv.t;
-  mutable resize_observer : Jv.t;
+  mutable observer : Observers.t;
+  mutable pixel_observer : Observers.t;
+  mutable resize_observer : Observers.t;
   mutable observe : unit -> unit;
 }
 
-let guard f = try f () with Jv.Error e -> Fut.return (Error e)
+let guard f = match Js_error.catch f with Ok r -> r | Error e -> Fut.return (Error e)
 let ( let* ) f k = Fut.bind f (function Ok x -> guard (fun () -> k x) | Error e -> Fut.return (Error e))
 
-let jv = El.to_jv
-let num e k = Jv.to_float (Jv.get (jv e) k)
-let set_num e k x = Jv.set (jv e) k (Jv.of_float x)
-let offset_top e = num e "offsetTop"
-let offset_height e = num e "offsetHeight"
-let set_hidden e h = Jv.set (jv e) "hidden" (Jv.of_bool h)
+(* The numbers of the elements *)
+module P = struct
+  let f k = El.Prop.float (Jstr.v k)
+  let offset_top = f "offsetTop"
+  let offset_height = f "offsetHeight"
+  let scroll_top = f "scrollTop"
+  let client_height = f "clientHeight"
+  let client_width = f "clientWidth"
+  let scroll_width = f "scrollWidth"
+  let scroll_left = f "scrollLeft"
+  let scroll_height = f "scrollHeight"
+end
+let num e p = El.prop p e
+let set_num e p x = El.set_prop p x e
+let offset_top e = num e P.offset_top
+let offset_height e = num e P.offset_height
+let set_hidden e h = El.set_prop El.Prop.hidden h e
 let page t i = if i >= 0 && i < Dynarray.length t.pages then Some (Dynarray.get t.pages i) else None
 let count t = Dynarray.length t.pages
 let add_visible t i = if not (List.exists (Int.equal i) t.visible) then t.visible <- t.visible @ [ i ]
 let remove_visible t i = t.visible <- List.filter (( <> ) i) t.visible
-let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
-let list v = if Jv.is_none v then [] else Jv.to_list Fun.id v
 let key (recolor : recolor option) = Option.map snd recolor
+let data_index = Jstr.v "data-index"
+(* (clicks as pointer events: their pointerType) *)
+let pointer_click : Ev.Pointer.t Ev.type' = Ev.Type.create (Jstr.v "click")
+let client_pointer e = let m = Ev.Pointer.as_mouse (Ev.as_type e) in Ev.Mouse.client_x m, Ev.Mouse.client_y m
 (* The window of the container: the page's, or a window of its own (the
    preview detached, see app_preview.ml) *)
-let window_of el =
-  let w = Jv.get (Jv.get (El.to_jv el) "ownerDocument") "defaultView" in
-  if Jv.is_none w then Jv.global else w
-let device_pixel_ratio el = let d = Jv.get (window_of el) "devicePixelRatio" in if Jv.is_none d then 1. else Jv.to_float d
-let request_frame el f =
-  Jv.to_int (Jv.call (window_of el) "requestAnimationFrame" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |])
-let cancel_frame el id = ignore (Jv.call (window_of el) "cancelAnimationFrame" [| Jv.of_int id |])
+let window_of = Dom_window.of_el
+let device_pixel_ratio el = Dom_window.device_pixel_ratio (window_of el)
+let request_frame el f = Dom_window.request_frame (window_of el) f
+let cancel_frame el id = Dom_window.cancel_frame (window_of el) id
 
 let set_mode t mode = t.mode <- mode
 
 let mode_js = function
-  | Fit_width -> Jv.of_string "fit-width"
-  | Fit_page -> Jv.of_string "fit-page"
-  | Scale s -> Jv.of_float s
+  | Fit_width -> Js_lib.Value.of_jstr (Jstr.v "fit-width")
+  | Fit_page -> Js_lib.Value.of_jstr (Jstr.v "fit-page")
+  | Scale s -> Js_lib.Value.of_float s
+
+let mode_to_string = function
+  | Fit_width -> Jstr.v "fit-width"
+  | Fit_page -> Jstr.v "fit-page"
+  | Scale s -> Jstr.v (Js.num_str s)
+
+let mode_of_string s =
+  match Jstr.to_string s with
+  | "fit-width" -> Fit_width
+  | "fit-page" -> Fit_page
+  | _ -> Scale (Js.number s)
 
 let mode_of v =
-  if Js.Str.equal (Jv.typeof v) (Jstr.v "number") then Scale (Jv.to_float v)
-  else match Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| v |]) |> Jstr.to_string with
+  if Js_lib.Value.is_number v then Scale (Js_lib.Value.to_number v)
+  else match Js_lib.Value.to_jstr v |> Jstr.to_string with
     | "fit-width" -> Fit_width
     | "fit-page" -> Fit_page
-    | _ -> Scale (Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| v |]))
+    | _ -> Scale (Js_lib.Value.to_number v)
 
 (* The output: the pages of the viewer's document, the bytes of a page *)
 let doc_pages t = t.viewer.doc.pages
@@ -142,7 +163,7 @@ let track_page t =
     t.on_page t.current n
   end else begin
     let c = t.container in
-    let scroll_top = num c "scrollTop" and client_height = num c "clientHeight" in
+    let scroll_top = num c P.scroll_top and client_height = num c P.client_height in
     let middle = scroll_top +. client_height /. 2. in
     (* Hidden, or just shown (see create): the place stays *)
     if client_height <> 0. && not t.hidden then begin
@@ -172,12 +193,12 @@ let resolve_scale t =
   if List.is_empty sizes then t.scale
   else begin
     let width = List.fold_left (fun m (w, _) -> Float.max m w) Float.neg_infinity sizes *. css_px_per_bp in
-    let avail_w = num t.container "clientWidth" -. 2. *. gap in
+    let avail_w = num t.container P.client_width -. 2. *. gap in
     match t.mode with
     | Fit_width -> Float.max 0.1 (avail_w /. width)
     | Fit_page ->
       let height = List.fold_left (fun m (_, h) -> Float.max m h) Float.neg_infinity sizes *. css_px_per_bp in
-      let avail_h = num t.container "clientHeight" -. 2. *. gap in
+      let avail_h = num t.container P.client_height -. 2. *. gap in
       Float.max 0.1 (Float.min (avail_w /. width) (avail_h /. height))
     | Scale s -> s
   end
@@ -188,10 +209,10 @@ let pixels_of page =
   let dpr = device_pixel_ratio page.el and r = Dom.rect page.el in
   (* (hidden, a slide drawn before it is shown: its size as laid out) *)
   let laid_out k =
-    let x = Jv.to_float (Jv.apply (Jv.get Jv.global "parseFloat") [| Jv.get (Jv.get (jv page.el) "style") k |]) in
+    let x = Js_lib.parse_float (El.inline_style k page.el) in
     if Float.is_nan x then 0. else x in
-  let width = if r.width <> 0. then r.width else laid_out "width" in
-  let height = if r.height <> 0. then r.height else laid_out "height" in
+  let width = if r.width <> 0. then r.width else laid_out El.Style.width in
+  let height = if r.height <> 0. then r.height else laid_out El.Style.height in
   let estimate = { pw = Float.max 1. (Js.round (width *. dpr)); ph = Float.max 1. (Js.round (height *. dpr)) } in
   match page.pixels with
   | Some p when Float.abs (p.pw -. estimate.pw) <= 1. && Float.abs (p.ph -. estimate.ph) <= 1. -> p
@@ -271,7 +292,7 @@ and draw_visible t : unit Fut.or_error =
               c in
           let render =
             try Render.render_page ~zoom:(Render.Zoom t.scale) ~pixels:(pixels.pw, pixels.ph)
-                  ?source:(Option.map (fun o -> o.obytes, o.odoc) o) ?recolor:t.recolor t.viewer i (jv canvas)
+                  ?source:(Option.map (fun o -> o.obytes, o.odoc) o) ?recolor:t.recolor t.viewer i (Brr_canvas.Canvas.of_el canvas)
             with e -> Fut.return (Error e) in
           Fut.bind render (fun result ->
               guard (fun () ->
@@ -317,19 +338,19 @@ and draw_visible t : unit Fut.or_error =
    in place. *)
 and relayout ?anchor t =
   let c = t.container in
-  let client k = Jv.to_float (Jv.get (Option.get anchor) k) in
-  let y = if Option.is_none anchor then 0. else client "clientY" -. (Dom.rect c).top in
+  let client_x () = fst (Option.get anchor) and client_y () = snd (Option.get anchor) in
+  let y = if Option.is_none anchor then 0. else client_y () -. (Dom.rect c).top in
   let rec find = function
     | [] -> None
     | page :: rest ->
-      let top = offset_top page.el -. num c "scrollTop" and h = offset_height page.el in
+      let top = offset_top page.el -. num c P.scroll_top and h = offset_height page.el in
       if top +. h > y then Some (page, if h <> 0. then (y -. top) /. h else 0.) else find rest in
   let anchored = find (Dynarray.to_list t.pages) in
   let x =
     if Option.is_none anchor then None
     else
-      let w = num c "scrollWidth" in
-      Some ((num c "scrollLeft" +. client "clientX" -. (Dom.rect c).left) /. (if w = 0. then 1. else w)) in
+      let w = num c P.scroll_width in
+      Some ((num c P.scroll_left +. client_x () -. (Dom.rect c).left) /. (if w = 0. then 1. else w)) in
   t.scale <- resolve_scale t;
   Dynarray.iter (fun page ->
       Option.iter (fun (w, h) ->
@@ -338,10 +359,10 @@ and relayout ?anchor t =
         page.size)
     t.pages;
   Option.iter (fun (page, fraction) ->
-      set_num c "scrollTop" (offset_top page.el +. fraction *. offset_height page.el -. y))
+      set_num c P.scroll_top (offset_top page.el +. fraction *. offset_height page.el -. y))
     anchored;
   Option.iter (fun x ->
-      set_num c "scrollLeft" (x *. num c "scrollWidth" -. (client "clientX" -. (Dom.rect c).left)))
+      set_num c P.scroll_left (x *. num c P.scroll_width -. (client_x () -. (Dom.rect c).left)))
     x;
   t.on_zoom t.mode t.scale;
   ignore (schedule t)
@@ -359,7 +380,7 @@ let zoom_step t direction =
   set_zoom t (Scale next)
 
 let show_only t index =
-  let shown = List.filter (fun p -> not (Js.truthy (Jv.get (jv p.el) "hidden"))) (Dynarray.to_list t.pages) in
+  let shown = List.filter (fun p -> not (El.prop El.Prop.hidden p.el)) (Dynarray.to_list t.pages) in
   let page = page t index in
   (match t.pending with Some p when p <> index -> remove_visible t p | _ -> ());
   t.pending <- None;
@@ -382,8 +403,8 @@ let goto t index =
   | Some page ->
     if t.single then begin
       show_only t index;
-      set_num t.container "scrollTop" 0.
-    end else set_num t.container "scrollTop" (offset_top page.el -. gap)
+      set_num t.container P.scroll_top 0.
+    end else set_num t.container P.scroll_top (offset_top page.el -. gap)
 
 (* One page at a time, or all of them *)
 let set_single t single =
@@ -413,13 +434,11 @@ let update ?changed_from t (bytes : Tarray.uint8) =
           | Some page -> page
           | None ->
             let el = Dom.el ~cls:"page" "div" in
-            Jv.set (Jv.get (jv el) "dataset") "index" (Jv.of_int i);
+            El.set_at data_index (Some (Jstr.of_int i)) el;
             set_hidden el (t.single && i <> t.current);
             El.append_children t.container [ el ];
-            ignore (Jv.call t.observer "observe" [| jv el |]);
-            (try ignore (Jv.call t.pixel_observer "observe"
-                           [| jv el; Jv.obj [| "box", Jv.of_string "device-pixel-content-box" |] |])
-             with Jv.Error _ -> ()); (* Safari: estimated (see pixels_of) *)
+            Observers.observe t.observer el;
+            Observers.observe_device_pixels t.pixel_observer el; (* Safari: estimated (see pixels_of) *)
             let page = { el; canvas = None; size = None; pixels = None; drawn = None; links = [||] } in
             Dynarray.add_last t.pages page;
             page in
@@ -436,8 +455,8 @@ let trim t =
   let n = Array.length (doc_pages t) in
   while count t > n do
     let page = Dynarray.pop_last t.pages in
-    ignore (Jv.call t.observer "unobserve" [| jv page.el |]);
-    ignore (Jv.call t.pixel_observer "unobserve" [| jv page.el |]);
+    Observers.unobserve t.observer page.el;
+    Observers.unobserve t.pixel_observer page.el;
     El.remove page.el;
     remove_visible t (count t)
   done;
@@ -480,7 +499,7 @@ let goto_point t index y =
     if t.single then goto t index
     else
       let k = match page.size with Some (_, h) -> offset_height page.el /. h | None -> 0. in
-      set_num t.container "scrollTop" (Float.max 0. (offset_top page.el +. y *. k -. gap))
+      set_num t.container P.scroll_top (Float.max 0. (offset_top page.el +. y *. k -. gap))
 
 (* Boxes over rectangles of a page (in bp), replacing those of this class *)
 let place ?(pad_x = 1.5) t page rects class_name =
@@ -509,9 +528,9 @@ let reveal t page rects margin =
     let k = offset_height page.el /. snd (Option.get page.size) in
     let top = offset_top page.el +. List.fold_left (fun m (r : Xdv.rect) -> Float.min m r.y0) Float.infinity rects *. k in
     let bottom = offset_top page.el +. List.fold_left (fun m (r : Xdv.rect) -> Float.max m r.y1) Float.neg_infinity rects *. k in
-    let scroll_top = num c "scrollTop" and client_height = num c "clientHeight" in
+    let scroll_top = num c P.scroll_top and client_height = num c P.client_height in
     if top < scroll_top +. margin || bottom > scroll_top +. client_height -. margin then
-      set_num c "scrollTop" (Float.max 0. ((top +. bottom) /. 2. -. client_height /. 3.))
+      set_num c P.scroll_top (Float.max 0. ((top +. bottom) /. 2. -. client_height /. 3.))
   end
 
 (* Show rectangles of a page (in bp), scrolling them into view if needed.
@@ -523,7 +542,7 @@ let highlight t index rects =
     List.iter (fun div -> Dom.on' div (Ev.Type.void (Jstr.v "animationend")) (fun _ -> El.remove div))
       (place t (Some page) rects "highlight");
     (* Scroll when the rectangles are not well inside the viewport *)
-    reveal t page rects (num t.container "clientHeight" /. 6.)
+    reveal t page rects (num t.container P.client_height /. 6.)
   | _ -> ()
 
 (* A lasting mark on rectangles of a page (the place of the cursor), or none
@@ -563,7 +582,7 @@ let invalidate t =
   schedule t
 
 type pinch = { spread : float; pinch_scale : float; mutable frame : bool;
-               mutable zoom : float option; mutable center : Jv.t }
+               mutable zoom : float option; mutable center : float * float }
 
 let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
   let t = {
@@ -571,10 +590,10 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
     pages = Dynarray.create (); bytes = Tarray.create Tarray.Uint8 0; visible = []; current = -1; last = -1.;
     rendering = None; again = false; single = false; pending = None; recolor = None; wheel_time = 0.;
     override = None; mark_index = None; hidden = false; scroll_place = None;
-    observer = Jv.null; pixel_observer = Jv.null; resize_observer = Jv.null;
+    observer = Observers.none; pixel_observer = Observers.none; resize_observer = Observers.none;
     observe = ignore;
   } in
-  let index_of target = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| opt (Jv.get target "dataset") "index" |]) in
+  let index_of target = match El.at data_index target with Some i -> Js.number i | None -> Float.nan in
   let page_of target = let i = index_of target in if Float.is_integer i then page t (int_of_float i) else None in
   let ignore_schedule () = ignore (schedule t) in
 
@@ -583,43 +602,34 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
   let observe () =
     let win = window_of container in
     (* Pages within a screen of the viewport are drawn *)
-    t.observer <- Jv.new' (Jv.get win "IntersectionObserver") [|
-        Jv.callback ~arity:1 (fun entries ->
-            List.iter (fun e ->
-                let i = int_of_float (index_of (Jv.get e "target")) in
-                if Js.truthy (Jv.get e "isIntersecting") then add_visible t i else remove_visible t i)
-              (list entries);
-            ignore_schedule ());
-        Jv.obj [| "root", jv container; "rootMargin", Jv.of_string "100% 0px" |] |];
+    t.observer <- Observers.intersection win ~root:container ~root_margin:"100% 0px" (fun entries ->
+        List.iter (fun (target, intersecting) ->
+            let i = int_of_float (index_of target) in
+            if intersecting then add_visible t i else remove_visible t i)
+          entries;
+        ignore_schedule ());
 
     (* The size of the pages in device pixels, as they are displayed: their
        canvas has this size, so that it is not resampled (which blurs it when
        devicePixelRatio is not an integer). Changes with the zoom of the
        browser or the scale of the screen too. *)
-    t.pixel_observer <- Jv.new' (Jv.get win "ResizeObserver") [|
-        Jv.callback ~arity:1 (fun entries ->
+    t.pixel_observer <- Observers.resize win (fun entries ->
             let changed = ref false in
-            List.iter (fun e ->
-                let boxes = Jv.get e "devicePixelContentBoxSize" in
-                let box = if Jv.is_none boxes then Jv.undefined else Jv.Jarray.get boxes 0 in
-                match page_of (Jv.get e "target") with
-                | Some page when not (Jv.is_none box) ->
-                  page.pixels <- Some { pw = Jv.to_float (Jv.get box "inlineSize"); ph = Jv.to_float (Jv.get box "blockSize") };
+            List.iter (fun (target, box) ->
+                match page_of target, box with
+                | Some page, Some (pw, ph) ->
+                  page.pixels <- Some { pw; ph };
                   (match page.drawn with
                    | Some d when not (same_pixels (Some d.drawn_pixels) (pixels_of page)) -> changed := true
                    | _ -> ())
                 | _ -> ())
-              (list entries);
-            if !changed then ignore_schedule ()) |];
+              entries;
+            if !changed then ignore_schedule ());
 
     (* Without that observer (Safari), a new devicePixelRatio *)
     let rec watch_ratio () =
-      let media = Jv.call win "matchMedia"
-          [| Jv.of_string ("(resolution: " ^ Js.num_str (device_pixel_ratio container) ^ "dppx)") |] in
-      ignore (Jv.call media "addEventListener"
-                [| Jv.of_string "change";
-                   Jv.callback ~arity:1 (fun _ -> if window_of container == win then (watch_ratio (); ignore_schedule ()));
-                   Jv.obj [| "once", Jv.true' |] |]) in
+      Dom_window.on_media_change_once win ("(resolution: " ^ Js.num_str (device_pixel_ratio container) ^ "dppx)")
+        (fun () -> if window_of container == win then (watch_ratio (); ignore_schedule ())) in
     watch_ratio ();
 
     (* The layout follows at the next frame: in the observer, pages made
@@ -628,41 +638,39 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
        (the editor only), the container loses its scroll position: shown
        again, the place kept by track_page is restored, once laid out (until
        then, pages have their former sizes: not tracked) *)
-    let width = ref (num container "clientWidth") and height = ref (num container "clientHeight") in
-    let frame = ref 0 in
-    t.resize_observer <- Jv.new' (Jv.get win "ResizeObserver") [|
-        Jv.callback ~arity:1 (fun _ ->
-            if num container "clientHeight" = 0. then t.hidden <- true;
+    let width = ref (num container P.client_width) and height = ref (num container P.client_height) in
+    let frame = ref Dom_window.no_frame in
+    t.resize_observer <- Observers.resize win (fun _ ->
+            if num container P.client_height = 0. then t.hidden <- true;
             cancel_frame container !frame;
             frame := request_frame container (fun _ ->
-                if not (num container "clientWidth" = !width && num container "clientHeight" = !height) then begin
-                  width := num container "clientWidth";
-                  height := num container "clientHeight";
+                if not (num container P.client_width = !width && num container P.client_height = !height) then begin
+                  width := num container P.client_width;
+                  height := num container P.client_height;
                   if !height <> 0. then begin
                     (match t.mode with Fit_width | Fit_page -> relayout t | Scale _ -> ());
                     if t.hidden then begin
                       t.hidden <- false;
                       Option.iter (fun (index, fraction) ->
                           Option.iter (fun page ->
-                              set_num container "scrollTop" (offset_top page.el +. fraction *. offset_height page.el))
+                              set_num container P.scroll_top (offset_top page.el +. fraction *. offset_height page.el))
                             (page t index))
                         t.scroll_place;
                       track_page t
                     end
                   end
-                end)) |];
-    ignore (Jv.call t.resize_observer "observe" [| jv container |]);
+                end));
+    Observers.observe t.resize_observer container;
     Dynarray.iter (fun page ->
-        ignore (Jv.call t.observer "observe" [| jv page.el |]);
-        try ignore (Jv.call t.pixel_observer "observe" [| jv page.el; Jv.obj [| "box", Jv.of_string "device-pixel-content-box" |] |])
-        with Jv.Error _ -> ())
+        Observers.observe t.observer page.el;
+        Observers.observe_device_pixels t.pixel_observer page.el)
       t.pages in
   t.observe <- observe;
   observe ();
 
   Dom.on' ~opts:(Ev.listen_opts ~passive:true ()) container Ev.scroll (fun _ -> track_page t);
 
-  let client e = let e = Ev.to_jv e in Jv.to_float (Jv.get e "clientX"), Jv.to_float (Jv.get e "clientY") in
+  let client e = let e = Ev.as_type e in Ev.Mouse.client_x e, Ev.Mouse.client_y e in
   (* Links: a pointer over them, followed on a double-click (a click puts
      the caret there, as in the text around), or on a tap (touch screens:
      taps do not move the caret) *)
@@ -670,16 +678,14 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
       let x, y = client e in
       let link = link_at t x y in
       Dom.style container "cursor" (if Option.is_none link then "" else "pointer");
-      Jv.set (jv container) "title" (match link with
-          | None -> Jv.of_string ""
+      El.set_prop El.Prop.title (match link with
+          | None -> Jstr.empty
           | Some { action = Some (Uri uri); _ } when not (Jstr.is_empty uri) ->
-            Jv.of_jstr (Jstr.append uri (Jstr.v " (double-click to open)"))
-          | Some _ -> Jv.of_string "Double-click to follow"));
-  Dom.on' container Ev.click (fun e ->
-      let ev = Ev.to_jv e in
-      if Jv.strict_equal (Jv.get ev "pointerType") (Jv.of_string "touch")
-      && Jv.strict_equal (Jv.get ev "detail") (Jv.of_int 1) then
-        let x, y = client e in
+            Jstr.append uri (Jstr.v " (double-click to open)")
+          | Some _ -> Jstr.v "Double-click to follow") container);
+  Dom.on' container pointer_click (fun e ->
+      if Js.Str.equal (Ev.Pointer.type' (Ev.as_type e)) (Jstr.v "touch") && Ui_events.detail e = 1 then
+        let x, y = client_pointer e in
         Option.iter (fun (link : Xdv.link) -> t.on_link link.action) (link_at t x y));
   Dom.on' container Ev.dblclick (fun e ->
       let x, y = client e in
@@ -688,16 +694,17 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
   (* Ctrl + wheel (and pinch on touchpads) zooms. With a single page that
      fits, the wheel moves between pages. *)
   Dom.on' ~opts:(Ev.listen_opts ~passive:false ()) container Ev.wheel (fun e ->
-      let ev = Ev.to_jv e in
-      let delta_y = Jv.to_float (Jv.get ev "deltaY") in
-      if Js.truthy (Jv.get ev "ctrlKey") then begin
+      let w = Ev.as_type e in
+      let delta_y = Ev.Wheel.delta_y w in
+      if Ev.Mouse.ctrl_key (Ev.Wheel.as_mouse w) then begin
         Ev.prevent_default e;
-        set_zoom ~anchor:ev t (Scale (t.scale *. Float.exp (-. delta_y /. 300.)))
+        let m = Ev.Wheel.as_mouse w in
+        set_zoom ~anchor:(Ev.Mouse.client_x m, Ev.Mouse.client_y m) t (Scale (t.scale *. Float.exp (-. delta_y /. 300.)))
       end
-      else if t.single && not (num container "scrollHeight" > num container "clientHeight" +. 1.)
+      else if t.single && not (num container P.scroll_height > num container P.client_height +. 1.)
               && delta_y <> 0. && not (Float.is_nan delta_y) then begin
         Ev.prevent_default e;
-        let stamp = Jv.to_float (Jv.get ev "timeStamp") in
+        let stamp = Ev.timestamp_ms e in
         if not (stamp -. t.wheel_time < 300.) then begin
           t.wheel_time <- stamp;
           goto t (t.current + if delta_y > 0. then 1 else -1)
@@ -707,24 +714,22 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
   (* Pinch zooms (the page itself does not, see touch-action). With one page
      at a time, a swipe moves between pages. *)
   let pinch = ref None and swipe = ref None in
-  let touches e k = list (Jv.get (Ev.to_jv e) k) in
-  let cx p = Jv.to_float (Jv.get p "clientX") and cy p = Jv.to_float (Jv.get p "clientY") in
+  let cx (x, _) = x and cy (_, y) = y in
   let spread = function a :: b :: _ -> Float.hypot (cx a -. cx b) (cy a -. cy b) | _ -> Float.nan in
   let event name = Ev.Type.create (Jstr.v name) in
   Dom.on' ~opts:(Ev.listen_opts ~passive:true ()) container (event "touchstart") (fun e ->
-      let ts = touches e "touches" in
+      let ts = Ui_events.touches e in
       if List.length ts = 2 then
-        pinch := Some { spread = spread ts; pinch_scale = t.scale; frame = false; zoom = None; center = Jv.null };
+        pinch := Some { spread = spread ts; pinch_scale = t.scale; frame = false; zoom = None; center = (0., 0.) };
       swipe := (match ts with
-          | [ p ] when t.single -> Some (cx p, cy p, num container "scrollLeft")
+          | [ p ] when t.single -> Some (cx p, cy p, num container P.scroll_left)
           | _ -> None));
   Dom.on' ~opts:(Ev.listen_opts ~passive:false ()) container (event "touchmove") (fun e ->
-      match !pinch, touches e "touches" with
+      match !pinch, Ui_events.touches e with
       | Some p, ([ a; b ] as ts) ->
         Ev.prevent_default e;
         p.zoom <- Some (p.pinch_scale *. spread ts /. p.spread);
-        p.center <- Jv.obj [| "clientX", Jv.of_float ((cx a +. cx b) /. 2.);
-                              "clientY", Jv.of_float ((cy a +. cy b) /. 2.) |];
+        p.center <- ((cx a +. cx b) /. 2., (cy a +. cy b) /. 2.);
         if not p.frame then begin
           p.frame <- true;
           ignore (request_frame container (fun _ ->
@@ -736,10 +741,10 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
         end
       | _ -> ());
   let end_pinch e =
-    if List.length (touches e "touches") < 2 then pinch := None;
-    (match !swipe, touches e "changedTouches" with
+    if List.length (Ui_events.touches e) < 2 then pinch := None;
+    (match !swipe, Ui_events.changed_touches e with
      | Some (x, y, scroll), p :: _
-       when Jv.strict_equal (Jv.get (Ev.to_jv e) "type") (Jv.of_string "touchend") && num container "scrollLeft" = scroll ->
+       when Js.Str.equal (Ev.Type.name (Ev.type' e)) (Jstr.v "touchend") && num container P.scroll_left = scroll ->
        let dx = cx p -. x and dy = cy p -. y in
        if Float.abs dx > 60. && Float.abs dx > 2. *. Float.abs dy then goto t (t.current - if dx > 0. then 1 else -1)
      | _ -> ());
@@ -751,8 +756,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
 (* The container moved to another window (the preview detached or back):
    observers of that window, its devicePixelRatio *)
 let moved t =
-  List.iter (fun o -> if not (Jv.is_none o) then ignore (Jv.call o "disconnect" [||]))
-    [ t.observer; t.pixel_observer; t.resize_observer ];
+  List.iter Observers.disconnect [ t.observer; t.pixel_observer; t.resize_observer ];
   t.visible <- [];
   Dynarray.iter (fun page -> page.pixels <- None) t.pages;
   t.observe ();

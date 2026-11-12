@@ -393,7 +393,7 @@ and color_space dc st name : Shading.cs =
 and initial_color (cs : Shading.cs) =
   if cs.pattern || cs.n = 0. then [| 0.; 0.; 0. |]
   else if not (Float.is_integer cs.n) || cs.n < 0. then
-    Jv.throw ~name:(Jstr.v "RangeError") (Jstr.v "Invalid array length")
+    Js_error.throw ~name:"RangeError" "Invalid array length"
   else cs.to_rgb (Array.make (int_of_float cs.n) (if cs.subtractive then 1. else 0.))
 
 (* Draw a form XObject, with its coordinate space mapped by ctm *)
@@ -458,7 +458,7 @@ and run_pdf_code dc st code =
   let push c = Dynarray.add_last dc.path c in
   parse_content ~resolver:{ ref = ref_ dc.store } code
     ~on_error:(fun e -> warn_once ("pdf code: " ^ match e with
-      | Error m -> m | Jv.Error e -> Jstr.to_string (Jv.Error.message e) | e -> Printexc.to_string e))
+      | Error m -> m | e -> match Js_error.exn_message e with Some m -> m | None -> Printexc.to_string e))
     (fun op args ->
        let gs = st.gs in
        let n k =

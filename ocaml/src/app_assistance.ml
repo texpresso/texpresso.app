@@ -170,7 +170,7 @@ let page_image index width region : Assist_tools.image Fut.or_error =
   let page_width = match region with Some r -> width *. page_w /. (r.(2) -. r.(0)) | None -> width in
   let canvas = El.to_jv (Dom.el "canvas") in
   let* _ = Fut.map (Result.map_error exn_error)
-      (Render.render_page ~zoom:(Render.Fit (fun w -> page_width /. (w *. 96. /. 72. *. dpr))) (viewer ()) index canvas) in
+      (Render.render_page ~zoom:(Render.Fit (fun w -> page_width /. (w *. 96. /. 72. *. dpr))) (viewer ()) index (Brr_canvas.Canvas.of_jv canvas)) in
   let canvas = match region with
     | None -> canvas
     | Some r ->

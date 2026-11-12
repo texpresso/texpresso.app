@@ -26,33 +26,33 @@ let make () =
   [ prev; page_input; El.span [ El.txt' " / "; page_count ]; next; zoom_out; zoom; zoom_in ],
   { prev; next; page_input; page_count; zoom; zoom_in; zoom_out }
 
-let value el = Jv.to_jstr (Jv.get (El.to_jv el) "value")
-let set_value el s = Jv.set (El.to_jv el) "value" (Jv.of_jstr s)
+let value el = El.prop El.Prop.value el
+let set_value el s = El.set_prop El.Prop.value s el
 
 let attach preview t =
   let click el f = ignore (Ev.listen Ev.click (fun _ -> f ()) (El.as_target el)) in
   D.on (D.of_el t.zoom) "change" (fun _ ->
       let v = value t.zoom in
-      if not (Jstr.equal v (Jstr.v "custom")) then Preview.set_zoom (preview ()) (Preview.mode_of (Jv.of_jstr v)));
+      if not (Jstr.equal v (Jstr.v "custom")) then Preview.set_zoom (preview ()) (Preview.mode_of_string v));
   click t.zoom_in (fun () -> Preview.zoom_step (preview ()) 1.);
   click t.zoom_out (fun () -> Preview.zoom_step (preview ()) (-1.));
   click t.prev (fun () -> let p = preview () in Preview.goto p (p.current - 1));
   click t.next (fun () -> let p = preview () in Preview.goto p (p.current + 1));
   D.on (D.of_el t.page_input) "keydown" (fun e ->
       if D.key e = "Enter" then begin
-        let n = Jv.to_float (Jv.call Jv.global "Number" [| Jv.of_jstr (value t.page_input) |]) -. 1. in
+        let n = Js.number (value t.page_input) -. 1. in
         (* (not a number: the last page, as the comparisons of NaN made it) *)
         Preview.goto (preview ()) (if Float.is_nan n then max_int else int_of_float n);
-        ignore (Jv.call (El.to_jv t.page_input) "blur" [||])
+        El.set_has_focus false t.page_input
       end);
-  D.on (D.of_el t.page_input) "focus" (fun _ -> ignore (Jv.call (El.to_jv t.page_input) "select" [||]))
+  D.on (D.of_el t.page_input) "focus" (fun _ -> El.select_text t.page_input)
 
 let show_page t current count =
   if not (D.is_focused t.page_input) then set_value t.page_input (Jstr.of_int (current + 1));
   El.set_children t.page_count [ El.txt (Jstr.of_int count) ]
 
 let show_zoom t mode scale =
-  let mode = Jv.to_jstr (Jv.call Jv.global "String" [| Preview.mode_js mode |]) in
+  let mode = Preview.mode_to_string mode in
   let options = El.children ~only_els:true t.zoom in
   let custom = List.find (fun o -> Jstr.equal (value o) (Jstr.v "custom")) options in
   let known = List.find_opt (fun o -> o != custom && Jstr.equal (value o) mode) options in
@@ -60,13 +60,13 @@ let show_zoom t mode scale =
   El.set_children custom [ El.txt (Jstr.of_int (Float.to_int (Float.round (scale *. 100.)))); El.txt' "%" ];
   set_value t.zoom (match known with Some o -> value o | None -> Jstr.v "custom")
 
-let web_re = lazy (Jv.new' (Jv.get Jv.global "RegExp") [| Jv.of_string "^(https?|mailto|ftp):"; Jv.of_string "i" |])
+let web_re = lazy (Js.re ~flags:"i" "^(https?|mailto|ftp):")
 
 let follow_link (preview : Preview.t) ~open_uri ~notify (action : Xdv.action option) : unit Fut.t =
   match action with
   | None -> Fut.return ()
   | Some (Uri uri) ->
-    if Jv.to_bool (Jv.call (Lazy.force web_re) "test" [| Jv.of_jstr uri |]) then open_uri uri
+    if Js.test (Lazy.force web_re) uri then open_uri uri
     else notify (Jstr.append (Jstr.v "Link to ") uri);
     Fut.return ()
   | Some (Dest dest) ->

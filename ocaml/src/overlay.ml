@@ -27,7 +27,13 @@ let lookback = 20000 (* characters of the text searched for them *)
 let max_lines = 12 (* lines of the page searched for spaces kept or not *)
 let checkable code = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
 
-let int x = Jv.to_int x
+(* [c.codePointAt(0)] *)
+let code_point c =
+  let hi = Js.Str.code_at c 0 in
+  if hi >= 0xd800 && hi <= 0xdbff then
+    let lo = Js.Str.code_at c 1 in
+    if lo >= 0xdc00 && lo <= 0xdfff then (hi - 0xd800) * 0x400 + (lo - 0xdc00) + 0x10000 else hi
+  else hi
 
 (* What the overlay needs of a font, in DVI units *)
 type font = {
@@ -58,9 +64,9 @@ type text = { string : Jstr.t; tbytes : Brr.Tarray.uint8; ascii : bool }
 (* A file: the versions sent, and the edits since the text first (each one
    changes the text before it into its doc) *)
 type file = {
-  mutable versions : (int * Jv.t) list; (* (version, doc), the oldest first *)
-  mutable first : Jv.t;
-  mutable log : (Jv.t * Jv.t) list; (* (changes, doc) *)
+  mutable versions : (int * Cm.Text.t) list; (* (version, doc), the oldest first *)
+  mutable first : Cm.Text.t;
+  mutable log : (Cm.Changes.t * Cm.Text.t) list; (* (changes, doc) *)
 }
 
 (* The override shown, the layout drawn of it, and the caret placed in a
@@ -72,20 +78,20 @@ type t = {
   viewer : Render.viewer;
   tags : unit -> Tags.t option;
   path : unit -> Jstr.t option; (* the file in the editor *)
-  doc : unit -> Jv.t; (* its text (a CodeMirror Text), or null *)
+  doc : unit -> Cm.Text.t option; (* its text *)
   head : unit -> int; (* the place of the caret *)
   version_of : Brr.Tarray.uint8 -> int option; (* the version of the texts of an output *)
   enabled : unit -> bool; (* whether to show the edits (the settings) *)
   files : file Js.Tbl.t;
   records : record Js.Ints.t; (* page index → *)
-  texts : Jv.t; (* WeakMap: Text → text *)
+  texts : (Cm.Text.t, text) Weak_map.t; (* Text → text *)
   fonts : font option Fonts.Defs.t;
   mutable shown : shown option; (* the override shown, as drawn *)
 }
 
 let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled =
   { preview; viewer; tags; path; doc; head; version_of; enabled; files = Js.Tbl.create 16; records = Js.Ints.create 16;
-    texts = Jv.new' (Jv.get Jv.global "WeakMap") [||]; fonts = Fonts.Defs.create 16; shown = None }
+    texts = Weak_map.create (); fonts = Fonts.Defs.create 16; shown = None }
 
 let file t path doc =
   match Js.Tbl.find_opt t.files path with
@@ -105,21 +111,21 @@ let sent t path doc version =
   let oldest = snd (List.hd f.versions) in
   let rec find k = function
     | [] -> None
-    | (_, d) :: rest -> if Jv.strict_equal d oldest then Some k else find (k + 1) rest in
+    | (_, d) :: rest -> if d == oldest then Some k else find (k + 1) rest in
   match find 0 f.log with
   | Some k ->
     f.first <- oldest;
     f.log <- List.filteri (fun i _ -> i > k) f.log
   | None -> ()
 
-(* The text of path in a version (the last one sent before), or null *)
+(* The text of path in a version (the last one sent before), or None *)
 let doc_at t path version =
   match Js.Tbl.find_opt t.files path with
-  | None -> Jv.null
+  | None -> None
   | Some f ->
     match List.find_opt (fun (ver, _) -> ver <= version) (List.rev f.versions) with
-    | Some (_, d) when not (Jv.is_none d) -> d
-    | _ -> Jv.null
+    | Some (_, d) -> Some d
+    | None -> None
 
 (* The changes of the editor from doc to its text now, or None *)
 let changes_since t path doc =
@@ -128,12 +134,12 @@ let changes_since t path doc =
   | Some f ->
     let rec find k = function
       | [] -> -1
-      | (_, d) :: rest -> if Jv.strict_equal d doc then k else find (k + 1) rest in
-    let k = if Jv.strict_equal doc f.first then 0 else find 0 f.log + 1 in
-    if k = 0 && not (Jv.strict_equal doc f.first) then None
+      | (_, d) :: rest -> if d == doc then k else find (k + 1) rest in
+    let k = if doc == f.first then 0 else find 0 f.log + 1 in
+    if k = 0 && not (doc == f.first) then None
     else
       List.fold_left (fun acc (changes, _) ->
-          match acc with Some c -> Some (Jv.call c "compose" [| changes |]) | None -> Some changes)
+          match acc with Some c -> Some (Cm_text.compose c changes) | None -> Some changes)
         None (List.filteri (fun i _ -> i >= k) f.log)
 
 (* What the overlay needs of a font: None if not known (a native font not
@@ -171,15 +177,10 @@ let font t (def : Fonts.def option) : font option =
       info
 
 let text t doc : text =
-  let cached = Jv.call t.texts "get" [| doc |] in
-  if not (Jv.is_undefined cached) then Obj.magic cached
-  else begin
-    let string = Jv.to_jstr (Jv.call doc "toString" [||]) in
-    let tbytes = Js.encode string in
-    let x = { string; tbytes; ascii = Brr.Tarray.length tbytes = Js.Str.length string } in
-    ignore (Jv.call t.texts "set" [| doc; Jv.repr x |]);
-    x
-  end
+  Weak_map.find_or_add t.texts doc (fun doc ->
+      let string = Cm_text.to_string doc in
+      let tbytes = Js.encode string in
+      { string; tbytes; ascii = Brr.Tarray.length tbytes = Js.Str.length string })
 
 let byte_offset x index = if x.ascii then index else Brr.Tarray.length (Js.encode (Js.Str.slice x.string 0 index))
 
@@ -336,8 +337,8 @@ exception Cannot_edit
 
 let rec make ?only t : shown option =
   let now = t.doc () in
-  match t.path () with
-  | Some path when Js.truthy now && t.enabled () ->
+  match t.path (), now with
+  | Some path, Some now when t.enabled () ->
     let mark = match t.preview.mark_index with Some m -> m | None -> t.preview.current in
     let pages = match only with Some i -> [ i ] | None -> [ mark; mark - 1; mark + 1 ] in
     let rec go = function
@@ -345,20 +346,19 @@ let rec make ?only t : shown option =
       | index :: rest ->
         match Js.Ints.find_opt t.records index with
         | Some r when Js.Str.equal r.rpath path ->
-          let base = doc_at t path r.version in
-          if not (Js.truthy base) then go rest
-          else if Jv.strict_equal base now then None
-          else begin
+          (match doc_at t path r.version with
+           | None -> go rest
+           | Some base when base == now -> None
+           | Some base ->
             match changes_since t path base with
-            | Some changes when int (Jv.get changes "length") = int (Jv.get base "length")
+            | Some changes when Cm_text.length changes = Cm.Text.length base
                                 (* (the version is that of the page) *)
                                 && agreement r.glyphs (text t base).tbytes >= min_agreement ->
               (match edit t index r base changes now with
                | Not_here -> go rest
                | Cannot -> None
                | Override o -> Some o)
-            | _ -> go rest
-          end
+            | _ -> go rest)
         | _ -> go rest in
     go pages
   | _ -> None
@@ -401,7 +401,7 @@ and edit t index record base_doc changes now =
           p.na <- Cm.Changes.map_pos changes p.a (-1);
           p.nb <- Cm.Changes.map_pos changes p.b 1;
           let old = Js.Str.slice str p.a p.b in
-          let text = Jv.to_jstr (Jv.call now "sliceString" [| Jv.of_int p.na; Jv.of_int p.nb |]) in
+          let text = Cm_text.slice_string now p.na p.nb in
           if Js.Str.length old > max_words || Js.Str.length text > max_words || has_special old || has_special text then raise Cannot_edit;
           if at (p.a - 1) = Char.code '\\' then raise Cannot_edit;
           (* its glyphs: consecutive, on a line, from the first character;
@@ -427,15 +427,14 @@ and edit t index record base_doc changes now =
             raise Cannot_edit;
           (* the characters: their codes and advances, spaces as advances *)
           let chars = Array.of_list (List.map (fun c ->
-              let c = Jv.to_jstr c in
-              let cp = int (Jv.call (Jv.of_jstr c) "codePointAt" [| Jv.of_int 0 |]) in
+              let cp = code_point c in
               if cp = 32 then { space = true; ccode = 0; cadvance = int_of_float (round font.space); units = 1 }
               else begin
                 let code = font.code cp in
                 if code = 0 then raise Cannot_edit;
                 { space = false; ccode = code; cadvance = int_of_float (round (font.advance code)); units = Js.Str.length c }
               end)
-              (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.of_jstr text |]))) in
+              (Array.to_list (Js.chars text))) in
           (* In text, TeX makes one space of a run of them, none at the
              start or the end of a line: the spaces after the first of a
              run take no room, nor those of a run next to a space kept
@@ -519,7 +518,7 @@ and edit t index record base_doc changes now =
           out := Array.concat [ Array.sub o 0 at; Array.of_list add; Array.sub o (to_ - start) (Array.length o - (to_ - start)) ])
         cuts;
       let page_bytes = Brr.Tarray.create Brr.Tarray.Uint8 (Array.length !out) in
-      Array.iteri (fun i x -> Jv.Jarray.set (Brr.Tarray.to_jv page_bytes) i (Jv.of_int x)) !out;
+      Array.iteri (fun i x -> Js_lib.set_byte page_bytes i x) !out;
       let bytes = Brr.Tarray.create Brr.Tarray.Uint8 (start + Array.length !out) in
       Brr.Tarray.set_tarray bytes ~dst:0 (Brr.Tarray.sub ~stop:start record.bytes);
       Brr.Tarray.set_tarray bytes ~dst:start page_bytes;
@@ -527,7 +526,7 @@ and edit t index record base_doc changes now =
           if i = index then { page with end_ = start + Array.length !out } else pages.(i)) } in
       (* The caret at head (in the text now): (pos, index, after), a glyph
          of the page edited and the side of it, or None *)
-      let inverse = Jv.call changes "invert" [| base_doc |] in
+      let inverse = Cm_text.invert changes base_doc in
       let glyph_of p i after =
         if p.chars.(i).space then None
         else if p.word then Some (moved cuts p.glyphs.(0).pos, p.glyph.(i), after)

@@ -5,6 +5,9 @@
     in pixels: the size it is displayed at, so that it is not resampled. A
     page drawn again on the same canvas paints only what changed. *)
 
+(** What a canvas was drawn with last. *)
+type drawn
+
 (** The fonts, pictures and pages of a document (read only outside). *)
 type viewer = private {
   fonts : Fonts.t;
@@ -13,8 +16,8 @@ type viewer = private {
   mutable bytes : Brr.Tarray.uint8;  (** the XDV, possibly incomplete *)
   mutable doc : Xdv.doc;
   mutable partial_redraw : bool;  (** paint only what changed (true) *)
-  drawn : Jv.t;  (** WeakMap: canvas → what it was drawn with *)
-  mutable patch : Jv.t option;  (** the canvas of the partial redraws *)
+  drawn : (Canvas.canvas, drawn) Weak_map.t;  (** canvas → what it was drawn with *)
+  mutable patch : Canvas.canvas option;  (** the canvas of the partial redraws *)
 }
 
 (** [create load_file]: load_file name, a future of the bytes of a file
@@ -52,7 +55,7 @@ type rendered = { page : Xdv.result; damage : float array option; missing : Pdfo
     None for those of the document. *)
 val render_page :
   ?zoom:zoom -> ?pixels:float * float -> ?source:Brr.Tarray.uint8 * Xdv.doc ->
-  ?recolor:(Jstr.t -> Jstr.t) * string -> viewer -> int -> Jv.t -> (rendered, exn) result Fut.t
+  ?recolor:(Jstr.t -> Jstr.t) * string -> viewer -> int -> Canvas.canvas -> (rendered, exn) result Fut.t
 
 (** An error of the renderer, for the console. *)
-val error_value : exn -> Jv.t
+val error_value : exn -> Js_error.t

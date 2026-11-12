@@ -86,9 +86,9 @@ type t = private {
   mutable mark_index : int option;  (** the page of the mark *)
   mutable hidden : bool;
   mutable scroll_place : (int * float) option;  (** the page at the top, how far down *)
-  mutable observer : Jv.t;
-  mutable pixel_observer : Jv.t;
-  mutable resize_observer : Jv.t;
+  mutable observer : Observers.t;
+  mutable pixel_observer : Observers.t;
+  mutable resize_observer : Observers.t;
   mutable observe : unit -> unit;
 }
 
@@ -108,16 +108,22 @@ val count : t -> int
 val set_mode : t -> mode -> unit
 (** The mode, for the next layout (nothing redrawn: see {!set_zoom}). *)
 
-val mode_js : mode -> Jv.t
+val mode_js : mode -> Brr.Json.t
 
 (** The mode of a value of the settings: a mode other than a number,
     fit-width or fit-page is a scale (Number of it). *)
-val mode_of : Jv.t -> mode
+val mode_of : Brr.Json.t -> mode
+
+(** The mode as a text: "fit-width", "fit-page" or the scale. *)
+val mode_to_string : mode -> Jstr.t
+
+(** The mode of a text (that of a number: a scale). *)
+val mode_of_string : Jstr.t -> mode
 
 (** [set_zoom ?anchor t mode] (scales clamped to 0.1 to 8), keeping the
-    place at the top of the viewport, or under the pointer: anchor, an
-    event or { clientX, clientY }. *)
-val set_zoom : ?anchor:Jv.t -> t -> mode -> unit
+    place at the top of the viewport, or under the pointer: anchor, its
+    client position (x, y). *)
+val set_zoom : ?anchor:float * float -> t -> mode -> unit
 
 (** The next zoom step up (direction > 0) or down. *)
 val zoom_step : t -> float -> unit

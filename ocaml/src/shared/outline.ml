@@ -19,12 +19,12 @@ type t = {
   mutable log : Tags.entry array option;  (* the log of the clock then *)
   mutable scanned : int;                  (* how many *)
   mutable found : found list;             (* in order: shown, the call at which it is shown *)
-  lines : Jv.t;                           (* WeakMap: bytes → the offsets of their lines *)
+  lines : (Brr.Tarray.uint8, int array) Weak_map.t; (* bytes → the offsets of their lines *)
 }
 
 let create () =
   { calls = None; log = None; scanned = 0; found = [];
-    lines = Jv.new' (Jv.get Jv.global "WeakMap") [||] }
+    lines = Weak_map.create () }
 
 (* The line of tag in a file of the project *)
 type at = { file : Jstr.t; data : Brr.Tarray.uint8; start : int; end_ : int; column : int }
@@ -155,16 +155,10 @@ let scan t (tags : Tags.t) text_of =
 
 (* The line (from 1) of the byte offset of data *)
 let line_of t data offset =
-  let cached = Jv.call t.lines "get" [| Brr.Tarray.to_jv data |] in
-  let starts : int array =
-    if not (Jv.is_undefined cached) then Obj.magic cached
-    else begin
+  let starts = Weak_map.find_or_add t.lines data (fun data ->
       let starts = ref [0] in
       for i = 0 to Brr.Tarray.length data - 1 do if get data i = nl then starts := (i + 1) :: !starts done;
-      let a = Array.of_list (List.rev !starts) in
-      ignore (Jv.call t.lines "set" [| Brr.Tarray.to_jv data; Jv.repr a |]);
-      a
-    end in
+      Array.of_list (List.rev !starts)) in
   let lo = ref 0 and hi = ref (Array.length starts) in
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in

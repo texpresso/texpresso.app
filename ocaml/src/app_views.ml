@@ -85,7 +85,7 @@ let show_binary path data =
       if ext = "pdf" then
         ignore (Fut.map (function
             | Some (drawable : Images.drawable) when Jv.strict_equal (open_path_js ()) path ->
-              ignore (Jv.call (El.to_jv box) "append" [| drawable.source |])
+              Canvas.append box drawable.source
             | _ -> ())
             (Images.get (viewer ()).images (Jv.to_string path) 1 1.5))
       else if App_files.archive_kind p data then

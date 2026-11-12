@@ -143,29 +143,18 @@ let transform_box (b : float array) (m : float array) e f =
      max xa xb +. max xc xd +. e; max ya yb +. max yc yd +. f |]
 
 (* opentype.js *)
-let opentype = ref None
-let opentype_module () : Jv.t Fut.or_error =
-  match !opentype with
-  | Some m -> m
-  | None ->
-    let m = Fut.map (Result.map (fun m -> Jv.get m "default")) (Js.await_js (Js.import "vendor/opentype.module.js")) in
-    opentype := Some m;
-    m
-
-let num_glyphs font = Jv.to_int (Jv.get font "numGlyphs")
-let glyph_of font id = Jv.call (Jv.get font "glyphs") "get" [| Jv.of_int id |]
-let units_per_em font = Jv.to_float (Jv.get font "unitsPerEm")
+let num_glyphs = Opentype.num_glyphs
+let glyph_of = Opentype.glyph
+let units_per_em = Opentype.units_per_em
 
 let open_type_commands glyph =
-  let fl c k = Jv.to_float (Jv.get c k) in
-  Jv.to_array (fun c ->
-      match Jv.to_string (Jv.get c "type") with
-      | "C" -> Type1.C (fl c "x1", fl c "y1", fl c "x2", fl c "y2", fl c "x", fl c "y")
-      | "Q" -> Q (fl c "x1", fl c "y1", fl c "x", fl c "y")
-      | "Z" -> Z
-      | "M" -> M (fl c "x", fl c "y")
-      | _ -> L (fl c "x", fl c "y"))
-    (Jv.get (Jv.get glyph "path") "commands")
+  Array.map (function
+      | Opentype.Curve (x1, y1, x2, y2, x, y) -> Type1.C (x1, y1, x2, y2, x, y)
+      | Quad (x1, y1, x, y) -> Q (x1, y1, x, y)
+      | Close -> Z
+      | Move (x, y) -> M (x, y)
+      | Line (x, y) -> L (x, y))
+    (Opentype.commands glyph)
 
 (* Native font names may be written as "[path/file.otf]", "file.otf" or
    "file" (extension omitted). *)
@@ -202,12 +191,12 @@ type 'a files = 'a option Fut.t Js.Strings.t
 type t = {
   load_file : string -> bytes option Fut.t;
   tfms : Tfm.t files; type1s : Type1.t files; encodings : string array files;
-  maps : entry Js.Strings.t files; open_type_files : Jv.t files;
+  maps : entry Js.Strings.t files; open_type_files : Opentype.font files;
   metrics_by_name : metrics option Js.Strings.t;  (* tfm name → metrics *)
   faces : face option Defs.t;
   mutable last_face : (def * face option option) option; (* the face looked up last, found *)
   mutable font_map : entry Js.Strings.t Fut.t option;
-  open_types : Jv.t Js.Strings.t;  (* native font name → OpenType font, once loaded *)
+  open_types : Opentype.font Js.Strings.t;  (* native font name → OpenType font, once loaded *)
   cmaps : cmap option Js.Strings.t;
 }
 
@@ -219,9 +208,9 @@ let create load_file =
 
 let warn parts = Brr.Console.warn parts
 
-(* The parse of a file: parse gives Error (a message, or the error of
-   JavaScript) when it fails *)
-let load ?(quiet = false) t (files : 'a files) name (parse : bytes -> ('a, Jv.t) result Fut.t) : 'a option Fut.t =
+(* The parse of a file: parse gives Error (an error of JavaScript, or made
+   of a message) when it fails *)
+let load ?(quiet = false) t (files : 'a files) name (parse : bytes -> 'a Fut.or_error) : 'a option Fut.t =
   match Js.Strings.find_opt files name with
   | Some f -> f
   | None ->
@@ -232,14 +221,14 @@ let load ?(quiet = false) t (files : 'a files) name (parse : bytes -> ('a, Jv.t)
         | Some bytes ->
           Fut.map (function
               | Ok v -> Some v
-              | Error err -> warn [Jv.of_string ("renderer: cannot parse " ^ name ^ ":"); err]; None)
-            (try parse bytes with Jv.Error e -> Fut.return (Error (Jv.repr e)))) in
+              | Error err -> warn [Jstr.v ("renderer: cannot parse " ^ name ^ ":"); err]; None)
+            (match Js_error.catch (fun () -> parse bytes) with Ok f -> f | Error e -> Fut.return (Error e))) in
     Js.Strings.replace files name f;
     f
 
 let sync f bytes = Fut.return (match f bytes with
     | Ok v -> Ok v
-    | Error msg -> Error (Jv.repr (Jv.Error.v (Jstr.v msg))))
+    | Error msg -> Error (Js_error.v msg))
 
 let latin1 bytes = Jstr.to_string (Js.latin1 bytes)
 
@@ -255,14 +244,10 @@ let load_font_map t =
 (* The OpenType font of a native font name *)
 let open_type t name =
   let parse bytes =
-    Fut.map (function
-        | Error e -> Error (Jv.repr e)
-        | Ok ot ->
-          let start = Brr.Tarray.byte_offset bytes in
-          let buffer = Brr.Tarray.Buffer.slice ~start ~stop:(start + Brr.Tarray.byte_length bytes)
-              (Brr.Tarray.buffer bytes) in
-          try Ok (Jv.call ot "parse" [| Brr.Tarray.Buffer.to_jv buffer |]) with Jv.Error e -> Error (Jv.repr e))
-      (opentype_module ()) in
+    let start = Brr.Tarray.byte_offset bytes in
+    let buffer = Brr.Tarray.Buffer.slice ~start ~stop:(start + Brr.Tarray.byte_length bytes)
+        (Brr.Tarray.buffer bytes) in
+    Opentype.parse buffer in
   let rec try_files = function
     | [] -> warn [Jstr.v ("renderer: missing native font " ^ name)]; Fut.return None
     | file :: rest ->
@@ -276,7 +261,7 @@ let open_type_metrics t name =
   Fut.map (Option.map (fun font ->
       { width = (fun id scale ->
             if id < num_glyphs font then
-              Jv.to_float (Jv.get (glyph_of font id) "advanceWidth") /. units_per_em font *. scale
+              Opentype.advance_width (glyph_of font id) /. units_per_em font *. scale
             else 0.) }))
     (open_type t name)
 
@@ -351,23 +336,21 @@ let cmap t name =
     match Js.Strings.find_opt t.open_types name with
     | None -> None
     | Some font ->
-      let tables = Jv.get font "tables" in
-      let cm = Jv.get tables "cmap" in
-      let map = if Jv.is_none cm || Jv.is_none (Jv.get cm "glyphIndexMap") then Jv.obj [||] else Jv.get cm "glyphIndexMap" in
+      let map = Opentype.cmap font in
       let chars = Js.Ints.create 256 in
-      Array.iter (fun e ->
-          let c = Js.number (Jv.to_jstr (Jv.Jarray.get e 0)) and id = Jv.to_int (Jv.Jarray.get e 1) in
+      Array.iter (fun (key, id) ->
+          let c = Js.number key in
           match Js.Ints.find_opt chars id with
           | Some c' when not (c < c') -> ()
           | _ -> Js.Ints.replace chars id c)
-        (Jv.to_array Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| map |]));
+        (Opentype.cmap_entries map);
       let c = Some {
           cmap_units_per_em = units_per_em font;
-          glyph = (fun c -> let v = Jv.get map (string_of_int c) in if Jv.is_none v then 0 else Jv.to_int v);
+          glyph = Opentype.cmap_glyph map;
           char = (fun id -> match Js.Ints.find_opt chars id with Some c -> int_of_float c | None -> -1);
           advance = (fun id ->
               if id < num_glyphs font then
-                let a = Jv.get (glyph_of font id) "advanceWidth" in if Jv.is_none a then 0. else Jv.to_float a
+                let g = glyph_of font id in if Opentype.has_advance_width g then Opentype.advance_width g else 0.
               else 0.) } in
       Js.Strings.replace t.cmaps name c;
       c
