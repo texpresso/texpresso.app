@@ -512,6 +512,8 @@
   #settings-dialog summary { cursor: pointer; padding: .45rem 0; font-weight: 600; user-select: none; }
   #settings-dialog details[open] { padding-bottom: .5rem; }
   #settings-dialog fieldset { border: none; margin: 0; padding: 0; }
+  #settings-dialog fieldset.theme { margin-top: .5rem; }
+  #settings-dialog fieldset.theme legend { padding: 0; margin-bottom: .15rem; }
   #settings-dialog fieldset label { display: inline-flex; margin-right: .8rem; }
   /* a field with its name before it */
   #settings-dialog label.row { display: flex; align-items: center; gap: .5rem; margin: .2rem 0; }
@@ -897,10 +899,7 @@
       <label><input type="checkbox" name="swap"> Preview on the left</label>
       <label><input type="checkbox" name="vim"> Vim keys</label>
       <p class="hint">In the editor: Esc for normal mode, <kbd>:w</kbd> saves.</p>
-    </details>
-    <details data-topic="theme">
-      <summary>Theme</summary>
-      <fieldset>
+      <fieldset class="theme"><legend>Theme</legend>
         <label><input type="radio" name="theme" value="auto"> Auto</label>
         <label><input type="radio" name="theme" value="light"> Light</label>
         <label><input type="radio" name="theme" value="dark"> Dark</label>
