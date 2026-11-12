@@ -32,6 +32,25 @@ let open_project id =
   ignore (Jv.call params "set" [| Jv.of_string "project"; Jv.of_jstr id |]);
   Jv.set (Jv.get Jv.global "location") "hash" (Jv.of_jstr (Jstr.append (v "#") (str params))) (* see hashchange *)
 
+(* A shared project, from its link (or the code after #join=): pasted, as
+   the installed app has no address bar; or a link the system opened in the
+   app (launchQueue, see launch_handler in manifest.webmanifest) *)
+let join_of text =
+  let text = Jstr.trim text in
+  let code = match Js.exec (Js.re {|[#&]join=([^&]+)|}) text with
+    | Some m -> Option.get (Js.group m 1)
+    | None -> text in
+  let code = Jv.to_jstr (Jv.call Jv.global "decodeURIComponent" [| Jv.of_jstr code |]) in
+  if Js.truthy (Collab.parse_join (Jv.of_jstr code)) then Some code else None
+let join code = Jv.set (Jv.get Jv.global "location") "hash" (Jv.of_jstr (Jstr.append (v "#join=") code)) (* see hashchange *)
+let ask_join () =
+  match prompt "Paste the link of the shared project:" Jstr.empty with
+  | None -> ()
+  | Some text ->
+    match join_of text with
+    | Some code -> join code
+    | None -> notify ~is_error:true (v "This is not the link of a shared project: it ends with #join= and a code.")
+
 let rec render_projects () =
   let p = project () in
   Dom.set_text (el "project-name") p.name;
@@ -164,6 +183,12 @@ let current_project () =
 let setup () =
   Dom.on' (el "project") Ev.click (fun _ -> show ());
   Dom.on' (el "projects-new") Ev.click (fun _ -> El.click (el "new-project"));
+  let launch_queue = Jv.get Jv.global "launchQueue" in
+  if not (Jv.is_none launch_queue) then
+    ignore (Jv.call launch_queue "setConsumer" [| Jv.callback ~arity:1 (fun params ->
+        let url = Jv.get params "targetURL" in
+        (if Js.truthy url then match join_of (Jv.to_jstr url) with Some code -> join code | None -> ());
+        Jv.undefined) |]);
   Ev.listen (Ev.Type.void (v "hashchange")) (fun _ ->
       let params = hash_params () in
       let id = Jv.call params "get" [| Jv.of_string "project" |] in

@@ -28,6 +28,7 @@ let menus () =
     item "Delete…" ~action:(click "delete-project");
     Menubar.Separator;
     item "Share…" ~action:(click "share");
+    item "Join a shared project…" ~action:App_projects.ask_join;
     Menubar.Separator;
     item "New file…" ~action:(click "new-file");
     item "Upload files…" ~action:(click "upload");

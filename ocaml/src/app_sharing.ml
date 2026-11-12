@@ -279,6 +279,16 @@ let setup () =
           | Ok _ -> notify (v "Link copied")
           | Error _ -> ignore (Jv.call (Jv.get Jv.global "document") "execCommand" [| Jv.of_string "copy" |]))
           (Sync.guard (fun () -> Sync.await_js (Jv.call (Jv.get (Jv.get Jv.global "navigator") "clipboard") "writeText" [| Jv.get link "value" |])))));
+  (* The system's sharing (phones, the installed app), where there is one *)
+  let navigator = Jv.get Jv.global "navigator" in
+  if not (Jv.is_none (Jv.get navigator "share")) then begin
+    Dom.set_prop (el "share-send") "hidden" Jv.false';
+    Dom.on' (el "share-send") Ev.click (fun _ ->
+        let data = Jv.obj [| "title", Jv.of_jstr (project ()).name;
+                             "text", Jv.of_jstr (Jstr.concat [ v "Edit “"; (project ()).name; v "” with me in TeXpresso:" ]);
+                             "url", Dom.get_prop (el "share-link") "value" |] in
+        ignore (Jv.call (Jv.call navigator "share" [| data |]) "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.undefined) |]))
+  end;
   ignore (Jv.call (El.to_jv (el "share-name")) "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun e ->
       let name = Jstr.trim (Jv.to_jstr (Jv.get (Jv.get e "target") "value")) in
       if not (Jstr.is_empty name) then Option.iter (fun sh -> Collab.set_user_name sh (Jv.of_jstr name)) (shared ());
