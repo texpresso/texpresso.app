@@ -111,6 +111,10 @@
   #project-current label.row { display: flex; align-items: center; gap: .5rem; margin: .4rem 0 0; }
   #project-current label.row select { flex: 1; min-width: 0; }
   #project-current .hint { color: var(--muted); font-size: .8rem; margin: .15rem 0 .2rem; }
+  #project-links { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-top: .5rem; }
+  #project-links span { margin-right: .2rem; }
+  #project-links button[aria-pressed=true] { background: var(--active); }
+  #project-links button[aria-pressed=true]::before { content: "✓ "; }
   #projects-list { list-style: none; margin: .6rem 0; padding: 0; max-height: min(26rem, 60vh); overflow-y: auto;
                    border: 1px solid var(--border); border-radius: 6px; }
   #projects-list li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .1rem .8rem;
@@ -858,6 +862,11 @@
         <div><label class="row">Engine <select id="project-engine"></select></label>
           <p class="hint" id="engine-hint"></p></div>
       </div>
+      <!-- (those of the bar of the files: offered, linked or not) -->
+      <div id="project-links"><span>Synced with</span>
+        <button type="button" data-link="link-folder" aria-pressed="false">A folder…</button>
+        <button type="button" data-link="link-dropbox" aria-pressed="false">Dropbox…</button>
+        <button type="button" data-link="link-github" aria-pressed="false">GitHub…</button></div>
     </section>
     <div class="dlg-head"><p class="dlg-title" id="projects-title">Projects</p>
       <span class="dlg-actions"><button type="button" id="projects-join">Join a shared project…</button>
