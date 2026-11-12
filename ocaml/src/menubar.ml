@@ -238,6 +238,16 @@ let create ?(compact = fun () -> false) ?(f10 = true) nav menus =
         Ev.prevent_default e;
         if Array.length t.triggers > 0 then focus t.triggers.(0)
       end) doc);
+  (* Escape closes a menu open without the focus in it: opened with the
+     mouse where a click does not focus the button (Safari; Firefox on
+     macOS). Those of the menu itself come first, and are taken (a
+     submenu closes alone) *)
+  ignore (Ev.listen Ev.keydown (fun e ->
+      if Option.is_some t.opened && not (Ev.default_prevented e)
+         && Js.Str.equal (Ev.Keyboard.key (Ev.as_type e)) (Jstr.v "Escape") then begin
+        Ev.prevent_default e;
+        close ~refocus:true t
+      end) doc);
   ignore (Ev.listen Ev.resize (fun _ -> close t) (Window.as_target G.window));
   ignore (Ev.listen Ev.blur (fun _ -> close t) (Window.as_target G.window));
   render t;
