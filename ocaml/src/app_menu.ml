@@ -2,20 +2,20 @@
 
 open Brr
 open App
-open App_jv
 
 let click id () = El.click (el id)
-let shown id = not (Js.truthy (Dom.get_prop (el id) "hidden"))
+let shown id = not (El.prop El.Prop.hidden (el id))
+let disabled id = El.prop (El.Prop.bool (v "disabled")) (el id)
 let pressed id = match El.at (v "aria-pressed") (el id) with Some p -> Js.Str.equal p (v "true") | None -> false
 
 let item ?action ?shortcut ?checked ?(disabled = false) ?(hidden = false) ?submenu label =
   Menubar.Item { label = v label; action; shortcut = Option.map v shortcut; checked; disabled; hidden; submenu }
 let item' ?action ?checked label = Menubar.Item { label; action; shortcut = None; checked; disabled = false; hidden = false; submenu = None }
 
-let flag x = Js.truthy x
-let s k = Json_value.to_json (Settings.get (settings ()) k)
-let ai_enabled () = flag (Jv.get (s "ai") "enabled")
+let flag = Option.value ~default:false
+let ai_enabled () = match (settings ()).ai with Some ai -> flag ai.enabled | None -> false
 let change_setting = App_settings.change_setting
+let change_bool name b = change_setting name (App_settings.Checked b)
 
 let menus () =
   let platform = App_tags.platform and mod_ = App_tags.mod_ in
@@ -34,7 +34,7 @@ let menus () =
     item "New file…" ~action:(click "new-file");
     item "Upload files…" ~action:(click "upload");
     item "Upload a folder…" ~action:(click "upload-folder");
-    item "Export PDF" ~action:(click "export-pdf") ~disabled:(flag (Dom.get_prop (el "export-pdf") "disabled"));
+    item "Export PDF" ~action:(click "export-pdf") ~disabled:(disabled "export-pdf");
     item "Download as .zip" ~action:(click "download");
     Menubar.Separator;
     item "Sync with a folder…" ~action:(click "link-folder") ~hidden:(not (shown "link-folder")) ~checked:(pressed "link-folder");
@@ -45,10 +45,10 @@ let menus () =
   ] in
   let edit_menu () =
     let off = not (App_tags.editable ()) in
-    let read_only = off || flag (Jv.get (Jv.get (editor ()) "state") "readOnly") in
+    let read_only = off || Cm.read_only (Cm.View.state (editor ())) in
     let text = not off && not (Jstr.is_empty (App_tags.selected_text ())) in
-    let run action () = ignore (Jv.call (editor ()) "focus" [||]); App_tags.edit action () in
-    let run_key key () = ignore (Jv.call (editor ()) "focus" [||]); ignore (App_tags.run_key [ key ]) in
+    let run action () = Cm.View.focus (editor ()); App_tags.edit action () in
+    let run_key key () = Cm.View.focus (editor ()); ignore (App_tags.run_key [ key ]) in
     [ item "Undo" ~shortcut:(mod_ ^ "Z") ~action:(run "undo") ~disabled:read_only;
       item "Redo" ~shortcut:(mod_ ^ if platform = "mac" then "⇧Z" else "Y") ~action:(run "redo") ~disabled:read_only;
       Menubar.Separator;
@@ -60,11 +60,13 @@ let menus () =
       item "Find and replace" ~shortcut:(mod_ ^ "F") ~disabled:off ~action:(run_key "Mod-f");
       item "Go to line…" ~shortcut:(mod_ ^ alt ^ "G") ~disabled:off ~action:(run_key "Mod-Alt-g");
       item "Go to the definition" ~shortcut:"F12"
+        (* (B2: App_definitions takes and gives values of JavaScript until
+           its section is typed) *)
         ~disabled:(off || not (App_definitions.is_tex_file (Js.nullable Jv.of_jstr (open_path ()))))
-        ~action:(fun () -> ignore (Jv.call (editor ()) "focus" [||]); ignore (App_definitions.go_to_definition None));
+        ~action:(fun () -> Cm.View.focus (editor ()); ignore (App_definitions.go_to_definition None));
       item "Back from the definition" ~shortcut:(alt ^ ",")
         ~disabled:(Jv.to_int (Jv.get App_definitions.definition_stack "length") = 0)
-        ~action:(fun () -> ignore (Jv.call (editor ()) "focus" [||]); ignore (App_definitions.go_back ()));
+        ~action:(fun () -> Cm.View.focus (editor ()); ignore (App_definitions.go_back ()));
       Menubar.Separator;
       item "Show the line in the preview" ~shortcut:(alt ^ "Enter") ~disabled:off ~hidden:(App_tags.show_cursor ())
         ~action:(fun () -> ignore (App_tags.show_in_preview ())) ]
@@ -75,14 +77,14 @@ let menus () =
        else []) in
   let view_menu () =
     let wide = !App_layout.mode = "wide" in
-    let layout = App_layout.l () in
-    let panes p = Jv.strict_equal (Jv.get layout "panes") (Jv.of_string p) in
-    let cursor () = let c = s "cursor" in if Jv.is_none c then true else flag c in
-    let theme = let t = s "theme" in if Jv.is_none t then Jv.of_string "auto" else t in
+    let panes p = String.equal (App_layout.panes ()) p in
+    let cursor () = Option.value ~default:true (settings ()).cursor in
+    let swap () = flag (settings ()).swap and dark_pages () = flag (settings ()).dark_pages in
+    let theme = Option.value ~default:(v "auto") (settings ()).theme in
     let set_zoom z () =
       Preview.set_zoom (preview ()) (zoom_mode (Zoom_name (v z)));
       Project.set_meta (project ()) [ Zoom (Zoom_name (v z)) ] in
-    [ item "Files" ~checked:(if wide then not (flag (Jv.get layout "filesHidden"))
+    [ item "Files" ~checked:(if wide then not (App_layout.files_hidden ())
                              else El.class' (v "drawer") (Document.body G.document))
         ~action:(fun () -> App_layout.toggle_files ());
       item "Editor only" ~checked:(panes "edit" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "edit");
@@ -90,7 +92,7 @@ let menus () =
       item "Preview in a window" ~checked:!preview_detached ~hidden:(!App_layout.mode = "single")
         ~action:(fun () -> if wide then App_layout.set_panes "window" else App_layout.set_view "window");
       item "Preview only" ~checked:(panes "pdf" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "pdf");
-      item "Preview on the left" ~checked:(flag (s "swap")) ~action:(fun () -> change_setting "swap" (Checked (not (flag (s "swap")))));
+      item "Preview on the left" ~checked:(swap ()) ~action:(fun () -> change_bool "swap" (not (swap ())));
       item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:(click "toggle-bottom");
       item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> open_panel "ai");
       Menubar.Separator;
@@ -100,24 +102,24 @@ let menus () =
       item "Fit page" ~action:(set_zoom "fit-page");
       item "Slides (one at a time)" ~checked:(pressed "slides") ~action:(click "slides");
       Menubar.Separator;
-      item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_setting "cursor" (Checked (not (cursor ()))));
+      item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_bool "cursor" (not (cursor ())));
       item "Theme" ~submenu:(List.map (fun (value, label) ->
-          item label ~checked:(Jv.strict_equal theme (Jv.of_string value)) ~action:(fun () -> change_setting "theme" (Value (v value))))
+          item label ~checked:(Js.Str.equal theme (v value)) ~action:(fun () -> change_setting "theme" (App_settings.Value (v value))))
           [ "auto", "Auto (as the system)"; "light", "Light"; "dark", "Dark" ]);
-      item "Theme applies to the preview" ~checked:(flag (s "darkPages"))
-        ~action:(fun () -> change_setting "darkPages" (Checked (not (flag (s "darkPages"))))) ] in
+      item "Theme applies to the preview" ~checked:(dark_pages ())
+        ~action:(fun () -> change_bool "darkPages" (not (dark_pages ()))) ] in
   let document_menu () =
     let main = el "main" in
-    let options = Jv.to_list El.of_jv (Jv.call (Jv.get Jv.global "Array") "from" [| Dom.get_prop main "options" |]) in
+    let options = Dom.query_all main "option" in
     let bundle = (bundle ()) in
     let bundles = Config.bundles () in
     [ item "Main file" ~disabled:(List.is_empty options) ~submenu:(List.map (fun o ->
-          item' (Jv.to_jstr (Dom.get_prop o "textContent"))
-            ~checked:(Jv.strict_equal (Dom.get_prop o "value") (Dom.get_prop main "value"))
+          let value () = El.prop El.Prop.value o in
+          item' (El.prop (El.Prop.jstr (v "textContent")) o)
+            ~checked:(Js.Str.equal (value ()) (El.prop El.Prop.value main))
             ~action:(fun () ->
-                Dom.set_prop main "value" (Dom.get_prop o "value");
-                ignore (Jv.call (El.to_jv main) "dispatchEvent"
-                          [| Jv.new' (Jv.get Jv.global "Event") [| Jv.of_string "change"; Jv.obj [| "bubbles", Jv.true' |] |] |])))
+                El.set_prop El.Prop.value (value ()) main;
+                ignore (Ev.dispatch (Ev.create ~init:(Ev.init ~bubbles:true ()) Ev.change) (El.as_target main))))
           options);
       item "Engine" ~submenu:(App_engine.items ());
       item "TeX Live" ~submenu:(List.map (fun (b : Engine_messages.bundle) ->
@@ -125,7 +127,7 @@ let menus () =
           item' (v b.title) ~checked:same
             ~action:(fun () -> if not same then ignore (App_settings.change_bundle (v b.name)))) bundles);
       Menubar.Separator;
-      item "Rebuild from scratch" ~action:(click "run") ~disabled:(flag (Dom.get_prop (el "run") "disabled")) ] in
+      item "Rebuild from scratch" ~action:(click "run") ~disabled:(disabled "run") ] in
   [ { Menubar.label = v "Project"; title = None; items = project_menu };
     { label = v "Edit"; title = None; items = edit_menu };
     { label = v "View"; title = None; items = view_menu };
@@ -134,7 +136,7 @@ let menus () =
 let setup () =
   (* (the manual: the ? at the right, with the version) *)
   if Config.has_version () then
-    Dom.set_prop (el "help") "title" (Jv.of_jstr (Jstr.concat [ v "Manual (TeXpresso "; Config.version (); v ")" ]));
+    El.set_prop El.Prop.title (Jstr.concat [ v "Manual (TeXpresso "; Config.version (); v ")" ]) (el "help");
   let compact () = !App_layout.mode <> "wide" in
   let bar = Menubar.create ~compact (el "menubar") (menus ()) in
   let menu_compact = ref (compact ()) in
@@ -142,7 +144,4 @@ let setup () =
       if compact () <> !menu_compact then begin menu_compact := compact (); Menubar.render bar end)
       (Window.as_target G.window));
   (* Installed: the projects are kept even when the device is short of space *)
-  if Jv.to_bool (Jv.get (Jv.call Jv.global "matchMedia" [| Jv.of_string "(display-mode: standalone)" |]) "matches") then begin
-    let storage = Jv.get (Jv.get Jv.global "navigator") "storage" in
-    if not (Jv.is_none storage) && not (Jv.is_none (Jv.get storage "persist")) then ignore (Jv.call storage "persist" [||])
-  end
+  if Window.matches_media G.window (v "(display-mode: standalone)") then Dom_views.persist_storage ()

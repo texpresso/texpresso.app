@@ -7,8 +7,8 @@
 val save_view : unit -> unit
 (** The view of the file open saved *)
 
-val open_file : Jv.t -> Jv.t -> Jv.t -> unit
-(** [open_file path line column] (null: none; column in bytes from 1, as the
-    engine has it) *)
+val open_file : Jstr.t option -> int option -> int option -> unit
+(** [open_file path line column] (a line or column 0 is none; column in
+    bytes from 1, as the engine has it) *)
 
 val setup : unit -> unit

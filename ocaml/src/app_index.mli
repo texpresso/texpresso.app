@@ -3,19 +3,6 @@
     lines of a file. Shared by the sections of the preview, the outline,
     the slides, the problems. *)
 
-(** {1 Helpers} *)
-
-val strict : Jv.t -> Jv.t -> bool
-(** [===] *)
-
-val raf : (unit -> unit) -> Jv.t
-(** [requestAnimationFrame] *)
-
-val caf : Jv.t -> unit
-(** [cancelAnimationFrame] *)
-
-val num : Jv.t -> float
-
 (** {1 The tags} *)
 
 val index : Page_index.t
