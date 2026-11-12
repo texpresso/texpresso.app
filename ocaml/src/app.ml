@@ -138,7 +138,7 @@ let the_settings = lazy (
       "crashes", Jv.true'; "lowPower", Jv.false'; "open", Jv.of_list Jv.of_string [ "editor" ];
       "ai", Jv.obj [| "enabled", Jv.false'; "provider", Jv.of_string (List.hd Ai.providers).id; "models", Jv.obj [||] |] |] in
   (try
-     let saved = match Jv.call (Dom.storage ()) "getItem" [| Jv.of_string settings_key |] with
+     let saved = match Jv.call (Local_storage.storage ()) "getItem" [| Jv.of_string settings_key |] with
        | s when Jv.is_null s -> Jv.null
        | s -> Jv.call Dom.json "parse" [| s |] in
      ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| s; if Jv.is_none saved then Jv.obj [||] else saved |])
@@ -146,7 +146,7 @@ let the_settings = lazy (
   s)
 let settings () = Lazy.force the_settings
 let save_settings () =
-  try ignore (Jv.call (Dom.storage ()) "setItem"
+  try ignore (Jv.call (Local_storage.storage ()) "setItem"
                 [| Jv.of_string settings_key; Jv.call Dom.json "stringify" [| Lazy.force the_settings |] |])
   with Jv.Error _ -> ()
 let system_dark = lazy (Jv.call Jv.global "matchMedia" [| Jv.of_string "(prefers-color-scheme: dark)" |])

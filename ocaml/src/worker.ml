@@ -362,7 +362,7 @@ module Made_caches = struct
         else if Filename.check_suffix path ".lua.gz" then Some (Filename.chop_suffix path ".lua.gz")
         else None in
       match stem with
-      | Some stem -> List.mem "names" (String.split_on_char '/' path) || not (Js.Strings.mem files (stem ^ ".luc"))
+      | Some stem -> List.exists (String.equal "names") (String.split_on_char '/' path) || not (Js.Strings.mem files (stem ^ ".luc"))
       | None -> true in
     match !key, List.filter kept made with
     | None, _ | _, [] -> ()

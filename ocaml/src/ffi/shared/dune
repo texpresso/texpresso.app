@@ -1,0 +1,9 @@
+; The bindings of JavaScript (see ../../../FFI.md) that the website and the
+; view of the VS Code extension both use: the only modules there that use
+; Jv, with those of ../web and ../vscode.
+(library
+ (name texpresso_ffi_shared)
+ (wrapped false)
+ (libraries brr)
+ (js_of_ocaml
+  (javascript_files runtime.js)))

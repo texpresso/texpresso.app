@@ -1,0 +1,10 @@
+; What the website and the view of the VS Code extension both are made of:
+; the pages (drawing, fonts, pictures, the preview, its bar), the tags and
+; the selection made from the pages, the outputs of the engine, the
+; problems, the outline; the editor as the pages see it (page_editor.ml).
+; Only the shared bindings (../ffi/shared): the view links nothing of the
+; website.
+(library
+ (name texpresso_shared)
+ (wrapped false)
+ (libraries brr texpresso_ffi_shared))

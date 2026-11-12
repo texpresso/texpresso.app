@@ -155,7 +155,7 @@ let mark_now t scroll =
         | Some p -> p | None -> preview.current in
       (* (the page of the hint first: the text may be there too) *)
       let hint = match t.hint with None -> [] | Some h -> [ h.page ] in
-      let order = List.fold_left (fun acc i -> if List.mem i acc then acc else acc @ [ i ]) [] (hint @ [ near; near - 1; near + 1 ]) in
+      let order = List.fold_left (fun acc i -> if List.exists (Int.equal i) acc then acc else acc @ [ i ]) [] (hint @ [ near; near - 1; near + 1 ]) in
       let order = List.filter (fun i -> i >= 0 && i < count) order in
       let missing l = List.filter (fun i -> not (Page_index.has_glyphs t.index i)) l in
       let glyphs i = Option.get (Page_index.glyphs_now t.index i) in
@@ -169,7 +169,7 @@ let mark_now t scroll =
         let result =
           if exact caret then `Caret caret
           else
-            let rest = List.filter (fun i -> not (List.mem i order)) (List.init count Fun.id) in
+            let rest = List.filter (fun i -> not (List.exists (Int.equal i) order)) (List.init count Fun.id) in
             match missing rest with
             | _ :: _ as l -> `Missing l
             | [] ->
@@ -184,8 +184,9 @@ let mark_now t scroll =
             | None -> unmark t; None
             | Some caret ->
               let rects = ref caret.rects and kind = ref "caret" in
-              if anchor <> head then begin
-                let a, b = if (anchor.line, anchor.column) < (head.line, head.column) then anchor, head else head, anchor in
+              if not (Int.equal anchor.line head.line && Int.equal anchor.column head.column) then begin
+                let a, b = if anchor.line < head.line || (anchor.line = head.line && anchor.column < head.column)
+                  then anchor, head else head, anchor in
                 let selected = Tags.range_rects tags (glyphs caret.page) path a.line a.column b.line b.column (text_of t) in
                 if not (List.is_empty selected) then (rects := selected; kind := "selection")
               end;
@@ -257,7 +258,7 @@ let open_menu t e =
         D.place_popup t.menu e x y;
         Option.iter (fun (el, _) -> D.focus ~prevent_scroll:true el)
           (List.find_opt (fun (el, item) -> match item with
-               | Item _ -> El.at (Jstr.v "disabled") el = None && El.at (Jstr.v "hidden") el = None
+               | Item _ -> Option.is_none (El.at (Jstr.v "disabled") el) && Option.is_none (El.at (Jstr.v "hidden") el)
                | Separator _ -> false) t.menu_items))
         (caret_at t (point_at t x y)))
   end
@@ -280,10 +281,10 @@ let build_menu t items =
       el, item) items;
   El.set_children menu (List.map fst t.menu_items);
   El.append_children (Document.body G.document) [ menu ];
-  D.on_press_outside menu (fun () -> if El.at (Jstr.v "hidden") menu = None then close_menu t);
+  D.on_press_outside menu (fun () -> if Option.is_none (El.at (Jstr.v "hidden") menu) then close_menu t);
   D.on (D.of_el menu) "keydown" (fun e ->
       let buttons = List.filter_map (fun (el, item) -> match item with
-          | Item _ when El.at (Jstr.v "disabled") el = None && El.at (Jstr.v "hidden") el = None -> Some el
+          | Item _ when Option.is_none (El.at (Jstr.v "disabled") el) && Option.is_none (El.at (Jstr.v "hidden") el) -> Some el
           | _ -> None) t.menu_items in
       let n = List.length buttons in
       let rec find i = function [] -> -1 | b :: r -> if D.is_focused b then i else find (i + 1) r in

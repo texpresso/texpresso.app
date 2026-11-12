@@ -24,11 +24,11 @@ let random_uuid () = Jv.to_jstr (Jv.call (Jv.get Jv.global "crypto") "randomUUID
 let session_uid = ref None
 let browser_uid () =
   try
-    match Jv.to_option Jv.to_jstr (Jv.call (Dom.storage ()) "getItem" [| Jv.of_string uid_key |]) with
+    match Jv.to_option Jv.to_jstr (Jv.call (Local_storage.storage ()) "getItem" [| Jv.of_string uid_key |]) with
     | Some uid when not (Jstr.is_empty uid) -> uid
     | _ ->
       let uid = random_uuid () in
-      ignore (Jv.call (Dom.storage ()) "setItem" [| Jv.of_string uid_key; Jv.of_jstr uid |]);
+      ignore (Jv.call (Local_storage.storage ()) "setItem" [| Jv.of_string uid_key; Jv.of_jstr uid |]);
       uid
   with Jv.Error _ ->
     match !session_uid with Some u -> u | None -> let u = random_uuid () in session_uid := Some u; u
@@ -51,7 +51,7 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
   let elements = Dom.get_prop form "elements" in
   let input = El.of_jv (Jv.get elements "message") in
   let send = Option.get (Dom.query form ".send") in
-  let from = ref (Dom.load from_key (Jv.obj [||])) in
+  let from = ref (Local_storage.load from_key (Jv.obj [||])) in
   let asked = ref false in (* the contact question, once per page *)
   let last_day = ref None in
   let scroll () = Dom.set_prop log "scrollTop" (Dom.get_prop log "scrollHeight") in
@@ -125,9 +125,9 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
           El.append_children meta [ retry ]
         end else begin
           Dom.set_text meta (Jstr.append (time at) (v " ✓"));
-          let sent = Dom.load log_key (Jv.of_list Fun.id []) in
+          let sent = Local_storage.load log_key (Jv.of_list Fun.id []) in
           ignore (Jv.call sent "push" [| Jv.obj [| "text", Jv.of_jstr text; "at", Jv.of_float at |] |]);
-          Dom.save log_key (Jv.call sent "slice" [| Jv.of_int (- log_max) |]);
+          Local_storage.save log_key (Jv.call sent "slice" [| Jv.of_int (- log_max) |]);
           if not (Js.truthy (Jv.get !from "email")) && not !asked then begin
             asked := true;
             ask_contact ()
@@ -172,7 +172,7 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
                 ignore (them (let e = Jv.get reply "error" in if Jv.is_none e then v "Not saved." else str e))
               end else begin
                 from := given;
-                Dom.save from_key !from;
+                Local_storage.save from_key !from;
                 show_from ();
                 El.remove f;
                 ignore (them (if not (Jstr.is_empty given_email) then Jstr.concat [ v "Got it, we will answer at "; given_email; v "." ]
@@ -196,7 +196,7 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
       let at = Jv.to_float (Jv.get item "at") in
       let _, meta = me (str (Jv.get item "text")) at in
       Dom.set_text meta (Jstr.append (time at) (v " ✓")))
-    (Jv.to_list Fun.id (Dom.load log_key (Jv.of_list Fun.id [])));
+    (Jv.to_list Fun.id (Local_storage.load log_key (Jv.of_list Fun.id [])));
   let fit () =
     Dom.style input "height" "auto";
     Dom.style input "height" (Dom.px (Jv.to_float (Dom.get_prop input "scrollHeight") +. 2.));
@@ -236,8 +236,8 @@ let setup_panel dialog ~closed =
   let enabled = ref [] in (* in the order enabled *)
   let is_enabled n = List.exists (String.equal n) !enabled in
   (* (wanted: the tab chosen last, shown once enabled) *)
-  let tab = ref None and wanted = ref (Option.map Jstr.to_string (Dom.get_item tab_key)) in
-  let geometry = ref (Dom.load geometry_key (Jv.obj [||])) in
+  let tab = ref None and wanted = ref (Option.map Jstr.to_string (Local_storage.get_item tab_key)) in
+  let geometry = ref (Local_storage.load geometry_key (Jv.obj [||])) in
   let small = Jv.call Jv.global "matchMedia" [| Jv.of_string "(max-width: 600px)" |] in
   let small_matches () = Js.truthy (Jv.get small "matches") in
   let grips = List.map (fun corner ->
@@ -281,7 +281,7 @@ let setup_panel dialog ~closed =
   let select ?(chosen = false) name =
     if chosen && (match name with Some n -> is_enabled n | None -> false) then begin
       wanted := name;
-      Option.iter (fun n -> Dom.set_item tab_key (v n)) name
+      Option.iter (fun n -> Local_storage.set_item tab_key (v n)) name
     end;
     let name = match name with
       | Some n when is_enabled n -> Some n
@@ -298,7 +298,7 @@ let setup_panel dialog ~closed =
     place () in
   ignore (Ev.listen Ev.resize (fun _ -> place ()) (Window.as_target G.window));
   ignore (Jv.call small "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun _ -> place (); Jv.undefined) |]);
-  let keep () = Dom.save geometry_key !geometry in
+  let keep () = Local_storage.save geometry_key !geometry in
   (* Where it was left: kept to the nearest corner *)
   let keep_place () =
     let r = Dom.rect dialog in
@@ -398,7 +398,7 @@ let setup_panel dialog ~closed =
     if List.is_empty !enabled && opened () then ignore (Jv.call (Dom.jv dialog) "close" [||]) in
   (* A panel, not a modal dialog: Esc and × close it, the header collapses
      and expands it; kept for the next visits *)
-  let remember state = Dom.set_item panel_key (v state) in
+  let remember state = Local_storage.set_item panel_key (v state) in
   let close () =
     ignore (Jv.call (Dom.jv dialog) "close" [||]);
     remember "closed";
@@ -430,7 +430,7 @@ let setup_panel dialog ~closed =
   Dom.on' dialog Ev.keydown (fun e -> if key e = "Escape" then (Ev.prevent_default e; close ()));
   (* At start, without taking the focus from the editor *)
   let restore open_ =
-    let state = Option.map Jstr.to_string (Dom.get_item panel_key) in
+    let state = Option.map Jstr.to_string (Local_storage.get_item panel_key) in
     if Option.is_none !tab || (match state with Some "closed" -> true | None -> not open_ | Some _ -> false) then ()
     else begin
       El.set_class (v "collapsed") (match state with Some "collapsed" -> true | _ -> false) dialog;

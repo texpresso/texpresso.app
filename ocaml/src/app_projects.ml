@@ -129,7 +129,7 @@ and delete p : unit Fut.or_error =
   if not (confirm (Jstr.concat [ v "Delete the project \""; name_of p; v "\" and all its files? This cannot be undone." ]))
   then ok ()
   else begin
-    (try ignore (Jv.call (Dom.storage ()) "removeItem" [| Jv.of_jstr (ai_conversation_key (id_of p)) |])
+    (try ignore (Jv.call (Local_storage.storage ()) "removeItem" [| Jv.of_jstr (ai_conversation_key (id_of p)) |])
      with Jv.Error _ -> ());
     let forget share = if Js.truthy share then Fut.map (fun () -> Ok ()) (Collab.forget_share share) else ok () in
     if not (is_current p) then begin

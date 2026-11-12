@@ -42,7 +42,7 @@ let at m = Jv.to_float (Jv.get m "at")
 (* Read up to: the time of the last message seen in this browser, per room
    (messages loaded again from the browser's copy are not new) *)
 let read_key c = "texpresso.chat.read." ^ Jv.to_string (Jv.get c.sh.share "room")
-let read_upto c = match Dom.get_item (read_key c) with Some s -> Js.number s | None -> 0.
+let read_upto c = match Local_storage.get_item (read_key c) with Some s -> Js.number s | None -> 0.
 let is_new c m = not (me_in c.sh m) && at m > read_upto c
 let unread c = List.length (List.filter (is_new c) (messages c))
 
@@ -61,7 +61,7 @@ let mark_read () =
     let last = List.fold_left (fun a m -> Float.max a (at m)) (read_upto c) (messages c) in
     if last > read_upto c then begin
       fresh_after := read_upto c;
-      (try Dom.set_item (read_key c) (Jstr.of_float last) with Jv.Error _ -> ());
+      (try Local_storage.set_item (read_key c) (Jstr.of_float last) with Jv.Error _ -> ());
       show_unread ();
       !render_ref ()
     end
@@ -70,14 +70,14 @@ let mark_read () =
 (* The people, by their id in the project (Collab.member_id): their name and color now, as
    those online show them, else as their last message *)
 let people c =
-  let t = Hashtbl.create 8 in
-  List.iter (fun m -> Hashtbl.replace t (Jstr.to_string (str (Jv.get m "uid"))) (Jv.get m "user")) (messages c);
-  List.iter (fun u -> let uid = Jv.get u "uid" in if Js.truthy uid then Hashtbl.replace t (Jv.to_string uid) u)
+  let t = Js.Strings.create 8 in
+  List.iter (fun m -> Js.Strings.replace t (Jstr.to_string (str (Jv.get m "uid"))) (Jv.get m "user")) (messages c);
+  List.iter (fun u -> let uid = Jv.get u "uid" in if Js.truthy uid then Js.Strings.replace t (Jv.to_string uid) u)
     (Collab.users c.sh);
   t
-let user_of people m = Option.value (Hashtbl.find_opt people (Jstr.to_string (str (Jv.get m "uid")))) ~default:(Jv.get m "user")
+let user_of people m = Option.value (Js.Strings.find_opt people (Jstr.to_string (str (Jv.get m "uid")))) ~default:(Jv.get m "user")
 let names_of people =
-  String.concat "\n" (List.sort compare (Hashtbl.fold (fun uid u acc ->
+  String.concat "\n" (List.sort String.compare (Js.Strings.fold (fun uid u acc ->
       (uid ^ " " ^ Jstr.to_string (str (Jv.get u "name")) ^ " " ^ Jstr.to_string (str (Jv.get u "color"))) :: acc) people []))
 let names_shown = ref ""
 

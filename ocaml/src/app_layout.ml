@@ -13,7 +13,7 @@ let defaults () =
 let layout = lazy (
   let layout = defaults () in
   (try
-     let stored = match Dom.get_item layout_key with
+     let stored = match Local_storage.get_item layout_key with
        | Some s -> Jv.call Dom.json "parse" [| Jv.of_jstr s |] | None -> Jv.null in
      ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| layout; if Jv.is_none stored then Jv.obj [||] else stored |])
    with Jv.Error _ -> ());
@@ -52,7 +52,7 @@ let fraction f =
   let f = if swap () then 1. -. f else f in
   Printf.sprintf "minmax(0, %sfr) minmax(0, %sfr)" (Js.num_str f) (Js.num_str (1. -. f))
 
-let save_layout () = try Dom.set_item layout_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| l () |])) with Jv.Error _ -> ()
+let save_layout () = try Local_storage.set_item layout_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| l () |])) with Jv.Error _ -> ()
 
 let dataset () = Dom.get_prop (body ()) "dataset"
 let set_data k x = Jv.set (dataset ()) k (Jv.of_string x)

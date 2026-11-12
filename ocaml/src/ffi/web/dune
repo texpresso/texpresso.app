@@ -1,0 +1,6 @@
+; The bindings of JavaScript of the website only (../../../FFI.md):
+; CodeMirror, the storage of the browser...
+(library
+ (name texpresso_ffi_web)
+ (wrapped false)
+ (libraries brr texpresso_ffi_shared))

@@ -154,7 +154,7 @@ module Detach = struct
       listen "keydown" (fun e ->
           let target = Jv.get e "target" in
           let tag = Jv.to_string (Jv.get target "tagName") in
-          if not (Js.truthy (Jv.get e "defaultPrevented")) && not (List.mem tag [ "INPUT"; "SELECT"; "TEXTAREA" ]) then begin
+          if not (Js.truthy (Jv.get e "defaultPrevented")) && not (List.exists (String.equal tag) [ "INPUT"; "SELECT"; "TEXTAREA" ]) then begin
             let copy = Jv.new' (Jv.get Jv.global "KeyboardEvent")
                 [| Jv.of_string "keydown";
                    Jv.obj (Array.map (fun k -> k, Jv.get e k)

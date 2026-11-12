@@ -140,11 +140,11 @@ let seen t = Jv.to_float (Jv.get t.local "seen")
 (* Forget what this browser knows of the room *)
 let forget t =
   t.local <- fresh_local ();
-  try ignore (Jv.call (Dom.storage ()) "removeItem" [| Jv.of_string t.storage_key |]) with Jv.Error _ -> ()
+  try ignore (Jv.call (Local_storage.storage ()) "removeItem" [| Jv.of_string t.storage_key |]) with Jv.Error _ -> ()
 
 (* (not once destroyed: a request still running would write over the state
    of the Mailbox that replaced this one) *)
-let save t = if not t.destroyed then Dom.save t.storage_key t.local
+let save t = if not t.destroyed then Local_storage.save t.storage_key t.local
 
 (* One request at a time *)
 let run t (op : unit -> Jv.t Fut.or_error) : Jv.t Fut.or_error =
@@ -489,7 +489,7 @@ let create urls share doc ~user ~author_of ~peers ~on_state ~on_away =
     origin = Jv.obj [||]; poll = 0; on_update = Jv.undefined; on_visible = Jv.undefined; on_online = Jv.undefined;
     on_hide = Jv.undefined } in
   (try
-     let stored = Jv.call Dom.json "parse" [| Jv.call (Dom.storage ()) "getItem" [| Jv.of_string t.storage_key |] |] in
+     let stored = Jv.call Dom.json "parse" [| Jv.call (Local_storage.storage ()) "getItem" [| Jv.of_string t.storage_key |] |] in
      ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| t.local; if Jv.is_none stored then Jv.obj [||] else stored |])
    with Jv.Error _ -> ());
   t.on_update <- Jv.callback ~arity:2 (fun _ origin ->

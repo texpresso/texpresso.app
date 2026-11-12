@@ -35,7 +35,7 @@ let to_vscode doc (p : E.pos) =
   { A.line; character = A.units (A.line_text doc line) p.column }
 let of_vscode doc (p : A.position) =
   { E.line = p.line + 1; column = A.code_points (A.line_text doc p.line) p.character }
-let before (a : A.position) (b : A.position) = (a.line, a.character) < (b.line, b.character)
+let before (a : A.position) (b : A.position) = a.line < b.line || (a.line = b.line && a.character < b.character)
 let show_position (p : A.position) = Printf.sprintf "%d:%d" (p.line + 1) p.character
 
 let show_problems folder (problems : P.problem list) =
@@ -317,7 +317,7 @@ let show_pages context (bundle : A.bundle) =
             insert [ { A.line = 0; character = 0 }, "% !TEX program = lualatex\n" ]
           end else tested := "done" in
         let test_step text =
-          let pages = Jstr.find_sub ~sub:(Jstr.v "page(s)") (Jstr.v text) <> None in
+          let pages = Option.is_some (Jstr.find_sub ~sub:(Jstr.v "page(s)") (Jstr.v text)) in
           if test <> "" && pages && !tested = "" then begin
             tested := "cursor";
             let p = { A.line = 2; character = 12 } in

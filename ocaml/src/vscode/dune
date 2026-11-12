@@ -1,0 +1,19 @@
+; The VS Code extension (../../../vscode): the view of the pages, in its
+; webview (vscode_view.ml, media/view.js), and the extension
+; (vscode_extension.ml, media/extension.js, with its own names:
+; vscode_host.js). Nothing of the website.
+(executable
+ (name vscode_view)
+ (modules vscode_view)
+ (modes js)
+ (libraries brr texpresso_ffi_shared texpresso_shared texpresso_ffi_vscode)
+ (js_of_ocaml
+  (flags (:standard --target-env=browser))))
+
+(executable
+ (name vscode_extension)
+ (modules vscode_extension)
+ (modes js)
+ (libraries brr texpresso_ffi_shared texpresso_shared texpresso_ffi_vscode)
+ (js_of_ocaml
+  (flags (:standard --target-env=browser))))

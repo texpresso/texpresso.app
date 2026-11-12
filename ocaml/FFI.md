@@ -4,10 +4,21 @@ The modules of `src/` handle OCaml values: records, variants, abstract
 types, `Jstr.t`, and the typed modules of Brr (`El`, `Ev`, `At`, `Fut`,
 `Tarray`, `Blob`, `Brr_io.Fetch`, `Brr_io.Storage`, `Brr_io.Websocket`,
 `Brr_webcrypto`, `Brr_webworkers`, `Brr_canvas`...). What they need of
-JavaScript beyond that is in the bindings of `src/ffi/` (the library
-`texpresso_ffi`): only these modules use `Jv` and the conversions to and
-from it (`of_jv`, `to_jv`). `check-ffi.sh` lists the modules that do
-otherwise.
+JavaScript beyond that is in the bindings of `src/ffi/`: only these
+modules use `Jv` and the conversions to and from it (`of_jv`, `to_jv`).
+`check-ffi.sh` lists the modules that do otherwise.
+
+The code, by what uses it (each directory a dune library or stanza, which
+says what it may link):
+
+| | Bindings | Code |
+|---|---|---|
+| shared | `src/ffi/shared` (`js`, `dom`, `page_dom`, `canvas`, `runtime.js`) | `src/shared`: the pages (drawing, fonts, pictures, the preview and its bar), the tags and the selection made from the pages, the outputs of the engine, the problems, the outline |
+| website | `src/ffi/web` (`cm`, `local_storage`) | `src/`: the app's sections (`app_*.ml`), its libraries, the workers |
+| VS Code | `src/ffi/vscode` (`vscode_api`, `vscode_webview`, `vscode_protocol`, `vscode_host.js`) | `src/vscode`: the view of the pages, the extension |
+
+The view and the extension link nothing of the website: a binding goes in
+`shared` only when both use it.
 
 ## The bindings
 
@@ -25,8 +36,8 @@ otherwise.
   abstract.
 - Callbacks are OCaml functions; the binding makes the JavaScript
   function.
-- Runtime files (`runtime.js`, `vscode_host.js`): in `src/ffi/`, declared
-  by its dune file.
+- Runtime files (`runtime.js`, `vscode_host.js`): with their bindings,
+  declared by the dune file there.
 
 ## Rules of the refactor
 

@@ -39,16 +39,6 @@ let on' ?opts e ev f = ignore (on ?opts e ev f)
 (* (an element has closest) *)
 let target e = let t = Jv.repr (Ev.target e) in if Jv.is_none (Jv.get t "closest") then None else Some (El.of_jv t)
 
-let storage () = Jv.get Jv.global "localStorage"
-let get_item k = try Jv.to_option Jv.to_jstr (Jv.call (storage ()) "getItem" [| Jv.of_string k |]) with Jv.Error _ -> None
-let set_item k v = try ignore (Jv.call (storage ()) "setItem" [| Jv.of_string k; Jv.of_jstr v |]) with Jv.Error _ -> ()
-
 let json = Jv.get Jv.global "JSON"
-let load k fallback =
-  try match get_item k with
-    | None -> fallback
-    | Some s -> let v = Jv.call json "parse" [| Jv.of_jstr s |] in if Jv.is_none v then fallback else v
-  with Jv.Error _ -> fallback
-let save k v = try set_item k (Jv.to_jstr (Jv.call json "stringify" [| v |])) with Jv.Error _ -> ()
 
 let submit = Ev.Type.void (Jstr.v "submit")

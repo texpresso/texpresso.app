@@ -13,16 +13,24 @@ all:
 
 # The preview of the VS Code extension (an experiment, ../vscode)
 vscode:
-	dune build --profile release ./src/vscode_view.bc.js ./src/vscode_extension.bc.js ./src/engine_worker.bc.js
+	dune build --profile release ./src/vscode/vscode_view.bc.js ./src/vscode/vscode_extension.bc.js ./src/engine_worker.bc.js
 	mkdir -p ../vscode/media
-	install -m 644 _build/default/src/vscode_view.bc.js ../vscode/media/view.js
-	install -m 644 _build/default/src/vscode_extension.bc.js ../vscode/media/extension.js
+	install -m 644 _build/default/src/vscode/vscode_view.bc.js ../vscode/media/view.js
+	install -m 644 _build/default/src/vscode/vscode_extension.bc.js ../vscode/media/extension.js
 	install -m 644 _build/default/src/engine_worker.bc.js ../app/ocaml-worker.js
 
+# (the modules of the website, and of the libraries: shared/, ffi/*/)
+LIBS = _build/default/src/shared/.texpresso_shared.objs/byte \
+  _build/default/src/ffi/shared/.texpresso_ffi_shared.objs/byte \
+  _build/default/src/ffi/web/.texpresso_ffi_web.objs/byte \
+  _build/default/src/ffi/vscode/.texpresso_ffi_vscode.objs/byte
 polycheck:
-	dune build ./src/texpresso.bc.js ./src/engine_worker.bc.js ./src/spell_checker.bc.js ./src/bench.bc.js ./tools/polycheck.exe
+	dune build ./src/texpresso.bc.js ./src/engine_worker.bc.js ./src/spell_checker.bc.js ./src/bench.bc.js \
+	  ./src/vscode/vscode_view.bc.js ./src/vscode/vscode_extension.bc.js ./tools/polycheck.exe
 	./_build/default/tools/polycheck.exe -I $$(ocamlfind query brr) -I _build/default/src/.texpresso.eobjs/byte \
-	  _build/default/src/.texpresso.eobjs/byte/*.cmt
+	  $(foreach d,$(LIBS),-I $(d)) \
+	  _build/default/src/.texpresso.eobjs/byte/*.cmt $(foreach d,$(LIBS),$(d)/*.cmt) \
+	  _build/default/src/vscode/.vscode_view.eobjs/byte/*.cmt _build/default/src/vscode/.vscode_extension.eobjs/byte/*.cmt
 
 clean:
 	dune clean
