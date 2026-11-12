@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let leading_dots = lazy (Js.re {|^(?:\.\/+)+|})
 
@@ -108,7 +109,7 @@ module Detach = struct
       (match !home with
        | Some (parent, next) -> ignore (Jv.call parent "insertBefore" [| El.to_jv (el "preview"); next |])
        | None -> ());
-      preview_document := Jv.null;
+      preview_document := None;
       let w = !win in
       win := Jv.null;
       layout_changed ();
@@ -147,7 +148,7 @@ module Detach = struct
       App_layout.apply_layout ();
       home := Some (Jv.get (El.to_jv pane) "parentNode", Jv.get (El.to_jv pane) "nextSibling");
       ignore (Jv.call body "append" [| El.to_jv pane |]);
-      preview_document := doc;
+      preview_document := Some (Document.of_jv doc);
       layout_changed ();
       let listen ev f = ignore (Jv.call w "addEventListener" [| Jv.of_string ev; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |]) in
       listen "pagehide" (fun _ -> if Jv.strict_equal !win w then attach ());
@@ -235,11 +236,10 @@ let setup () =
       ~path:open_path
       ~doc:(fun () ->
           if Option.is_none (open_path ()) || Js.truthy (Dom.get_prop (el "source") "hidden") then None
-          else Some (Jv.get (editor_state ()) "doc"))
+          else Some (Cm_jv.to_text (Jv.get (editor_state ()) "doc")))
       ~head:(fun () -> Jv.to_int (Jv.get (Jv.get (Jv.get (editor_state ()) "selection") "main") "head"))
       ~version_of:(fun bytes ->
-          let v = Jv.call (text_version_of) "get" [| Tarray.to_jv bytes |] in
-          if Jv.is_none v then None else Some (Jv.to_int v))
+          Weak_map.find_opt text_version_of bytes)
       ~enabled:(fun () -> Option.value ~default:true (settings ()).predict) in
   the_overlay := Some overlay;
   (match (project ()).meta.zoom with

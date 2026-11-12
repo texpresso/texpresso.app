@@ -311,7 +311,7 @@ let hover_hints ?(delay = 1000) (hint_at : Jv.t -> target -> hint option Fut.t) 
       | Some cs when Option.is_none h.shown && not (Js.truthy (Jv.get ev "buttons")) ->
         h.timer <- G.set_timeout ~ms:delay (fun () -> ask h cs)
       | _ -> () in
-  let view_plugin = Cm.get "ViewPlugin" in
+  let view_plugin = Cm_jv.get "ViewPlugin" in
   let spec = ref Jv.undefined in
   let cls = Jv.callback ~arity:1 (fun view ->
       let h = { view; timer = 0; shown = None; asked = 0 } in

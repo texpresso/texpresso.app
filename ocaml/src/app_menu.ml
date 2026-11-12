@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let click id () = El.click (el id)
 let shown id = not (Js.truthy (Dom.get_prop (el id) "hidden"))

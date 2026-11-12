@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 (* The path of the file open, or null *)
 let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
@@ -85,7 +86,8 @@ let save_edits () =
   ignore (Jv.call unsaved "clear" [||])
 
 let sent_text_of path state =
-  Jv.obj [| "doc", Jv.get state "doc"; "ascii", Jv.of_bool (is_ascii (file_jv path)); "changes", Jv.null |]
+  { doc = Cm.State.doc (Cm_jv.to_state state); ascii = is_ascii (file_jv path); changes = None }
+let sent_text_find path = Js.Tbl.find_opt sent_texts (Jv.to_jstr path)
 
 (* Save the edited texts in the project; the engine gets them with the next
    sendFiles. *)
@@ -98,9 +100,9 @@ let flush_edits () =
       if Js.truthy state && has_file path then begin
         put_silent path (Jv.call (Jv.get state "doc") "toString" [||]);
         ignore (Jv.call pending_put "add" [| path |]);
-        ignore (Jv.call sent_texts "set" [| path; sent_text_of path state |]);
+        Js.Tbl.replace sent_texts (Jv.to_jstr path) (sent_text_of path state);
         (match !the_overlay with
-         | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
+         | Some o -> Overlay.sent o (Jv.to_jstr path) (Cm_jv.to_text (Jv.get state "doc")) (next_version ())
          | None -> ());
         sent_whole path (!text_version)
       end)
@@ -112,38 +114,40 @@ let flush_edits () =
 let send_patches () =
   let sent = ref false in
   List.iter (fun path ->
-      let state = editor_state path and sent_text = Jv.call sent_texts "get" [| path |] in
+      let state = editor_state path and sent_text = sent_text_find path in
       if Js.truthy state && has_file path then begin
-        if Jv.is_none sent_text then begin
+        match sent_text with
+        | None -> begin
           put_silent path (Jv.call (Jv.get state "doc") "toString" [||]);
           ignore (Jv.call pending_put "add" [| path |]);
-          ignore (Jv.call sent_texts "set" [| path; sent_text_of path state |]);
+          Js.Tbl.replace sent_texts (Jv.to_jstr path) (sent_text_of path state);
           (match !the_overlay with
-           | Some o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") (next_version ())
+           | Some o -> Overlay.sent o (Jv.to_jstr path) (Cm_jv.to_text (Jv.get state "doc")) (next_version ())
            | None -> ());
           sent_whole path (!text_version)
-        end else if Js.truthy (Jv.get sent_text "changes") then begin
+        end
+        | Some ({ changes = Some changes; _ } as sent_text) -> begin
           let ranges = ref [] in
-          ignore (Jv.call (Jv.get sent_text "changes") "iterChanges" [| Jv.callback ~arity:5 (fun from_a to_a _ _ inserted ->
-              ranges := (Jv.to_int from_a, Jv.to_int to_a, Tarray.to_jv (Js.encode (Jv.to_jstr (Jv.call inserted "toString" [||])))) :: !ranges;
-              Jv.undefined) |]);
+          Cm.Changes.iter_changes changes (fun from_a to_a _ _ inserted ->
+              ranges := (from_a, to_a, Tarray.to_jv (Js.encode (Cm.Text.to_string inserted))) :: !ranges);
           let ranges = List.rev !ranges in
-          let offsets = Array.of_list (byte_offsets (Jv.get sent_text "doc") (List.concat_map (fun (a, b, _) -> [ a; b ]) ranges)
-                                         (Js.truthy (Jv.get sent_text "ascii"))) in
+          let offsets = Array.of_list (byte_offsets (Cm_jv.text sent_text.doc) (List.concat_map (fun (a, b, _) -> [ a; b ]) ranges)
+                                         sent_text.ascii) in
           let edits = Jv.of_list Fun.id (List.mapi (fun i (_, _, text) ->
               Jv.of_list Fun.id [ Jv.of_int offsets.(2 * i); Jv.of_int offsets.(2 * i + 1); text ]) ranges) in
           let version = next_version () in
           Edits.patch sent_edits (Jv.to_jstr path) version
             (List.mapi (fun i (_, _, text) -> offsets.(2 * i), offsets.(2 * i + 1), Tarray.of_jv text) ranges);
-          ignore (Jv.call !worker "postMessage" [|
+          ignore (Jv.call (worker_jv ()) "postMessage" [|
               Jv.obj [| "cmd", Jv.of_string "patch"; "path", path; "edits", edits; "version", Jv.of_int version |];
               Jv.of_list (fun (_, _, text) -> Jv.get text "buffer") ranges |]);
-          Jv.set sent_text "doc" (Jv.get state "doc");
-          Jv.set sent_text "changes" Jv.null;
-          Option.iter (fun o -> Overlay.sent o (Jv.to_jstr path) (Jv.get state "doc") version) !the_overlay;
+          sent_text.doc <- Cm_jv.to_text (Jv.get state "doc");
+          sent_text.changes <- None;
+          Option.iter (fun o -> Overlay.sent o (Jv.to_jstr path) (Cm_jv.to_text (Jv.get state "doc")) version) !the_overlay;
           ignore (Jv.call unsaved "add" [| path |]);
           sent := true
         end
+        | Some _ -> ()
       end)
     (list_of edited);
   ignore (Jv.call edited "clear" [||]);
@@ -158,15 +162,14 @@ let cursor_timer = ref Jv.null
 let send_cursor () =
   clear_timeout !cursor_timer;
   let path = open_path_js () in
-  if Js.truthy !worker && Js.truthy path && not (Js.truthy (Dom.get_prop (el "source") "hidden")) then begin
+  if Js.truthy (worker_jv ()) && Js.truthy path && not (Js.truthy (Dom.get_prop (el "source") "hidden")) then begin
     let state = Jv.get (editor ()) "state" in
     let head = Jv.to_int (Jv.get (Jv.get (Jv.get state "selection") "main") "head") in
     (* The sent text is ASCII if the current one is: patches are sent just
        after *)
-    let sent_text = Jv.call sent_texts "get" [| path |] in
-    let ascii = not (Jv.is_none sent_text) && Js.truthy (Jv.get sent_text "ascii") in
+    let ascii = match sent_text_find path with Some s -> s.ascii | None -> false in
     let offset = List.hd (byte_offsets (Jv.get state "doc") [ head ] ascii) in
-    ignore (Jv.call !worker "postMessage" [| Jv.obj [| "cmd", Jv.of_string "cursor"; "path", path; "offset", Jv.of_int offset |] |])
+    ignore (Jv.call (worker_jv ()) "postMessage" [| Jv.obj [| "cmd", Jv.of_string "cursor"; "path", path; "offset", Jv.of_int offset |] |])
   end
 
 (* The frames and the slide shown follow the cursor and the edits *)
@@ -200,15 +203,14 @@ let on_edit changes =
   let path = open_path_js () in
   if Js.truthy path then begin
     ignore (Jv.call edited "add" [| path |]);
-    let sent_text = Jv.call sent_texts "get" [| path |] in
-    if Js.truthy sent_text then begin
-      let before = Jv.get sent_text "changes" in
-      Jv.set sent_text "changes" (if Js.truthy before then Jv.call before "compose" [| changes |] else changes);
-      if Js.truthy (Jv.get sent_text "ascii") then
-        ignore (Jv.call changes "iterChanges" [| Jv.callback ~arity:5 (fun _ _ _ _ inserted ->
-            if Js.test non_ascii (Jv.to_jstr (Jv.call inserted "toString" [||])) then Jv.set sent_text "ascii" Jv.false';
-            Jv.undefined) |])
-    end
+    match sent_text_find path with
+    | Some sent_text ->
+      let changes = Cm_jv.to_changes changes in
+      sent_text.changes <- Some (match sent_text.changes with Some before -> Cm.Changes.compose before changes | None -> changes);
+      if sent_text.ascii then
+        Cm.Changes.iter_changes changes (fun _ _ _ _ inserted ->
+            if Js.test non_ascii (Cm.Text.to_string inserted) then sent_text.ascii <- false)
+    | None -> ()
   end;
   App_compile.request_compile ();
   Option.iter Overlay.update !the_overlay
@@ -219,7 +221,7 @@ let watch_project () =
       let put = List.map Jv.of_jstr change.put and remove = List.map Jv.of_jstr change.remove in
       let forget path =
         ignore (Jv.call edited "delete" [| path |]);
-        ignore (Jv.call sent_texts "delete" [| path |]);
+        Js.Tbl.remove sent_texts (Jv.to_jstr path);
         ignore (Jv.call unsaved "delete" [| path |]) in
       List.iter (fun path ->
           ignore (Jv.call pending_put "add" [| path |]);

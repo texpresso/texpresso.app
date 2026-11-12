@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let layout_key = "texpresso.layout"
 
@@ -243,7 +244,7 @@ let type_key key =
   let open_, close = if Jstr.length key = 2 then List.nth chars 0, List.nth chars 1 else key, Jstr.empty in
   let editor = editor () in
   let n = Jstr.length open_ in
-  let selection = Cm.get "EditorSelection" in
+  let selection = Cm_jv.get "EditorSelection" in
   let spec = Jv.call (Jv.get editor "state") "changeByRange" [| Jv.callback ~arity:1 (fun range ->
       let i k = Jv.to_int (Jv.get range k) in
       Jv.obj [| "changes", Jv.of_list Fun.id [ Jv.obj [| "from", Jv.of_int (i "from"); "insert", Jv.of_jstr open_ |];

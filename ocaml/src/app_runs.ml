@@ -14,19 +14,20 @@ let render_outputs () =
   Option.iter G.stop_timer !output_timer;
   output_timer := None;
   let versions = Printf.sprintf "%d %d %s" log.version diag.version
-      (Jstr.to_string (str (!fatal_message))) in
+      (Jstr.to_string (match !fatal_message with Some m -> m | None -> v "null")) in
   if versions <> !shown_versions then begin
     shown_versions := versions;
     App_problems.update ()
   end;
   App_outline.update ();
   let stdout = el "stdout" in
-  let text = decode (Tarray.to_jv (Output.shown terminal)) in
-  if not (Jv.strict_equal (Dom.get_prop stdout "textContent") (Jv.of_jstr text)) then begin
-    let f k = Jv.to_float (Dom.get_prop stdout k) in
+  let text = decode (Output.shown terminal) in
+  if not (Js.Str.equal (El.prop (El.Prop.jstr (v "textContent")) stdout) text) then begin
+    let prop k = El.Prop.float (v k) in
+    let f k = El.prop (prop k) stdout in
     let at_end = f "scrollTop" +. f "clientHeight" >= f "scrollHeight" -. 4. in
     Dom.set_text stdout text;
-    if at_end then Dom.set_prop stdout "scrollTop" (Dom.get_prop stdout "scrollHeight")
+    if at_end then El.set_prop (prop "scrollTop") (f "scrollHeight") stdout
   end
 
 let schedule_outputs () =

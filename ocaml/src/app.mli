@@ -9,24 +9,21 @@
 val v : string -> Jstr.t
 (** [Jstr.v] *)
 
-val str : Jv.t -> Jstr.t
-(** [String(x)], [`${x}`] *)
-
-val preview_document : Jv.t ref
-(** The document of the window of the preview, when detached (else null) *)
+val preview_document : Brr.Document.t option ref
+(** The document of the window of the preview, when detached *)
 
 val el : string -> Brr.El.t
 (** [document.getElementById(id)], else in {!preview_document} (null when
     missing, as in JavaScript) *)
 
-val decode : Jv.t -> Jstr.t
+val decode : Brr.Tarray.uint8 -> Jstr.t
 (** UTF-8 bytes as text ([TextDecoder]) *)
 
 val performance_now : unit -> float
 (** [performance.now()] *)
 
-val hash_params : unit -> Jv.t
-(** The parameters of the address after #, as URLSearchParams *)
+val hash_params : unit -> Brr.Uri.Params.t
+(** The parameters of the address after # (URLSearchParams) *)
 
 val session_set : string -> Jstr.t -> unit
 (** [sessionStorage.setItem] (failures ignored) *)
@@ -121,10 +118,10 @@ val calls_out : Output.t
 val channels : (int * Output.t) list
 (** The outputs by channel number *)
 
-val log_shown : unit -> Jv.t
+val log_shown : unit -> Brr.Tarray.uint8
 (** The bytes of the log shown *)
 
-val diag_shown : unit -> Jv.t
+val diag_shown : unit -> Brr.Tarray.uint8
 (** The bytes of the diagnostics shown *)
 
 val problems : (int * Diagnostics.problem) list ref
@@ -135,19 +132,19 @@ val sent_edits : Edits.t
 (** The edits sent to the engine, by version (edits.ml): the places of the
     clock read before them move with them *)
 
-val outputs : unit -> Jv.t
-(** Files written by TeX in the current run (a Map: path → bytes) *)
+val outputs : unit -> Brr.Tarray.uint8 Js_map.t
+(** Files written by TeX in the current run (path → bytes) *)
 
-val the_kept : Jv.t ref
+val the_kept : Idb.value ref
 (** Files written by TeX kept for the next visit ([{ keep, files, over }],
-    JSON; see app_outputs.ml) *)
+    as the state store keeps it; see app_outputs.ml) *)
 
-val kept : unit -> Jv.t
+val kept : unit -> Idb.value
 
 (** {1 The compilation} (app_compile.ml) *)
 
-val worker : Jv.t ref
-(** The worker of the engine *)
+val worker : Brr_webworkers.Worker.t option ref
+(** The worker of the engine, once started *)
 
 val busy : bool ref
 (** Whether the engine works on the latest change *)
@@ -155,15 +152,15 @@ val busy : bool ref
 val dirty : bool ref
 (** Whether a change waits to be sent *)
 
-val debounce : Jv.t ref
-(** The timer of the change waiting (null if none) *)
+val debounce : Brr.G.timer_id option ref
+(** The timer of the change waiting *)
 
 val need_restart : bool ref
 (** Whether the run must start again (main file changed...) *)
 
-val fatal_message : Jv.t ref
+val fatal_message : Jstr.t option ref
 (** The message of a run that failed (shown as a problem when TeX left no
-    error, see app_problems.ml), or null *)
+    error, see app_problems.ml) *)
 
 val last_edit : float ref
 (** The time of the last edit ({!performance_now}) *)
@@ -171,15 +168,14 @@ val last_edit : float ref
 val waiting_draw : int ref
 (** The page waited for to be drawn (-1: none) *)
 
-val text_version_of : Jv.t
-(** The version of the texts that bytes of the output are made of (a
-    WeakMap) *)
+val text_version_of : (Brr.Tarray.uint8, int) Weak_map.t
+(** The version of the texts that bytes of the output are made of *)
 
-val pending_put : Jv.t
-(** The paths put since the files were last sent to the worker (a Set) *)
+val pending_put : Js_set.t
+(** The paths put since the files were last sent to the worker *)
 
-val pending_remove : Jv.t
-(** The paths removed since then (a Set) *)
+val pending_remove : Js_set.t
+(** The paths removed since then *)
 
 val changes_untaken : bool ref
 (** Changes sent, the engine not rolled back for them yet (app_tags.ml) *)
@@ -221,10 +217,10 @@ val is_dark : unit -> bool
 
 (** {1 The editor} (app_editor_view.ml) *)
 
-val the_editor : Jv.t option ref
+val the_editor : Cm.View.t option ref
 (** The CodeMirror EditorView *)
 
-val editor : unit -> Jv.t
+val editor : unit -> Cm.View.t
 
 val the_open_path : Jstr.t option ref
 (** The file open in the editor *)
@@ -233,34 +229,37 @@ val open_path : unit -> Jstr.t option
 
 val is_open : Jstr.t -> bool
 
-val states : Jv.t
-(** path → EditorState of the text files (a Map) *)
+val states : Cm.State.t Js_map.t
+(** path → EditorState of the text files *)
 
-val state_texts : Jv.t
-(** path → the Y.Text of the state of a file of a shared project (a Map) *)
+val state_texts : Yjs.text Js_map.t
+(** path → the Y.Text of the state of a file of a shared project *)
 
-val edited : Jv.t
-(** The paths edited, not yet saved in the project (a Set) *)
+val edited : Js_set.t
+(** The paths edited, not yet saved in the project *)
 
-val sent_texts : Jv.t
-(** The texts of the edited files that the worker has, so that changes can
-    be sent as patches: path → [{ doc, ascii, changes }] (a Map, see
-    app_editor.ml) *)
+(** The text of an edited file that the worker has: changes are sent as
+    patches of it (see app_editor.ml): the text, whether it is ASCII
+    (offsets in bytes are those in UTF-16 units), the changes since. *)
+type sent_text = { mutable doc : Cm.Text.t; mutable ascii : bool; mutable changes : Cm.Changes.t option }
+
+val sent_texts : sent_text Js.Tbl.t
+(** path → its text sent *)
 
 val text_version : int ref
 (** The version of the texts sent to the worker (the output says which it
     is made of) *)
 
-val editor_theme : Jv.t lazy_t
+val editor_theme : Cm.Compartment.t lazy_t
 (** The compartments of the parts of the editor's configuration that
     change: the theme, the keys, the spelling *)
 
-val editor_keys : Jv.t lazy_t
-val editor_spell : Jv.t lazy_t
+val editor_keys : Cm.Compartment.t lazy_t
+val editor_spell : Cm.Compartment.t lazy_t
 
-val editor_state : Jstr.t -> Jv.t
+val editor_state : Jstr.t -> Cm.State.t option
 (** The state of a file: the editor's for the file open, else of
-    {!states} (undefined if none) *)
+    {!states} *)
 
 (** {1 Hooks} *)
 
@@ -268,7 +267,7 @@ val editor_state : Jstr.t -> Jv.t
     by their sections as they load ([hooks.x <- x]); calling one not set
     yet fails. *)
 type hooks = {
-  mutable state_of : Jstr.t -> Jv.t;
+  mutable state_of : Jstr.t -> Cm.State.t;
   (** app_editor_view.ml: the state of a text file, made if need be *)
   mutable open_file : Jstr.t option -> int option -> int option -> unit;
   (** app_views.ml: a file in the editor (none: no file), at a line and a
@@ -296,7 +295,7 @@ type hooks = {
       the engine *)
   mutable render_files : unit -> unit;
   (** app_files.ml: the files pane *)
-  mutable ask_engine : Jv.t -> Jv.t Fut.t;
+  mutable ask_engine : Json_value.t -> Json_value.t Fut.t;
   (** app_definitions.ml: a question to the engine (see QUERY in
       complete.ml), its fields or null *)
   mutable show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit;
@@ -312,8 +311,9 @@ type hooks = {
       first) *)
   mutable spell_mode : unit -> string;
   (** app_spelling.ml: the mode of the spelling *)
-  mutable dictionary_list : unit -> Jv.t;
-  (** app_spelling.ml: the dictionaries there are (a promise) *)
+  mutable dictionary_list : unit -> Json_value.t list Fut.t;
+  (** app_spelling.ml: the dictionaries there are (of
+      vendor/dictionaries/index.json: [{ file, code, name, license... }]) *)
   mutable set_spell : unit -> unit;
   (** app_spelling.ml: the spelling set again *)
 }
@@ -322,14 +322,14 @@ val hooks : hooks
 
 (** The hooks, called: *)
 
-val state_of : Jstr.t -> Jv.t
+val state_of : Jstr.t -> Cm.State.t
 val open_file : ?line:int -> ?column:int -> Jstr.t -> unit
 val save_edits : unit -> unit
 val flush_edits : unit -> unit
 val send_cursor : unit -> unit
 val compile : unit -> unit
 val render_files : unit -> unit
-val ask_engine : Jv.t -> Jv.t Fut.or_error
+val ask_engine : Json_value.t -> Json_value.t Fut.or_error
 val show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit
 val package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t
 val change_engine : Jstr.t -> unit

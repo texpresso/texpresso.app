@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let ok = Sync.ok
 
@@ -27,7 +28,7 @@ let set_theme () =
   Jv.set (Jv.call (Jv.get Jv.global "document") "querySelector" [| Jv.of_string "meta[name=theme-color]" |])
     "content" (Jv.of_string (if dark then "#1c1d20" else "#ffffff"));
   ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [|
-      "effects", Jv.call (Lazy.force editor_theme) "reconfigure" [| (if dark then Cm.get "oneDark" else Jv.of_list Fun.id []) |] |] |]);
+      "effects", Jv.call (Lazy.force editor_theme) "reconfigure" [| (if dark then Cm_jv.get "oneDark" else Jv.of_list Fun.id []) |] |] |]);
   App_preview.page_colors ()
 
 (* Vim keys (vendor/codemirror/vim.js, loaded the first time they are
@@ -80,7 +81,7 @@ let set_keys () : unit Fut.t =
         let vim = Js.truthy (setting "vim") in
         keys := (if vim then
                    let m = Option.get !vim_module in
-                   Jv.call (Cm.get "Prec") "highest" [| Jv.call m "vim" [| Jv.obj [| "status", Jv.true' |] |] |]
+                   Jv.call (Cm_jv.get "Prec") "highest" [| Jv.call m "vim" [| Jv.obj [| "status", Jv.true' |] |] |]
                  else Jv.of_list Fun.id []);
         ignore (Jv.call (editor ()) "dispatch" [| Jv.obj [| "effects", Jv.call (Lazy.force editor_keys) "reconfigure" [| !keys |] |] |]);
         if vim then vim_shared_undo (Option.get !vim_module)
@@ -212,7 +213,8 @@ let fill_form () =
   Jv.set (f "vim") "checked" (setting "vim");
   Jv.set (f "spell") "value" (spell_mode ());
   set_checked (f "spellAuto") (or_true "spellAuto");
-  ignore (Jv.call (hooks.dictionary_list ()) "then" [| Jv.callback ~arity:1 (fun dicts ->
+  Fut.await (hooks.dictionary_list ()) (fun dicts ->
+      let dicts = Jv.of_list Json_value.to_json dicts in
       let chosen d = if includes (spell_langs ()) (Jv.get d "file") then 0 else 1 in
       let dicts = List.stable_sort (fun a b -> compare (chosen a) (chosen b))
           (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| dicts |])) in
@@ -239,8 +241,7 @@ let fill_form () =
           if Js.truthy (Jv.get d "source") && Js.test copyleft (if Jv.is_none license then Jstr.empty else str license) then
             ignore (Jv.call small "append" [| Jv.of_string " · "; link (Jv.of_string "sources") (Jv.get d "source") (Jv.of_string "The sources of the dictionary") |]);
           El.to_jv row) dicts);
-      spell_langs_enabled ();
-      Jv.undefined) |]);
+      spell_langs_enabled ());
   Jv.set (f "crashes") "checked" (setting "crashes");
   Jv.set (f "lowPower") "checked" (setting "lowPower");
   let no_crashes = Jv.of_bool (Option.is_none (Config.crash_url ())) in

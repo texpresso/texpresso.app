@@ -139,7 +139,7 @@ let changes_since t path doc =
     if k = 0 && not (doc == f.first) then None
     else
       List.fold_left (fun acc (changes, _) ->
-          match acc with Some c -> Some (Cm_text.compose c changes) | None -> Some changes)
+          match acc with Some c -> Some (Cm.Changes.compose c changes) | None -> Some changes)
         None (List.filteri (fun i _ -> i >= k) f.log)
 
 (* What the overlay needs of a font: None if not known (a native font not
@@ -178,7 +178,7 @@ let font t (def : Fonts.def option) : font option =
 
 let text t doc : text =
   Weak_map.find_or_add t.texts doc (fun doc ->
-      let string = Cm_text.to_string doc in
+      let string = Cm.Text.to_string doc in
       let tbytes = Js.encode string in
       { string; tbytes; ascii = Brr.Tarray.length tbytes = Js.Str.length string })
 
@@ -351,7 +351,7 @@ let rec make ?only t : shown option =
            | Some base when base == now -> None
            | Some base ->
             match changes_since t path base with
-            | Some changes when Cm_text.length changes = Cm.Text.length base
+            | Some changes when Cm.Changes.length changes = Cm.Text.length base
                                 (* (the version is that of the page) *)
                                 && agreement r.glyphs (text t base).tbytes >= min_agreement ->
               (match edit t index r base changes now with
@@ -401,7 +401,7 @@ and edit t index record base_doc changes now =
           p.na <- Cm.Changes.map_pos changes p.a (-1);
           p.nb <- Cm.Changes.map_pos changes p.b 1;
           let old = Js.Str.slice str p.a p.b in
-          let text = Cm_text.slice_string now p.na p.nb in
+          let text = Cm.Text.slice_string now p.na p.nb in
           if Js.Str.length old > max_words || Js.Str.length text > max_words || has_special old || has_special text then raise Cannot_edit;
           if at (p.a - 1) = Char.code '\\' then raise Cannot_edit;
           (* its glyphs: consecutive, on a line, from the first character;
@@ -526,7 +526,7 @@ and edit t index record base_doc changes now =
           if i = index then { page with end_ = start + Array.length !out } else pages.(i)) } in
       (* The caret at head (in the text now): (pos, index, after), a glyph
          of the page edited and the side of it, or None *)
-      let inverse = Cm_text.invert changes base_doc in
+      let inverse = Cm.Changes.invert changes base_doc in
       let glyph_of p i after =
         if p.chars.(i).space then None
         else if p.word then Some (moved cuts p.glyphs.(0).pos, p.glyph.(i), after)

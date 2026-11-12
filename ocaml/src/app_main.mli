@@ -6,5 +6,5 @@
     are shared with the worker of the engine, which resolves lookups in
     user files first, then in the bundle. *)
 
-val exports : Jv.t
+val exports : Exports.t
 (** The entry point of index.html: [texpresso_ocaml.app.main()] *)

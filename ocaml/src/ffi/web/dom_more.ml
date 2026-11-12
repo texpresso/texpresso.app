@@ -13,3 +13,18 @@ module Media_query = struct
   let matches m = Js.truthy (Jv.get m "matches")
   let on_change m f = ignore (Jv.call m "addEventListener" [| Jv.of_string "change"; Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |])
 end
+
+let element_by_id ?also id =
+  let e = Jv.call (Jv.get Jv.global "document") "getElementById" [| Jv.of_string id |] in
+  Brr.El.of_jv (match also with
+      | Some d when Jv.is_null e -> Jv.call (Brr.Document.to_jv d) "getElementById" [| Jv.of_string id |]
+      | _ -> e)
+
+let location_hash () = Jv.to_jstr (Jv.get (Jv.get Jv.global "location") "hash")
+
+let session_set key value =
+  try ignore (Jv.call (Jv.get Jv.global "sessionStorage") "setItem" [| Jv.of_string key; Jv.of_jstr value |])
+  with Jv.Error _ -> ()
+
+let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
+let reload () = ignore (Jv.call (Jv.get Jv.global "location") "reload" [||])

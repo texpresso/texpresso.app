@@ -3,7 +3,7 @@
     OCaml values. Each getter reads the export when called (after {!set}
     ran). *)
 
-val set : Jv.t
+val set : Exports.t
 (** The function of JavaScript that sets config.js. *)
 
 (** {1 Bundles and engines} *)

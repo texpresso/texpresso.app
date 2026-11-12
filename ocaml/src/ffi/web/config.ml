@@ -2,7 +2,7 @@
 
 let v = ref Jv.undefined
 let get name = Jv.get !v name
-let set = Jv.callback ~arity:1 (fun config -> v := config; Jv.undefined)
+let set = Exports.of_jv (Jv.callback ~arity:1 (fun config -> v := config; Jv.undefined))
 
 let text x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
 let truthy_text x = if Js.truthy x then Some (text x) else None

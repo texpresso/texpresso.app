@@ -10,7 +10,7 @@ type map = Jv.t
 type text = Jv.t
 type listener = Jv.t
 
-let lib name = Cm.get name
+let lib name = Cm_bundle.get name
 let y () = lib "Y"
 let encoding () = lib "encoding"
 let decoding () = lib "decoding"

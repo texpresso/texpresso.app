@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 (* The path of the file open, or null *)
 let open_path_js () = Js.nullable Jv.of_jstr (open_path ())
@@ -12,7 +13,7 @@ let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 let views () = Option.value ~default:[] (project ()).meta.views
 let view_of path = List.find_map (fun (p, w) -> if Js.Str.equal p path then Some w else None) (views ())
-let scroll_into_view pos o = Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj o |]
+let scroll_into_view pos o = Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj o |]
 let line_of doc n = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min n (Jv.to_int (Jv.get doc "lines")))) |]
 
 let save_view () =
@@ -125,7 +126,7 @@ let open_file path line column =
     let fresh = not (Jv.to_bool (Jv.call states "has" [| path |])) in
     ignore (Jv.call ed "setState" [| state_of (Jv.to_jstr path) |]);
     ignore (Jv.call ed "dispatch" [| Jv.obj [| "effects", Jv.of_list Fun.id [
-        Jv.call (Lazy.force editor_theme) "reconfigure" [| if is_dark () then Cm.get "oneDark" else Jv.of_list Fun.id [] |];
+        Jv.call (Lazy.force editor_theme) "reconfigure" [| if is_dark () then Cm_jv.get "oneDark" else Jv.of_list Fun.id [] |];
         Jv.call (Lazy.force editor_keys) "reconfigure" [| !App_settings.keys |];
         Jv.call (Lazy.force editor_spell) "reconfigure" [| App_spelling.spell_for path |] ] |] |]);
     if Js.truthy line then begin

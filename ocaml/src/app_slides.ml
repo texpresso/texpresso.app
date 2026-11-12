@@ -2,6 +2,7 @@
 
 open Brr
 open App
+open App_jv
 
 let slides = ref false
 let follow_pending = ref false
@@ -154,7 +155,7 @@ let slide_key e =
   end
 
 let scroll_into_view pos =
-  Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj [| "y", Jv.of_string "center" |] |]
+  Jv.call (Cm_jv.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj [| "y", Jv.of_string "center" |] |]
 
 let setup () =
   Dom.on' (el "slides") Ev.click (fun _ ->
