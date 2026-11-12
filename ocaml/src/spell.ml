@@ -217,8 +217,7 @@ let split_trim s = List.map Jstr.trim (Jstr.cuts ~sep:(v ",") s)
 (* The languages of a LaTeX source, the main one first: babel's (main=, or
    its last option, or the class's options it takes), polyglossia's *)
 let languages_of text =
-  let code = Jv.to_jstr (Jv.call (Jv.of_jstr text) "replace" [| Regexp.to_jv (Js.re ~flags:"gm" {|(^|[^\\])%.*$|});
-                                                               Jv.of_string "$1" |]) in
+  let code = Js.replace (Js.re ~flags:"gm" {|(^|[^\\])%.*$|}) ~by:"$1" text in
   let names = ref [] in
   let push n = names := n :: !names in
   Option.iter (fun m -> push (Js.group m 1)) (Js.exec poly_re code);
@@ -246,64 +245,60 @@ let languages_of text =
 
 let language_of text = match languages_of text with l :: _ -> Some l | [] -> None
 
-let decoration () = Cm_jv.get "Decoration"
-let no_check = lazy (Jv.call (decoration ()) "mark" [| Jv.obj [| "attributes", Jv.obj [| "spellcheck", Jv.of_string "false" |] |] |])
+let decoration = lazy (Cm.Decoration.default ())
+let no_check = lazy (Cm.Decorations.mark_attributes (Lazy.force decoration) [ "spellcheck", v "false" ])
 (* (beyond this size, only the visible lines are read, and math or verbatim
    started above them is not known) *)
 let whole = 300000
 
-let doc_of view = Jv.get (Jv.get view "state") "doc"
-let visible_ranges view = List.map (fun r -> Jv.to_int (Jv.get r "from"), Jv.to_int (Jv.get r "to"))
-    (Jv.to_list Fun.id (Jv.get view "visibleRanges"))
-let line_at doc pos = Jv.call doc "lineAt" [| Jv.of_int pos |]
-let slice_string doc a b = Jv.to_jstr (Jv.call doc "sliceString" [| Jv.of_int a; Jv.of_int b |])
-let doc_length doc = Jv.to_int (Jv.get doc "length")
+let doc_of view = Cm.State.doc (Cm.View.state view)
+let visible_ranges = Cm.View.visible_ranges
+let line_from doc pos = (Cm.Text.line_at doc pos).from
+let line_to doc pos = (Cm.Text.line_at doc pos).to_
+let slice_string = Cm.Text.slice_string
+let doc_length = Cm.Text.length
 
-let set ranges = Jv.call (decoration ()) "set" [| Jv.of_list Fun.id ranges; Jv.true' |]
+let set ranges = Cm.Decoration.set (Lazy.force decoration) ~sort:true ranges
 
 let prose_marks view =
   let doc = doc_of view and marks = ref [] in
   let add offset ranges from to_ =
     List.iter (fun (a, b) ->
         let s = Int.max (a + offset) from and e = Int.min (b + offset) to_ in
-        if s < e then marks := Jv.call (Lazy.force no_check) "range" [| Jv.of_int s; Jv.of_int e |] :: !marks)
+        if s < e then marks := Cm.Decoration.range ~to_:e (Lazy.force no_check) s :: !marks)
       ranges in
   if doc_length doc <= whole then begin
-    let ranges = skip_ranges (Jv.to_jstr (Jv.call doc "toString" [||])) in
+    let ranges = skip_ranges (Cm.Text.to_string doc) in
     List.iter (fun (from, to_) -> add 0 ranges from to_) (visible_ranges view)
   end else
     List.iter (fun (from, to_) ->
-        let a = Jv.to_int (Jv.get (line_at doc from) "from") and b = Jv.to_int (Jv.get (line_at doc to_) "to") in
+        let a = line_from doc from and b = line_to doc to_ in
         add a (skip_ranges (slice_string doc a b)) from to_)
       (visible_ranges view);
   set (List.rev !marks)
 
 let latex_prose = lazy (
   Cm.View_plugin.with_decorations (Cm.View_plugin.default ())
-    ~create:(fun view -> ref (prose_marks (Cm_jv.view view)))
+    ~create:(fun view -> ref (prose_marks view))
     ~update:(fun d u ->
-        if Cm.Update.doc_changed u || Cm.Update.viewport_changed u then d := prose_marks (Cm_jv.view (Cm.Update.view u)))
-    ~decorations:(fun d -> Cm_jv.to_decoration_set !d))
+        if Cm.Update.doc_changed u || Cm.Update.viewport_changed u then d := prose_marks (Cm.Update.view u))
+    ~decorations:(fun d -> !d))
 
 let spell_checking kind lang =
-  let attributes = Jv.obj (Array.append
-                             [| "spellcheck", Jv.of_string "true"; "autocorrect", Jv.of_string "off";
-                                "autocapitalize", Jv.of_string "off" |]
-                             (if Js.truthy lang then [| "lang", lang |] else [||])) in
-  Jv.of_list Fun.id
-    [ Jv.call (Jv.get (Cm_jv.get "EditorView") "contentAttributes") "of" [| attributes |];
-      (if kind = "latex" then Cm_jv.extension (Lazy.force latex_prose) else Jv.Jarray.create 0) ]
+  let attributes = [ "spellcheck", v "true"; "autocorrect", v "off"; "autocapitalize", v "off" ]
+                   @ (match lang with Some l when not (String.equal l "") -> [ "lang", v l ] | _ -> []) in
+  Cm.Extension.list
+    [ Cm.Setup.content_attributes attributes;
+      (if kind = "latex" then Lazy.force latex_prose else Cm.Extension.list []) ]
 
 (* TeXpresso's spell checker *)
 
 let words_key = "texpresso.spell.words" (* the words added, in this browser *)
 
 type speller = {
-  mutable worker : Jv.t; (* null: not started *)
+  mutable worker : Spell_messages.client option; (* None: not started *)
   on_change : unit -> unit;
   results : bool Js.Tbl.t; (* word → right *)
-  pending : (Jv.t -> unit) Js.Ints.t; (* id → resolve *)
-  mutable id : int;
   mutable files : Jstr.t list; (* the dictionaries in use *)
   mutable generation : int;    (* (changed with files) *)
   added : unit Js.Tbl.t;
@@ -311,33 +306,21 @@ type speller = {
 }
 
 let speller on_change =
-  let t = { worker = Jv.null; on_change; results = Js.Tbl.create 1024; pending = Js.Ints.create 16; id = 0;
+  let t = { worker = None; on_change; results = Js.Tbl.create 1024;
             files = []; generation = 0; added = Js.Tbl.create 64; added_order = [] } in
-  (try
-     let saved = Option.value (Local_storage.get_item words_key) ~default:(v "[]") in
-     let words = Jv.call (Jv.get Jv.global "Array") "from" [| Jv.new' (Jv.get Jv.global "Set") [| Jv.call Dom.json "parse" [| Jv.of_jstr saved |] |] |] in
-     List.iter (fun w -> let w = Jv.to_jstr w in Js.Tbl.replace t.added w (); t.added_order <- w :: t.added_order)
-       (Jv.to_list Fun.id words)
-   with Jv.Error _ -> Js.Tbl.reset t.added; t.added_order <- []);
+  (* (the words of an array, once each; none if it is not one) *)
+  let saved = Option.value (Local_storage.get_item words_key) ~default:(v "[]") in
+  (match Json_value.parse saved with
+   | Some words when Json_value.is_array words ->
+     List.iter (fun w -> let w = Json_value.as_jstr w in
+                 if not (Js.Tbl.mem t.added w) then begin Js.Tbl.replace t.added w (); t.added_order <- w :: t.added_order end)
+       (Json_value.to_list words)
+   | _ -> ());
   t
 
-let request t (fields : (string * Jv.t) list) : Jv.t Fut.t =
-  if Jv.is_null t.worker then begin
-    let worker = Jv.new' (Jv.get Jv.global "Worker")
-        [| Jv.of_string (Js.url "spell-worker.js"); Jv.obj [| "type", Jv.of_string "module" |] |] in
-    Jv.set worker "onmessage" (Jv.callback ~arity:1 (fun e ->
-        let data = Jv.get e "data" in
-        let id = Jv.to_int (Jv.get data "id") in
-        Option.iter (fun resolve -> Js.Ints.remove t.pending id; resolve data) (Js.Ints.find_opt t.pending id);
-        Jv.undefined));
-    t.worker <- worker
-  end;
-  t.id <- t.id + 1;
-  let id = t.id in
-  let fut, set = Fut.create () in
-  Js.Ints.replace t.pending id set;
-  ignore (Jv.call t.worker "postMessage" [| Jv.obj (Array.of_list (fields @ [ "id", Jv.of_int id ])) |]);
-  fut
+let worker t = match t.worker with
+  | Some w -> w
+  | None -> let w = Spell_messages.client (Js.url "spell-worker.js") in t.worker <- Some w; w
 
 (* The dictionaries in use (file names in vendor/dictionaries): those that
    could not be loaded *)
@@ -347,43 +330,42 @@ let use t files : Jstr.t list Fut.t =
     t.files <- files;
     t.generation <- t.generation + 1;
     let generation = t.generation in
-    Fut.map (fun answer ->
+    Fut.map (fun missing ->
         if generation <> t.generation then []
         else begin
           Js.Tbl.reset t.results;
           t.on_change ();
-          Jv.to_list Jv.to_jstr (Jv.get answer "missing")
+          missing
         end)
-      (request t [ "type", Jv.of_string "use"; "files", Jv.of_list Jv.of_jstr files ])
+      (Spell_messages.use (worker t) files)
   end
 
 let check t words : unit Fut.t =
   let generation = t.generation in
-  Fut.map (fun answer ->
+  Fut.map (fun bad ->
       if generation = t.generation then begin
         let wrong = Js.Tbl.create 64 in
-        List.iter (fun w -> Js.Tbl.replace wrong (Jv.to_jstr w) ()) (Jv.to_list Fun.id (Jv.get answer "bad"));
+        List.iter (fun w -> Js.Tbl.replace wrong w ()) bad;
         List.iter (fun w -> Js.Tbl.replace t.results w (not (Js.Tbl.mem wrong w))) words
       end)
-    (request t [ "type", Jv.of_string "check"; "words", Jv.of_list Jv.of_jstr words ])
+    (Spell_messages.check (worker t) words)
 
 let known t word = Js.Tbl.mem t.results word
 let wrong t word =
   (match Js.Tbl.find_opt t.results word with Some false -> true | _ -> false) && not (Js.Tbl.mem t.added word)
-let suggest t word = Fut.map (fun answer -> Jv.to_list Jv.to_jstr (Jv.get answer "words")) (request t [ "type", Jv.of_string "suggest"; "word", Jv.of_jstr word ])
+let suggest t word = Spell_messages.suggest (worker t) word
 
 let add_word t word =
   if not (Js.Tbl.mem t.added word) then begin
     Js.Tbl.replace t.added word ();
     t.added_order <- word :: t.added_order
   end;
-  (try Local_storage.set_item words_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| Jv.of_list Jv.of_jstr (List.rev t.added_order) |]))
-   with Jv.Error _ -> ());
+  Local_storage.set_item words_key (Json_value.stringify (Json_value.array (List.rev_map Json_value.of_jstr t.added_order)));
   t.on_change ()
 
 let recheck = lazy (Cm.Effect.define ())
 let redraw = lazy (Cm.Effect.define ())
-let misspelled = lazy (Cm_jv.decoration (Cm.Decoration.mark (Cm_jv.to_decoration_api (decoration ())) ~class_:"cm-misspelled"))
+let misspelled = lazy (Cm.Decoration.mark (Lazy.force decoration) ~class_:"cm-misspelled")
 let word_re = Js.re ~flags:"gu" {|[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*|}
 let digit_re = Js.re ~flags:"u" {|[\p{N}_]|}
 
@@ -394,7 +376,7 @@ let words_of view kind =
   let doc = doc_of view and words = ref [] in
   let scan text offset from to_ =
     Array.iter (fun m ->
-        let w = Option.get (Js.group m 0) and index = Jv.to_int (Jv.get (Regexp.Result.to_jv m) "index") in
+        let w = Option.get (Js.group m 0) and index = Regexp.Result.start_index m in
         let a = index + offset in
         let b = a + Js.Str.length w in
         if not (b <= from || a >= to_) then begin
@@ -410,10 +392,10 @@ let words_of view kind =
         if a > !pos then scan (Js.Str.slice text !pos a) (offset + !pos) from to_;
         pos := Int.max !pos b)
       (ranges @ [ Js.Str.length text, Js.Str.length text ]) in
-  let whole_text = if doc_length doc <= whole then Some (Jv.to_jstr (Jv.call doc "toString" [||])) else None in
+  let whole_text = if doc_length doc <= whole then Some (Cm.Text.to_string doc) else None in
   let ranges = match whole_text with Some t when kind = "latex" -> Some (skip_ranges t) | _ -> None in
   List.iter (fun (from, to_) ->
-      let a = Jv.to_int (Jv.get (line_at doc from) "from") and b = Jv.to_int (Jv.get (line_at doc to_) "to") in
+      let a = line_from doc from and b = line_to doc to_ in
       if kind <> "latex" then scan (slice_string doc a b) a from to_
       else match ranges, whole_text with
         | Some ranges, Some w -> prose w 0 (List.filter (fun (x, y) -> y > a && x < b) ranges) a b
@@ -424,15 +406,15 @@ let words_of view kind =
   List.filter (fun w -> w.from >= 0) (List.rev !words)
 
 let delay = 150 (* ms after an edit or a scroll *)
-let instances = lazy (Jv.new' (Jv.get Jv.global "WeakMap") [||]) (* view → its plugin *)
 
 type plugin = {
-  pview : Jv.t;
-  mutable decorations : Jv.t;
+  pview : Cm.View.t;
+  mutable decorations : Cm.Decoration.set;
   mutable timer : int;
   mutable destroyed : bool;
-  js : Jv.t; (* the plugin's object *)
 }
+
+let instances : (Cm.View.t, plugin) Weak_map.t Lazy.t = lazy (Weak_map.create ()) (* view → its plugin *)
 
 let custom_spelling t kind =
   let rec schedule p ms =
@@ -447,50 +429,39 @@ let custom_spelling t kind =
       List.filter (fun w -> if Js.Tbl.mem seen w.word then false else (Js.Tbl.replace seen w.word (); not (known t w.word))) words
       |> List.map (fun w -> w.word) in
     Fut.await (if not (List.is_empty unknown) then check t unknown else Fut.return ()) (fun () ->
-        if Jv.strict_equal (doc_of view) doc && not p.destroyed then begin
+        if Cm.Text.equal (doc_of view) doc && not p.destroyed then begin
           p.decorations <- set (List.filter_map (fun w ->
-              if wrong t w.word then Some (Jv.call (Lazy.force misspelled) "range" [| Jv.of_int w.from; Jv.of_int w.to_ |]) else None)
+              if wrong t w.word then Some (Cm.Decoration.range ~to_:w.to_ (Lazy.force misspelled) w.from) else None)
               words);
-          Cm.View.dispatch_effects (Cm_jv.to_view view) [ Cm.Effect.signal (Lazy.force redraw) ]
+          Cm.View.dispatch_effects view [ Cm.Effect.signal (Lazy.force redraw) ]
         end) in
-  let cls = Jv.callback ~arity:1 (fun view ->
-      let o = Jv.obj [||] in
-      let p = { pview = view; decorations = Cm_jv.decoration_set (Cm.Decoration.none (Cm_jv.to_decoration_api (decoration ()))); timer = 0; destroyed = false; js = o } in
-      Jv.set o "_ml" (Jv.repr p);
-      ignore (Jv.call (Lazy.force instances) "set" [| view; o |]);
-      Jv.set o "update" (Jv.callback ~arity:1 (fun u ->
-          let u = Cm_jv.to_update u in
-          if Cm.Update.doc_changed u then
-            p.decorations <- Cm_jv.decoration_set (Cm.Decoration.map (Cm_jv.to_decoration_set p.decorations) (Cm.Update.changes u));
-          if Cm.Update.doc_changed u || Cm.Update.viewport_changed u
-             || List.exists (fun tr -> List.exists (fun e -> Cm.Effect.is e (Lazy.force recheck)) (Cm.Transaction.effects tr))
-               (Cm.Update.transactions u) then
-            schedule p delay;
-          Jv.undefined));
-      Jv.set o "destroy" (Jv.callback ~arity:1 (fun _ ->
-          if Jv.strict_equal (Jv.call (Lazy.force instances) "get" [| view |]) o then
-            ignore (Jv.call (Lazy.force instances) "delete" [| view |]);
-          p.destroyed <- true;
-          G.stop_timer p.timer;
-          Jv.undefined));
-      schedule p 0;
-      o) in
-  let theme = Jv.obj [| ".cm-misspelled", Jv.obj [| "textDecoration", Jv.of_string "underline wavy #e5484d";
-                                                     "textDecorationSkipInk", Jv.of_string "none";
-                                                     "textUnderlineOffset", Jv.of_string "2px" |] |] in
-  Jv.call (Cm_jv.get "ViewPlugin") "fromClass" [| cls; Jv.obj [|
-      "decorations", Jv.callback ~arity:1 (fun o -> (Obj.magic (Jv.get o "_ml") : plugin).decorations);
-      "provide", Jv.callback ~arity:1 (fun _ -> Jv.call (Cm_jv.get "EditorView") "baseTheme" [| theme |]) |] |]
+  let theme = [ ".cm-misspelled", [ "textDecoration", "underline wavy #e5484d"; "textDecorationSkipInk", "none";
+                                    "textUnderlineOffset", "2px" ] ] in
+  Cm.Plugin.make ~decorations:(fun p -> p.decorations) ~provide:(fun () -> Cm.Setup.base_theme theme)
+    ~create:(fun view ->
+        let p = { pview = view; decorations = Cm.Decoration.none (Lazy.force decoration); timer = 0; destroyed = false } in
+        Weak_map.replace (Lazy.force instances) view p;
+        schedule p 0;
+        p)
+    ~update:(fun p u ->
+        if Cm.Update.doc_changed u then p.decorations <- Cm.Decoration.map p.decorations (Cm.Update.changes u);
+        if Cm.Update.doc_changed u || Cm.Update.viewport_changed u
+           || List.exists (fun tr -> List.exists (fun e -> Cm.Effect.is e (Lazy.force recheck)) (Cm.Transaction.effects tr))
+             (Cm.Update.transactions u) then
+          schedule p delay)
+    ~destroy:(fun p ->
+        (match Weak_map.find_opt (Lazy.force instances) p.pview with
+         | Some q when q == p -> Weak_map.remove (Lazy.force instances) p.pview
+         | _ -> ());
+        p.destroyed <- true;
+        G.stop_timer p.timer)
+    ()
 
 let misspelled_at view pos =
-  let o = Jv.call (Lazy.force instances) "get" [| view |] in
-  if Jv.is_none o then None
-  else begin
-    let p : plugin = Obj.magic (Jv.get o "_ml") in
+  match Weak_map.find_opt (Lazy.force instances) view with
+  | None -> None
+  | Some p ->
     let found = ref None in
-    ignore (Jv.call p.decorations "between" [| Jv.of_int pos; Jv.of_int pos; Jv.callback ~arity:2 (fun from to_ ->
-        let from = Jv.to_int from and to_ = Jv.to_int to_ in
-        found := Some { from; to_; word = slice_string (doc_of view) from to_ };
-        Jv.undefined) |]);
+    Cm.Decorations.between p.decorations pos pos (fun from to_ ->
+        found := Some { from; to_; word = slice_string (doc_of view) from to_ });
     !found
-  end

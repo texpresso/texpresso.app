@@ -5,7 +5,7 @@
     save_edits, flush_edits, send_cursor, sent_whole and send_patches of
     App. *)
 
-val on_edit : Jv.t -> unit
+val on_edit : Cm.Changes.t -> unit
 (** The changes (ChangeSet) of an edit of the text open *)
 
 val on_cursor : bool -> unit

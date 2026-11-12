@@ -9,13 +9,10 @@
     packages.desc.json. The package of a file is its folder in TeX Live
     (packages.json), its documentation on texdoc.org and CTAN.
 
-    The tables (JSON) are values of JavaScript. The names of the properties
-    of Object.prototype (\constructor) are looked up in the tables as
-    JavaScript does, and fail for an undefined command, with another
-    error. *)
-
-val text : Jv.t -> Jstr.t
-(** [String(x)] *)
+    The tables (JSON) are values of JavaScript (Json_value). The names of
+    the properties of Object.prototype (\constructor) are looked up in the
+    tables as JavaScript does, and fail for an undefined command, with
+    another error. *)
 
 val shared : (unit -> 'a) -> unit -> 'a
 (** [shared f]: f () once, its result again after (futures shared, as the
@@ -41,12 +38,12 @@ type package = { pname : Jstr.t; docs : Jstr.t; ctan : Jstr.t }
 (** A hint (args, text: strings of the tables) *)
 type hint = {
   name : Jstr.t;  (** \frac, an environment; empty for a package *)
-  args : Jv.t;
-  text : Jv.t;
-  file : Jv.t;  (** the file of its table (null: none) *)
+  args : Json_value.t;
+  text : Json_value.t;
+  file : Json_value.t;  (** the file of its table (null: none) *)
   package : package option;
   suggest : Jstr.t list option;  (** an undefined command: the packages defining it, to load *)
-  symbol : Jv.t option;  (** the character of a math symbol (None: no such field, a package) *)
+  symbol : Json_value.t option;  (** the character of a math symbol (None: no such field, a package) *)
 }
 
 val hint_for : ?kind:string -> Jstr.t -> where option -> hint option Fut.or_error
@@ -60,7 +57,7 @@ val hint_for : ?kind:string -> Jstr.t -> where option -> hint option Fut.or_erro
 val providers_of : Jstr.t -> Jstr.t list Fut.t
 (** The packages defining a command, the most used first. *)
 
-val symbols : unit -> Jv.t Fut.t
+val symbols : unit -> Json_value.t Fut.t
 (** The characters of the math symbols, by name (an object). *)
 
 val package_hint : ?kind:string -> Jstr.t -> hint Fut.t
@@ -74,11 +71,11 @@ val hint_element : hint -> Brr.El.t
     the name of an environment, from–to_ in the document *)
 type target = { from : int; to_ : int; environment : Jstr.t option }
 
-val hint_target_at : Jv.t -> int -> target option
+val hint_target_at : Cm.State.t -> int -> target option
 (** [hint_target_at state pos]: what a hint is about at pos of the
     editor's state. *)
 
-val hover_hints : ?delay:int -> (Jv.t -> target -> hint option Fut.t) -> Jv.t
+val hover_hints : ?delay:int -> (Cm.View.t -> target -> hint option Fut.t) -> Cm.Extension.t
 (** [hover_hints ?delay hint_at]: an extension of the editor showing the
     hint of the control sequence or environment the mouse stays on, after
     delay ms (default 1000); [hint_at view target]: its hint. *)

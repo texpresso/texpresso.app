@@ -60,10 +60,10 @@ let menus () =
       item "Find and replace" ~shortcut:(mod_ ^ "F") ~disabled:off ~action:(run_key "Mod-f");
       item "Go to line…" ~shortcut:(mod_ ^ alt ^ "G") ~disabled:off ~action:(run_key "Mod-Alt-g");
       item "Go to the definition" ~shortcut:"F12"
-        ~disabled:(off || not (App_definitions.is_tex_file (Js.nullable Jv.of_jstr (open_path ()))))
+        ~disabled:(off || not (App_definitions.is_tex_file (open_path ())))
         ~action:(fun () -> ignore (Jv.call (editor ()) "focus" [||]); ignore (App_definitions.go_to_definition None));
       item "Back from the definition" ~shortcut:(alt ^ ",")
-        ~disabled:(Jv.to_int (Jv.get App_definitions.definition_stack "length") = 0)
+        ~disabled:(not (App_definitions.can_go_back ()))
         ~action:(fun () -> ignore (Jv.call (editor ()) "focus" [||]); ignore (App_definitions.go_back ()));
       Menubar.Separator;
       item "Show the line in the preview" ~shortcut:(alt ^ "Enter") ~disabled:off ~hidden:(App_tags.show_cursor ())

@@ -28,3 +28,10 @@ let session_set key value =
 
 let performance_now () = Jv.to_float (Jv.call (Jv.get Jv.global "performance") "now" [||])
 let reload () = ignore (Jv.call (Jv.get Jv.global "location") "reload" [||])
+
+(* B2 group 3: the editor *)
+
+let show_modal d = ignore (Jv.call (jv d) "showModal" [||])
+let contains e node =
+  Jv.to_bool (Jv.call (jv e) "contains" [| match node with Some n -> Brr.Ev.target_to_jv n | None -> Jv.null |])
+let platform () = Jv.to_jstr (Jv.get (Jv.get Jv.global "navigator") "platform")
