@@ -87,6 +87,13 @@ val shared : unit -> Collab.shared option
 
 val set_shared : Collab.shared option -> unit
 
+val shared_changed : (unit -> unit) ref
+(** Called when the project starts or stops being shared here (the chat) *)
+
+val chat_place : (unit -> unit) option ref
+(** The place of the editor, the cursor or the selection, attached to a
+    message of the chat (app_chat.ml) *)
+
 val leaving : bool ref
 (** The page opens again (another project, bundle or engine): nothing more
     is saved from it *)

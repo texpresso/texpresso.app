@@ -264,7 +264,11 @@ let report_crash : (string -> Jstr.t -> Jstr.t -> unit) ref = ref (fun _ _ _ -> 
    (collab.ml) *)
 let the_shared : Collab.shared option ref = ref None
 let shared () = !the_shared
-let set_shared x = the_shared := x
+(* Shared or not: the chat follows (app_chat.ml) *)
+let shared_changed = ref (fun () -> ())
+let set_shared x = the_shared := x; !shared_changed ()
+(* The place of the editor sent to the chat (app_chat.ml), while shared *)
+let chat_place : (unit -> unit) option ref = ref None
 
 (* The page opens again (another project, bundle or engine): nothing more
    is saved from it *)

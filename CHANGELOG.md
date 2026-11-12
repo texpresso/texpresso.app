@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A chat for shared projects**: a Chat tab in the panel (with Feedback
+  and AI), and a button below the files, while the project is shared.
+  Messages are in the project's Yjs document (an array `chat`, the last
+  500), so they travel as the files do: at once to those online, later
+  to the others, from whoever has the project open or from the mailbox
+  when the room is kept. A message can point to a place: the cursor or
+  the selection, from the menu of the editor or of the preview, or 📍;
+  kept as Yjs relative positions, it follows the edits, and a click
+  selects it in the editor. New messages of the others are counted on
+  the tab and told; what was read is kept per room in this browser
+  (`texpresso.chat.read.ROOM`), so reloading does not make them new
+  again. (`app_chat.ml`)
 - **The preview detaches into a window of its own**, continuous or
   slides (⧉ in its bar, or View ▸ Preview in a window): for a second
   screen or a projector (⛶ there for full screen), the editor taking the
