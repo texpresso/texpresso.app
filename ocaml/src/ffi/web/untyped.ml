@@ -11,3 +11,5 @@ let dir = Fs_access.of_jv
 let map_has m k = Jv.to_bool (Jv.call m "has" [| jv k |])
 let json v = Json_value.of_json (jv v)
 let of_json j = value (Json_value.to_json j)
+let meta_string : Yjs.Map.string_value -> Idb.value = function
+  | Undefined -> value Jv.undefined | Null -> value Jv.null | String s -> value (Jv.of_jstr s)

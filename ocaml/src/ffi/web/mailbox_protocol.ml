@@ -162,7 +162,7 @@ let export api =
         let call k default args = let g = f k in if Jv.is_undefined g then default () else Jv.apply g args in
         let self = Jv.obj [||] in
         let t = api.create (Jv.to_list Jv.to_jstr urls) ~room:(Jv.to_jstr (Jv.get share "room"))
-            ~key:(Jv.to_jstr (Jv.get share "key")) (Yjs_update.doc_of_jv doc) ~origin:(Yjs_update.origin_of_jv self)
+            ~key:(Jv.to_jstr (Jv.get share "key")) (Yjs.Doc.of_jv doc) ~origin:(Yjs_update.origin_of_jv self)
             ~user:(fun () -> user_of_jv (Jv.apply (f "user") [||]))
             ~author_of:(fun client ->
                 let u = call "authorOf" (fun () -> Jv.null) [| Jv.of_float client |] in

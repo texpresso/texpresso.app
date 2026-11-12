@@ -3,10 +3,8 @@
     document are numbers (uint32: floats); a state vector says, of each
     client, the clock of its changes that a document has. *)
 
-type doc
+type doc = Yjs.Doc.t
 (** A [Y.Doc]. *)
-
-val doc_of_jv : Jv.t -> doc
 
 val client_id : doc -> float
 (** [doc.clientID] *)
