@@ -352,20 +352,21 @@ let setup () =
       Dom.on' b Ev.click (fun _ -> panel.open_ (if !chat_unread () > 0 then Some "chat" else None)))
     buttons;
   let bundle = (bundle ()) in
-  if Js.truthy (Config.get "FEEDBACK_URL") then begin
-    Feedback.setup_feedback (panel_pane "feedback") ~url:(Jv.to_string (Config.get "FEEDBACK_URL"))
-      ~version:(Jstr.to_string (str (Config.get "VERSION"))) ~bundle:(fun () -> str (Jv.get bundle "name"))
-      ~crashes:(Js.truthy (Config.get "CRASH_URL"))
+  (match Config.feedback_url () with
+   | Some url ->
+    Feedback.setup_feedback (panel_pane "feedback") ~url:(Jstr.to_string url)
+      ~version:(Jstr.to_string (Config.version ())) ~bundle:(fun () -> v bundle.name)
+      ~crashes:(Option.is_some (Config.crash_url ()))
       ~settings:(Some (fun () -> ignore (Jv.call (El.to_jv (el "settings")) "click" [||])));
     panel.enable "feedback" true
-  end;
+   | None -> ());
   the_assist := Some (Assist.setup (panel_pane "ai")
       ~provider:ai_provider
       ~tools:(Assist_tools.tools tools_app)
       ~where:(fun () -> Assist_tools.where_text (where_now ()))
       ~about:(fun () ->
           Jstr.concat [ v "The project \""; (project ()).name; v "\" is compiled with ";
-                        str (Jv.call (Config.get "ENGINES") "get" [| (Jv.of_jstr (engine ())) |]); v " and "; str (Jv.get bundle "title"); v "." ])
+                        engine_title (engine ()); v " and "; v bundle.title; v "." ])
       ~settings:(fun () -> App_settings.show_settings (Jv.of_string "ai"))
       ~changed:panel.refresh
       ~review:r
@@ -380,6 +381,6 @@ let setup () =
   (* Open at first, as it was left since; not over the editor of a small
      screen (not on a first visit: the welcome, then the panel at the next
      one) *)
-  panel.restore (Js.truthy (Config.get "FEEDBACK_URL")
+  panel.restore (Option.is_some (Config.feedback_url ())
                  && Js.truthy (Jv.get (Jv.call Jv.global "matchMedia" [| Jv.of_string "(min-width: 600px)" |]) "matches")
                  && not (Js.truthy ((Jv.of_bool !first_visit))))

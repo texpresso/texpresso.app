@@ -25,8 +25,8 @@ let list_of_bundle () =
     let f = Fut.map (function
         | Ok list -> Some list
         | Error msg -> Console.error [ Jv.of_string msg ]; bundle_list := None; None)
-        (Prefetch.load_list ~delays:Prefetch.startup_delays ~list:(Jv.to_string (Jv.get bundle "list"))
-           ~files:(Jv.to_string (Jv.get bundle "files")) ()) in
+        (Prefetch.load_list ~delays:Prefetch.startup_delays ~list:bundle.list
+           ~files:bundle.files ()) in
     bundle_list := Some f;
     f
 
@@ -221,9 +221,10 @@ let setup () =
             page)
       ~on_zoom:(fun m scale ->
           Page_bar.show_zoom bar m scale;
-          let mode = Preview.mode_js m in
-          if not !App_slides.slides && not (Jv.strict_equal (Jv.get (Untyped.jv (project ()).meta) "zoom") mode) then
-            Project.set_meta (project ()) (Untyped.value (Jv.obj [| "zoom", mode |])))
+          let zoom = mode_zoom m in
+          if not !App_slides.slides
+          && not (match (project ()).meta.zoom with Some z -> same_zoom z zoom | None -> false) then
+            Project.set_meta (project ()) [ Zoom zoom ])
       ~on_link:(fun a -> ignore (Sync.guard (fun () -> follow_link a))) in
   the_preview := Some preview;
   Page_bar.attach (fun () -> preview) bar;
@@ -241,5 +242,7 @@ let setup () =
           if Jv.is_none v then None else Some (Jv.to_int v))
       ~enabled:(fun () -> let p = Jv.get (settings ()) "predict" in Jv.is_none p || Js.truthy p) in
   the_overlay := Some overlay;
-  let zoom = Jv.get (Untyped.jv (project ()).meta) "zoom" in
-  if Js.truthy zoom then Preview.set_mode preview (Preview.mode_of zoom)
+  (match (project ()).meta.zoom with
+   | Some (Zoom_name s) when not (Jstr.is_empty s) -> Preview.set_mode preview (zoom_mode (Zoom_name s))
+   | Some (Zoom_scale x) when x <> 0. && not (Float.is_nan x) -> Preview.set_mode preview (Scale x)
+   | _ -> ())

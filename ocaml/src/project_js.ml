@@ -6,7 +6,7 @@ open Project
 
 let v = Jstr.v
 let str (x : Jv.t) = Jv.to_jstr x
-let value = Untyped.value
+let value = Idb.Value.of_jv
 let encoder = lazy (Jv.new' (Jv.get Jv.global "TextEncoder") [||])
 
 let promise ok f = Fut.to_promise ~ok (Js_error.guard f)
@@ -37,11 +37,11 @@ let to_js t =
       |] in
     Js.getter o "id" (fun () -> Jv.of_jstr t.id);
     Js.getter o "name" (fun () -> Jv.of_jstr t.name);
-    Js.getter o "share" (fun () -> Untyped.nullable t.share);
+    Js.getter o "share" (fun () -> Idb.Value.nullable_to_jv t.share);
     Js.getter o "bundle" (fun () -> Jv.of_jstr t.bundle);
     Js.getter o "engine" (fun () -> Jv.of_jstr t.engine);
     Js.getter o "files" (fun () -> Js_map.to_jv t.files);
-    Js.getter o "meta" (fun () -> Untyped.jv t.meta);
+    Js.getter o "meta" (fun () -> Idb.Value.to_jv (encode_meta t.meta));
     Js.getter o "main" (fun () -> Js.nullable Jv.of_jstr (main t));
     made := (t, o) :: !made;
     o
@@ -51,7 +51,7 @@ let to_js t =
 let class_js =
   let o = Jv.obj [||] in
   List.iter (fun (k, f) -> Jv.set o k f) [
-    "list", Jv.callback ~arity:1 (fun _ -> promise (Jv.of_list Untyped.jv) list);
+    "list", Jv.callback ~arity:1 (fun _ -> promise (Jv.of_list Idb.Value.to_jv) list);
     "create", Jv.callback ~arity:3 (fun name entries o ->
         let given k = let x = opt o k in if Jv.is_undefined x then None else Some (value x) in
         let entries = if Jv.is_undefined entries then [] else pairs entries (fun path data -> str path, value data) in

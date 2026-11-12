@@ -196,14 +196,121 @@ let closed () = Fut.return (Error (Js_error.v (Jstr.v "project: the database is 
 (* The bundle of the projects made before bundles had names *)
 let first_bundle = v "tt2026"
 (* The name of a bundle recorded under a former name *)
-let bundle_name name =
-  if V.equal name (str (v "tl2026")) then v "tt2026"
-  else if V.is_none name then first_bundle
-  else V.to_jstr name
+let bundle_name = function
+  | Some name when Js.Str.equal name (v "tl2026") -> v "tt2026"
+  | None -> first_bundle
+  | Some name -> name
 (* The engine of a project: XeLaTeX for those made before there was a
    choice, and for an engine this version of the app does not know *)
-let engine_name name =
-  V.to_jstr (if Untyped.map_has (Config.get "ENGINES") name then name else Untyped.value (Config.get "DEFAULT_ENGINE"))
+let engine_name = function
+  | Some name when Option.is_some (Config.engine_title name) -> name
+  | _ -> Config.default_engine ()
+(* (a value that is not null or undefined, as text) *)
+let jstr_opt x = if V.is_none x then None else Some (V.to_jstr x)
+
+(* The meta of a project: its fields typed, in the order they came (as
+   Object.assign keeps them), with the fields this version does not know
+   (or of another type) kept as they are *)
+type zoom = Zoom_name of Jstr.t | Zoom_scale of float
+type view = { top : int; head : int }
+type meta = {
+  mutable main : Jstr.t option;
+  mutable open_ : Jstr.t option;
+  mutable folders : Jstr.t list option;
+  mutable zoom : zoom option;
+  mutable slides : bool option;
+  mutable views : (Jstr.t * view) list option;
+  mutable hidden : (Jstr.t * bool) list option;
+  mutable hide_aux : bool option;
+  mutable other : (Jstr.t * Idb.value) list;
+  mutable keys : Jstr.t list;
+}
+type meta_field =
+  | Open of Jstr.t option
+  | Folders of Jstr.t list
+  | Zoom of zoom
+  | Slides of bool
+  | Views of (Jstr.t * view) list
+  | Hidden of (Jstr.t * bool) list
+  | Hide_aux of bool
+
+let initial_meta () =
+  { main = None; open_ = None; folders = None; zoom = None; slides = None; views = None; hidden = None;
+    hide_aux = None; other = []; keys = [ v "main"; v "open" ] }
+
+let add_key m k = if not (List.exists (Js.Str.equal k) m.keys) then m.keys <- m.keys @ [ k ]
+let drop_other m k = m.other <- List.filter (fun (k', _) -> not (Js.Str.equal k k')) m.other
+
+let field_name = function
+  | Open _ -> "open" | Folders _ -> "folders" | Zoom _ -> "zoom" | Slides _ -> "slides" | Views _ -> "views"
+  | Hidden _ -> "hidden" | Hide_aux _ -> "hideAux"
+
+let set_field m f =
+  let k = v (field_name f) in
+  add_key m k;
+  drop_other m k;
+  match f with
+  | Open p -> m.open_ <- p
+  | Folders l -> m.folders <- Some l
+  | Zoom z -> m.zoom <- Some z
+  | Slides b -> m.slides <- Some b
+  | Views l -> m.views <- Some l
+  | Hidden l -> m.hidden <- Some l
+  | Hide_aux b -> m.hide_aux <- Some b
+
+(* A field of a meta kept (o[k] = x), decoded *)
+let decode_view x =
+  match V.number (V.get x "top"), V.number (V.get x "head") with
+  | Some top, Some head when Float.is_integer top && Float.is_integer head ->
+    Some { top = Float.to_int top; head = Float.to_int head }
+  | _ -> None
+let all f l = List.fold_right (fun x acc -> match acc, f x with Some acc, Some y -> Some (y :: acc) | _ -> None) l (Some [])
+let decode_field k x : meta_field option =
+  match Jstr.to_string k with
+  | "open" -> Some (Open (jstr_opt x))
+  | "folders" when V.is_array x ->
+    Option.map (fun l -> Folders l) (all V.string (V.to_list x))
+  | "zoom" ->
+    (match V.string x, V.number x with
+     | Some s, _ -> Some (Zoom (Zoom_name s))
+     | None, Some n -> Some (Zoom (Zoom_scale n))
+     | None, None -> None)
+  | "slides" -> Option.map (fun b -> Slides b) (V.bool x)
+  | "views" when V.truthy x && not (V.is_array x) ->
+    Option.map (fun l -> Views l)
+      (all (fun (p, x) -> if V.truthy x then Option.map (fun w -> p, w) (decode_view x) else None) (V.entries x))
+  | "hidden" when V.truthy x && not (V.is_array x) ->
+    Option.map (fun l -> Hidden l) (all (fun (p, x) -> Option.map (fun b -> p, b) (V.bool x)) (V.entries x))
+  | "hideAux" -> Option.map (fun b -> Hide_aux b) (V.bool x)
+  | _ -> None
+let assign_value m k x =
+  match Jstr.to_string k with
+  | "main" -> m.main <- jstr_opt x
+  | _ ->
+    match decode_field k x with
+    | Some f -> set_field m f
+    | None ->
+      add_key m k;
+      if List.exists (fun (k', _) -> Js.Str.equal k k') m.other
+      then m.other <- List.map (fun (k', y) -> if Js.Str.equal k k' then k', x else k', y) m.other
+      else m.other <- m.other @ [ k, x ]
+
+let nullable_str = function Some s -> str s | None -> V.null
+let encode_meta m =
+  V.obj' (List.map (fun k ->
+      k, match Jstr.to_string k, m with
+      | "main", { main; _ } -> nullable_str main
+      | "open", { open_; _ } -> nullable_str open_
+      | "folders", { folders = Some l; _ } -> V.of_list (List.map str l)
+      | "zoom", { zoom = Some (Zoom_name s); _ } -> str s
+      | "zoom", { zoom = Some (Zoom_scale x); _ } -> V.of_float x
+      | "slides", { slides = Some b; _ } -> V.of_bool b
+      | "views", { views = Some l; _ } ->
+        V.obj' (List.map (fun (p, w) -> p, V.obj [| "top", V.of_float (float w.top); "head", V.of_float (float w.head) |]) l)
+      | "hidden", { hidden = Some l; _ } -> V.obj' (List.map (fun (p, b) -> p, V.of_bool b) l)
+      | "hideAux", { hide_aux = Some b; _ } -> V.of_bool b
+      | _ -> match List.find_opt (fun (k', _) -> Js.Str.equal k k') m.other with Some (_, x) -> x | None -> V.undefined)
+      m.keys)
 
 let done_ = Idb.complete
 
@@ -221,19 +328,17 @@ type t = {
   mutable engine : Jstr.t;
   mutable record : Idb.value;
   files : Tarray.uint8 Js_map.t; (* path → bytes, in the order they came *)
-  mutable meta : Idb.value; (* { main, open, ... } *)
+  mutable meta : meta;
   listeners : (change -> unit) Dynarray.t;
   unsaved : Tarray.uint8 option Js.Tbl.t; (* path → data | None (deleted) *)
   mutable meta_unsaved : bool;
   mutable save_timer : int;
 }
 
-let initial_meta () = V.obj [| "main", V.null; "open", V.null |]
-
 let make db record =
   { db; id = V.to_jstr (V.get record "id"); name = V.to_jstr (V.get record "name");
     share = (let s = V.get record "share" in if V.is_none s then None else Some s);
-    bundle = bundle_name (V.get record "bundle"); engine = engine_name (V.get record "engine");
+    bundle = bundle_name (jstr_opt (V.get record "bundle")); engine = engine_name (jstr_opt (V.get record "engine"));
     record; files = Js_map.create ();
     meta = initial_meta ();
     listeners = Dynarray.create (); unsaved = Js.Tbl.create 16; meta_unsaved = false; save_timer = 0 }
@@ -258,8 +363,8 @@ let list () : Idb.value list Fut.or_error =
 (* A new project, with files given as (path, bytes): its id *)
 let create_raw ?(share = V.null) ?bundle ?engine name entries : Jstr.t Fut.or_error =
   (* (undefined: the default) *)
-  let bundle = match bundle with Some b when not (V.is_undefined b) -> b | _ -> Untyped.value (Config.get "DEFAULT_BUNDLE") in
-  let engine = match engine with Some e when not (V.is_undefined e) -> e | _ -> Untyped.value (Config.get "DEFAULT_ENGINE") in
+  let bundle = match bundle with Some b when not (V.is_undefined b) -> b | _ -> str (Config.default_bundle ()) in
+  let engine = match engine with Some e when not (V.is_undefined e) -> e | _ -> str (Config.default_engine ()) in
   let share = if V.is_undefined share then V.null else share in
   let id = new_id () and now = now () in
   let* tx = transaction ~mode:"readwrite" [ "projects"; "files" ] in
@@ -422,8 +527,8 @@ let paths t = List.stable_sort Js_string.locale_compare (keys t)
 let tex_files t = List.filter (fun p -> Js.Str.equal (extension p) (v "tex")) (paths t)
 
 (* A field of the meta naming a file (main, open) *)
-let meta_path t k = let p = V.get t.meta k in if V.is_none p then None else Some (V.to_jstr p)
-let main t = meta_path t "main"
+let meta_path t k = match k with "main" -> t.meta.main | "open" -> t.meta.open_ | _ -> None
+let main t = t.meta.main
 
 (* Persistence: changes are written in batches *)
 
@@ -457,7 +562,7 @@ let rec flush ?(retry = true) t : unit Fut.or_error =
           | Some data -> Idb.put files (V.of_bytes data) (file_key t.id path)
           | None -> Idb.delete files (file_key t.id path))
         t.unsaved;
-      if t.meta_unsaved then Idb.put (store tx "meta") (V.merge t.meta (V.obj [||])) (str t.id);
+      if t.meta_unsaved then Idb.put (store tx "meta") (encode_meta t.meta) (str t.id);
       t.record <- V.merge t.record (V.obj [| "name", str t.name; "modified", now () |]);
       Idb.put (store tx "projects") t.record (str t.id);
       Js.Tbl.reset t.unsaved;
@@ -483,12 +588,12 @@ let save_meta t =
     schedule_save t
   end
 
-let set_meta t values =
-  V.assign t.meta values;
+let set_meta t fields =
+  List.iter (set_field t.meta) fields;
   save_meta t
 
 let set_main ?(silent = false) t path =
-  V.set t.meta "main" (match path with Some p -> str p | None -> V.null);
+  t.meta.main <- path;
   save_meta t;
   if not silent then notify t (change ~main_changed:true ())
 
@@ -519,13 +624,13 @@ let put_all t entries =
   List.iter (fun (path, data) -> put_file ~silent:true t path data) entries;
   notify t (change ~put:(List.map fst entries) ())
 
-let is_meta t k path = V.equal (V.get t.meta k) (str path)
+let is_meta t k path = match meta_path t k with Some p -> Js.Str.equal p path | None -> false
 
 let remove t path =
   if delete_file t path then begin
     save t path None;
     if is_meta t "main" path then set_main ~silent:true t (guess_main t);
-    if is_meta t "open" path then set_meta t (V.obj [| "open", V.null |]);
+    if is_meta t "open" path then set_meta t [ Open None ];
     notify t (change ~remove:[ path ] ())
   end
 
@@ -536,8 +641,8 @@ let rename t from to_ =
     set_file t to_ data;
     save t from None;
     save t to_ (Some data);
-    if is_meta t "main" from then V.set t.meta "main" (str to_);
-    if is_meta t "open" from then V.set t.meta "open" (str to_);
+    if is_meta t "main" from then t.meta.main <- Some to_;
+    if is_meta t "open" from then t.meta.open_ <- Some to_;
     save_meta t;
     notify t (change ~put:[ to_ ] ~remove:[ from ] ())
   | _ -> ()
@@ -551,8 +656,8 @@ let rename_all t pairs =
     List.iter (fun (from, to_, data) ->
         set_file t to_ data;
         save t to_ (Some data);
-        if is_meta t "main" from then V.set t.meta "main" (str to_);
-        if is_meta t "open" from then V.set t.meta "open" (str to_))
+        if is_meta t "main" from then t.meta.main <- Some to_;
+        if is_meta t "open" from then t.meta.open_ <- Some to_)
       moved;
     save_meta t;
     let targets = List.fold_left (fun acc (_, to_, _) -> if List.exists (Js.Str.equal to_) acc then acc else acc @ [ to_ ]) [] moved in
@@ -566,17 +671,17 @@ let remove_all t paths =
   if not (List.is_empty paths) then begin
     List.iter (fun path -> save t path None) paths;
     if List.exists (is_meta t "main") paths then set_main ~silent:true t (guess_main t);
-    if List.exists (is_meta t "open") paths then set_meta t (V.obj [| "open", V.null |]);
+    if List.exists (is_meta t "open") paths then set_meta t [ Open None ];
     notify t (change ~remove:paths ())
   end
 
 (* Empty folders, made in the files pane: kept with the project until a
    file goes in (the files alone say which folders exist) *)
-let folders t = let f = V.get t.meta "folders" in if V.is_none f then [] else List.map V.to_jstr (V.to_list f)
+let folders t = Option.value ~default:[] t.meta.folders
 
 let set_folders t folders =
   let unique = List.sort_uniq Jstr.compare folders in
-  set_meta t (V.obj [| "folders", V.of_list (List.map str unique) |])
+  set_meta t [ Folders unique ]
 
 let clear t : unit Fut.or_error =
   let paths = keys t in
@@ -637,7 +742,7 @@ let open_ id : t Fut.or_error =
           match db with
           | None ->
             ok (loaded (make None (V.obj [| "id", str (v "local"); "name", str (v "Project");
-                                            "bundle", Untyped.value (Config.get "DEFAULT_BUNDLE") |])))
+                                            "bundle", str (Config.default_bundle ()) |])))
           | Some _ ->
             let get_in name key =
               let* tx = transaction [ name ] in
@@ -682,7 +787,7 @@ let open_ id : t Fut.or_error =
                       List.iteri (fun i key ->
                           Js_map.replace project.files (V.to_jstr (V.index key 1)) (V.to_bytes (at values i)))
                         keys;
-                      if V.truthy saved then V.assign project.meta saved;
+                      if V.truthy saved then List.iter (fun (k, x) -> assign_value project.meta k x) (V.entries saved);
                       (* Created with files: the main file is guessed *)
                       if size project <> 0 && not (match main project with Some m -> has project m | None -> false) then
                         set_main ~silent:true project (guess_main project);

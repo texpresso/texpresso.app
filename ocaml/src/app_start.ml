@@ -38,17 +38,17 @@ let open_project () : unit Fut.or_error =
       let found = List.find_opt (fun p ->
           let share = Jv.get p "share" in
           Jv.strict_equal (if Jv.is_none share then Jv.undefined else Jv.get share "room") room)
-          (List.map Untyped.jv list) in
+          (List.map Idb.Value.to_jv list) in
       match Option.map (fun p -> Jv.get p "id") found with
       | Some id when not (Jv.is_none id) -> ok id
-      | _ -> let* id = Project.create ~share:(Untyped.value join) (v "Shared project") [] in ok (Jv.of_jstr id)
+      | _ -> let* id = Project.create ~share:(Idb.Value.of_jv join) (v "Shared project") [] in ok (Jv.of_jstr id)
     else ok (param (hash_params ()) "project") in
   let* t = Project.open_ (if Js.truthy id then Some (Jv.to_jstr id) else None) in
   the_project := Some t;
   Dom.set_prop (el "lock") "hidden" Jv.true';
   Dom.set_prop (el "lock-claim") "hidden" Jv.false';
   (* Files written by TeX kept for the next visit (see the outputs pane) *)
-  let* kept = Untyped.nullable_fut (Project.outputs t.id) in
+  let* kept = Fut.map (Result.map Idb.Value.nullable_to_jv) (Project.outputs t.id) in
   let kept = if Jv.is_none kept then Jv.obj [| "keep", Jv.obj [||]; "files", Jv.obj [||]; "over", Jv.obj [||] |] else kept in
   if Jv.is_none (Jv.get kept "over") then Jv.set kept "over" (Jv.obj [||]);
   let params = hash_params () in
@@ -61,21 +61,19 @@ let open_project () : unit Fut.or_error =
   end;
   (* The bundle of TeX Live files of the project (see config.js), or the
      default one when this version of the app does not have it *)
-  let bundles = Config.get "BUNDLES" in
-  let bundle = Jv.call bundles "get" [| Jv.of_jstr t.bundle |] in
-  let bundle = if Jv.is_none bundle then Jv.call bundles "get" [| Config.get "DEFAULT_BUNDLE" |] else bundle in
+  let bundle = match Config.bundle t.bundle with Some b -> Some b | None -> Config.bundle (Config.default_bundle ()) in
   (* Its engine: LuaLaTeX with a bundle that has its format, XeLaTeX
      otherwise *)
-  let names = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from"
-                                   [| Jv.call (Config.get "ENGINES") "keys" [||] |]) in
-  let engines = List.filter (fun name ->
-      not (Jv.strict_equal name (Jv.of_string "luatex")) || Js.truthy (Jv.get bundle "luatexFormat")) names in
-  let asked = Jv.of_jstr t.engine in
-  let engine = if List.exists (Jv.strict_equal asked) engines then asked else Jv.of_string "xetex" in
+  let has_luatex = match bundle with
+    | Some { luatex_format = Some f; _ } -> f <> ""
+    | Some _ -> false
+    | None -> raise (Jv.Error (Jv.Error.v (v "no bundle"))) in
+  let engines = List.filter (fun name -> not (Js.Str.equal name (v "luatex")) || has_luatex) (engine_names ()) in
+  let engine = if List.exists (Js.Str.equal t.engine) engines then t.engine else v "xetex" in
   the_kept := kept;
   the_bundle := bundle;
-  the_engines := List.map Jv.to_jstr engines;
-  the_engine := Jv.to_jstr engine;
+  the_engines := engines;
+  the_engine := engine;
   ok ()
 
 (* The settings of this browser, applied to the page *)
@@ -83,13 +81,13 @@ let apply_settings () = El.set_class (v "swap") (Js.truthy (Jv.get (settings ())
 
 (* Crash reports (see crashes.ml), unless turned off in the settings *)
 let setup_crashes () =
-  let url = Config.get "CRASH_URL" in
-  if Js.truthy url then begin
-    let report = Crashes.setup ~url:(Jv.to_string url) ~version:(Jv.to_string (Jv.call Jv.global "String" [| Config.get "VERSION" |]))
-        ~bundle:(fun () -> str (Jv.get ((bundle ())) "name"))
+  match Config.crash_url () with
+  | None -> ()
+  | Some url ->
+    let report = Crashes.setup ~url:(Jstr.to_string url) ~version:(Jstr.to_string (Config.version ()))
+        ~bundle:(fun () -> v (bundle ()).name)
         ~enabled:(fun () -> Js.truthy (Jv.get (settings ()) "crashes")) in
     App.report_crash := report
-  end
 
 (* The welcome of a first visit: what TeXpresso is, and how to start: the
    example (already open, compiling behind), a new document, or one's
@@ -112,7 +110,7 @@ let welcome () =
         if Jv.strict_equal (Jv.get dialog "returnValue") (Jv.of_string "blank") then
           ignore (Fut.map (function Ok id -> App_projects.open_project id | Error _ -> ())
                     (Project.create (v "Untitled")
-                       [ v "main.tex", Untyped.value @@ Jv.call (Jv.new' (Jv.get Jv.global "TextEncoder") [||]) "encode" [| Jv.of_string blank |] ]));
+                       [ v "main.tex", Idb.Value.of_jv @@ Jv.call (Jv.new' (Jv.get Jv.global "TextEncoder") [||]) "encode" [| Jv.of_string blank |] ]));
         Jv.undefined); Jv.obj [| "once", Jv.true' |] |]);
     ignore (Jv.call dialog "showModal" [||])
   end
@@ -129,7 +127,7 @@ let start () : unit Fut.or_error =
       App_files.replace_example := true;
       El.click (el "upload-input"));
   on "upload-input" "cancel" (fun _ -> App_files.replace_example := false);
-  let share = Untyped.nullable (project ()).share in
+  let share = Idb.Value.nullable_to_jv (project ()).share in
   let* () =
     if Js.truthy share && App_lock.held () then App_sharing.start_shared ()
     else if not (Js.truthy share) then App_sharing.seed ()
@@ -152,10 +150,10 @@ let start () : unit Fut.or_error =
      if Js.truthy why then notify (Jv.to_jstr why)
    with Jv.Error _ -> ());
   let bundle = (bundle ()) in
-  if not (Jv.strict_equal (Jv.get bundle "name") (Jv.of_jstr t.bundle)) then
+  if not (Js.Str.equal (v bundle.name) t.bundle) then
     notify ~is_error:true (Jstr.concat [ v "This project used "; t.bundle;
                                          v ", which this version of the app does not have: it is compiled with ";
-                                         str (Jv.get bundle "title"); v "." ]);
+                                         v bundle.title; v "." ]);
   (* An installable app (manifest.webmanifest) that works offline (sw.js) *)
   let sw = Jv.get (Jv.get Jv.global "navigator") "serviceWorker" in
   if not (Jv.is_none sw) then
@@ -185,11 +183,11 @@ let warn what err = Console.warn [ Jv.of_string what; err ]
 let links () : unit Fut.or_error =
   let id = (project ()).id in
   let* () =
-    if hidden "lock" && not (Jv.is_null (Config.get "GITHUB")) then begin
+    if hidden "lock" && Option.is_some (Config.github ()) then begin
       Dom.set_prop (el "link-github") "hidden" Jv.false';
       Fut.map (function Ok () -> Ok () | Error err -> warn "github:" (Jv.of_error err); Ok ())
         (Sync.guard (fun () ->
-             let* link = Untyped.nullable_fut (Project.state ("github:" ^ Jstr.to_string id)) in
+             let* link = Fut.map (Result.map Idb.Value.nullable_to_jv) (Project.state ("github:" ^ Jstr.to_string id)) in
              if Js.truthy link then begin
                App_github.start link;
                ignore (App_github.refresh ~remote:true ());
@@ -211,11 +209,11 @@ let links () : unit Fut.or_error =
         Dom.set_prop button "title" (Jv.of_string App_folder.unavailable)
       end;
       let dropbox_available () =
-        let d = Config.get "DROPBOX" in Js.truthy (if Jv.is_none d then Jv.undefined else Jv.get d "appKey") in
+        match Config.dropbox () with Some { app_key = Some k; _ } -> not (Jstr.is_empty k) | _ -> false in
       Dom.set_prop (el "link-dropbox") "hidden" (Jv.of_bool (not (dropbox_available ())));
       Fut.map (function Ok () -> Ok () | Error err -> warn "sync:" (Jv.of_error err); Ok ())
         (Sync.guard (fun () ->
-             let* link = Untyped.nullable_fut (Project.folder id) in
+             let* link = Fut.map (Result.map Idb.Value.nullable_to_jv) (Project.folder id) in
              if Js.truthy link
              && (if Jv.strict_equal (Jv.get link "kind") (Jv.of_string "dropbox") then dropbox_available ()
                  else Folder.folder_supported ())

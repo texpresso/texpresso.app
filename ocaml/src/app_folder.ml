@@ -98,14 +98,14 @@ let message err = str (Jv.get err "message")
 let start_folder link : unit Fut.or_error =
   Option.iter Sync.stop !folder_sync;
   let dropbox = Jv.strict_equal (Jv.get link "kind") (Jv.of_string "dropbox") in
-  match if dropbox then Dropbox.remote (Jv.to_jstr (Jv.get link "path")) else Folder.remote (Untyped.dir (Jv.get link "handle")) with
+  match if dropbox then Dropbox.remote (Jv.to_jstr (Jv.get link "path")) else Folder.remote (Fs_access.of_jv (Jv.get link "handle")) with
   | exception Jv.Error err ->
     Console.warn [ Jv.of_string "sync:"; Jv.of_error err ];
     notify ~is_error:true ((Jstr.append (v "Cannot sync: ") (message (Jv.repr err))));
     ok ()
   | remote ->
     Sync.guard (fun () ->
-        let s = Sync.create (project ()) (Sync_link.of_jv (if dropbox then link else Untyped.jv (Folder.upgrade_folder_link (Untyped.value link)))) remote hooks in
+        let s = Sync.create (project ()) (Sync_link.of_jv (if dropbox then link else Idb.Value.to_jv (Folder.upgrade_folder_link (Idb.Value.of_jv link)))) remote hooks in
         folder_sync := Some s;
         linked link;
         ignore (Sync.start s);
@@ -178,7 +178,7 @@ let link_to link name there : unit Fut.or_error =
         ok (Jv.of_string "folder")
       else ok prefer in
     let link = Js.merge link (Jv.obj [| "base", Jv.obj [||]; "prefer", prefer |]) in
-    let* () = Project.set_folder (project ()).id (Untyped.option link) in
+    let* () = Project.set_folder (project ()).id (Idb.Value.option_of_jv link) in
     ignore (start_folder link);
     ok ()
 
@@ -187,7 +187,7 @@ let switching_from kind : bool Fut.or_error =
   match !folder_sync with
   | None -> ok true
   | Some s ->
-    let k = Jv.get (Untyped.jv (Sync_link.value s.link)) "kind" in
+    let k = Jv.get (Idb.Value.to_jv (Sync_link.value s.link)) "kind" in
     let k = if Jv.is_none k then Jv.of_string "folder" else k in
     if Jv.strict_equal k (Jv.of_string kind) then let* () = unlink () in ok false
     else if not (Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr (Jstr.concat [
@@ -270,7 +270,7 @@ let setup () =
                   ok ()
                 | Ok handle ->
                   save_edits ();
-                  let* paths = Folder.folder_paths (Untyped.dir handle) in
+                  let* paths = Folder.folder_paths (Fs_access.of_jv handle) in
                   link_to (Jv.obj [| "handle", handle |]) (str (Jv.get handle "name")) paths)));
   Dom.on' (el "link-dropbox") Ev.click (fun _ -> ignore (
       let* switching = switching_from "dropbox" in

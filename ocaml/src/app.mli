@@ -52,11 +52,11 @@ val main : unit -> Jstr.t option
 
 val is_main : Jstr.t -> bool
 
-val the_bundle : Jv.t ref
-(** The bundle of the project (of BUNDLES in config.js: [{ name, title,
-    ... }]), set by app_start.ml *)
+val the_bundle : Engine_messages.bundle option ref
+(** The bundle of the project (of BUNDLES in config.js), set by
+    app_start.ml *)
 
-val bundle : unit -> Jv.t
+val bundle : unit -> Engine_messages.bundle
 
 val the_engine : Jstr.t ref
 (** The engine of the project *)
@@ -351,6 +351,16 @@ val preview : unit -> Preview.t
 
 val the_overlay : Overlay.t option ref
 (** The overlay of the edits not compiled yet *)
+
+val zoom_mode : Project.zoom -> Preview.mode
+(** The zoom kept in the meta of the project, as a mode of the preview
+    ({!Preview.mode_of}) *)
+
+val mode_zoom : Preview.mode -> Project.zoom
+(** A mode of the preview, as the meta keeps it ({!Preview.mode_js}) *)
+
+val same_zoom : Project.zoom -> Project.zoom -> bool
+(** [===] of the values kept *)
 
 (** {1 Assistance} (app_assistance.ml) *)
 

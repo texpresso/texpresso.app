@@ -23,8 +23,7 @@ let ok = Sync.ok
 
 let trailing_slashes = Js.re {|\/+$|}
 let api () =
-  let g = J.of_json (Config.get "GITHUB") in
-  Js.replace trailing_slashes ~by:"" (if J.is_none g then v "https://api.github.com" else J.as_jstr g)
+  Js.replace trailing_slashes ~by:"" (match Config.github () with Some g -> g | None -> v "https://api.github.com")
 let max_size = 50. *. 1024. *. 1024. (* larger files of the repository are left out *)
 
 (* new GitHubError(status, message) *)
@@ -67,7 +66,7 @@ let load_account () =
   | Some a -> ok a
   | None ->
     let* a = Project.state "github" in
-    let a = match a with Some a -> Untyped.json a | None -> J.null in
+    let a = match a with Some a -> Idb.Value.to_json a | None -> J.null in
     let a = if J.truthy a then Some { token = J.text (J.get a "token" |? J.of_string ""); login = J.get a "login" }
       else None in
     account := Some a;
@@ -76,7 +75,7 @@ let save_account value =
   account := Some value;
   Project.set_state "github"
     (match value with
-     | Some a -> Some (Untyped.of_json (J.obj [ "token", J.of_jstr a.token; "login", a.login ]))
+     | Some a -> Some (Idb.Value.of_json (J.obj [ "token", J.of_jstr a.token; "login", a.login ]))
      | None -> None)
 
 let not_accessible = Js.re ~flags:"i" "not accessible by (personal access|integration)"
@@ -210,7 +209,7 @@ let dir t = let d = t.link.dir in if J.truthy d then Some (J.text d) else None
 let name t = Jstr.append t.link.repo (match dir t with Some d -> Jstr.append (v "/") d | None -> Jstr.empty)
 let where t = Jstr.concat [ name t; v " ("; t.link.branch; v ")" ]
 
-let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) (Some (Untyped.of_json (link_to_json t.link)))
+let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) (Some (Idb.Value.of_json (link_to_json t.link)))
 
 let to_repo t path = match dir t with Some d -> Jstr.concat [ d; v "/"; path ] | None -> path
 

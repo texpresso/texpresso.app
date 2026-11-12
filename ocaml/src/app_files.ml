@@ -7,7 +7,7 @@ let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 let p () = project ()
-let meta () = Untyped.jv (p ()).meta
+let meta () = (p ()).meta
 let paths () = Project.paths (p ())
 let is_main path = match main () with Some m -> Js.Str.equal m path | None -> false
 let has path = has_file path
@@ -110,21 +110,20 @@ let is_aux path =
       from dot
       (* the PDF of the main file *)
       || (match main () with Some m -> Js.Str.equal path (Jstr.append (Js.replace tex_ext ~by:"" m) (v ".pdf")) | None -> false)
-let hide_aux () = not (Jv.strict_equal (Jv.get (meta ()) "hideAux") Jv.false')
-let hidden_map () = let h = Jv.get (meta ()) "hidden" in if Jv.is_none h then Jv.obj [||] else h
+let hide_aux () = match (meta ()).hide_aux with Some false -> false | _ -> true
+let hidden_list () = Option.value ~default:[] (meta ()).hidden
 let is_hidden path =
-  let h = Jv.get (meta ()) "hidden" in
-  let x = if Jv.is_none h then Jv.undefined else Jv.get' h path in
-  if Jv.is_none x then hide_aux () && is_aux path else Js.truthy x
-let entries o = Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Jv.Jarray.get e 1)
-    (Jv.call (Jv.get Jv.global "Object") "entries" [| o |])
+  match List.find_map (fun (p, h) -> if Js.Str.equal p path then Some h else None) (hidden_list ()) with
+  | None -> hide_aux () && is_aux path
+  | Some h -> h
 let set_hidden paths hide =
-  let hidden = Jv.obj [||] in
-  List.iter (fun (p, h) -> if has p then Jv.set' hidden p h) (entries (hidden_map ()));
-  List.iter (fun path ->
-      if hide_aux () && is_aux path = hide then Jv.delete' hidden path
-      else Jv.set' hidden path (Jv.of_bool hide)) paths;
-  Project.set_meta (p ()) (Untyped.value (Jv.obj [| "hidden", hidden |]));
+  let hidden = List.fold_left (fun hidden path ->
+      if hide_aux () && is_aux path = hide then List.filter (fun (p, _) -> not (Js.Str.equal p path)) hidden
+      else if List.exists (fun (p, _) -> Js.Str.equal p path) hidden
+      then List.map (fun (p, h) -> p, if Js.Str.equal p path then hide else h) hidden
+      else hidden @ [ path, hide ])
+      (List.filter (fun (p, _) -> has p) (hidden_list ())) paths in
+  Project.set_meta (p ()) [ Hidden hidden ];
   render_files ()
 
 let render_hidden () =
@@ -410,11 +409,12 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
                             if Js.test documentclass t then App_engine.magic_engine t else None) files in
                       let usable = match asked with
                         | Some e when Js.Str.equal e (v "luatex") ->
-                          let b = Jv.call (Config.get "BUNDLES") "get" [| Config.get "DEFAULT_BUNDLE" |] in
-                          not (Jv.is_none b) && Js.truthy (Jv.get b "luatexFormat")
+                          (match Config.bundle (Config.default_bundle ()) with
+                           | Some b -> (match b.luatex_format with Some f -> f <> "" | None -> false)
+                           | None -> false)
                         | Some _ -> true | None -> false in
                       let* id = Project.create ?engine:(if usable then asked else None)
-                          (Zip.archive_base path) (List.map (fun (p, d) -> p, Untyped.value d) files) in
+                          (Zip.archive_base path) (List.map (fun (p, d) -> p, Idb.Value.of_jv d) files) in
                       App_projects.open_project id;
                       ok None
                     | Some placed -> go plain (expanded @ placed) rest)) in
@@ -661,9 +661,8 @@ type dragged = Path of Jstr.t | Dir of Jstr.t
 let setup () =
   listen (El.to_jv (el "hide-aux")) "change" (fun e ->
       (* (the choices made for auxiliary files are for the other setting) *)
-      let hidden = Jv.obj [||] in
-      List.iter (fun (p, h) -> if has p && not (is_aux p) then Jv.set' hidden p h) (entries (hidden_map ()));
-      Project.set_meta (p ()) (Untyped.value (Jv.obj [| "hideAux", Jv.get (Jv.get e "target") "checked"; "hidden", hidden |]));
+      let hidden = List.filter (fun (p, _) -> has p && not (is_aux p)) (hidden_list ()) in
+      Project.set_meta (p ()) [ Hide_aux (Jv.to_bool (Jv.get (Jv.get e "target") "checked")); Hidden hidden ];
       render_files ());
   listen (El.to_jv (el "hidden")) "click" (fun e ->
       let li = closest e "#hidden li" in

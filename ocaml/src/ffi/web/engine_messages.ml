@@ -2,6 +2,7 @@
 
 type bundle = {
   name : string;
+  title : string;
   files : string;
   list : string;
   deps : string option;
@@ -14,12 +15,18 @@ type bundles = Jv.t
 
 let bundle_of_js b =
   let s k = Jv.to_string (Jv.get b k) and o k = Jv.to_option Jv.to_string (Jv.get b k) in
-  { name = s "name"; files = s "files"; list = s "list"; deps = o "deps"; format = s "format";
+  let name = s "name" in
+  { name; title = Option.value ~default:name (o "title"); files = s "files"; list = s "list"; deps = o "deps"; format = s "format";
     luatex_format = o "luatexFormat"; luatex_cache = o "luatexCache" }
 
 let bundle bundles name =
   let name = match name with Some n -> Jv.of_string n | None -> Jv.null in
   Option.map bundle_of_js (Jv.to_option Fun.id (Jv.call bundles "get" [| name |]))
+
+let bundle_list bundles =
+  List.map bundle_of_js (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call bundles "values" [||] |]))
+
+let bundles_of_jv x = x
 
 let set_main f =
   Jv.set Jv.global "texpresso_ocaml" (Jv.obj [|

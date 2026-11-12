@@ -341,7 +341,7 @@ let link_clicked () : unit Fut.or_error =
                         else ok true in
                       if not go then ok ()
                       else
-                        let* () = Project.set_state (state_key ()) (Untyped.option link) in
+                        let* () = Project.set_state (state_key ()) (Idb.Value.option_of_jv link) in
                         start link;
                         if Js.truthy (g "head") then Fut.map (fun () -> Ok ()) (pull ())
                         else Fut.map (fun () -> Ok ()) (refresh ()))))

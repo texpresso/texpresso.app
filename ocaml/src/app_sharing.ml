@@ -64,7 +64,7 @@ let render_share () =
   if Js.truthy (Dom.get_prop dialog "open") then begin
     El.set_class (v "on") on dialog;
     if on then begin
-      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (Option.get (Collab_protocol.Share.of_jv (Untyped.nullable (project ()).share)))));
+      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (Option.get (Collab_protocol.Share.of_jv (Idb.Value.nullable_to_jv (project ()).share)))));
       let active = Jv.get (Jv.get Jv.global "document") "activeElement" in
       if not (Jv.strict_equal active (El.to_jv (el "share-name"))) then
         Dom.set_prop (el "share-name") "value" (Jv.get (Collab_protocol.User.to_jv (Collab.get_user ())) "name");
@@ -99,15 +99,14 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   let why what = Jstr.concat [ v "\""; project.name; v "\" is now compiled with "; what;
                                v ", chosen by another person editing it." ] in
   let run f = ignore (Sync.guard f) in
-  let sh = Collab.create project (Option.get (Collab_protocol.Share.of_jv (Untyped.nullable project.share)))
+  let sh = Collab.create project (Option.get (Collab_protocol.Share.of_jv (Idb.Value.nullable_to_jv project.share)))
       ~is_open:(fun path ->
           let text = Jv.call state_texts "get" [| Jv.of_jstr path |] in
           is_open path && Js.truthy text
           && (match shared () with Some sh -> Jv.strict_equal text (Js.nullable Yjs.Text.to_jv (Collab.text sh path)) | None -> false))
-      ~signaling:(str (Config.get "SIGNALING_URL")) ~ice_servers:(Webrtc.Ice_servers.of_jv (Config.get "ICE_SERVERS"))
+      ~signaling:(Config.signaling_url ()) ~ice_servers:(Config.ice_servers ())
       ~on_peers:(fun count -> offer_keep count; render_share ())
-      ~mailbox:(let urls = Config.get "MAILBOX_URLS" in
-                if Jv.is_undefined urls then [] else Jv.to_list str (Jv.call (Jv.get Jv.global "Array") "from" [| urls |]))
+      ~mailbox:(Config.mailbox_urls ())
       ~on_kept:(fun state ->
           let state = Js.nullable Collab_protocol.Room.to_jv state in
           if Js.truthy state then Dom.set_prop (el "keep-offer") "hidden" Jv.true';
@@ -145,7 +144,7 @@ let start_sharing () : unit Fut.or_error =
   if is_shared () || not (App_lock.held ()) then ok ()
   else begin
     flush_edits ();
-    let* () = Project.set_share (project ()) (Untyped.option (Collab_protocol.Share.to_jv (Collab.new_share ()))) in
+    let* () = Project.set_share (project ()) (Idb.Value.option_of_jv (Collab_protocol.Share.to_jv (Collab.new_share ()))) in
     let* () = start_shared ~seed:true () in
     rebind_states ();
     render_share ();

@@ -30,16 +30,15 @@ let is_main path = match main () with Some m -> Js.Str.equal m path | None -> fa
 (* The engine of the project, and those its bundle allows *)
 (* The bundle of the project (BUNDLES of config.js: { name, title, ... }),
    its engine and those the bundle allows (set by app_start.ml) *)
-let the_bundle = ref Jv.undefined
-let bundle () = !the_bundle
+let the_bundle : Engine_messages.bundle option ref = ref None
+let bundle () = Option.get !the_bundle
 let the_engine = ref Jstr.empty
 let engine () = !the_engine
 let the_engines : Jstr.t list ref = ref []
 let engines () = !the_engines
 (* ENGINES of config.js: name → title *)
-let engine_title name = str (Jv.call (Config.get "ENGINES") "get" [| Jv.of_jstr name |])
-let engine_names () = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Array") "from"
-                                                [| Jv.call (Config.get "ENGINES") "keys" [||] |])
+let engine_title name = match Config.engine_title name with Some t -> t | None -> v "undefined"
+let engine_names () = List.map fst (Config.engines ())
 
 (* The TeX log of the run shown (bytes) *)
 (* The outputs of the engine for the current run (enum output_channel in
@@ -287,10 +286,7 @@ let hash_params () =
 let ai_conversation_key id = Jstr.append (v "texpresso.ai.conversation.") id
 
 (* BUNDLES of config.js: name → { title, ... } *)
-let bundle_title name =
-  let b = Jv.call (Config.get "BUNDLES") "get" [| Jv.of_jstr name |] in
-  let t = if Jv.is_none b then Jv.undefined else Jv.get b "title" in
-  if Jv.is_none t then name else str t
+let bundle_title name = match Config.bundle name with Some b -> Jstr.v b.title | None -> name
 
 let session_set key value =
   try ignore (Jv.call (Jv.get Jv.global "sessionStorage") "setItem" [| Jv.of_string key; Jv.of_jstr value |])
@@ -318,6 +314,19 @@ let viewer () = Option.get !the_viewer
 let the_preview : Preview.t option ref = ref None
 let preview () = Option.get !the_preview
 let the_overlay : Overlay.t option ref = ref None
+
+(* The zoom of the preview kept in the meta of the project, as a mode *)
+let zoom_mode : Project.zoom -> Preview.mode = function
+  | Zoom_name s -> Preview.mode_of_string s
+  | Zoom_scale x -> Scale x
+let mode_zoom : Preview.mode -> Project.zoom = function
+  | Fit_width -> Zoom_name (v "fit-width")
+  | Fit_page -> Zoom_name (v "fit-page")
+  | Scale x -> Zoom_scale x
+let same_zoom (a : Project.zoom) (b : Project.zoom) = match a, b with
+  | Zoom_name a, Zoom_name b -> Js.Str.equal a b
+  | Zoom_scale a, Zoom_scale b -> Float.equal a b && not (Float.is_nan a)
+  | _ -> false
 
 (* The edits sent to the engine, by version (edits.ml): the places of the
    clock read before them move with them *)

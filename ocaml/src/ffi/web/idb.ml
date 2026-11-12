@@ -28,8 +28,23 @@ module Value = struct
   let assign o fields = ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| o; fields |])
   let merge = Js.merge
   let values o = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "values" [| o |])
+  let entries o = Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Jv.Jarray.get e 1)
+      (Jv.call (Jv.get Jv.global "Object") "entries" [| o |])
+  let obj' fields =
+    let o = Jv.obj [||] in
+    List.iter (fun (k, x) -> Jv.set' o k x) fields;
+    o
+  let typeof_is x ty = Js.Str.equal (Jv.typeof x) (Jstr.v ty)
+  let is_array = Jv.is_array
+  let string x = if typeof_is x "string" then Some (Jv.to_jstr x) else None
+  let number x = if typeof_is x "number" then Some (Jv.to_float x) else None
+  let bool x = if typeof_is x "boolean" then Some (Jv.to_bool x) else None
+  let of_json j : t = Json_value.to_json j
+  let to_json (x : t) = Json_value.of_json x
   let of_jv x = x
   let to_jv x = x
+  let option_of_jv x = if Jv.is_none x then None else Some x
+  let nullable_to_jv = function Some x -> x | None -> Jv.null
 end
 
 type 'a request = { req : Jv.t; result : Jv.t -> 'a }

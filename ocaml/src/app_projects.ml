@@ -65,7 +65,7 @@ and render_list () : unit Fut.or_error =
     let d = current b -. current a in
     let d = if d <> 0. then d else Jv.to_float (Jv.get b "modified") -. Jv.to_float (Jv.get a "modified") in
     if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1 in
-  let list = List.stable_sort cmp (List.map Untyped.jv list) in
+  let list = List.stable_sort cmp (List.map Idb.Value.to_jv list) in
   let list =
     if List.exists is_current list then list
     else Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "engine", Jv.of_jstr t.engine; "modified", Jv.of_float (now ()) |]
@@ -80,8 +80,11 @@ and render_list () : unit Fut.or_error =
       Dom.set_prop open_ "title" (Jv.of_jstr (if current then v "The project open" else Jstr.append (v "Open ") (name_of p)));
       let info = Dom.el "small" in
       let engine =
-        let e = Jv.call (Config.get "ENGINES") "get" [| Jv.get p "engine" |] in
-        if Jv.is_none e then Jv.call (Config.get "ENGINES") "get" [| Jv.of_string "xetex" |] else e in
+        let name = Jv.get p "engine" in
+        let title = if Js.Str.equal (Jv.typeof name) (v "string") then Config.engine_title (Jv.to_jstr name) else None in
+        match title with
+        | Some t -> Jv.of_jstr t
+        | None -> match Config.engine_title (v "xetex") with Some t -> Jv.of_jstr t | None -> Jv.undefined in
       let parts = [ (if current then Jv.of_string "open" else Jv.null); engine;
                     Jv.of_jstr (Jstr.append (v "edited ") (edited_ago (Jv.to_float (Jv.get p "modified"))));
                     (if Js.truthy (Jv.get p "share") then Jv.of_string "shared" else Jv.null) ] in
@@ -142,12 +145,12 @@ and delete p : unit Fut.or_error =
       Project.discard t;
       let* () = match shared () with Some sh -> Sync.guard (fun () -> Collab.clear sh) | None -> ok () in
       set_shared None;
-      let* () = forget (Untyped.nullable t.share) in
+      let* () = forget (Idb.Value.nullable_to_jv t.share) in
       let* () = Project.delete_project t.id in
       let* others = Project.list () in
       let others = List.stable_sort (fun a b ->
           let d = Jv.to_float (Jv.get b "modified") -. Jv.to_float (Jv.get a "modified") in
-          if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1) (List.map Untyped.jv others) in
+          if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1) (List.map Idb.Value.to_jv others) in
       let* id = match others with
         | first :: _ when not (Jv.is_none (Jv.get first "id")) -> ok (id_of first)
         | _ -> Project.create (Jstr.v "My project") [] in
@@ -179,7 +182,7 @@ let use_engine name why = reopen_with (fun t -> Project.set_engine t name) why
 
 let current_project () =
   let t = project () in
-  Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "share", Untyped.nullable t.share |]
+  Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "share", Idb.Value.nullable_to_jv t.share |]
 
 let setup () =
   Dom.on' (el "project") Ev.click (fun _ -> show ());
