@@ -83,9 +83,10 @@ let menus () =
     [ item "Files" ~checked:(if wide then not (flag (Jv.get layout "filesHidden"))
                              else El.class' (v "drawer") (Document.body G.document))
         ~action:(fun () -> App_layout.toggle_files ());
-      item "Editor only" ~checked:(panes "edit") ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "edit");
-      item "Editor and preview" ~checked:(panes "both") ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "both");
-      item "Preview only" ~checked:(panes "pdf") ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "pdf");
+      item "Editor only" ~checked:(panes "edit" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "edit");
+      item "Editor and preview" ~checked:(panes "both" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "both");
+      item "Preview in a window" ~checked:!preview_detached ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "window");
+      item "Preview only" ~checked:(panes "pdf" && not !preview_detached) ~hidden:(not wide) ~action:(fun () -> App_layout.set_panes "pdf");
       item "Preview on the left" ~checked:(flag (s "swap")) ~action:(fun () -> change_setting "swap" (Jv.of_bool (not (flag (s "swap")))));
       item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:(click "toggle-bottom");
       item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> open_panel "ai");
@@ -95,7 +96,6 @@ let menus () =
       item "Fit width" ~action:(set_zoom "fit-width");
       item "Fit page" ~action:(set_zoom "fit-page");
       item "Slides (one at a time)" ~checked:(pressed "slides") ~action:(click "slides");
-      item "Preview in a window" ~checked:!preview_detached ~action:(click "detach");
       Menubar.Separator;
       item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_setting "cursor" (Jv.of_bool (not (cursor ()))));
       item "Theme" ~submenu:(List.map (fun (value, label) ->

@@ -84,6 +84,8 @@ let changes_untaken = ref false
    window to the front *)
 let preview_detached = ref false
 let focus_preview_window = ref (fun () -> ())
+(* The preview put in its window (true) or back (false) *)
+let detach_preview = ref (fun (_ : bool) -> ())
 
 (* The outputs of the engine (diagnostics, log): their bytes shown *)
 let diag_shown () = Tarray.to_jv (Output.shown diag)
