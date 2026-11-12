@@ -222,8 +222,8 @@ let setup () =
       ~on_zoom:(fun m scale ->
           Page_bar.show_zoom bar m scale;
           let mode = Preview.mode_js m in
-          if not !App_slides.slides && not (Jv.strict_equal (Jv.get (project ()).meta "zoom") mode) then
-            Project.set_meta (project ()) (Jv.obj [| "zoom", mode |]))
+          if not !App_slides.slides && not (Jv.strict_equal (Jv.get (Untyped.jv (project ()).meta) "zoom") mode) then
+            Project.set_meta (project ()) (Untyped.value (Jv.obj [| "zoom", mode |])))
       ~on_link:(fun a -> ignore (Sync.guard (fun () -> follow_link a))) in
   the_preview := Some preview;
   Page_bar.attach (fun () -> preview) bar;
@@ -241,5 +241,5 @@ let setup () =
           if Jv.is_none v then None else Some (Jv.to_int v))
       ~enabled:(fun () -> let p = Jv.get (settings ()) "predict" in Jv.is_none p || Js.truthy p) in
   the_overlay := Some overlay;
-  let zoom = Jv.get (project ()).meta "zoom" in
+  let zoom = Jv.get (Untyped.jv (project ()).meta) "zoom" in
   if Js.truthy zoom then Preview.set_mode preview (Preview.mode_of zoom)

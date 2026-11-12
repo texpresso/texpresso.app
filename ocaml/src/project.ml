@@ -1,6 +1,6 @@
 (* Listeners registered with on_change t f are called as f { put, remove,
    main_changed } with the paths that changed. The files of a project are a
-   Map of JavaScript, which the page reads.
+   Map of JavaScript, which the page reads (see project_js.ml).
 
    (A port of ui/project.js.) *)
 
@@ -17,9 +17,8 @@ let text_extensions =
     "mf"; "mp"; "json"; "xml"; "svg"; "yaml"; "yml"; "map"; "enc"; "latexmkrc" ]
 
 let v = Jstr.v
-let str (x : Jv.t) = Jv.to_jstr x
-let encoder = lazy (Jv.new' (Jv.get Jv.global "TextEncoder") [||])
-let latin1_decoder = lazy (Jv.new' (Jv.get Jv.global "TextDecoder") [| Jv.of_string "latin1" |])
+
+module V = Idb.Value
 
 let extension_re = Js.re {|\.([^./]+)$|}
 let extension path =
@@ -33,14 +32,14 @@ let is_text path (data : Tarray.uint8 option) =
   || (match data with
       | Some data ->
         Tarray.length data <= 1 lsl 20
-        && not (Jv.to_bool (Jv.call (Tarray.to_jv data) "includes" [| Jv.of_int 0 |]))
+        && not (Js_more.has_byte data 0)
         && Option.is_some (Js.decode_fatal data)
       | None -> false)
 
 let decode_text (data : Tarray.uint8) =
   match Js.decode_fatal data with
   | Some s -> s
-  | None -> Jv.to_jstr (Jv.call (Lazy.force latin1_decoder) "decode" [| Tarray.to_jv data |])
+  | None -> Js_more.decode_latin1 data
 
 (* A relative path without "." or ".." components, or None *)
 let normalize_path path =
@@ -53,7 +52,7 @@ let normalize_path path =
       else go (part :: acc) rest in
   go [] parts
 
-let guard f = try f () with Jv.Error e -> Fut.return (Error e)
+let guard = Js_more.guard
 let ( let* ) f k = Fut.bind f (function Ok x -> guard (fun () -> k x) | Error e -> Fut.return (Error e))
 let ok x = Fut.return (Ok x)
 
@@ -63,63 +62,48 @@ let once () =
   let settled = ref false in
   fut, fun x -> if not !settled then begin settled := true; set x end
 
-let callback f = Jv.callback ~arity:1 (fun e -> f e; Jv.undefined)
-
-let request req : Jv.t Fut.or_error =
-  let fut, set = once () in
-  Jv.set req "onsuccess" (callback (fun _ -> set (Ok (Jv.get req "result"))));
-  Jv.set req "onerror" (callback (fun _ -> set (Error (Jv.to_error (Jv.get req "error")))));
-  fut
-
 let new_id () =
-  let crypto = Jv.get Jv.global "crypto" in
-  if Js.truthy crypto && Js.truthy (Jv.get crypto "randomUUID") then str (Jv.call crypto "randomUUID" [||])
-  else
-    let math = Jv.get Jv.global "Math" in
-    let base36 x = str (Jv.call x "toString" [| Jv.of_int 36 |]) in
-    Jstr.append (Jstr.slice ~start:2 (base36 (Jv.call math "random" [||])))
-      (base36 (Jv.call (Jv.get Jv.global "Date") "now" [||]))
+  match Js_crypto.random_uuid () with
+  | Some id -> id
+  | None ->
+    Jstr.append (Jstr.slice ~start:2 (Js_more.radix 36 (Js_more.random ()))) (Js_more.radix 36 (Js_more.now ()))
 
-let now () = Jv.call (Jv.get Jv.global "Date") "now" [||]
+let now () = V.of_float (Js_more.now ())
 
+let str = V.of_jstr
 (* The keys of the files of a project: [id, path] for any path *)
-let project_keys id =
-  Jv.call (Jv.get Jv.global "IDBKeyRange") "bound"
-    [| Jv.of_list Jv.of_jstr [ id ]; Jv.of_array Fun.id [| Jv.of_jstr id; Jv.of_array Fun.id [||] |] |]
+let project_keys id = Idb.bound (V.of_list [ str id ]) (V.of_list [ str id; V.of_list [] ])
 
-let store tx name = Jv.call tx "objectStore" [| Jv.of_string name |]
-let put s value key = ignore (Jv.call s "put" [| value; key |])
-let delete s key = ignore (Jv.call s "delete" [| key |])
-let get s key = request (Jv.call s "get" [| key |])
-let file_key id path = Jv.of_list Jv.of_jstr [ id; path ]
-(* { ...a, ...b } *)
-let merge a b = Jv.call (Jv.get Jv.global "Object") "assign" [| Jv.obj [||]; a; b |]
+let store = Idb.store
+let file_key id path = V.of_list [ str id; str path ]
+(* The values of a list, by index (undefined out of it) *)
+let at values i = if i < Array.length values then values.(i) else V.undefined
 
 let upgrade db tx old_version =
   if old_version < 1 then begin
-    ignore (Jv.call db "createObjectStore" [| Jv.of_string "files" |]);
-    ignore (Jv.call db "createObjectStore" [| Jv.of_string "meta" |])
+    ignore (Idb.create_store db "files");
+    ignore (Idb.create_store db "meta")
   end;
   if old_version < 2 then begin
     (* Version 1 had a single project: its files become those of the first
        project *)
-    let projects = Jv.call db "createObjectStore" [| Jv.of_string "projects" |] in
-    ignore (Jv.call db "createObjectStore" [| Jv.of_string "state" |]);
+    let projects = Idb.create_store db "projects" in
+    ignore (Idb.create_store db "state");
     let files = store tx "files" and meta = store tx "meta" in
     let id = new_id () and now = now () in
-    let on req f = Jv.set req "onsuccess" (callback (fun e -> f (Jv.get (Jv.get e "target") "result"))) in
-    on (Jv.call files "getAllKeys" [||]) (fun keys ->
-        on (Jv.call files "getAll" [||]) (fun values ->
+    Idb.on_success (Idb.get_all_keys files) (fun keys ->
+        Idb.on_success (Idb.get_all files) (fun values ->
+            let values = Array.of_list values in
             List.iteri (fun i key ->
-                put files (Jv.Jarray.get values i) (Jv.of_list Fun.id [ Jv.of_jstr id; key ]);
-                delete files key)
-              (Jv.to_list Fun.id keys);
-            on (Jv.call meta "get" [| Jv.of_string "project" |]) (fun saved ->
-                delete meta (Jv.of_string "project");
-                if Jv.Jarray.length keys <> 0 || Js.truthy saved then begin
-                  if Js.truthy saved then put meta saved (Jv.of_jstr id);
-                  put projects (Jv.obj [| "id", Jv.of_jstr id; "name", Jv.of_string "My project";
-                                          "created", now; "modified", now |]) (Jv.of_jstr id)
+                Idb.put files (at values i) (V.of_list [ str id; key ]);
+                Idb.delete files key)
+              keys;
+            Idb.on_success (Idb.get meta (str (v "project"))) (fun saved ->
+                Idb.delete meta (str (v "project"));
+                if not (List.is_empty keys) || V.truthy saved then begin
+                  if V.truthy saved then Idb.put meta saved (str id);
+                  Idb.put projects (V.obj [| "id", str id; "name", str (v "My project");
+                                             "created", now; "modified", now |]) (str id)
                 end)))
   end
 
@@ -134,7 +118,7 @@ let upgrade db tx old_version =
    transaction started at once still completes), then nothing is opened
    again (it could recreate a deleted database). on_blocked tells the page
    when it waits for the tabs of a former version, that do not close. *)
-let db_promise : Jv.t option Fut.t option ref = ref None
+let db_promise : Idb.db option Fut.t option ref = ref None
 let replaced = ref false
 let replaced_listeners = ref []
 let blocked_listener = ref None
@@ -148,11 +132,10 @@ let replace () =
     db_promise := Some (Fut.return None);
     let listeners = !replaced_listeners in
     replaced_listeners := [];
-    List.iter (fun listener -> try listener () with Jv.Error e -> Console.error [ Jv.of_error e ]) listeners
+    List.iter (fun listener -> match Js_more.catch listener with Ok () -> () | Error e -> Console.error [ e ]) listeners
   end
 
-let name_of err = let n = if Jv.is_none err then Jv.undefined else Jv.get err "name" in
-  if Jv.is_none n then None else Some (Jv.to_string n)
+let is_error name err = Option.equal String.equal (Js_more.error_name err) (Some name)
 
 let open_db () =
   if !replaced then Fut.return None
@@ -161,46 +144,42 @@ let open_db () =
     | None ->
       let promise, set = once () in
       db_promise := Some promise;
-      let idb = Jv.get Jv.global "indexedDB" in
-      if not (Js.truthy idb) then set None
+      if not (Idb.available ()) then set None
       else begin
         let failed err =
-          if Option.equal String.equal (name_of err) (Some "VersionError") then begin
+          if is_error "VersionError" err then begin
             Console.warn [ v "project: the database is of a newer version of the app" ];
             replace ()
           end else Console.warn [ v "project: cannot open IndexedDB, files will not be saved:"; err ];
           set None in
-        match Jv.call idb "open" [| Jv.of_string db_name; Jv.of_int db_version |] with
-        | exception Jv.Error e -> failed (Jv.of_error e)
-        | req ->
-          Jv.set req "onupgradeneeded" (callback (fun e ->
-              upgrade (Jv.get req "result") (Jv.get req "transaction") (Jv.to_int (Jv.get e "oldVersion"))));
-          Jv.set req "onblocked" (callback (fun _ -> Option.iter (fun f -> f ()) !blocked_listener));
-          Fut.await (request req) (function
-              | Error e -> failed (Jv.of_error e)
+        match Idb.open_ db_name db_version with
+        | Error e -> failed e
+        | Ok req ->
+          Idb.on_upgrade_needed req upgrade;
+          Idb.on_blocked req (fun () -> Option.iter (fun f -> f ()) !blocked_listener);
+          Fut.await (Idb.await req) (function
+              | Error e -> failed e
               | Ok db ->
-                Jv.set db "onclose" (callback (fun _ ->
-                    match !db_promise with Some p when p == promise -> db_promise := None | _ -> ()));
-                Jv.set db "onversionchange" (callback (fun _ ->
+                Idb.on_close db (fun () ->
+                    match !db_promise with Some p when p == promise -> db_promise := None | _ -> ());
+                Idb.on_version_change db (fun () ->
                     replace ();
-                    ignore (Jv.call db "close" [||])));
+                    Idb.close db);
                 set (Some db))
       end;
       promise
 
-let closing err = Option.equal String.equal (name_of (Jv.of_error err)) (Some "InvalidStateError")
-
-let stores names = match names with [ s ] -> Jv.of_string s | _ -> Jv.of_list Jv.of_string names
+let closing = is_error "InvalidStateError"
 
 (* A transaction of the database, on a new connection if it was closed *)
-let transaction ?(mode = "readonly") names : Jv.t option Fut.or_error =
+let transaction ?(mode = "readonly") names : Idb.transaction option Fut.or_error =
   let rec go retried =
     Fut.bind (open_db ()) (function
         | None -> ok None
         | Some db ->
-          match Jv.call db "transaction" [| stores names; Jv.of_string mode |] with
-          | tx -> ok (Some tx)
-          | exception Jv.Error err ->
+          match Idb.transaction db names ~mode with
+          | Ok tx -> ok (Some tx)
+          | Error err ->
             if not (closing err) || retried then Fut.return (Error err)
             else begin
               if not !replaced then db_promise := None;
@@ -211,25 +190,22 @@ let transaction ?(mode = "readonly") names : Jv.t option Fut.or_error =
 (* transaction(...).catch(() => null) *)
 let transaction_or_none ?mode names = Fut.map (function Ok tx -> Ok tx | Error _ -> Ok None) (transaction ?mode names)
 
+(* (the database closed as it was used) *)
+let closed () = Fut.return (Error (Js_more.error "project: the database is closed"))
+
 (* The bundle of the projects made before bundles had names *)
 let first_bundle = v "tt2026"
 (* The name of a bundle recorded under a former name *)
-let bundle_name (name : Jv.t) =
-  if Jv.strict_equal name (Jv.of_string "tl2026") then v "tt2026"
-  else if Jv.is_none name then first_bundle
-  else str name
+let bundle_name name =
+  if V.equal name (str (v "tl2026")) then v "tt2026"
+  else if V.is_none name then first_bundle
+  else V.to_jstr name
 (* The engine of a project: XeLaTeX for those made before there was a
    choice, and for an engine this version of the app does not know *)
-let engine_name (name : Jv.t) =
-  str (if Jv.to_bool (Jv.call (Config.get "ENGINES") "has" [| name |]) then name else Config.get "DEFAULT_ENGINE")
+let engine_name name =
+  V.to_jstr (if Untyped.map_has (Config.get "ENGINES") name then name else Untyped.value (Config.get "DEFAULT_ENGINE"))
 
-let done_ tx : unit Fut.or_error =
-  let fut, set = once () in
-  let failed = callback (fun _ -> set (Error (Jv.to_error (Jv.get tx "error")))) in
-  Jv.set tx "oncomplete" (callback (fun _ -> set (Ok ())));
-  Jv.set tx "onerror" failed;
-  Jv.set tx "onabort" failed;
-  fut
+let done_ = Idb.complete
 
 (* What changed in a project: the paths put (new or changed), those
    removed, whether the main file changed *)
@@ -237,89 +213,93 @@ type change = { put : Jstr.t list; remove : Jstr.t list; main_changed : bool }
 let change ?(put = []) ?(remove = []) ?(main_changed = false) () = { put; remove; main_changed }
 
 type t = {
-  mutable db : Jv.t; (* null: nothing is saved *)
+  mutable db : Idb.db option; (* None: nothing is saved *)
   id : Jstr.t;
   mutable name : Jstr.t;
-  mutable share : Jv.t;
+  mutable share : Idb.value option;
   mutable bundle : Jstr.t;
   mutable engine : Jstr.t;
-  mutable record : Jv.t;
-  files : Jv.t; (* Map: path → Uint8Array, in the order they came *)
-  mutable meta : Jv.t; (* { main, open, ... } *)
+  mutable record : Idb.value;
+  files : Tarray.uint8 Js_map.t; (* path → bytes, in the order they came *)
+  mutable meta : Idb.value; (* { main, open, ... } *)
   listeners : (change -> unit) Dynarray.t;
   unsaved : Tarray.uint8 option Js.Tbl.t; (* path → data | None (deleted) *)
   mutable meta_unsaved : bool;
   mutable save_timer : int;
-  mutable js : Jv.t; (* the object of JavaScript *)
 }
 
+let initial_meta () = V.obj [| "main", V.null; "open", V.null |]
+
 let make db record =
-  { db; id = str (Jv.get record "id"); name = str (Jv.get record "name");
-    share = (let s = Jv.get record "share" in if Jv.is_none s then Jv.null else s);
-    bundle = bundle_name (Jv.get record "bundle"); engine = engine_name (Jv.get record "engine");
-    record; files = Jv.new' (Jv.get Jv.global "Map") [||];
-    meta = Jv.obj [| "main", Jv.null; "open", Jv.null |];
-    listeners = Dynarray.create (); unsaved = Js.Tbl.create 16; meta_unsaved = false; save_timer = 0;
-    js = Jv.undefined }
+  { db; id = V.to_jstr (V.get record "id"); name = V.to_jstr (V.get record "name");
+    share = (let s = V.get record "share" in if V.is_none s then None else Some s);
+    bundle = bundle_name (V.get record "bundle"); engine = engine_name (V.get record "engine");
+    record; files = Js_map.create ();
+    meta = initial_meta ();
+    listeners = Dynarray.create (); unsaved = Js.Tbl.create 16; meta_unsaved = false; save_timer = 0 }
 
 (* The files *)
-let file t path : Tarray.uint8 option =
-  let d = Jv.call t.files "get" [| Jv.of_jstr path |] in if Jv.is_undefined d then None else Some (Tarray.of_jv d)
-let has t path = Jv.to_bool (Jv.call t.files "has" [| Jv.of_jstr path |])
-let size t = Jv.to_int (Jv.get t.files "size")
-let set_file t path (data : Tarray.uint8) = ignore (Jv.call t.files "set" [| Jv.of_jstr path; Tarray.to_jv data |])
-let delete_file t path = Jv.to_bool (Jv.call t.files "delete" [| Jv.of_jstr path |])
+let file t path : Tarray.uint8 option = Js_map.find_opt t.files path
+let has t path = Js_map.mem t.files path
+let size t = Js_map.length t.files
+let set_file t path (data : Tarray.uint8) = Js_map.replace t.files path data
+let delete_file t path = Js_map.remove t.files path
 (* The paths, in the order they came *)
-let keys t = Jv.to_list str (Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call t.files "keys" [||] |])
+let keys t = Js_map.keys t.files
 (* The files, in the order they came *)
-let entries t =
-  Jv.to_list (fun e -> str (Jv.Jarray.get e 0), Tarray.of_jv (Jv.Jarray.get e 1))
-    (Jv.call (Jv.get Jv.global "Array") "from" [| t.files |])
+let entries t = Js_map.bindings t.files
 
-let list () : Jv.t Fut.or_error =
+let list () : Idb.value list Fut.or_error =
   let* tx = transaction [ "projects" ] in
   match tx with
-  | Some tx -> request (Jv.call (store tx "projects") "getAll" [||])
-  | None -> ok (Jv.of_array Fun.id [||])
+  | Some tx -> Idb.await (Idb.get_all (store tx "projects"))
+  | None -> ok []
 
 (* A new project, with files given as (path, bytes): its id *)
-let create ?(share = Jv.null) ?bundle ?engine name entries : Jstr.t Fut.or_error =
+let create_raw ?(share = V.null) ?bundle ?engine name entries : Jstr.t Fut.or_error =
   (* (undefined: the default) *)
-  let bundle = match bundle with Some b when not (Jv.is_undefined b) -> b | _ -> Config.get "DEFAULT_BUNDLE" in
-  let engine = match engine with Some e when not (Jv.is_undefined e) -> e | _ -> Config.get "DEFAULT_ENGINE" in
-  let share = if Jv.is_undefined share then Jv.null else share in
+  let bundle = match bundle with Some b when not (V.is_undefined b) -> b | _ -> Untyped.value (Config.get "DEFAULT_BUNDLE") in
+  let engine = match engine with Some e when not (V.is_undefined e) -> e | _ -> Untyped.value (Config.get "DEFAULT_ENGINE") in
+  let share = if V.is_undefined share then V.null else share in
   let id = new_id () and now = now () in
   let* tx = transaction ~mode:"readwrite" [ "projects"; "files" ] in
   match tx with
   | None -> ok id
   | Some tx ->
-    put (store tx "projects")
-      (Jv.obj (Array.append [| "id", Jv.of_jstr id; "name", name; "created", now; "modified", now;
-                               "bundle", bundle; "engine", engine |]
-                 (if Js.truthy share then [| "share", share |] else [||])))
-      (Jv.of_jstr id);
-    List.iter (fun (path, data) -> put (store tx "files") data (file_key id path)) entries;
+    Idb.put (store tx "projects")
+      (V.obj (Array.append [| "id", str id; "name", name; "created", now; "modified", now;
+                              "bundle", bundle; "engine", engine |]
+                (if V.truthy share then [| "share", share |] else [||])))
+      (str id);
+    List.iter (fun (path, data) -> Idb.put (store tx "files") data (file_key id path)) entries;
     let* () = done_ tx in
     ok id
 
+let create ?share ?bundle ?engine name entries =
+  create_raw ?share ?bundle:(Option.map str bundle) ?engine:(Option.map str engine) (str name) entries
+
 (* The values of the state store *)
-let state_key key = Jv.of_string key
-let state key : Jv.t Fut.or_error =
+let state_key key = str (v key)
+let state key : Idb.value option Fut.or_error =
   let* tx = transaction_or_none [ "state" ] in
   match tx with
-  | None -> ok Jv.null
-  | Some tx -> let* value = get (store tx "state") (state_key key) in ok (if Jv.is_none value then Jv.null else value)
+  | None -> ok None
+  | Some tx ->
+    let* value = Idb.await (Idb.get (store tx "state") (state_key key)) in
+    ok (if V.is_none value then None else Some value)
 let set_state key value : unit Fut.or_error =
   let* tx = transaction_or_none ~mode:"readwrite" [ "state" ] in
   match tx with
   | None -> ok ()
   | Some tx ->
-    if Js.truthy value then put (store tx "state") value (state_key key) else delete (store tx "state") (state_key key);
+    (match value with
+     | Some value when V.truthy value -> Idb.put (store tx "state") value (state_key key)
+     | _ -> Idb.delete (store tx "state") (state_key key));
     done_ tx
 
 (* What the project is synced with (sync.ml), in the state store: a
    folder on disk { handle, base, prefer } (folder.ml), or a folder of
-   Dropbox { kind: 'dropbox', path, base, prefer } (dropbox.ml); or null *)
+   Dropbox { kind: 'dropbox', path, base, prefer } (dropbox.ml); or none *)
 let folder id = state ("folder:" ^ Jstr.to_string id)
 let set_folder id value = set_state ("folder:" ^ Jstr.to_string id) value
 
@@ -334,40 +314,43 @@ let update id values : unit Fut.or_error =
   | None -> ok ()
   | Some tx ->
     let s = store tx "projects" in
-    let* record = get s (Jv.of_jstr id) in
-    if Js.truthy record then put s (merge record values) (Jv.of_jstr id);
+    let* record = Idb.await (Idb.get s (str id)) in
+    if V.truthy record then Idb.put s (V.merge record values) (str id);
     done_ tx
 
-let set_name_of id name = update id (Jv.obj [| "name", name |])
+let set_name_of id name = update id (V.obj [| "name", str name |])
 
 (* A copy of the project id named name (its files and settings, not its
    sharing nor its syncs): the id of the copy *)
-let copy id name : Jv.t Fut.or_error =
+let copy id name : Jstr.t option Fut.or_error =
   let* tx = transaction [ "projects"; "files"; "meta" ] in
   match tx with
-  | None -> ok Jv.null
+  | None -> ok None
   | Some tx ->
     let files = store tx "files" in
-    let record = get (store tx "projects") (Jv.of_jstr id) in
-    let keys = request (Jv.call files "getAllKeys" [| project_keys id |]) in
-    let values = request (Jv.call files "getAll" [| project_keys id |]) in
-    let meta = get (store tx "meta") (Jv.of_jstr id) in
+    let record = Idb.await (Idb.get (store tx "projects") (str id)) in
+    let keys = Idb.await (Idb.get_all_keys ~range:(project_keys id) files) in
+    let values = Idb.await (Idb.get_all ~range:(project_keys id) files) in
+    let meta = Idb.await (Idb.get (store tx "meta") (str id)) in
     let* record = record in
     let* keys = keys in
     let* values = values in
     let* meta = meta in
-    if not (Js.truthy record) then ok Jv.null
+    if not (V.truthy record) then ok None
     else begin
-      let entries = List.mapi (fun i key -> str (Jv.Jarray.get key 1), Jv.Jarray.get values i) (Jv.to_list Fun.id keys) in
-      let* copy = create ~bundle:(Jv.get record "bundle") ~engine:(Jv.get record "engine") name entries in
+      let values = Array.of_list values in
+      let entries = List.mapi (fun i key -> V.to_jstr (V.index key 1), at values i) keys in
+      let* copy = create_raw ~bundle:(V.get record "bundle") ~engine:(V.get record "engine") (str name) entries in
       let* () =
-        if not (Js.truthy meta) then ok ()
+        if not (V.truthy meta) then ok ()
         else
           let* out = transaction ~mode:"readwrite" [ "meta" ] in
-          let out = Option.value out ~default:Jv.null in
-          put (store out "meta") meta (Jv.of_jstr copy);
-          done_ out in
-      ok (Jv.of_jstr copy)
+          match out with
+          | None -> closed ()
+          | Some out ->
+            Idb.put (store out "meta") meta (str copy);
+            done_ out in
+      ok (Some copy)
     end
 
 let delete_project id : unit Fut.or_error =
@@ -375,13 +358,13 @@ let delete_project id : unit Fut.or_error =
   match tx with
   | None -> ok ()
   | Some tx ->
-    delete (store tx "projects") (Jv.of_jstr id);
-    delete (store tx "files") (project_keys id);
-    delete (store tx "meta") (Jv.of_jstr id);
+    Idb.delete (store tx "projects") (str id);
+    Idb.delete_range (store tx "files") (project_keys id);
+    Idb.delete (store tx "meta") (str id);
     let* () = done_ tx in
-    let* () = set_folder id Jv.null in
-    let* () = set_outputs id Jv.null in
-    set_state ("github:" ^ Jstr.to_string id) Jv.null
+    let* () = set_folder id None in
+    let* () = set_outputs id None in
+    set_state ("github:" ^ Jstr.to_string id) None
 
 (* A project brought from the app at its former address (import.html): its
    record, meta and files ((path, bytes)), and its entries of the state
@@ -390,17 +373,17 @@ let delete_project id : unit Fut.or_error =
 let bring ~record ~meta ~files ~state : bool Fut.or_error =
   let* tx = transaction ~mode:"readwrite" [ "projects"; "files"; "meta"; "state" ] in
   match tx with
-  | None -> Fut.return (Error (Jv.Error.v (v "this browser does not let the app keep files")))
+  | None -> Fut.return (Error (Js_more.error "this browser does not let the app keep files"))
   | Some tx ->
     let projects = store tx "projects" in
-    let id = Jv.get record "id" in
-    let* key = request (Jv.call projects "getKey" [| id |]) in
-    if not (Jv.is_undefined key) then ok false
+    let id = V.get record "id" in
+    let* key = Idb.await (Idb.get_key projects id) in
+    if not (V.is_undefined key) then ok false
     else begin
-      put projects record id;
-      if Js.truthy meta then put (store tx "meta") meta id;
-      List.iter (fun (path, data) -> put (store tx "files") data (Jv.of_list Fun.id [ id; path ])) files;
-      List.iter (fun (key, value) -> put (store tx "state") value key) state;
+      Idb.put projects record id;
+      if V.truthy meta then Idb.put (store tx "meta") meta id;
+      List.iter (fun (path, data) -> Idb.put (store tx "files") data (V.of_list [ id; path ])) files;
+      List.iter (fun (key, value) -> Idb.put (store tx "state") value key) state;
       let* () = done_ tx in
       ok true
     end
@@ -416,8 +399,8 @@ let bring_state entries : unit Fut.or_error =
     let rec go = function
       | [] -> done_ tx
       | (key, value) :: rest ->
-        let* there = request (Jv.call s "getKey" [| key |]) in
-        if Jv.is_undefined there then put s value key;
+        let* there = Idb.await (Idb.get_key s key) in
+        if V.is_undefined there then Idb.put s value key;
         go rest in
     go entries
 
@@ -434,14 +417,12 @@ let notify t change =
   done
 
 (* A sorted list of the paths *)
-let paths t =
-  let a = Jv.call (Jv.get Jv.global "Array") "from" [| Jv.call t.files "keys" [||] |] in
-  Jv.to_list str (Jv.call a "sort" [| Jv.callback ~arity:2 (fun a b -> Jv.call a "localeCompare" [| b |]) |])
+let paths t = List.stable_sort Js_more.locale_compare (keys t)
 
 let tex_files t = List.filter (fun p -> Js.Str.equal (extension p) (v "tex")) (paths t)
 
 (* A field of the meta naming a file (main, open) *)
-let meta_path t k = let p = Jv.get t.meta k in if Jv.is_none p then None else Some (str p)
+let meta_path t k = let p = V.get t.meta k in if V.is_none p then None else Some (V.to_jstr p)
 let main t = meta_path t "main"
 
 (* Persistence: changes are written in batches *)
@@ -451,36 +432,39 @@ let main t = meta_path t "main"
 let rec flush ?(retry = true) t : unit Fut.or_error =
   G.stop_timer t.save_timer;
   t.save_timer <- 0;
-  if Jv.is_null t.db || (Js.Tbl.length t.unsaved = 0 && not t.meta_unsaved) then ok ()
-  else match Jv.call t.db "transaction" [| stores [ "files"; "meta"; "projects" ]; Jv.of_string "readwrite" |] with
-    | exception Jv.Error err ->
+  match t.db with
+  | None -> ok ()
+  | Some _ when Js.Tbl.length t.unsaved = 0 && not t.meta_unsaved -> ok ()
+  | Some db ->
+    match Idb.transaction db [ "files"; "meta"; "projects" ] ~mode:"readwrite" with
+    | Error err ->
       (* The browser closed the connection: on a new one, the changes still
          pending *)
       if not (closing err) || not retry then begin
-        Console.warn [ v "project: cannot save:"; Jv.of_error err ];
+        Console.warn [ v "project: cannot save:"; err ];
         ok ()
       end else begin
         if not !replaced then db_promise := None;
         Fut.bind (open_db ()) (fun db ->
             match db with
-            | Some db when not (Jv.is_null t.db) -> t.db <- db; guard (fun () -> flush ~retry:false t)
+            | Some db when Option.is_some t.db -> t.db <- Some db; guard (fun () -> flush ~retry:false t)
             | _ -> ok ())
       end
-    | tx ->
+    | Ok tx ->
       let files = store tx "files" in
       Js.Tbl.iter (fun path data ->
           match data with
-          | Some data -> put files (Tarray.to_jv data) (file_key t.id path)
-          | None -> delete files (file_key t.id path))
+          | Some data -> Idb.put files (V.of_bytes data) (file_key t.id path)
+          | None -> Idb.delete files (file_key t.id path))
         t.unsaved;
-      if t.meta_unsaved then put (store tx "meta") (merge t.meta (Jv.obj [||])) (Jv.of_jstr t.id);
-      t.record <- merge t.record (Jv.obj [| "name", Jv.of_jstr t.name; "modified", now () |]);
-      put (store tx "projects") t.record (Jv.of_jstr t.id);
+      if t.meta_unsaved then Idb.put (store tx "meta") (V.merge t.meta (V.obj [||])) (str t.id);
+      t.record <- V.merge t.record (V.obj [| "name", str t.name; "modified", now () |]);
+      Idb.put (store tx "projects") t.record (str t.id);
       Js.Tbl.reset t.unsaved;
       t.meta_unsaved <- false;
       Fut.map (function
           | Ok () -> Ok ()
-          | Error err -> Console.warn [ v "project: cannot save:"; Jv.of_error err ]; Ok ())
+          | Error err -> Console.warn [ v "project: cannot save:"; err ]; Ok ())
         (done_ tx)
 
 let schedule_save t =
@@ -488,23 +472,23 @@ let schedule_save t =
   t.save_timer <- G.set_timeout ~ms:save_delay (fun () -> ignore (flush t))
 
 let save t path data =
-  if not (Jv.is_null t.db) then begin
+  if Option.is_some t.db then begin
     Js.Tbl.replace t.unsaved path data;
     schedule_save t
   end
 
 let save_meta t =
-  if not (Jv.is_null t.db) then begin
+  if Option.is_some t.db then begin
     t.meta_unsaved <- true;
     schedule_save t
   end
 
 let set_meta t values =
-  ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| t.meta; values |]);
+  V.assign t.meta values;
   save_meta t
 
 let set_main ?(silent = false) t path =
-  Jv.set t.meta "main" (Js.nullable Jv.of_jstr path);
+  V.set t.meta "main" (match path with Some p -> str p | None -> V.null);
   save_meta t;
   if not silent then notify t (change ~main_changed:true ())
 
@@ -535,13 +519,13 @@ let put_all t entries =
   List.iter (fun (path, data) -> put_file ~silent:true t path data) entries;
   notify t (change ~put:(List.map fst entries) ())
 
-let is_meta t k path = Jv.strict_equal (Jv.get t.meta k) (Jv.of_jstr path)
+let is_meta t k path = V.equal (V.get t.meta k) (str path)
 
 let remove t path =
   if delete_file t path then begin
     save t path None;
     if is_meta t "main" path then set_main ~silent:true t (guess_main t);
-    if is_meta t "open" path then set_meta t (Jv.obj [| "open", Jv.null |]);
+    if is_meta t "open" path then set_meta t (V.obj [| "open", V.null |]);
     notify t (change ~remove:[ path ] ())
   end
 
@@ -552,8 +536,8 @@ let rename t from to_ =
     set_file t to_ data;
     save t from None;
     save t to_ (Some data);
-    if is_meta t "main" from then Jv.set t.meta "main" (Jv.of_jstr to_);
-    if is_meta t "open" from then Jv.set t.meta "open" (Jv.of_jstr to_);
+    if is_meta t "main" from then V.set t.meta "main" (str to_);
+    if is_meta t "open" from then V.set t.meta "open" (str to_);
     save_meta t;
     notify t (change ~put:[ to_ ] ~remove:[ from ] ())
   | _ -> ()
@@ -567,8 +551,8 @@ let rename_all t pairs =
     List.iter (fun (from, to_, data) ->
         set_file t to_ data;
         save t to_ (Some data);
-        if is_meta t "main" from then Jv.set t.meta "main" (Jv.of_jstr to_);
-        if is_meta t "open" from then Jv.set t.meta "open" (Jv.of_jstr to_))
+        if is_meta t "main" from then V.set t.meta "main" (str to_);
+        if is_meta t "open" from then V.set t.meta "open" (str to_))
       moved;
     save_meta t;
     let targets = List.fold_left (fun acc (_, to_, _) -> if List.exists (Js.Str.equal to_) acc then acc else acc @ [ to_ ]) [] moved in
@@ -582,32 +566,32 @@ let remove_all t paths =
   if not (List.is_empty paths) then begin
     List.iter (fun path -> save t path None) paths;
     if List.exists (is_meta t "main") paths then set_main ~silent:true t (guess_main t);
-    if List.exists (is_meta t "open") paths then set_meta t (Jv.obj [| "open", Jv.null |]);
+    if List.exists (is_meta t "open") paths then set_meta t (V.obj [| "open", V.null |]);
     notify t (change ~remove:paths ())
   end
 
 (* Empty folders, made in the files pane: kept with the project until a
    file goes in (the files alone say which folders exist) *)
-let folders t = let f = Jv.get t.meta "folders" in if Jv.is_none f then [] else Jv.to_list str f
+let folders t = let f = V.get t.meta "folders" in if V.is_none f then [] else List.map V.to_jstr (V.to_list f)
 
 let set_folders t folders =
   let unique = List.sort_uniq Jstr.compare folders in
-  set_meta t (Jv.obj [| "folders", Jv.of_list Jv.of_jstr unique |])
+  set_meta t (V.obj [| "folders", V.of_list (List.map str unique) |])
 
 let clear t : unit Fut.or_error =
   let paths = keys t in
-  ignore (Jv.call t.files "clear" [||]);
+  Js_map.clear t.files;
   Js.Tbl.reset t.unsaved;
-  t.meta <- Jv.obj [| "main", Jv.null; "open", Jv.null |];
+  t.meta <- initial_meta ();
   let finish () = notify t (change ~remove:paths ()); ok () in
-  if Jv.is_null t.db then finish ()
+  if Option.is_none t.db then finish ()
   else
     let* tx = transaction_or_none ~mode:"readwrite" [ "files"; "meta" ] in
     match tx with
     | None -> finish ()
     | Some tx ->
-      delete (store tx "files") (project_keys t.id);
-      delete (store tx "meta") (Jv.of_jstr t.id);
+      Idb.delete_range (store tx "files") (project_keys t.id);
+      Idb.delete (store tx "meta") (str t.id);
       Fut.bind (done_ tx) (fun _ -> guard finish)
 
 (* Forget pending changes and save nothing more (the project is deleted) *)
@@ -615,35 +599,35 @@ let discard t =
   G.stop_timer t.save_timer;
   Js.Tbl.reset t.unsaved;
   t.meta_unsaved <- false;
-  t.db <- Jv.null
+  t.db <- None
+
+let set_record t k value =
+  t.record <- V.merge t.record (V.obj [| k, value |]);
+  update t.id (V.obj [| k, value |])
 
 let set_name t name =
   t.name <- name;
-  t.record <- merge t.record (Jv.obj [| "name", Jv.of_jstr name |]);
-  update t.id (Jv.obj [| "name", Jv.of_jstr name |])
+  set_record t "name" (str name)
 
-(* Shared as { room, key }, or no more (null) *)
+(* Shared as { room, key }, or no more (None) *)
 let set_share t share =
   t.share <- share;
-  let value = if Jv.is_none share then Jv.undefined else share in
-  t.record <- merge t.record (Jv.obj [| "share", value |]);
-  update t.id (Jv.obj [| "share", value |])
+  set_record t "share" (match share with Some s when not (V.is_none s) -> s | _ -> V.undefined)
 
 let set_bundle t bundle =
   t.bundle <- bundle;
-  t.record <- merge t.record (Jv.obj [| "bundle", Jv.of_jstr bundle |]);
-  update t.id (Jv.obj [| "bundle", Jv.of_jstr bundle |])
+  set_record t "bundle" (str bundle)
 
 let set_engine t engine =
   t.engine <- engine;
-  t.record <- merge t.record (Jv.obj [| "engine", Jv.of_jstr engine |]);
-  update t.id (Jv.obj [| "engine", Jv.of_jstr engine |])
+  set_record t "engine" (str engine)
 
 let loaded t =
   (* Save pending changes when the page is hidden (or closed) *)
-  let document = Jv.get Jv.global "document" in
-  ignore (Jv.call document "addEventListener" [| Jv.of_string "visibilitychange"; callback (fun _ ->
-      if Jv.strict_equal (Jv.get document "visibilityState") (Jv.of_string "hidden") then ignore (flush t)) |]);
+  let document = G.document in
+  ignore (Ev.listen Ev.visibilitychange (fun _ ->
+      if Js.Str.equal (Document.visibility_state document) Document.Visibility_state.hidden then ignore (flush t))
+      (Document.as_target document));
   t
 
 (* The project with this id, else the one used last, else a new one *)
@@ -652,108 +636,54 @@ let open_ id : t Fut.or_error =
       guard (fun () ->
           match db with
           | None ->
-            ok (loaded (make Jv.null (Jv.obj [| "id", Jv.of_string "local"; "name", Jv.of_string "Project";
-                                                "bundle", Config.get "DEFAULT_BUNDLE" |])))
+            ok (loaded (make None (V.obj [| "id", str (v "local"); "name", str (v "Project");
+                                            "bundle", Untyped.value (Config.get "DEFAULT_BUNDLE") |])))
           | Some _ ->
             let get_in name key =
               let* tx = transaction [ name ] in
-              get (store (Option.value tx ~default:Jv.null) name) key in
-            let* record = if Js.truthy id then get_in "projects" id else ok id in
+              match tx with
+              | Some tx -> Idb.await (Idb.get (store tx name) key)
+              | None -> closed () in
+            let* record = match id with
+              | Some id when not (Jstr.is_empty id) -> get_in "projects" (str id)
+              | _ -> ok V.null in
             let* record =
-              if Js.truthy record then ok record
+              if V.truthy record then ok record
               else
-                let* current = get_in "state" (Jv.of_string "current") in
-                if Js.truthy current then get_in "projects" current else ok current in
+                let* current = get_in "state" (str (v "current")) in
+                if V.truthy current then get_in "projects" current else ok current in
             let* record =
-              if Js.truthy record then ok record
+              if V.truthy record then ok record
               else
                 let* all = list () in
-                let sorted = Jv.call all "sort" [| Jv.callback ~arity:2 (fun a b ->
-                    Jv.of_float (Jv.to_float (Jv.get b "modified") -. Jv.to_float (Jv.get a "modified"))) |] in
-                ok (Jv.Jarray.get sorted 0) in
+                let sorted = List.stable_sort (fun a b ->
+                    let d = V.to_float (V.get b "modified") -. V.to_float (V.get a "modified") in
+                    if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1) all in
+                ok (match sorted with r :: _ -> r | [] -> V.undefined) in
             let* record =
-              if Js.truthy record then ok record
-              else let* id = create (Jv.of_string "My project") [] in get_in "projects" (Jv.of_jstr id) in
+              if V.truthy record then ok record
+              else let* id = create (v "My project") [] in get_in "projects" (str id) in
             Fut.bind (open_db ()) (fun db ->
                 guard (fun () ->
-                    let project = make (Option.value db ~default:Jv.null) record in
+                    let project = make db record in
                     let* tx = transaction ~mode:"readwrite" [ "files"; "meta"; "state" ] in
-                    let tx = Option.value tx ~default:Jv.null in
-                    let files = store tx "files" and meta = store tx "meta" in
-                    let keys = request (Jv.call files "getAllKeys" [| project_keys project.id |]) in
-                    let values = request (Jv.call files "getAll" [| project_keys project.id |]) in
-                    let saved = get meta (Jv.get record "id") in
-                    let* keys = keys in
-                    let* values = values in
-                    let* saved = saved in
-                    put (store tx "state") (Jv.get record "id") (Jv.of_string "current");
-                    List.iteri (fun i key ->
-                        ignore (Jv.call project.files "set" [| Jv.Jarray.get key 1; Jv.Jarray.get values i |]))
-                      (Jv.to_list Fun.id keys);
-                    if Js.truthy saved then ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| project.meta; saved |]);
-                    (* Created with files: the main file is guessed *)
-                    if size project <> 0 && not (match main project with Some m -> has project m | None -> false) then
-                      set_main ~silent:true project (guess_main project);
-                    ok (loaded project)))))
-
-(* A project as an object of JavaScript, for the tests and the console
-   (window.texpresso.project), and the functions of the import page
-   (import.html) *)
-
-let promise ok f = Fut.to_promise ~ok (guard f)
-let undefined () = Jv.undefined
-let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
-let pairs v f = List.map (fun p -> f (Jv.Jarray.get p 0) (Jv.Jarray.get p 1)) (Jv.to_list Fun.id v)
-let bytes_of data = Tarray.of_jv (if Js.Str.equal (Jv.typeof data) (v "string") then Jv.call (Lazy.force encoder) "encode" [| data |] else data)
-let paths_js names = Jv.of_list Jv.of_jstr names
-
-let to_js t =
-  if Jv.is_undefined t.js then begin
-    let silent o = Js.truthy (opt o "silent") in
-    let o = Jv.obj [|
-        "put", Jv.callback ~arity:3 (fun path data o -> put_file ~silent:(silent o) t (str path) (bytes_of data); Jv.undefined);
-        "putAll", Jv.callback ~arity:1 (fun entries -> put_all t (pairs entries (fun p d -> str p, bytes_of d)); Jv.undefined);
-        "remove", Jv.callback ~arity:1 (fun path -> remove t (str path); Jv.undefined);
-        "paths", Jv.callback ~arity:1 (fun _ -> paths_js (paths t));
-        "folders", Jv.callback ~arity:1 (fun _ -> paths_js (folders t));
-        "setMain", Jv.callback ~arity:2 (fun path o ->
-            set_main ~silent:(silent o) t (if Jv.is_none path then None else Some (str path)); Jv.undefined);
-        "setEngine", Jv.callback ~arity:1 (fun engine -> promise undefined (fun () -> set_engine t (str engine)));
-        "flush", Jv.callback ~arity:1 (fun _ -> promise undefined (fun () -> flush t));
-      |] in
-    Js.getter o "id" (fun () -> Jv.of_jstr t.id);
-    Js.getter o "name" (fun () -> Jv.of_jstr t.name);
-    Js.getter o "share" (fun () -> t.share);
-    Js.getter o "bundle" (fun () -> Jv.of_jstr t.bundle);
-    Js.getter o "engine" (fun () -> Jv.of_jstr t.engine);
-    Js.getter o "files" (fun () -> t.files);
-    Js.getter o "meta" (fun () -> t.meta);
-    Js.getter o "main" (fun () -> Js.nullable Jv.of_jstr (main t));
-    t.js <- o
-  end;
-  t.js
-
-(* The class Project of JavaScript, with the functions on all projects the
-   tests use *)
-let class_js =
-  let o = Jv.obj [||] in
-  List.iter (fun (k, f) -> Jv.set o k f) [
-    "list", Jv.callback ~arity:1 (fun _ -> promise Fun.id list);
-    "create", Jv.callback ~arity:3 (fun name entries o ->
-        let given k = let x = opt o k in if Jv.is_undefined x then None else Some x in
-        let entries = if Jv.is_undefined entries then [] else pairs entries (fun path data -> str path, data) in
-        promise Jv.of_jstr (fun () ->
-            create ?share:(given "share") ?bundle:(given "bundle") ?engine:(given "engine") name entries));
-    "update", Jv.callback ~arity:2 (fun id values -> promise undefined (fun () -> update (str id) values));
-  ];
-  o
-
-let exports =
-  Jv.obj [|
-    "bring", Jv.callback ~arity:1 (fun o ->
-        promise Jv.of_bool (fun () ->
-            bring ~record:(Jv.get o "record") ~meta:(Jv.get o "meta")
-              ~files:(pairs (Jv.get o "files") (fun a b -> a, b)) ~state:(pairs (Jv.get o "state") (fun a b -> a, b))));
-    "bringState", Jv.callback ~arity:1 (fun entries ->
-        promise undefined (fun () -> bring_state (pairs entries (fun a b -> a, b))));
-  |]
+                    match tx with
+                    | None -> closed ()
+                    | Some tx ->
+                      let files = store tx "files" and meta = store tx "meta" in
+                      let keys = Idb.await (Idb.get_all_keys ~range:(project_keys project.id) files) in
+                      let values = Idb.await (Idb.get_all ~range:(project_keys project.id) files) in
+                      let saved = Idb.await (Idb.get meta (V.get record "id")) in
+                      let* keys = keys in
+                      let* values = values in
+                      let* saved = saved in
+                      Idb.put (store tx "state") (V.get record "id") (str (v "current"));
+                      let values = Array.of_list values in
+                      List.iteri (fun i key ->
+                          Js_map.replace project.files (V.to_jstr (V.index key 1)) (V.to_bytes (at values i)))
+                        keys;
+                      if V.truthy saved then V.assign project.meta saved;
+                      (* Created with files: the main file is guessed *)
+                      if size project <> 0 && not (match main project with Some m -> has project m | None -> false) then
+                        set_main ~silent:true project (guess_main project);
+                      ok (loaded project)))))

@@ -1,5 +1,7 @@
 ; The bindings of JavaScript of the website only (../../../FFI.md):
-; CodeMirror, the storage of the browser...
+; CodeMirror, the storage of the browser (local_storage, idb, fs_access),
+; Dropbox's API, the compression streams and fzstd... (untyped: the
+; conversions for the modules not typed yet)
 (library
  (name texpresso_ffi_web)
  (wrapped false)

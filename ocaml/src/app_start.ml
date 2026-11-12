@@ -29,7 +29,7 @@ let open_project () : unit Fut.or_error =
       (Sync.guard (fun () ->
            if Js.truthy join then ok false
            else if Js.truthy (Jv.call (Local_storage.storage ()) "getItem" [| Jv.of_string welcomed |]) then ok false
-           else let* list = Project.list () in ok (Jv.Jarray.length list = 0))) in
+           else let* list = Project.list () in ok (List.is_empty list))) in
   let* id =
     if Js.truthy join then
       let* list = Project.list () in
@@ -37,17 +37,17 @@ let open_project () : unit Fut.or_error =
       let found = List.find_opt (fun p ->
           let share = Jv.get p "share" in
           Jv.strict_equal (if Jv.is_none share then Jv.undefined else Jv.get share "room") room)
-          (Jv.to_list Fun.id list) in
+          (List.map Untyped.jv list) in
       match Option.map (fun p -> Jv.get p "id") found with
       | Some id when not (Jv.is_none id) -> ok id
-      | _ -> let* id = Project.create ~share:join (Jv.of_string "Shared project") [] in ok (Jv.of_jstr id)
+      | _ -> let* id = Project.create ~share:(Untyped.value join) (v "Shared project") [] in ok (Jv.of_jstr id)
     else ok (param (hash_params ()) "project") in
-  let* t = Project.open_ (if Jv.is_undefined id then Jv.null else id) in
+  let* t = Project.open_ (if Js.truthy id then Some (Jv.to_jstr id) else None) in
   the_project := Some t;
   Dom.set_prop (el "lock") "hidden" Jv.true';
   Dom.set_prop (el "lock-claim") "hidden" Jv.false';
   (* Files written by TeX kept for the next visit (see the outputs pane) *)
-  let* kept = Project.outputs t.id in
+  let* kept = Untyped.nullable_fut (Project.outputs t.id) in
   let kept = if Jv.is_none kept then Jv.obj [| "keep", Jv.obj [||]; "files", Jv.obj [||]; "over", Jv.obj [||] |] else kept in
   if Jv.is_none (Jv.get kept "over") then Jv.set kept "over" (Jv.obj [||]);
   let params = hash_params () in
@@ -110,8 +110,8 @@ let welcome () =
     ignore (Jv.call dialog "addEventListener" [| Jv.of_string "close"; Jv.callback ~arity:1 (fun _ ->
         if Jv.strict_equal (Jv.get dialog "returnValue") (Jv.of_string "blank") then
           ignore (Fut.map (function Ok id -> App_projects.open_project id | Error _ -> ())
-                    (Project.create (Jv.of_string "Untitled")
-                       [ v "main.tex", Jv.call (Jv.new' (Jv.get Jv.global "TextEncoder") [||]) "encode" [| Jv.of_string blank |] ]));
+                    (Project.create (v "Untitled")
+                       [ v "main.tex", Untyped.value @@ Jv.call (Jv.new' (Jv.get Jv.global "TextEncoder") [||]) "encode" [| Jv.of_string blank |] ]));
         Jv.undefined); Jv.obj [| "once", Jv.true' |] |]);
     ignore (Jv.call dialog "showModal" [||])
   end
@@ -128,7 +128,7 @@ let start () : unit Fut.or_error =
       App_files.replace_example := true;
       El.click (el "upload-input"));
   on "upload-input" "cancel" (fun _ -> App_files.replace_example := false);
-  let share = (project ()).share in
+  let share = Untyped.nullable (project ()).share in
   let* () =
     if Js.truthy share && App_lock.held () then App_sharing.start_shared ()
     else if not (Js.truthy share) then App_sharing.seed ()
@@ -188,7 +188,7 @@ let links () : unit Fut.or_error =
       Dom.set_prop (el "link-github") "hidden" Jv.false';
       Fut.map (function Ok () -> Ok () | Error err -> warn "github:" (Jv.of_error err); Ok ())
         (Sync.guard (fun () ->
-             let* link = Project.state ("github:" ^ Jstr.to_string id) in
+             let* link = Untyped.nullable_fut (Project.state ("github:" ^ Jstr.to_string id)) in
              if Js.truthy link then begin
                App_github.start link;
                ignore (App_github.refresh ~remote:true ());
@@ -214,7 +214,7 @@ let links () : unit Fut.or_error =
       Dom.set_prop (el "link-dropbox") "hidden" (Jv.of_bool (not (dropbox_available ())));
       Fut.map (function Ok () -> Ok () | Error err -> warn "sync:" (Jv.of_error err); Ok ())
         (Sync.guard (fun () ->
-             let* link = Project.folder id in
+             let* link = Untyped.nullable_fut (Project.folder id) in
              if Js.truthy link
              && (if Jv.strict_equal (Jv.get link "kind") (Jv.of_string "dropbox") then dropbox_available ()
                  else Folder.folder_supported ())

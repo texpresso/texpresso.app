@@ -64,7 +64,7 @@ let render_share () =
   if Js.truthy (Dom.get_prop dialog "open") then begin
     El.set_class (v "on") on dialog;
     if on then begin
-      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (project ()).share));
+      Dom.set_prop (el "share-link") "value" (Jv.of_jstr (Collab.share_link (Untyped.nullable (project ()).share)));
       let active = Jv.get (Jv.get Jv.global "document") "activeElement" in
       if not (Jv.strict_equal active (El.to_jv (el "share-name"))) then
         Dom.set_prop (el "share-name") "value" (Jv.get (Collab.get_user ()) "name");
@@ -99,7 +99,7 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   let why what = Jstr.concat [ v "\""; project.name; v "\" is now compiled with "; what;
                                v ", chosen by another person editing it." ] in
   let run f = ignore (Sync.guard f) in
-  let sh = Collab.create project project.share
+  let sh = Collab.create project (Untyped.nullable project.share)
       ~is_open:(fun path ->
           let text = Jv.call state_texts "get" [| Jv.of_jstr path |] in
           is_open path && Js.truthy text
@@ -144,7 +144,7 @@ let start_sharing () : unit Fut.or_error =
   if is_shared () || not (App_lock.held ()) then ok ()
   else begin
     flush_edits ();
-    let* () = Project.set_share (project ()) (Collab.new_share ()) in
+    let* () = Project.set_share (project ()) (Untyped.option (Collab.new_share ())) in
     let* () = start_shared ~seed:true () in
     rebind_states ();
     render_share ();
@@ -159,7 +159,7 @@ let stop_sharing () : unit Fut.or_error =
     let old = Option.get (shared ()) in
     set_shared None;
     let* () = Sync.guard (fun () -> Collab.clear old) in
-    let* () = Project.set_share (project ()) Jv.null in
+    let* () = Project.set_share (project ()) None in
     rebind_states ();
     render_share ();
     ok ()

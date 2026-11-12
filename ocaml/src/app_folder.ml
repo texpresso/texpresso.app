@@ -98,14 +98,14 @@ let message err = str (Jv.get err "message")
 let start_folder link : unit Fut.or_error =
   Option.iter Sync.stop !folder_sync;
   let dropbox = Jv.strict_equal (Jv.get link "kind") (Jv.of_string "dropbox") in
-  match if dropbox then Dropbox.remote link else Folder.remote (Jv.get link "handle") with
+  match if dropbox then Dropbox.remote (Jv.to_jstr (Jv.get link "path")) else Folder.remote (Untyped.dir (Jv.get link "handle")) with
   | exception Jv.Error err ->
     Console.warn [ Jv.of_string "sync:"; Jv.of_error err ];
     notify ~is_error:true ((Jstr.append (v "Cannot sync: ") (message (Jv.repr err))));
     ok ()
   | remote ->
     Sync.guard (fun () ->
-        let s = Sync.create (project ()) (if dropbox then link else Folder.upgrade_folder_link link) remote hooks in
+        let s = Sync.create (project ()) (if dropbox then link else Untyped.jv (Folder.upgrade_folder_link (Untyped.value link))) remote hooks in
         folder_sync := Some s;
         linked link;
         ignore (Sync.start s);
@@ -119,7 +119,7 @@ let unlink ?(quiet = false) () : unit Fut.or_error =
     Sync.stop s;
     folder_sync := None;
     linked Jv.null;
-    let* () = Project.set_folder (project ()).id Jv.null in
+    let* () = Project.set_folder (project ()).id None in
     if not quiet then notify (Jstr.concat [ v "No longer synced: the files stay in "; where; v " and in the project." ]);
     ok ()
 
@@ -178,7 +178,7 @@ let link_to link name there : unit Fut.or_error =
         ok (Jv.of_string "folder")
       else ok prefer in
     let link = Js.merge link (Jv.obj [| "base", Jv.obj [||]; "prefer", prefer |]) in
-    let* () = Project.set_folder (project ()).id link in
+    let* () = Project.set_folder (project ()).id (Untyped.option link) in
     ignore (start_folder link);
     ok ()
 
@@ -210,19 +210,18 @@ let choose_dropbox_folder () : Jv.t Fut.or_error =
     Fut.map (function
         | Ok folders ->
           if Js.Str.equal !path to_ then begin
-            let folders = Jv.to_list Fun.id folders in
             El.set_children list (List.map (fun f ->
                 let l = Dom.el "li" in
                 let b = Dom.el "button" in
                 Dom.set_prop b "type" (Jv.of_string "button");
-                Dom.set_text b (Jstr.append (v "📁 ") (str (Jv.get f "name")));
-                Dom.on' b Ev.click (fun _ -> ignore (show (Jv.to_jstr (Jv.get f "path"))));
+                Dom.set_text b (Jstr.append (v "📁 ") f.Dropbox.name);
+                Dom.on' b Ev.click (fun _ -> ignore (show f.path));
                 El.append_children l [ b ];
                 l) folders);
             if List.is_empty folders then El.set_children list [ li ~text:(v "No folders here") ]
           end
         | Error err -> El.set_children list [ li ~text:(message (Jv.repr err)) ])
-      (Sync.guard (fun () -> Dropbox.folders (Jv.of_jstr to_))) in
+      (Sync.guard (fun () -> Dropbox.folders to_)) in
   let set_onclick id f = Dom.set_prop (el id) "onclick" (Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined)) in
   set_onclick "dropbox-up" (fun () ->
       let p = !path in
@@ -233,9 +232,9 @@ let choose_dropbox_folder () : Jv.t Fut.or_error =
         let name = Js.replace (Js.re ~flags:"g" "/") ~by:"-" (Jstr.trim (Jv.to_jstr name)) in
         if not (Jstr.is_empty name) then
           ignore (Fut.map (function
-              | Ok made -> ignore (show (Jv.to_jstr made))
+              | Ok made -> ignore (show made)
               | Error err -> notify_error (Jstr.append (v "Cannot make the folder: ") (message (Jv.repr err))))
-              (Sync.guard (fun () -> Dropbox.create_folder (Jv.of_jstr (Jstr.concat [ !path; v "/"; name ])))))
+              (Sync.guard (fun () -> Dropbox.create_folder (Jstr.concat [ !path; v "/"; name ]))))
       end);
   set_onclick "dropbox-disconnect" (fun () ->
       ignore (Jv.call (El.to_jv dialog) "close" [||]);
@@ -243,7 +242,7 @@ let choose_dropbox_folder () : Jv.t Fut.or_error =
                 (Sync.guard Dropbox.disconnect)));
   Fut.await (Sync.guard Dropbox.account_name) (function
       | Ok name ->
-        Dom.set_text (el "dropbox-account") (if Js.truthy name then Jstr.append (v "Dropbox of ") (str name) else v "Dropbox")
+        Dom.set_text (el "dropbox-account") (match name with Some name -> Jstr.append (v "Dropbox of ") name | None -> v "Dropbox")
       | Error _ -> ());
   Dom.set_prop dialog "returnValue" (Jv.of_string "");
   ignore (Jv.call (El.to_jv dialog) "showModal" [||]);
@@ -271,7 +270,7 @@ let setup () =
                   ok ()
                 | Ok handle ->
                   save_edits ();
-                  let* paths = Folder.folder_paths handle in
+                  let* paths = Folder.folder_paths (Untyped.dir handle) in
                   link_to (Jv.obj [| "handle", handle |]) (str (Jv.get handle "name")) paths)));
   Dom.on' (el "link-dropbox") Ev.click (fun _ -> ignore (
       let* switching = switching_from "dropbox" in
@@ -290,7 +289,7 @@ let setup () =
               then ok ()
               else begin
                 save_edits ();
-                Fut.bind (Sync.guard (fun () -> Dropbox.dropbox_paths path)) (function
+                Fut.bind (Sync.guard (fun () -> Dropbox.dropbox_paths (Jv.to_jstr path))) (function
                     | Error err -> notify_error (Jstr.append (v "Cannot read the folder: ") (message (Jv.repr err))); ok ()
                     | Ok there ->
                       link_to (Jv.obj [| "kind", Jv.of_string "dropbox"; "path", path |])
