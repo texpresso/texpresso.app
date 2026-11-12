@@ -12,8 +12,12 @@ val v : string -> Jstr.t
 val str : Jv.t -> Jstr.t
 (** [String(x)], [`${x}`] *)
 
+val preview_document : Jv.t ref
+(** The document of the window of the preview, when detached (else null) *)
+
 val el : string -> Brr.El.t
-(** [document.getElementById(id)] (null when missing, as in JavaScript) *)
+(** [document.getElementById(id)], else in {!preview_document} (null when
+    missing, as in JavaScript) *)
 
 val decode : Jv.t -> Jstr.t
 (** UTF-8 bytes as text ([TextDecoder]) *)
@@ -175,8 +179,11 @@ val changes_untaken : bool ref
 
 (** {1 The page} *)
 
-val slide_window_open : (unit -> bool) ref
-(** Whether the slide window is open (app_preview.ml) *)
+val preview_detached : bool ref
+(** The preview is in a window of its own (app_preview.ml) *)
+
+val focus_preview_window : (unit -> unit) ref
+(** That window brought to the front *)
 
 val mark_state : string ref
 (** The state of the document shown in the header: "busy", "ok" or

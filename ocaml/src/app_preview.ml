@@ -3,7 +3,6 @@
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 let leading_dots = lazy (Js.re {|^(?:\.\/+)+|})
@@ -77,125 +76,101 @@ let load name =
   | Some path -> Fut.return (file path)
   | None -> Prefetch.get bundle_files name
 
-let current () = (preview ()).current
 let project_name () = (project ()).name
 
-(* The slide window: the page shown in the preview, drawn to fit a window of
-   its own (on a projector, while the editor stays here). Keys move between
-   slides as in the preview. *)
-module Slide_window = struct
-  type t = {
-    mutable win : Jv.t; (* null *)
-    mutable canvas : Jv.t;
-    mutable index : int;
-    mutable busy : bool;
-    mutable again : bool;
-    mutable waiting : bool;
-  }
+(* The preview detached: its pane (#preview, its bar and pages) moved to a
+   window of its own (another screen, a projector), the editor alone here.
+   The pane moves with its listeners; the stylesheets of the page are
+   copied there and the theme follows. Its button, in the bar, puts it back,
+   as closing the window does. Keys the pane does not take go to the page
+   (its shortcuts). *)
+module Detach = struct
+  let win = ref Jv.null
+  let home = ref None (* where the pane was: its parent, its next sibling *)
+  let theme_observer = ref Jv.null
 
-  let t = { win = Jv.null; canvas = Jv.null; index = -1; busy = false; again = false; waiting = false }
+  let is_open () = Js.truthy !win && not (Js.truthy (Jv.get !win "closed"))
 
-  let is_open () = Js.truthy t.win && not (Js.truthy (Jv.get t.win "closed"))
-  let index () = t.index
+  let show_state () =
+    let b = el "detach" in
+    El.set_at (v "aria-pressed") (Some (v (if !preview_detached then "true" else "false"))) b;
+    Dom.set_prop b "title" (Jv.of_string (if !preview_detached then "Put the preview back in this window"
+                                          else "Detach the preview: in a window of its own (to move to another screen or a projector)"))
 
-  let rec draw () : unit Fut.t =
-    if not (is_open ()) then Fut.return ()
-    else if t.busy then begin t.again <- true; Fut.return () end
+  let layout_changed () =
+    App_layout.apply_layout ();
+    Preview.moved (preview ());
+    ignore (G.request_animation_frame (fun _ -> ignore (Jv.call (editor ()) "requestMeasure" [||])));
+    show_state ()
+
+  let attach () =
+    if !preview_detached then begin
+      preview_detached := false;
+      if not (Jv.is_none !theme_observer) then ignore (Jv.call !theme_observer "disconnect" [||]);
+      theme_observer := Jv.null;
+      (match !home with
+       | Some (parent, next) -> ignore (Jv.call parent "insertBefore" [| El.to_jv (el "preview"); next |])
+       | None -> ());
+      preview_document := Jv.null;
+      let w = !win in
+      win := Jv.null;
+      layout_changed ();
+      if Js.truthy w && not (Js.truthy (Jv.get w "closed")) then ignore (Jv.call w "close" [||])
+    end
+
+  let focus () = if is_open () then ignore (Jv.call !win "focus" [||])
+
+  let detach () =
+    let pane = el "preview" in
+    let size k d = let x = Jv.to_int (Dom.get_prop pane k) in if x < 300 then d else x in
+    let features = Printf.sprintf "popup,width=%d,height=%d" (size "clientWidth" 800) (size "clientHeight" 900) in
+    let w = Jv.call Jv.global "open" [| Jv.of_string ""; Jv.of_string "texpresso-preview"; Jv.of_string features |] in
+    if not (Js.truthy w) then notify (v "The preview window was blocked: allow pop-ups for this site.")
     else begin
-      t.busy <- true;
-      let rec loop () : unit Fut.or_error =
-        t.again <- false;
-        let win = t.win and index = current () in
-        let pages = (viewer ()).doc.pages in
-        (* (not output yet, as TeX runs again: the preview shows the page of
-           the last run) *)
-        t.waiting <- not (index >= 0 && index < Array.length pages);
-        if t.waiting then ok ()
-        else if not (Js.truthy (Jv.get win "innerWidth")) || not (Js.truthy (Jv.get win "innerHeight")) then begin
-          (* (a window just opened may have no size yet) *)
-          ignore (G.set_timeout ~ms:100 (fun () -> ignore (draw ())));
-          ok ()
-        end else begin
-          let { Xdv.width; height } = pages.(index).size in
-          let f k = Jv.to_float (Jv.get win k) in
-          let scale = Float.min (f "innerWidth" /. width) (f "innerHeight" /. height) in
-          let dpr = let d = Jv.get win "devicePixelRatio" in if Jv.is_none d then 1. else Jv.to_float d in
-          let round x = Jv.to_float (Jv.call (Jv.get Jv.global "Math") "round" [| Jv.of_float x |]) in
-          let cw = Float.floor (width *. scale) and ch = Float.floor (height *. scale) in
-          let pixels = round (cw *. dpr), round (ch *. dpr) in
-          let* _ = Fut.map (function Ok r -> Ok r | Error e -> Error (Jv.Error.v (Jstr.v (Printexc.to_string e))))
-              (Render.render_page ~pixels (viewer ()) index t.canvas) in
-          let style = Jv.get t.canvas "style" in
-          Jv.set style "width" (Jv.of_string (Dom.px cw));
-          Jv.set style "height" (Jv.of_string (Dom.px ch));
-          t.index <- index;
-          Jv.set (Jv.get win "document") "title"
-            (Jv.of_jstr (Jstr.concat [ project_name (); v (Printf.sprintf ": slide %d / %d" (index + 1)
-                                                               (Preview.count (preview ()))) ]));
-          if t.again && is_open () then loop () else ok ()
-        end in
-      Fut.map (fun r ->
-          (match r with Error err -> Console.error [ Jv.of_string "slide window:"; Jv.of_error err ] | Ok () -> ());
-          t.busy <- false) (Sync.guard loop)
+      win := w;
+      let doc = Jv.get w "document" and here = Jv.get Jv.global "document" in
+      Jv.set doc "title" (Jv.of_jstr (Jstr.append (project_name ()) (v ": preview")));
+      let head = Jv.get doc "head" in
+      ignore (Jv.call head "replaceChildren" [||]);
+      List.iter (fun node -> ignore (Jv.call head "append" [| Jv.call node "cloneNode" [| Jv.true' |] |]))
+        (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from"
+                              [| Jv.call here "querySelectorAll" [| Jv.of_string "head style, head link[rel=stylesheet], head link[rel=icon]" |] |]));
+      (* The theme of the page *)
+      let root = Jv.get here "documentElement" in
+      let copy_theme () =
+        Jv.set (Jv.get (Jv.get doc "documentElement") "dataset") "theme" (Jv.get (Jv.get root "dataset") "theme") in
+      copy_theme ();
+      theme_observer := Jv.new' (Jv.get Jv.global "MutationObserver") [| Jv.callback ~arity:1 (fun _ -> copy_theme (); Jv.undefined) |];
+      ignore (Jv.call !theme_observer "observe" [| root; Jv.obj [| "attributes", Jv.true' |] |]);
+      let body = Jv.get doc "body" in
+      ignore (Jv.call body "replaceChildren" [||]);
+      Jv.set body "className" (Jv.of_string "preview-window");
+      (* (the layout first: the drawer button leaves the bar of the preview) *)
+      preview_detached := true;
+      App_layout.apply_layout ();
+      home := Some (Jv.get (El.to_jv pane) "parentNode", Jv.get (El.to_jv pane) "nextSibling");
+      ignore (Jv.call body "append" [| El.to_jv pane |]);
+      preview_document := doc;
+      layout_changed ();
+      let listen ev f = ignore (Jv.call w "addEventListener" [| Jv.of_string ev; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |]) in
+      listen "pagehide" (fun _ -> if Jv.strict_equal !win w then attach ());
+      listen "keydown" (fun e ->
+          let target = Jv.get e "target" in
+          let tag = Jv.to_string (Jv.get target "tagName") in
+          if not (Js.truthy (Jv.get e "defaultPrevented")) && not (List.mem tag [ "INPUT"; "SELECT"; "TEXTAREA" ]) then begin
+            let copy = Jv.new' (Jv.get Jv.global "KeyboardEvent")
+                [| Jv.of_string "keydown";
+                   Jv.obj (Array.map (fun k -> k, Jv.get e k)
+                             [| "key"; "code"; "ctrlKey"; "shiftKey"; "altKey"; "metaKey"; "repeat" |]);
+                |] in
+            Jv.set copy "bubbles" Jv.true';
+            ignore (Jv.call here "dispatchEvent" [| copy |]);
+            if Js.truthy (Jv.get copy "defaultPrevented") then ignore (Jv.call e "preventDefault" [||])
+          end);
+      ignore (Jv.call (El.to_jv (el "pages")) "focus" [| Jv.obj [| "preventScroll", Jv.true' |] |])
     end
 
-  let fullscreen () =
-    let doc = Jv.get t.win "document" in
-    if Js.truthy (Jv.get doc "fullscreenElement") then ignore (Jv.call doc "exitFullscreen" [||])
-    else begin
-      let root = Jv.get doc "documentElement" in
-      if not (Jv.is_none (Jv.get root "requestFullscreen")) then
-        ignore (Jv.call (Jv.call root "requestFullscreen" [||]) "catch" [| Jv.callback ~arity:1 (fun _ -> Jv.undefined) |])
-    end
-
-  let closed () =
-    if not (is_open ()) then begin
-      t.win <- Jv.null;
-      t.canvas <- Jv.null;
-      El.set_at (v "aria-pressed") (Some (v "false")) (el "slide-window");
-      Dom.set_prop (el "slide-window") "hidden" (Jv.of_bool (not !App_slides.slides))
-    end
-
-  (* The page shown in the preview, if it is not there yet *)
-  let show () = if is_open () && current () <> t.index then ignore (draw ())
-  (* The preview drew index again (the output changed) *)
-  let drawn index = if is_open () && index = t.index then ignore (draw ())
-  (* More of the output: the page can be drawn now, if it waited *)
-  let updated () = if is_open () && t.waiting then ignore (draw ())
-
-  let toggle () =
-    if is_open () then ignore (Jv.call t.win "close" [||])
-    else begin
-      let win = Jv.call Jv.global "open" [| Jv.of_string ""; Jv.of_string "texpresso-slides"; Jv.of_string "popup,width=960,height=600" |] in
-      if not (Js.truthy win) then notify (v "The slide window was blocked: allow pop-ups for this site.")
-      else begin
-        t.win <- win;
-        let doc = Jv.get win "document" in
-        Jv.set doc "title" (Jv.of_jstr (Jstr.append (project_name ()) (v ": slides")));
-        ignore (Jv.call (Jv.get doc "body") "replaceChildren" [||]);
-        let style = Jv.call doc "createElement" [| Jv.of_string "style" |] in
-        Jv.set style "textContent" (Jv.of_string
-                                      ("html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: default; }"
-                                       ^ " body { display: flex; align-items: center; justify-content: center; }"
-                                       ^ " canvas { display: block; background: #fff; }"));
-        ignore (Jv.call (Jv.get doc "head") "append" [| style |]);
-        t.canvas <- Jv.call doc "createElement" [| Jv.of_string "canvas" |];
-        ignore (Jv.call (Jv.get doc "body") "append" [| t.canvas |]);
-        t.index <- -1;
-        let listen ev f = ignore (Jv.call win "addEventListener" [| Jv.of_string ev; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |]) in
-        listen "resize" (fun _ -> ignore (draw ()));
-        listen "keydown" (fun e ->
-            let key = Jv.get e "key" in
-            if Jv.strict_equal key (Jv.of_string "f") || Jv.strict_equal key (Jv.of_string "F") then fullscreen ()
-            else App_slides.slide_key (Ev.of_jv e));
-        listen "dblclick" (fun _ -> fullscreen ());
-        listen "pagehide" (fun _ -> ignore (Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> closed (); Jv.undefined) |]));
-        El.set_at (v "aria-pressed") (Some (v "true")) (el "slide-window");
-        Dom.set_prop (el "slide-window") "hidden" Jv.false';
-        show ()
-      end
-    end
-
+  let toggle () = if !preview_detached then attach () else detach ()
 end
 
 (* Links of the document (hyperref): web addresses open in a new tab, others
@@ -246,24 +221,23 @@ let setup () =
         page_report := Some (G.request_animation_frame (fun _ -> page_report := None; show_downloads ())));
   let viewer = Render.create load in
   the_viewer := Some viewer;
-  Dom.on' (el "slide-window") Ev.click (fun _ -> Slide_window.toggle ());
+  Dom.on' (el "detach") Ev.click (fun _ -> Detach.toggle ());
+  focus_preview_window := Detach.focus;
   ignore (Ev.listen (Ev.Type.void (v "pagehide"))
-            (fun _ -> if Slide_window.is_open () then ignore (Jv.call Slide_window.t.win "close" [||]))
+            (fun _ -> if Detach.is_open () then ignore (Jv.call !Detach.win "close" [||]))
             (Window.as_target G.window));
   let zoom_select = el "zoom" and page_input = el "page-input" in
   let overlay () = Option.get !the_overlay in
   let preview = Preview.create (el "pages") viewer
       ~on_page:(fun current count ->
-          if not (Jv.strict_equal (Jv.get (Jv.get Jv.global "document") "activeElement") (El.to_jv page_input)) then
+          if not (Jv.strict_equal (Jv.get (Jv.get (El.to_jv page_input) "ownerDocument") "activeElement") (El.to_jv page_input)) then
             Dom.set_prop page_input "value" (Jv.of_int (current + 1));
           Dom.set_prop (el "page-count") "textContent" (Jv.of_int count);
-          hooks.send_view ();
-          Slide_window.show ())
+          hooks.send_view ())
       ~on_draw:(fun index page ->
           if index = !waiting_draw then hooks.drawn_page ();
           (* The caret moves with the page drawn *)
           Option.iter (fun page ->
-              Slide_window.drawn index;
               App_index.drawn_glyphs index page;
               if App_tags.show_cursor () && Option.is_some (App_index.tag_index ()) then App_tags.mark_cursor ();
               Overlay.drawn (overlay ()) index page;
@@ -296,5 +270,4 @@ let setup () =
       ~enabled:(fun () -> let p = Jv.get (settings ()) "predict" in Jv.is_none p || Js.truthy p) in
   the_overlay := Some overlay;
   let zoom = Jv.get (project ()).meta "zoom" in
-  if Js.truthy zoom then Preview.set_mode preview (Preview.mode_of zoom);
-  slide_window_open := Slide_window.is_open
+  if Js.truthy zoom then Preview.set_mode preview (Preview.mode_of zoom)

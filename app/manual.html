@@ -265,6 +265,12 @@ as in the text around; on a touch screen, a tap follows the link).</p>
   <li>Drag the border between two panes to resize them; double-click it for the default size.
     Sizes are remembered.</li>
   <li>To have the preview on the left, see the <a href="#settings">settings</a>.</li>
+  <li id="detach"><span class="ui">⧉</span> in the bar of the preview detaches it: the preview,
+    continuous or slides, moves to a window of its own (for another screen, or a projector), and
+    the editor takes the whole width here. Everything works there as here: clicks, links, zoom,
+    keys. <span class="ui">⧉</span> again, or closing that window, puts it back (also in
+    <span class="ui">View ▸ Preview in a window</span>). Your browser may ask you to allow
+    pop-ups first.</li>
   <li><span class="ui">Project ▸ Export PDF</span> downloads the PDF of the document, made as
     <code>xelatex</code> would (with <code>xdvipdfmx</code>): fonts embedded, links and bookmarks
     working. It is made from what the preview shows, once the last edit is compiled.
@@ -482,10 +488,9 @@ project, it changes for everyone.</p>
     <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Space</kbd>, <kbd>Home</kbd> and <kbd>End</kbd>
     move between slides.</li>
   <li><span class="ui">⛶</span> presents: the slides in full screen. <kbd>Esc</kbd> leaves.</li>
-  <li><span class="ui">⧉</span> opens the slide window: the slide of the preview, in a window of its
-    own, to move to a projector or a second screen while you keep editing here. It follows the
-    preview and shows the changes as they compile; the arrow keys move between slides there too,
-    and <kbd>F</kbd> or a double-click puts it in full screen. Pressed again, it closes the window.</li>
+  <li><span class="ui">⧉</span> detaches the preview (see <a href="#detach">below</a>): on a
+    projector, <span class="ui">⛶</span> there puts the slides in full screen while you keep editing
+    here.</li>
   <li>In the bar of the editor, a menu lists the frames of the file, and
     <span class="ui">+ Frame</span> adds one after the current frame.</li>
 </ul>
@@ -561,7 +566,7 @@ once; most are also in the <span class="ui">View</span> menu.</p>
     version and your browser's name, never your documents. On by default.</td></tr>
   <tr><td>Theme</td><td>Light, dark, or as your system. <em>Theme applies to the preview</em> (also in
     the View menu): in the dark theme, the pages are dark too, their colors inverted; the images keep
-    theirs, and the slide window and the PDF those of the document.</td></tr>
+    theirs, and the PDF those of the document.</td></tr>
   <tr><td>Compiled with</td><td>The version of TeX Live of this project. Another version may
     typeset it a little differently; for a shared project, it changes for everyone.</td></tr>
   <tr><td>Engine</td><td>XeLaTeX or LuaLaTeX, for this project (<a href="#engines">Engines</a>).</td></tr>

@@ -81,7 +81,9 @@ let apply_layout () =
   mode := (if w >= 1100. then "wide" else if w >= 700. then "compact" else "single");
   orient := (if !mode = "wide" || (!mode = "compact" && w > h) then "cols" else "rows");
   set_data "layout" !mode;
-  let panes = Jv.to_string (lget "panes") in
+  (* (the preview detached: the editor only) *)
+  let panes = if !preview_detached then "edit" else Jv.to_string (lget "panes") in
+  El.set_class (v "preview-detached") !preview_detached body;
   if !mode = "wide" then begin
     delete_data "orient";
     delete_data "view";
@@ -95,6 +97,7 @@ let apply_layout () =
       view := Some (if !mode = "single" then (if is (lget "view") "pdf" then "pdf" else "edit")
                     else Option.value ~default:"both" (str_opt (lget "view")));
     let current = Option.get !view in
+    let current = if !preview_detached && current <> "files" then "edit" else current in
     set_data "view" current;
     List.iter (fun b ->
         let bv = Option.map Jstr.to_string (Dom.data b "view") in
@@ -154,7 +157,8 @@ let set_panes panes =
 (* Show the editor or the preview, if hidden *)
 let reveal pane =
   toggle_drawer ~openning:false ();
-  if !mode = "wide" then begin
+  if !preview_detached && pane <> "edit" then !focus_preview_window ()
+  else if !mode = "wide" then begin
     let panes = Jv.to_string (lget "panes") in
     if panes <> "both" && panes <> pane then set_panes "both"
   end else if not (view_is "both" || view_is pane) then

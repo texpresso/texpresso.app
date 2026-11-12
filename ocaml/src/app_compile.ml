@@ -123,7 +123,6 @@ let schedule_render ?(delay = 16.) () =
                 if version = !finished then trim_when_quiet ();
                 if !App_slides.follow_pending then App_slides.follow ();
                 if App_tags.show_cursor () then ignore (App_tags.mark_cursor ());
-                App_preview.Slide_window.updated ();
                 Jv.of_int (Preview.count p)) |]))
           delay));
   !render_request

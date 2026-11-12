@@ -43,6 +43,11 @@
   /* --keyboard: the height of the on-screen keyboard, over the page */
   body { height: calc(100% - var(--keyboard, 0px)); margin: 0; }
   body { font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); }
+  /* The preview detached (app_preview.ml): its pane alone in a window of
+     its own; here, the editor alone */
+  body.preview-window #preview { flex: 1; }
+  body.preview-detached #panes, body.preview-detached #views [data-view=both],
+  body.preview-detached #views [data-view=pdf], body[data-layout=single] #detach { display: none; }
   button, select, input { font: inherit; }
   button { border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
   button:hover:not(:disabled) { background: var(--hover); }
@@ -749,7 +754,7 @@
       <span class="title"></span>
       <button class="icon" id="slides" aria-pressed="false" title="Slides: one slide at a time, following the frame being edited (for beamer)">▭</button>
       <button class="icon" id="present" title="Present: slides in full screen (arrows to move, Esc to leave)" hidden>⛶</button>
-      <button class="icon" id="slide-window" title="Slide window: the slide shown here, in a window of its own (to move to a projector; F or a double-click for full screen)" aria-pressed="false" hidden>⧉</button>
+      <button class="icon" id="detach" title="Detach the preview: in a window of its own (to move to another screen or a projector)" aria-pressed="false">⧉</button>
       <button class="icon" id="zoom-out" title="Zoom out">−</button>
       <select id="zoom" aria-label="Zoom">
         <option value="fit-width">Fit width</option>
@@ -860,7 +865,7 @@
       </fieldset>
       <label><input type="checkbox" name="darkPages"> Theme applies to the preview</label>
       <p class="hint">Dark, the pages take the colors of the theme, their colors inverted (not those of
-        the images). The slide window and the PDF keep those of the document.</p>
+        the images). The PDF keeps those of the document.</p>
     </details>
     <details data-topic="spelling">
       <summary>Spelling</summary>

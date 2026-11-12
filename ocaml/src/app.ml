@@ -7,7 +7,13 @@ let v = Jstr.v
 let str x = Jv.to_jstr (Jv.call Jv.global "String" [| x |])
 
 (* $(id): document.getElementById (null when missing, as in JavaScript) *)
-let el id = El.of_jv (Jv.call (Jv.get Jv.global "document") "getElementById" [| Jv.of_string id |])
+(* The document of the window of the preview, when detached (app_preview.ml):
+   the elements of its pane are there *)
+let preview_document = ref Jv.null
+let el id =
+  let e = Jv.call (Jv.get Jv.global "document") "getElementById" [| Jv.of_string id |] in
+  El.of_jv (if Jv.is_null e && not (Jv.is_null !preview_document)
+            then Jv.call !preview_document "getElementById" [| Jv.of_string id |] else e)
 
 let decoder = lazy (Jv.new' (Jv.get Jv.global "TextDecoder") [||])
 let decode bytes = Jv.to_jstr (Jv.call (Lazy.force decoder) "decode" [| bytes |])
@@ -74,8 +80,10 @@ let pending_put = Jv.new' (Jv.get Jv.global "Set") [||]
 let pending_remove = Jv.new' (Jv.get Jv.global "Set") [||]
 (* Changes sent, the engine not rolled back for them yet (app_tags.ml) *)
 let changes_untaken = ref false
-(* Whether the slide window is open (app_preview.ml) *)
-let slide_window_open = ref (fun () -> false)
+(* The preview is in a window of its own (app_preview.ml); bring that
+   window to the front *)
+let preview_detached = ref false
+let focus_preview_window = ref (fun () -> ())
 
 (* The outputs of the engine (diagnostics, log): their bytes shown *)
 let diag_shown () = Tarray.to_jv (Output.shown diag)

@@ -115,10 +115,7 @@ let where_now () : Assist_tools.where =
   let preview = preview () in
   let count = Preview.count preview in
   let on_screen = List.sort Int.compare (List.filter (fun i -> i < count) preview.visible) in
-  let slide_window =
-    let index = App_preview.Slide_window.index () in
-    if App_preview.Slide_window.is_open () && index >= 0 then Some (index + 1) else None in
-  let slides frame slide = if !App_slides.slides then Some { Assist_tools.frame; slide; slide_window } else None in
+  let slides frame slide = if !App_slides.slides then Some { Assist_tools.frame; slide } else None in
   let w : Assist_tools.where = {
     file = None; cursor = { line = 0; column = 0 }; selection = None; cursor_pages = None;
     preview = (preview.current + 1, List.map (fun i -> i + 1) on_screen, count);
