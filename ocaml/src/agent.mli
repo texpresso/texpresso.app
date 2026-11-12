@@ -11,10 +11,35 @@
 (** The tokens of a request *)
 type usage = { input : float; output : float; cached : float }
 
+(** {1 The conversation}
+
+    As the Messages API of Anthropic has it (sent as such, and in the
+    OpenAI format converted), and as kept in this browser. *)
+
+type role = User | Assistant
+
+type block =
+  | Text of Jstr.t
+  | Image of { media_type : Jstr.t; data : Jstr.t }  (** in base64 *)
+  | Tool_use of { id : Json_value.t; name : Jstr.t; input : Json_value.t }
+  (** a tool called by the model (id: as the endpoint gave it) *)
+  | Tool_result of { tool_use_id : Json_value.t; content : result_content; is_error : bool }
+  | Other of Json_value.t  (** a block of a conversation kept that is none of these, as it is *)
+and result_content = Result_text of Jstr.t | Result_blocks of block list
+
+type message = { role : role; mutable content : block list }
+
+val encode_history : message list -> Json_value.t
+(** The conversation as JSON (an array of messages). *)
+
+val decode_history : Json_value.t -> message list
+(** The converse of {!encode_history} (a message that is not one is left
+    out). *)
+
 (** What a turn calls as it goes *)
 type on = {
   text : Jstr.t -> unit;  (** the answer, as it comes *)
-  tool : name:Jstr.t -> input:Jv.t -> (Jstr.t -> bool -> unit);
+  tool : name:Jstr.t -> input:Json_value.t -> (Jstr.t -> bool -> unit);
   (** a tool called → [done_ result error], once run *)
   usage : usage -> unit;
 }
@@ -23,9 +48,7 @@ type on = {
 type t = {
   mutable system : Jstr.t;  (** the system prompt *)
   tools : Assist_tools.tool list;
-  mutable history : Jv.t;
-  (** the conversation, an array in the Anthropic format (JSON, sent and
-      stored as it is) *)
+  mutable history : message list;  (** the conversation, in order *)
   mutable no_images : bool;  (** the model takes no images *)
 }
 
@@ -34,9 +57,10 @@ val create : system:Jstr.t -> tools:Assist_tools.tool list -> t
 val reset : t -> unit
 (** An empty conversation. *)
 
-val send : t -> Jv.t -> config:Ai.config -> key:string -> model:string -> ?signal:Jv.t -> on -> unit Fut.or_error
-(** [send t content ~config ~key ~model ?signal on]: a turn, from the
-    message content ([[{ type: 'text', text }]]) to the model's answer
-    (model: its id). Fails on errors (the message says), or with an
-    AbortError when signal (an AbortSignal) aborted: the conversation stays
-    valid. *)
+val send :
+  t -> Jstr.t -> config:Ai.config -> key:string -> model:string -> ?signal:Brr.Abort.Signal.t -> on ->
+  unit Fut.or_error
+(** [send t text ~config ~key ~model ?signal on]: a turn, from the text of
+    a message of the user to the model's answer (model: its id). Fails on
+    errors (the message says), or with an AbortError when signal aborted:
+    the conversation stays valid. *)

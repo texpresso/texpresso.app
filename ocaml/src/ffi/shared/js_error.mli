@@ -12,8 +12,9 @@ val guard : (unit -> 'a Fut.or_error) -> 'a Fut.or_error
 val catch : (unit -> 'a) -> ('a, t) result
 (** [f ()], or the exception of JavaScript it raised. *)
 
-val v : Jstr.t -> t
-(** [new Error(message)] *)
+val v : ?status:int -> Jstr.t -> t
+(** [new Error(message)], with a property status if given (the status of
+    an HTTP answer). *)
 
 val get : ('a, t) result -> 'a
 (** The value, or the error raised as an exception of JavaScript (for a
@@ -36,6 +37,26 @@ val of_exn : exn -> t option
 val exn_message : exn -> string option
 (** The message of the error of JavaScript that an exception is, or None. *)
 
-val throw : name:string -> string -> 'a
-(** Throw an error of this name ("TypeError", "RangeError"...) and
-    message, as JavaScript would. *)
+val throw : ?name:Jstr.t -> Jstr.t -> 'a
+(** Throws a new Error (of that name: TypeError, RangeError...), as
+    JavaScript would. *)
+
+val raise : t -> 'a
+(** Throws it again. *)
+
+val describe : t -> Jstr.t
+(** [e.message || String(e)]: the message of any value thrown (an empty
+    message: the error as text, unlike {!message}). *)
+
+val message_opt : t -> Jstr.t option
+(** [e?.message], None when null or undefined, else as text. *)
+
+val is_abort : t -> bool
+(** [e.name === 'AbortError']: an abort (of a signal, of fetch). *)
+
+val status : t -> int option
+(** [e.status], when an integer (see {!v}). *)
+
+val throw_if_aborted : Brr.Abort.Signal.t -> unit
+(** [signal.throwIfAborted()]: throws its reason (an AbortError) once
+    aborted. *)

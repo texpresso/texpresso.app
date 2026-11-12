@@ -120,7 +120,7 @@ let ask_token ?(why = "") () : bool Fut.or_error =
       Fut.map (function
           | Ok x -> Ok x
           | Error err -> Error (if Jv.strict_equal (status err) (Jv.of_int 401) then error "GitHub refused this token" else err))
-        (Sync.guard (fun () -> Github.connect (Jv.of_jstr token))))
+        (Sync.guard (fun () -> Fut.map (Result.map Jv.of_jstr) (Github.connect token))))
       (fun () ->
          Dom.set_prop (el "github-token") "value" (Jv.of_string "");
          Dom.set_text (Option.get (Dom.query dialog ".dlg-error")) (v why))) in
@@ -140,9 +140,8 @@ let choose_repo () : Jv.t Fut.or_error =
   let defaults = ref [] in
   ignore (Fut.map (function
       | Ok repos ->
-        let repos = Jv.to_list Fun.id repos in
-        defaults := List.rev_map (fun r -> Jv.to_jstr (Jv.get r "name"), Jv.get r "branch") repos;
-        El.set_children (el "github-repos") (List.map (fun r -> option (Jv.get r "name")) repos)
+        defaults := List.rev_map (fun (r : Github.repo) -> r.name, Jv.of_jstr r.branch) repos;
+        El.set_children (el "github-repos") (List.map (fun (r : Github.repo) -> option (Jv.of_jstr r.name)) repos)
       | Error _ -> ())
       (Sync.guard Github.repos));
   let branches () =
@@ -152,7 +151,7 @@ let choose_repo () : Jv.t Fut.or_error =
        | Some (_, b) -> b | None -> Jv.of_string "its default branch");
     if Js.index_of name (v "/") >= 0 then
       ignore (Fut.map (fun r ->
-          let names = match r with Ok l -> Jv.to_list Fun.id l | Error _ -> [] in
+          let names = match r with Ok l -> List.map Jv.of_jstr l | Error _ -> [] in
           El.set_children (el "github-branches") (List.map option names))
           (Sync.guard (fun () -> Github.branches name)))
     else El.set_children (el "github-branches") [] in
@@ -163,7 +162,7 @@ let choose_repo () : Jv.t Fut.or_error =
                 (Sync.guard Github.disconnect));
       Jv.undefined));
   ignore (Fut.map (function
-      | Ok login -> set_text "github-account" (if Js.truthy login then Jstr.append (v "GitHub: ") (str login) else v "GitHub")
+      | Ok login -> let login = Js.nullable Jv.of_jstr login in set_text "github-account" (if Js.truthy login then Jstr.append (v "GitHub: ") (str login) else v "GitHub")
       | Error _ -> ())
       (Sync.guard Github.login));
   Fut.map (fun r -> Ok r) (ask_dialog dialog (fun () ->
@@ -177,23 +176,24 @@ let choose_repo () : Jv.t Fut.or_error =
                                                                  v " that the token reaches (its Repository access, on GitHub)" ])
                                   else err))
             (Sync.guard (fun () -> Github.repo_info name)) in
-        let branch = let b = value "github-branch" in if Jstr.is_empty b then Jv.get repo "branch" else Jv.of_jstr b in
+        let branch = let b = value "github-branch" in if Jstr.is_empty b then Jv.of_jstr repo.default_branch else Jv.of_jstr b in
         let dir = Js.replace slashes ~by:"" (value "github-dir") in
-        let rname = Jv.get repo "name" in
-        let* head = Github.head (Github.text rname) (Github.text branch) in
+        let rname = Jv.of_jstr repo.full_name in
+        let head_of r b = Fut.map (Result.map (Js.nullable Jv.of_jstr)) (Github.head r b) in
+        let* head = head_of (str rname) (str branch) in
         (* No such branch: made from the default one (none there: the
            repository is empty, the first commit makes it) *)
-        let* from = if Js.truthy head then ok Jv.false' else Github.head (Github.text rname) (Github.text (Jv.get repo "branch")) in
+        let* from = if Js.truthy head then ok Jv.false' else head_of (str rname) repo.default_branch in
         let* head =
           if Js.truthy from then
             if not (Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr (Jstr.concat [
-                v "Make the branch "; str branch; v " in "; str rname; v ", from "; str (Jv.get repo "branch"); v "?" ]) |]))
+                v "Make the branch "; str branch; v " in "; str rname; v ", from "; repo.default_branch; v "?" ]) |]))
             then Fut.return (Error (error ""))
             else
-              let* () = Github.create_branch (Github.text rname) (Github.text branch) from in
+              let* () = Github.create_branch (str rname) (str branch) (Jv.to_jstr from) in
               ok from
           else ok head in
-        if not (Js.truthy (Jv.get repo "push")) then
+        if not repo.push then
           notify_error (Jstr.concat [ v "The token may not push to "; str rname; v ": pulling only" ]);
         ok (Jv.obj [| "repo", rname; "branch", branch; "dir", Jv.of_jstr dir; "head", head |]))
       (fun () ->
@@ -264,11 +264,11 @@ let commit () =
             (fun message ->
                if not (Js.truthy message) then Fut.return ()
                else run "Committing" (fun () ->
-                   let* sha, files, pulled = Github.commit repo message in
+                   let* sha, files, pulled = Github.commit repo (Jv.to_jstr message) in
                    (match pulled with
                     | Some p when p.conflicts <> 0 ->
                       notify_error (Jstr.append (pulled_text (where repo) p) (v " Nothing committed yet."))
-                    | _ when not (Js.truthy sha) ->
+                    | _ when Option.is_none sha ->
                       notify (match pulled with
                           | Some p -> Jstr.append (pulled_text (where repo) p) (v ": nothing left to commit")
                           | None -> v "Nothing to commit")
@@ -322,7 +322,7 @@ let link_clicked () : unit Fut.or_error =
                 (* The first time: what the repository's files replace or join *)
                 let there = Sync.guard (fun () ->
                     if Js.truthy (g "head") then
-                      let* _, files = Github.list (Github.make (project ()) link hooks) (g "head") in
+                      let* _, files = Github.list (Github.make (project ()) link hooks) (Jv.to_jstr (g "head")) in
                       ok (List.map fst files)
                     else ok []) in
                 Fut.bind there (function

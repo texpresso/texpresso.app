@@ -263,7 +263,7 @@ let rec parse_object ?tok l (resolver : resolver option) =
              | Null -> if in_array then "" else "null"
              | Name _ | Str _ | Dict _ | Ref _ | Op _ -> "[object Object]"
              | Array a -> String.concat "," (List.map (text ~in_array:true) (Dynarray.to_list a))
-             | Dict_end | Array_end -> Js_error.throw ~name:"TypeError" "Cannot convert a Symbol value to a string" in
+             | Dict_end | Array_end -> Js_error.throw ~name:(Jstr.v "TypeError") (Jstr.v "Cannot convert a Symbol value to a string") in
            let r = Ref (Text_ref (text (Dynarray.get array (n - 2)) ^ " " ^ text (Dynarray.get array (n - 1)))) in
            Dynarray.truncate array (n - 2);
            Dynarray.add_last array r
@@ -547,4 +547,4 @@ let rec text ?(in_array = false) v = match v with
   | Null -> if in_array then "" else "null"
   | Name _ | Str _ | Dict _ | Ref _ | Op _ -> "[object Object]"
   | Array a -> String.concat "," (List.map (text ~in_array:true) (Dynarray.to_list a))
-  | Dict_end | Array_end -> Js_error.throw ~name:"TypeError" "Cannot convert a Symbol value to a string"
+  | Dict_end | Array_end -> Js_error.throw ~name:(Jstr.v "TypeError") (Jstr.v "Cannot convert a Symbol value to a string")

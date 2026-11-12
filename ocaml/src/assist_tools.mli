@@ -59,7 +59,7 @@ type pages = {
       x0, y0, x1, y1 of the page, else all of it *)
   source_at : int -> float -> float -> [ `No_tags | `Nothing | `Found of source ] Fut.or_error;
   (** the source of a point of a page *)
-  places_of : Jv.t -> Jv.t -> (int * rect list) list option Fut.or_error;
+  places_of : Json_value.t -> Json_value.t -> (int * rect list) list option Fut.or_error;
   (** [places_of path line]: where the text of a line is, page by page
       (None: no tags) *)
 }
@@ -68,20 +68,20 @@ type pages = {
 type app = {
   files : unit -> file list;
   main : unit -> Jstr.t option;  (** the main file *)
-  text : Jv.t -> Jstr.t option;  (** the text of a file as edited, or None *)
+  text : Json_value.t -> Jstr.t option;  (** the text of a file as edited, or None *)
   problems : unit -> problem list;
   log : unit -> Jstr.t;  (** the TeX log of the last run *)
   status : unit -> Jstr.t;  (** compiling, compiled or failed *)
-  edit : Jv.t -> (Jstr.t -> change list) -> (int * int) list Fut.or_error;
+  edit : Json_value.t -> (Jstr.t -> change list) -> (int * int) list Fut.or_error;
   (** [edit path changes_of] → the lines changed (from, to), once made (when
       the user does not type): [changes_of text] → the changes, offsets in
       the text then *)
-  create : Jv.t -> Jstr.t -> Jstr.t Fut.or_error;
+  create : Json_value.t -> Jstr.t -> Jstr.t Fut.or_error;
   (** [create path text] → the path made, once made (as edit) *)
   compiled : unit -> unit Fut.or_error;  (** determined once TeX is done with the text as it is *)
   where : unit -> where;
   pages : pages;
-  bundle_text : Jv.t -> Jstr.t option Fut.or_error;  (** a text file of TeX Live, by name *)
+  bundle_text : Json_value.t -> Jstr.t option Fut.or_error;  (** a text file of TeX Live, by name *)
   bundle_names : unit -> Jstr.t list Fut.or_error;  (** the files of TeX Live *)
 }
 
@@ -97,7 +97,7 @@ type tool = {
   name : string;
   description : string;
   input_schema : string;  (** JSON *)
-  run : Jv.t -> output Fut.or_error;  (** on the input of the model *)
+  run : Json_value.t -> output Fut.or_error;  (** on the input of the model *)
 }
 
 val tools : app -> tool list
