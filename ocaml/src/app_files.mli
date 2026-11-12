@@ -35,3 +35,6 @@ val project_zip : unit -> Brr.Blob.t Fut.or_error
 (** The project as a zip, with the latest edits *)
 
 val setup : unit -> unit
+
+val new_folder : unit -> unit
+(** Asks the name of a new folder (empty, kept with the project). *)

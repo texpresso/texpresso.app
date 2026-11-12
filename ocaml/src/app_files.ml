@@ -200,6 +200,7 @@ let new_folder_in dir =
   | Some path ->
     if not (List.exists (in_dir path) (paths ())) then set_folders (folders () @ [ path ]);
     render_files ()
+let new_folder () = new_folder_in Jstr.empty
 
 (* The folder of a file (or folder) moved or deleted stays, even emptied *)
 let keep_dir path =

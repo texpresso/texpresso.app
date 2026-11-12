@@ -25,6 +25,7 @@ let menus () =
      projects, as from the project's name) *)
   let file_menu () = [
     item "New file…" ~action:(click "new-file");
+    item "New folder…" ~action:App_files.new_folder;
     item "Upload files…" ~action:(click "upload");
     item "Upload a folder…" ~action:(click "upload-folder");
     item "Export PDF" ~action:(click "export-pdf") ~disabled:(disabled "export-pdf");
@@ -126,6 +127,13 @@ let menus () =
     { label = v "Document"; title = None; items = document_menu } ]
 
 let setup () =
+  (* + in the bar of the files: what adds files *)
+  ignore (Menubar.create ~f10:false (el "add-menu")
+            [ { label = v "+"; title = Some (v "Add: a new file or folder, or files from this device");
+                items = (fun () -> [ item "New file…" ~action:(click "new-file");
+                                     item "New folder…" ~action:App_files.new_folder;
+                                     item "Upload files…" ~action:(click "upload");
+                                     item "Upload a folder…" ~action:(click "upload-folder") ]) } ]);
   (* (the manual: the ? at the right, with the version) *)
   if Config.has_version () then
     El.set_prop El.Prop.title (Jstr.concat [ v "Manual (TeXpresso "; Config.version (); v ")" ]) (el "help");
