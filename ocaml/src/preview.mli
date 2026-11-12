@@ -88,6 +88,8 @@ type t = private {
   mutable scroll_place : (int * float) option;  (** the page at the top, how far down *)
   mutable observer : Jv.t;
   mutable pixel_observer : Jv.t;
+  mutable resize_observer : Jv.t;
+  mutable observe : unit -> unit;
 }
 
 (** [create container viewer ~on_page ~on_zoom ~on_link ~on_draw]: on_page
@@ -170,3 +172,7 @@ val highlight : t -> int -> Xdv.rect list -> unit
     With scroll, the preview scrolls if it is not on screen: focus, the
     rectangles to show (the caret of a selection), or rects. *)
 val mark : ?scroll:bool -> ?kind:string -> ?focus:Xdv.rect list -> t -> int option -> Xdv.rect list -> unit
+
+val moved : t -> unit
+(** The container moved to another window (the preview detached or back):
+    the observers are made again in that window. *)

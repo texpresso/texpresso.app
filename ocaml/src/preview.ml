@@ -81,6 +81,8 @@ type t = {
   mutable scroll_place : (int * float) option; (* the page at the top, how far down *)
   mutable observer : Jv.t;
   mutable pixel_observer : Jv.t;
+  mutable resize_observer : Jv.t;
+  mutable observe : unit -> unit;
 }
 
 let guard f = try f () with Jv.Error e -> Fut.return (Error e)
@@ -99,7 +101,15 @@ let remove_visible t i = t.visible <- List.filter (( <> ) i) t.visible
 let opt o k = if Jv.is_none o then Jv.undefined else Jv.get o k
 let list v = if Jv.is_none v then [] else Jv.to_list Fun.id v
 let key (recolor : recolor option) = Option.map snd recolor
-let device_pixel_ratio () = let d = Jv.get Jv.global "devicePixelRatio" in if Jv.is_none d then 1. else Jv.to_float d
+(* The window of the container: the page's, or a window of its own (the
+   preview detached, see app_preview.ml) *)
+let window_of el =
+  let w = Jv.get (Jv.get (El.to_jv el) "ownerDocument") "defaultView" in
+  if Jv.is_none w then Jv.global else w
+let device_pixel_ratio el = let d = Jv.get (window_of el) "devicePixelRatio" in if Jv.is_none d then 1. else Jv.to_float d
+let request_frame el f =
+  Jv.to_int (Jv.call (window_of el) "requestAnimationFrame" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |])
+let cancel_frame el id = ignore (Jv.call (window_of el) "cancelAnimationFrame" [| Jv.of_int id |])
 
 let set_mode t mode = t.mode <- mode
 
@@ -175,7 +185,7 @@ let resolve_scale t =
 (* The size of a page in device pixels: as observed, unless it changed since
    (the observer comes after a new zoom), else estimated *)
 let pixels_of page =
-  let dpr = device_pixel_ratio () and r = Dom.rect page.el in
+  let dpr = device_pixel_ratio page.el and r = Dom.rect page.el in
   (* (hidden, a slide drawn before it is shown: its size as laid out) *)
   let laid_out k =
     let x = Jv.to_float (Jv.apply (Jv.get Jv.global "parseFloat") [| Jv.get (Jv.get (jv page.el) "style") k |]) in
@@ -561,82 +571,94 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
     pages = Dynarray.create (); bytes = Tarray.create Tarray.Uint8 0; visible = []; current = -1; last = -1.;
     rendering = None; again = false; single = false; pending = None; recolor = None; wheel_time = 0.;
     override = None; mark_index = None; hidden = false; scroll_place = None;
-    observer = Jv.null; pixel_observer = Jv.null;
+    observer = Jv.null; pixel_observer = Jv.null; resize_observer = Jv.null;
+    observe = ignore;
   } in
   let index_of target = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| opt (Jv.get target "dataset") "index" |]) in
   let page_of target = let i = index_of target in if Float.is_integer i then page t (int_of_float i) else None in
   let ignore_schedule () = ignore (schedule t) in
 
-  (* Pages within a screen of the viewport are drawn *)
-  t.observer <- Jv.new' (Jv.get Jv.global "IntersectionObserver") [|
-      Jv.callback ~arity:1 (fun entries ->
-          List.iter (fun e ->
-              let i = int_of_float (index_of (Jv.get e "target")) in
-              if Js.truthy (Jv.get e "isIntersecting") then add_visible t i else remove_visible t i)
-            (list entries);
-          ignore_schedule ());
-      Jv.obj [| "root", jv container; "rootMargin", Jv.of_string "100% 0px" |] |];
+  (* The observers, made in the window of the container (again when it
+     moves to another window: see moved) *)
+  let observe () =
+    let win = window_of container in
+    (* Pages within a screen of the viewport are drawn *)
+    t.observer <- Jv.new' (Jv.get win "IntersectionObserver") [|
+        Jv.callback ~arity:1 (fun entries ->
+            List.iter (fun e ->
+                let i = int_of_float (index_of (Jv.get e "target")) in
+                if Js.truthy (Jv.get e "isIntersecting") then add_visible t i else remove_visible t i)
+              (list entries);
+            ignore_schedule ());
+        Jv.obj [| "root", jv container; "rootMargin", Jv.of_string "100% 0px" |] |];
 
-  (* The size of the pages in device pixels, as they are displayed: their
-     canvas has this size, so that it is not resampled (which blurs it when
-     devicePixelRatio is not an integer). Changes with the zoom of the
-     browser or the scale of the screen too. *)
-  t.pixel_observer <- Jv.new' (Jv.get Jv.global "ResizeObserver") [|
-      Jv.callback ~arity:1 (fun entries ->
-          let changed = ref false in
-          List.iter (fun e ->
-              let boxes = Jv.get e "devicePixelContentBoxSize" in
-              let box = if Jv.is_none boxes then Jv.undefined else Jv.Jarray.get boxes 0 in
-              match page_of (Jv.get e "target") with
-              | Some page when not (Jv.is_none box) ->
-                page.pixels <- Some { pw = Jv.to_float (Jv.get box "inlineSize"); ph = Jv.to_float (Jv.get box "blockSize") };
-                (match page.drawn with
-                 | Some d when not (same_pixels (Some d.drawn_pixels) (pixels_of page)) -> changed := true
-                 | _ -> ())
-              | _ -> ())
-            (list entries);
-          if !changed then ignore_schedule ()) |];
+    (* The size of the pages in device pixels, as they are displayed: their
+       canvas has this size, so that it is not resampled (which blurs it when
+       devicePixelRatio is not an integer). Changes with the zoom of the
+       browser or the scale of the screen too. *)
+    t.pixel_observer <- Jv.new' (Jv.get win "ResizeObserver") [|
+        Jv.callback ~arity:1 (fun entries ->
+            let changed = ref false in
+            List.iter (fun e ->
+                let boxes = Jv.get e "devicePixelContentBoxSize" in
+                let box = if Jv.is_none boxes then Jv.undefined else Jv.Jarray.get boxes 0 in
+                match page_of (Jv.get e "target") with
+                | Some page when not (Jv.is_none box) ->
+                  page.pixels <- Some { pw = Jv.to_float (Jv.get box "inlineSize"); ph = Jv.to_float (Jv.get box "blockSize") };
+                  (match page.drawn with
+                   | Some d when not (same_pixels (Some d.drawn_pixels) (pixels_of page)) -> changed := true
+                   | _ -> ())
+                | _ -> ())
+              (list entries);
+            if !changed then ignore_schedule ()) |];
 
-  (* Without that observer (Safari), a new devicePixelRatio *)
-  let rec watch_ratio () =
-    let media = Jv.call Jv.global "matchMedia"
-        [| Jv.of_string ("(resolution: " ^ Js.num_str (device_pixel_ratio ()) ^ "dppx)") |] in
-    ignore (Jv.call media "addEventListener"
-              [| Jv.of_string "change";
-                 Jv.callback ~arity:1 (fun _ -> watch_ratio (); ignore_schedule ());
-                 Jv.obj [| "once", Jv.true' |] |]) in
-  watch_ratio ();
+    (* Without that observer (Safari), a new devicePixelRatio *)
+    let rec watch_ratio () =
+      let media = Jv.call win "matchMedia"
+          [| Jv.of_string ("(resolution: " ^ Js.num_str (device_pixel_ratio container) ^ "dppx)") |] in
+      ignore (Jv.call media "addEventListener"
+                [| Jv.of_string "change";
+                   Jv.callback ~arity:1 (fun _ -> if window_of container == win then (watch_ratio (); ignore_schedule ()));
+                   Jv.obj [| "once", Jv.true' |] |]) in
+    watch_ratio ();
 
-  (* The layout follows at the next frame: in the observer, pages made
-     taller by fit-width bring a scrollbar, which narrows the container
-     again in the same frame (a loop the browser complains about). Hidden
-     (the editor only), the container loses its scroll position: shown
-     again, the place kept by track_page is restored, once laid out (until
-     then, pages have their former sizes: not tracked) *)
-  let width = ref (num container "clientWidth") and height = ref (num container "clientHeight") in
-  let frame = ref 0 in
-  let resize = Jv.new' (Jv.get Jv.global "ResizeObserver") [|
-      Jv.callback ~arity:1 (fun _ ->
-          if num container "clientHeight" = 0. then t.hidden <- true;
-          G.cancel_animation_frame !frame;
-          frame := G.request_animation_frame (fun _ ->
-              if not (num container "clientWidth" = !width && num container "clientHeight" = !height) then begin
-                width := num container "clientWidth";
-                height := num container "clientHeight";
-                if !height <> 0. then begin
-                  (match t.mode with Fit_width | Fit_page -> relayout t | Scale _ -> ());
-                  if t.hidden then begin
-                    t.hidden <- false;
-                    Option.iter (fun (index, fraction) ->
-                        Option.iter (fun page ->
-                            set_num container "scrollTop" (offset_top page.el +. fraction *. offset_height page.el))
-                          (page t index))
-                      t.scroll_place;
-                    track_page t
+    (* The layout follows at the next frame: in the observer, pages made
+       taller by fit-width bring a scrollbar, which narrows the container
+       again in the same frame (a loop the browser complains about). Hidden
+       (the editor only), the container loses its scroll position: shown
+       again, the place kept by track_page is restored, once laid out (until
+       then, pages have their former sizes: not tracked) *)
+    let width = ref (num container "clientWidth") and height = ref (num container "clientHeight") in
+    let frame = ref 0 in
+    t.resize_observer <- Jv.new' (Jv.get win "ResizeObserver") [|
+        Jv.callback ~arity:1 (fun _ ->
+            if num container "clientHeight" = 0. then t.hidden <- true;
+            cancel_frame container !frame;
+            frame := request_frame container (fun _ ->
+                if not (num container "clientWidth" = !width && num container "clientHeight" = !height) then begin
+                  width := num container "clientWidth";
+                  height := num container "clientHeight";
+                  if !height <> 0. then begin
+                    (match t.mode with Fit_width | Fit_page -> relayout t | Scale _ -> ());
+                    if t.hidden then begin
+                      t.hidden <- false;
+                      Option.iter (fun (index, fraction) ->
+                          Option.iter (fun page ->
+                              set_num container "scrollTop" (offset_top page.el +. fraction *. offset_height page.el))
+                            (page t index))
+                        t.scroll_place;
+                      track_page t
+                    end
                   end
-                end
-              end)) |] in
-  ignore (Jv.call resize "observe" [| jv container |]);
+                end)) |];
+    ignore (Jv.call t.resize_observer "observe" [| jv container |]);
+    Dynarray.iter (fun page ->
+        ignore (Jv.call t.observer "observe" [| jv page.el |]);
+        try ignore (Jv.call t.pixel_observer "observe" [| jv page.el; Jv.obj [| "box", Jv.of_string "device-pixel-content-box" |] |])
+        with Jv.Error _ -> ())
+      t.pages in
+  t.observe <- observe;
+  observe ();
 
   Dom.on' ~opts:(Ev.listen_opts ~passive:true ()) container Ev.scroll (fun _ -> track_page t);
 
@@ -705,7 +727,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
                               "clientY", Jv.of_float ((cy a +. cy b) /. 2.) |];
         if not p.frame then begin
           p.frame <- true;
-          ignore (G.request_animation_frame (fun _ ->
+          ignore (request_frame container (fun _ ->
               match !pinch with
               | None -> ()
               | Some p ->
@@ -725,3 +747,13 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
   Dom.on' container (event "touchend") end_pinch;
   Dom.on' container (event "touchcancel") end_pinch;
   t
+
+(* The container moved to another window (the preview detached or back):
+   observers of that window, its devicePixelRatio *)
+let moved t =
+  List.iter (fun o -> if not (Jv.is_none o) then ignore (Jv.call o "disconnect" [||]))
+    [ t.observer; t.pixel_observer; t.resize_observer ];
+  t.visible <- [];
+  Dynarray.iter (fun page -> page.pixels <- None) t.pages;
+  t.observe ();
+  ignore (schedule ~resized:true t)

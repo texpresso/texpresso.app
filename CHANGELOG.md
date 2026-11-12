@@ -7,6 +7,16 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The preview detaches into a window of its own**, continuous or
+  slides (⧉ in its bar, or View ▸ Preview in a window): for a second
+  screen or a projector (⛶ there for full screen), the editor taking the
+  whole width here. The pane moves as it is, with its listeners: clicks,
+  links, zoom, keys and the menu work there; the preview's observers and
+  its devicePixelRatio are those of the window it is in
+  (`Preview.moved`), and `App.el` finds its elements there. ⧉ again, or
+  closing the window, puts it back. It replaces the slide window (one
+  slide drawn again in a popup), which kept the document's colors in a
+  dark theme: the detached preview follows the setting.
 - **The engine needs JSPI.** Without it, the worker ran the engine
   without suspending: each change compiled the whole document again, files
   were downloaded with synchronous requests, and the page had to be

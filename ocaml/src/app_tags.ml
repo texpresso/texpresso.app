@@ -386,6 +386,10 @@ let client e = Jv.to_float (Jv.get e "clientX"), Jv.to_float (Jv.get e "clientY"
 let preview_menu = lazy (Dom.el "div")
 let menu_page = ref 0
 let close_preview_menu () = Dom.set_prop (Lazy.force preview_menu) "hidden" Jv.true'
+(* The documents the menu was shown in: the page's, the window of the
+   preview detached (a WeakSet), their clicks outside closing it *)
+let menu_documents = lazy (Jv.new' (Jv.get Jv.global "WeakSet") [||])
+let menu_document_ref = ref (fun (_ : Jv.t) -> ())
 
 (* A right click outside the selection first puts the caret there, as in
    the editor. Over a link, or without a text file, the browser's menu. *)
@@ -408,6 +412,10 @@ let open_preview_menu e =
         let text = not (Jstr.is_empty (selected_text ())) and read_only = Js.truthy (Jv.get (Jv.get ed "state") "readOnly") in
         menu_page := (match point_at x y with Some (index, _, _) -> index | None -> preview.current);
         let menu = Lazy.force preview_menu in
+        (* (in the window of the preview) *)
+        let doc = Jv.get (Jv.get e "target") "ownerDocument" in
+        !menu_document_ref doc;
+        let win = Jv.get doc "defaultView" in
         List.iter (fun b ->
             let action = Option.map Jstr.to_string (Dom.data b "action") in
             let disabled = match action with
@@ -419,7 +427,7 @@ let open_preview_menu e =
           (Dom.query_all menu "button");
         Dom.set_prop menu "hidden" Jv.false';
         let w = num (Dom.get_prop menu "offsetWidth") and h = num (Dom.get_prop menu "offsetHeight") in
-        let iw = num (Jv.get Jv.global "innerWidth") and ih = num (Jv.get Jv.global "innerHeight") in
+        let iw = num (Jv.get win "innerWidth") and ih = num (Jv.get win "innerHeight") in
         let cx = x and cy = y in
         let px f = Jv.of_jstr (Jstr.append (str (Jv.of_float f)) (v "px")) in
         let style = Jv.get (El.to_jv menu) "style" in
@@ -603,14 +611,21 @@ let setup () =
     [ "Check the layout of this page with AI", (fun () ->
           Printf.sprintf "Check the layout of page %d: is anything wrong (overfull lines, overflowing content, bad breaks, misplaced figures)? Say what, and how to fix it." (!menu_page + 1));
       "Explain the selection with AI", (fun () -> "Explain the selected text.") ];
-  El.append_children (Document.body G.document) [ menu ];
-  listen ~options:Jv.true' (Jv.get Jv.global "document") "pointerdown" (fun e ->
-      if not (Js.truthy (Dom.get_prop menu "hidden")) && not (Jv.to_bool (Jv.call (El.to_jv menu) "contains" [| Jv.get e "target" |])) then
-        close_preview_menu ());
+  let in_document doc =
+    if not (Jv.strict_equal (Jv.get (El.to_jv menu) "ownerDocument") doc) then ignore (Jv.call (Jv.get doc "body") "append" [| El.to_jv menu |]);
+    let documents = Lazy.force menu_documents in
+    if not (Js.truthy (Jv.call documents "has" [| doc |])) then begin
+      ignore (Jv.call documents "add" [| doc |]);
+      listen ~options:Jv.true' doc "pointerdown" (fun e ->
+          if not (Js.truthy (Dom.get_prop menu "hidden")) && not (Jv.to_bool (Jv.call (El.to_jv menu) "contains" [| Jv.get e "target" |])) then
+            close_preview_menu ())
+    end in
+  menu_document_ref := in_document;
+  in_document (Jv.get Jv.global "document");
   listen (El.to_jv menu) "keydown" (fun e ->
       let items = Dom.query_all menu "button:not(:disabled)" in
       let n = List.length items in
-      let active = Jv.get (Jv.get Jv.global "document") "activeElement" in
+      let active = Jv.get (Jv.get (El.to_jv menu) "ownerDocument") "activeElement" in
       let rec index i = function [] -> -1 | x :: r -> if strict (El.to_jv x) active then i else index (i + 1) r in
       let i = index 0 items in
       match Jv.to_string (Jv.get e "key") with

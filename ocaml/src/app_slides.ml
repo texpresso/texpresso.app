@@ -125,8 +125,6 @@ let update_slides () =
     slides := on;
     El.set_at (v "aria-pressed") (Some (v (if on then "true" else "false"))) (el "slides");
     Dom.set_prop (el "present") "hidden" (Jv.of_bool (not on));
-    Dom.set_prop (el "slide-window") "hidden"
-      (Jv.of_bool (not on && not (!slide_window_open ())));
     let preview = preview () in
     Preview.set_single preview on;
     let zoom = Jv.get (meta ()) "zoom" in
@@ -172,11 +170,12 @@ let setup () =
                   [| Jv.callback ~arity:1 (fun _ -> Jv.call pages "focus" [||]); Jv.callback ~arity:1 (fun _ -> Jv.undefined) |]));
   (* A click on a slide leaves the focus in the editor (to type at the
      place clicked), whose PageUp/PageDown move between slides (see
-     slide_page). Without the editor, the preview takes the focus: arrows,
-     PageUp/PageDown, Space, Home and End move between slides. *)
+     slide_page). Without the editor, or in a window of its own, the preview
+     takes the focus: arrows, PageUp/PageDown, Space, Home and End move
+     between slides. *)
   Dom.on' (el "pages") Ev.click (fun _ ->
       if !slides then
-        if source_hidden () then ignore (Jv.call (El.to_jv (el "pages")) "focus" [| Jv.obj [| "preventScroll", Jv.true' |] |])
+        if source_hidden () || !preview_detached then ignore (Jv.call (El.to_jv (el "pages")) "focus" [| Jv.obj [| "preventScroll", Jv.true' |] |])
         else ignore (Jv.call (editor ()) "focus" [||]));
   Dom.on' (el "pages") Ev.keydown (fun e -> if !slides then slide_key e);
   Dom.on' (el "frames") Ev.change (fun _ ->

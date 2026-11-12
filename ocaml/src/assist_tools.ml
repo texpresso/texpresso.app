@@ -163,7 +163,7 @@ type source = { source_path : Jstr.t; line : int; column : int }
 (* Where the user is (pages and slides from 1; cursor_pages None: unknown) *)
 type place = { line : int; column : int }
 type frame = { number : int; title : Jstr.t option; from : int; to_ : int }
-type slides = { frame : frame option; slide : int option; slide_window : int option }
+type slides = { frame : frame option; slide : int option }
 type where = {
   file : Jstr.t option;
   cursor : place;
@@ -226,7 +226,7 @@ let where_text w =
     add [ v "Preview: page "; int page; v " of "; int count; v " shown";
           (if List.length on_screen > 1 then cat [ v " (on screen: "; list on_screen; v ")" ] else Jstr.empty); v "." ]
   else add [ v "Preview: no pages yet." ];
-  Option.iter (fun { frame; slide; slide_window } ->
+  Option.iter (fun { frame; slide } ->
       add [ v "The document is slides (beamer): a page is a slide.";
             (match frame with
              | Some f -> cat [ v " The cursor is in frame "; int f.number;
@@ -235,8 +235,7 @@ let where_text w =
              | None -> Jstr.empty);
             (match slide with
              | Some s -> cat [ v (if Option.is_some frame then ", " else " The cursor is "); v "on slide "; int s; v "." ]
-             | None -> if Option.is_some frame then v "." else Jstr.empty);
-            (match slide_window with Some s -> cat [ v " The slide window shows slide "; int s; v "." ] | None -> Jstr.empty) ])
+             | None -> if Option.is_some frame then v "." else Jstr.empty) ])
     w.slides;
   Jstr.concat ~sep:(v "\n") (Dynarray.to_list out)
 

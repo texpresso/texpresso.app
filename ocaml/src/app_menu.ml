@@ -95,7 +95,7 @@ let menus () =
       item "Fit width" ~action:(set_zoom "fit-width");
       item "Fit page" ~action:(set_zoom "fit-page");
       item "Slides (one at a time)" ~checked:(pressed "slides") ~action:(click "slides");
-      item "Slide window" ~checked:(App_preview.Slide_window.is_open ()) ~action:(click "slide-window");
+      item "Preview in a window" ~checked:!preview_detached ~action:(click "detach");
       Menubar.Separator;
       item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_setting "cursor" (Jv.of_bool (not (cursor ()))));
       item "Theme" ~submenu:(List.map (fun (value, label) ->

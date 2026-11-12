@@ -39,7 +39,7 @@ type place = { line : int; column : int }
 type frame = { number : int; title : Jstr.t option; from : int; to_ : int }
 
 (** The slides the cursor is on and the slide window shows *)
-type slides = { frame : frame option; slide : int option; slide_window : int option }
+type slides = { frame : frame option; slide : int option }
 
 type where = {
   file : Jstr.t option;  (** the file in the editor (None: no text file) *)

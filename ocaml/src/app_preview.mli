@@ -2,7 +2,7 @@
     of the project, else of the bundle (downloaded ahead: prefetch.ml), the
     pages in the preview (preview.ml), the overlay of the edits not compiled
     yet (overlay.ml), the downloads shown next to the status mark, the links
-    of the document, and the slide window. The viewer, the preview and the
+    of the document, and the preview detached. The viewer, the preview and the
     overlay are App's ({!App.the_viewer}, {!App.the_preview},
     {!App.the_overlay}). *)
 
@@ -27,17 +27,12 @@ val show_downloads : unit -> unit
 (** The downloads of the worker and of the renderer, next to the status
     mark *)
 
-(** The slide window: the page shown in the preview, drawn to fit a window
-    of its own (on a projector, while the editor stays here). Keys move
-    between slides as in the preview. *)
-module Slide_window : sig
+(** The preview detached: its pane in a window of its own (another
+    screen, a projector), the editor alone here; back when that window
+    closes. *)
+module Detach : sig
   val is_open : unit -> bool
-
-  val index : unit -> int
-  (** The page it shows (-1: none yet) *)
-
-  val updated : unit -> unit
-  (** The output changed: the page drawn again if it waited for it *)
+  val toggle : unit -> unit
 end
 
 val page_colors : unit -> unit
