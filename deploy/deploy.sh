@@ -69,11 +69,6 @@
 #                   of its host name)
 #   ZONE_ID         id of the zone of DATA_URL: setup then connects the
 #                   bucket to that domain (otherwise, do it in the dashboard)
-#   EXTRA_ORIGINS   other origins allowed to read the bucket, e.g.
-#                   "http://localhost:8000" to try a local app on it.
-#                   setup adds them, and the app's, to the origins already
-#                   allowed (those of another deployment on the bucket)
-#   CORS_REPLACE    set: setup allows only these, removing the others
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
 #   ENGINE_BUILD    the engine build to deploy (default: build/engine/retcon,
 #                   engine/Makefile)
@@ -164,8 +159,6 @@ RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/retcon}
 OUT=${OUT:-$REPO/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
-EXTRA_ORIGINS=${EXTRA_ORIGINS:-}
-CORS_REPLACE=${CORS_REPLACE:-}
 ZONE_ID=${ZONE_ID:-}
 
 # https://example.com/tex/ → origin https://example.com, host example.com, path tex
@@ -380,27 +373,15 @@ setup() {
   say "bucket $BUCKET"
   $WRANGLER r2 bucket info "$BUCKET" > /dev/null 2>&1 || $WRANGLER r2 bucket create "$BUCKET"
 
-  # The origins already allowed stay (another deployment on this bucket,
-  # e.g. a test one: deploy/README.md), unless CORS_REPLACE is set
-  kept=
-  if [ -z "$CORS_REPLACE" ]; then
-    if listed=$($WRANGLER r2 bucket cors list "$BUCKET" 2>&1); then
-      kept=$(printf '%s\n' "$listed" | sed 's/\x1b\[[0-9;]*m//g' |
-        sed -n 's/^ *allowed_origins: *//p' | tr ',' '\n' | tr -d ' ' | grep -E '^https?://' || true)
-    elif ! printf '%s\n' "$listed" | grep -qiE 'no CORS|not exist|not found|10059'; then
-      printf '%s\n' "$listed" >&2
-      echo "$0: cannot read the CORS rules of $BUCKET, to keep their origins (CORS_REPLACE=1: replace them)" >&2
-      return 1
-    fi
-  fi
-  # (an origin is a scheme and a host: a path given, e.g. that of an app,
-  # would match no request, it is dropped)
-  all=$(for o in $ORIGIN $EXTRA_ORIGINS $kept; do echo "$o"; done |
-    sed -E 's|^(https?://[^/]+).*|\1|' | awk '!seen[$0]++')
-  say "CORS: $(echo $all) may read the bucket"
-  origins=$(for o in $all; do printf '"%s",' "$o"; done)
+  # Any origin may read it: its files are public and immutable, and
+  # besides the app (its deployments, a local copy) the VS Code extension
+  # reads them from its webview, whose origin is vscode-webview://ID (an
+  # ID per installation) or https://HASH.vscode-cdn.net (vscode.dev),
+  # which no list of origins can name. One answer for all ('*', not the
+  # origin echoed) is also one copy in the data host's cache.
+  say "CORS: any origin may read the bucket"
   cat > "$OUT/cors.json" <<EOF
-{ "rules": [ { "allowed": { "origins": [${origins%,}], "methods": ["GET", "HEAD"] },
+{ "rules": [ { "allowed": { "origins": ["*"], "methods": ["GET", "HEAD"] },
                "maxAgeSeconds": 86400 } ] }
 EOF
   $WRANGLER r2 bucket cors set "$BUCKET" --file "$OUT/cors.json" --force
@@ -1044,13 +1025,13 @@ check() {
     c=$(printf '%s\n' "$h" | header cf-cache-status)
     before=$fail fail=0
     [ "$e" = br ] || ko "$name: Content-Encoding '$e', expected br"
-    if [ "$a" != "$ORIGIN" ] && [ "$a" != '*' ]; then
-      ko "$name: Access-Control-Allow-Origin '$a', expected $ORIGIN"
+    if [ "$a" != '*' ]; then
+      ko "$name: Access-Control-Allow-Origin '$a', expected *"
       # The bucket allows it, but the edge cached its answer to this origin
       # from before (files are cached by Origin, for a year)
       if [ "$c" = HIT ] && [ "$(get -H 'Accept-Encoding: br' -H "Origin: $ORIGIN" "$1?cors-check=$$" |
-                             header access-control-allow-origin)" = "$ORIGIN" ]; then
-        echo "     the bucket allows $ORIGIN, but the cache kept an answer from before setup:"
+                             header access-control-allow-origin)" = '*' ]; then
+        echo "     the bucket allows any origin, but the cache kept an answer from before setup:"
         echo "     purge the cache of $(printf '%s\n' "$DATA_URL" | sed -E 's|^https?://([^/]+).*|\1|') (deploy/README.md, \"When something fails\")"
       fi
     fi
@@ -1135,7 +1116,6 @@ release() {
   DATABASE_NAME   ${DATABASE_NAME:-(none: no feedback form)}${DATABASE_ID:+ ($DATABASE_ID)}
   WORKER_NAME     $WORKER_NAME (zone $ZONE)
   ZONE_ID         ${ZONE_ID:-(not set)}
-  EXTRA_ORIGINS   ${EXTRA_ORIGINS:-(none)}
   ENGINE_BUILD    $ENGINE_BUILD
   OUT             $OUT
   WRANGLER        $WRANGLER
@@ -1205,7 +1185,7 @@ EOF
     echo "  $WORKER_NAME serves all of $APP_HOST, $SITE_WORKER_NAME all of $SITE_HOST: if $SITE_HOST is the custom domain"
     echo "  of another Worker (the app's, before it had a host of its own), wrangler asks to move it: yes (deploy/README.md)"
     [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/: the page bringing the projects of each browser to $APP_URL (site/moved/)"
-    echo "  setup again: the bucket must let $ORIGIN read it (CORS)"
+    echo "  setup again, if the bucket does not let any origin read it yet (CORS)"
   fi
 
   case " $BUNDLES " in *" $DEFAULT_BUNDLE "*) ;; *) bad "DEFAULT_BUNDLE $DEFAULT_BUNDLE is not one of BUNDLES" ;; esac

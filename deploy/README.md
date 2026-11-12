@@ -89,10 +89,14 @@ In this repository, `.gitignore` ignores `*.conf` (but the example) and
        deploy/deploy.sh my.conf setup
 
    This creates the bucket and sets its CORS policy: GET and HEAD from
-   the app's origin and `EXTRA_ORIGINS`, added to the origins already
-   allowed (those of another deployment on the bucket, see "A test
-   deployment"; `CORS_REPLACE=1` allows only these). The app reads the bucket with
-   fetch, from another origin: it needs CORS. With `ZONE_ID`
+   any origin (`Access-Control-Allow-Origin: *`). The app reads the
+   bucket with fetch, from another origin: it needs CORS. Any origin,
+   because its files are public and immutable, and are read from several:
+   each deployment of the app, a local copy, and the VS Code extension,
+   whose webview's origin is `vscode-webview://ID`, an ID per
+   installation, or `https://HASH.vscode-cdn.net` on vscode.dev (no list
+   can name them). One answer for all is also one copy of each file in
+   the data host's cache, which keeps answers by `Origin`. With `ZONE_ID`
    set, it also connects `DATA_URL`'s host to the bucket. Without
    `ZONE_ID`, do that in the dashboard: R2 > bucket > Settings > Custom
    Domains > Add.
@@ -347,10 +351,8 @@ at the top of the repository, is one (`preprod.texpresso.app`), for the
 last try of a release as it will be in production, `test.conf` staying
 for experiments.
 
-`setup` adds the test origin to the bucket's CORS policy, keeping
-production's (and production's `setup` keeps the test's). To remove an
-origin: `CORS_REPLACE=1 deploy/deploy.sh my.conf setup`, which allows
-only that configuration's own (`APP_URL`, `EXTRA_ORIGINS`).
+The bucket lets any origin read it, so a test deployment needs nothing
+more for it.
 
 ## Installing and offline
 
@@ -680,8 +682,7 @@ behind.
 
 ## Trying it locally
 
-`EXTRA_ORIGINS="http://localhost:8000"` in the configuration (then
-`setup` again) lets a local copy read the bucket. To use it, copy the
+A local copy can read the bucket (it allows any origin). To use it, copy the
 `bundles` of the deployed `config.js` (`build/deploy/app/assets/`)
 into `app/config.js`.
 
@@ -690,14 +691,12 @@ into `app/config.js`.
 - **"FAIL ... Content-Encoding"** on data: the object was uploaded without
   `Content-Encoding: br`. Run `bundle` again, or check that nothing (e.g.
   a Transform Rule) changes the headers.
-- **"FAIL ... Access-Control-Allow-Origin"**: the CORS policy does not
-  include the app's origin. Run `setup` again after fixing `APP_URL` or
-  `EXTRA_ORIGINS`. `setup` keeps the origins already allowed, so a wrong
-  one stays until `CORS_REPLACE=1 deploy/deploy.sh my.conf setup`.
-  If `check` adds that the bucket allows the origin but the cache kept an
+- **"FAIL ... Access-Control-Allow-Origin"**: the CORS policy is not `*`
+  (a bucket set up before it was): run `setup` again.
+  If `check` adds that the bucket allows any origin but the cache kept an
   answer from before setup: the data host's files are cached by `Origin`,
-  for a year, and a request from the new origin before `setup` (e.g. a
-  `check`) left one without the header. Purge that host's cache: the
+  for a year, with the header of the policy of then (an origin named, or
+  none). Purge that host's cache: the
   domain > Caching > Configuration > Custom Purge > Hostname, e.g.
   `data.example.com`. Production's cached files are fetched again from
   the bucket once (no egress fees).
