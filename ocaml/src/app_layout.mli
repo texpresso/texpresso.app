@@ -6,9 +6,20 @@
     one above the other in portrait. Also: the keys of on-screen
     keyboards. *)
 
-val l : unit -> Jv.t
-(** The layout saved (JSON: sidebar, split, splitRows, bottom, view, panes,
-    filesHidden, side) *)
+(** The layout saved (as JSON: sidebar, split, splitRows, bottom, view,
+    panes, filesHidden, side) *)
+
+val panes : unit -> string
+(** Its panes: "edit", "both" or "pdf" *)
+
+val files_hidden : unit -> bool
+(** Whether the files are folded away (wide) *)
+
+val side_is : string -> bool
+(** Whether the side tab shown last is this one ("files", "outline") *)
+
+val set_side : Jstr.t -> unit
+(** The side tab shown (saved with {!save_layout}) *)
 
 val save_layout : unit -> unit
 
@@ -41,5 +52,5 @@ val set_keyboard : float -> unit
     above it, with a bar of the keys TeX needs, which it hides (\ \{ \}
     $...) *)
 
-val setup : unit -> Jv.t
+val setup : unit -> unit
 (** The layout set up: the one saved *)

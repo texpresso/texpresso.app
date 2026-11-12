@@ -54,9 +54,9 @@ let group_at state pos =
     while not !stop && !from > 0 do
       let j = !from - 1 in
       let j = if j > 0 && Js.test surrogate (unit_at j) then j - 1 else j in
-      if not (strict (kind_of j) k) then stop := true else from := j
+      if not (Jv.strict_equal (kind_of j) k) then stop := true else from := j
     done;
-    while !to_ < len && strict (kind_of !to_) k do to_ := !to_ + Jv.to_int (Jv.get (char_at !to_) "length") done;
+    while !to_ < len && Jv.strict_equal (kind_of !to_) k do to_ := !to_ + Jv.to_int (Jv.get (char_at !to_) "length") done;
     from0 + !from, from0 + !to_
   end
 
@@ -76,7 +76,7 @@ let run_key names =
       List.exists (fun b ->
           let k = Jv.get b platform in
           let k = if Js.truthy k then k else Jv.get b "key" in
-          List.exists (fun n -> strict k (Jv.of_string n)) names
+          List.exists (fun n -> Jv.strict_equal k (Jv.of_string n)) names
           && (let run = Jv.get b "run" in not (Jv.is_none run) && Js.truthy (Jv.apply run [| ed |])))
         (Jv.to_list Fun.id bindings))
     (Jv.to_list Fun.id (Jv.call (Jv.get ed "state") "facet" [| Cm_jv.get "keymap" |]))

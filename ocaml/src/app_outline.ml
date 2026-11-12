@@ -2,12 +2,11 @@
 
 open Brr
 open App
-open App_jv
 
 let typing_idle_ms = 300. (* as in worker.ml *)
 let engine_held = ref false
 
-type task = { mutable timer : Jv.t; mutable wait : unit -> unit }
+type task = { mutable timer : G.timer_id option; mutable wait : unit -> unit }
 (* key → task, in the order of a Map *)
 let idle_tasks : (string * task) list ref = ref []
 let has_task key = List.exists (fun (k, _) -> String.equal k key) !idle_tasks
@@ -18,12 +17,13 @@ let delete_task key =
   let rec remove = function [] -> [] | (k, _) :: l when String.equal k key -> l | x :: l -> x :: remove l in
   idle_tasks := remove !idle_tasks
 
-let set_timeout ms f = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_float ms |]
-let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
+(* (setTimeout takes whole milliseconds) *)
+let set_timeout ms f = Some (G.set_timeout ~ms:(int_of_float ms) f)
+let clear_timeout t = Option.iter G.stop_timer t
 
 let when_idle key fn =
   if not (has_task key) then begin
-    let task = { timer = Jv.null; wait = ignore } in
+    let task = { timer = None; wait = ignore } in
     task.wait <- (fun () ->
         clear_timeout task.timer;
         let left = if !engine_held then Float.infinity else !last_edit +. typing_idle_ms -. performance_now () in
@@ -48,44 +48,44 @@ let outline = Outline.create ()
 let outline_shown : shown list ref = ref [] (* the entries shown *)
 let outline_done : Outline.entry list ref = ref [] (* those of the last whole run *)
 let outline_key = ref ""
-let visible () = not (Js.truthy (Dom.get_prop (el "outline") "hidden"))
+let visible () = not (El.prop El.Prop.hidden (el "outline"))
 let done_pending = ref false
 
-let entry_js (e : Outline.entry) =
-  Jv.obj [| "level", Jv.of_int e.level; "kind", Jv.of_string e.kind; "file", Jv.of_jstr e.file;
-            "line", Jv.of_int e.line; "column", Jv.of_int e.column; "title", Jv.of_jstr e.title |]
-let shown_js s = let o = entry_js s.entry in if s.stale then Jv.set o "stale" Jv.true'; o
+let entry_json (e : Outline.entry) =
+  Json_value.(obj [ "level", of_int e.level; "kind", of_string e.kind; "file", of_jstr e.file;
+                    "line", of_int e.line; "column", of_int e.column; "title", of_jstr e.title ])
+let shown_json s = let o = entry_json s.entry in if s.stale then Json_value.set o "stale" (Json_value.of_bool true); o
 
-let editor_doc () = Jv.get (Jv.get (editor ()) "state") "doc"
+let editor_doc () = Cm.State.doc (Cm.View.state (editor ()))
 
 (* The entry the cursor is in (the last one before it in its file) *)
 let mark () =
   match open_path () with
   | Some path when visible () ->
-    let state = Jv.get (editor ()) "state" in
-    let head = Jv.get (Jv.get (Jv.get state "selection") "main") "head" in
-    let line = Jv.to_int (Jv.get (Jv.call (Jv.get state "doc") "lineAt" [| head |]) "number") in
+    let state = Cm.View.state (editor ()) in
+    let head = Cm.Selection.head (Cm.Selection.main (Cm.State.selection state)) in
+    let line = (Cm.Text.line_at (Cm.State.doc state) head).number in
     let current = ref (-1) in
     List.iteri (fun i s -> if Js.Str.equal s.entry.file path && s.entry.line <= line then current := i) !outline_shown;
     List.iter (fun li ->
         let on = (match Dom.data li "i" with Some i -> Js.number i = float !current | None -> false) in
         if El.class' (v "current") li <> on then begin
           El.set_class (v "current") on li;
-          if on then ignore (Jv.call (El.to_jv li) "scrollIntoView" [| Jv.obj [| "block", Jv.of_string "nearest" |] |])
+          if on then Dom_views.scroll_into_view ~block:"nearest" li
         end)
       (El.children ~only_els:true (el "outline"))
   | _ -> ()
 
 let render ?(t = App_index.tag_index ()) () =
   let entries = !outline_shown in
-  let key = Jstr.to_string (Jv.to_jstr (Jv.call Dom.json "stringify" [| Jv.of_list shown_js entries |]))
+  let key = Jstr.to_string (Json_value.stringify (Json_value.array (List.map shown_json entries)))
             ^ (if Option.is_some t then "true" else "false") in
   if key = !outline_key then mark ()
   else begin
     outline_key := key;
     let list = el "outline" in
     if List.is_empty entries then begin
-      Dom.set_prop list "innerHTML" (Jv.of_string "<li class=\"empty\"></li>");
+      El.set_prop (El.Prop.jstr (v "innerHTML")) (v "<li class=\"empty\"></li>") list;
       Dom.set_text (List.hd (El.children list))
         (v (if Option.is_none t then "The outline comes from the engine, once it has run."
             else "No \\part, \\chapter, \\section… or frame in the document yet."))
@@ -94,35 +94,32 @@ let render ?(t = App_index.tag_index ()) () =
       El.set_children list (List.mapi (fun i s ->
           let e = s.entry in
           let li = Dom.el "li" in
-          Dom.set_prop li "className" (Jv.of_string (Printf.sprintf "l%d%s%s" e.level
-                                                       (if e.kind = "frame" then " frame" else "")
-                                                       (if s.stale then " stale" else "")));
+          El.set_at At.Name.class' (Some (v (Printf.sprintf "l%d%s%s" e.level
+                                                (if e.kind = "frame" then " frame" else "")
+                                                (if s.stale then " stale" else "")))) li;
           Dom.style li "paddingLeft" (Js.num_str (0.4 +. 0.9 *. float (Int.min (e.level - top) 5)) ^ "rem");
-          Jv.set (Dom.get_prop li "dataset") "i" (Jv.of_int i);
+          El.set_at (v "data-i") (Some (v (string_of_int i))) li;
           if not (Jstr.is_empty e.title) then Dom.set_text li e.title
           else begin
             let span = Dom.el "span" in
-            Dom.set_prop span "className" (Jv.of_string "untitled");
+            El.set_at At.Name.class' (Some (v "untitled")) span;
             Dom.set_text span (v (if e.kind = "frame" then "frame" else e.kind));
             El.append_children li [ span ]
           end;
-          Dom.set_prop li "title" (Jv.of_jstr (Jstr.concat [ e.file; v ":"; v (string_of_int e.line) ]));
+          El.set_prop El.Prop.title (Jstr.concat [ e.file; v ":"; v (string_of_int e.line) ]) li;
           Dom.on' li Ev.click (fun _ ->
               open_file e.file ~line:e.line;
               let editor = editor () in
               let doc = editor_doc () in
-              let line = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min e.line (Jv.to_int (Jv.get doc "lines")))) |] in
-              let text = Jv.get line "text" in
-              let prefix = Jv.call (Jv.call (Jv.call (Jv.get Jv.global "Array") "from" [| text |]) "slice"
-                                      [| Jv.of_int 0; Jv.of_int e.column |]) "join" [| Jv.of_string "" |] in
-              let at = Jv.to_int (Jv.get line "from")
-                       + Int.min (Jv.to_int (Jv.get prefix "length")) (Jv.to_int (Jv.get line "length")) in
-              let scroll = Jv.call (Cm_jv.get "EditorView") "scrollIntoView"
-                  [| Jv.of_int at; Jv.obj [| "y", Jv.of_string "start"; "yMargin", Jv.of_int 40 |] |] in
-              ignore (Jv.call editor "dispatch" [| Jv.obj [| "selection", Jv.obj [| "anchor", Jv.of_int at |];
-                                                            "effects", scroll |] |]);
+              let line = Cm.Text.line doc (Int.max 1 (Int.min e.line (Cm.Text.lines doc))) in
+              let text = Cm.Text.slice_string doc line.from line.to_ in
+              (* (the first characters, by code points) *)
+              let prefix = Array.fold_left (fun n c -> n + Js.Str.length c) 0
+                  (Js.slice ~start:0 ~stop:e.column (Js.chars text)) in
+              let at = line.from + Int.min prefix (line.to_ - line.from) in
+              Cm.View.dispatch editor ~anchor:at ~effects:[ Cm.View.scroll_into_view ~y:"start" ~y_margin:40 at ];
               App_layout.reveal "edit";
-              ignore (Jv.call editor "focus" [||]));
+              Cm.View.focus editor);
           li) entries);
       mark ()
     end
@@ -130,22 +127,22 @@ let render ?(t = App_index.tag_index ()) () =
 
 (* The entries in a file edited: moved with its text, once the typing
    pauses (the changes are kept until then) *)
-let outline_edits : (Jstr.t * (Jv.t * Jv.t)) list ref = ref [] (* path → (changes, before), as a Map *)
+let outline_edits : (Jstr.t * (Cm.Changes.t * Cm.Text.t)) list ref = ref [] (* path → (changes, before), as a Map *)
 
 let flush_edits () =
   List.iter (fun (path, (changes, before)) ->
       let after = match open_path () with
-        | Some p when Js.Str.equal p path -> editor_doc ()
-        | _ -> let s = Jv.call states "get" [| Jv.of_jstr path |] in if Jv.is_none s then Jv.undefined else Jv.get s "doc" in
-      if not (Jv.is_none after) then begin
-        let move (e : Outline.entry) =
-          if not (Js.Str.equal e.file path) || e.line > Jv.to_int (Jv.get before "lines") then e
-          else
-            let pos = Jv.call changes "mapPos" [| Jv.get (Jv.call before "line" [| Jv.of_int e.line |]) "from"; Jv.of_int 1 |] in
-            { e with line = Jv.to_int (Jv.get (Jv.call after "lineAt" [| pos |]) "number") } in
-        outline_done := List.map move !outline_done;
-        outline_shown := List.map (fun s -> { s with entry = move s.entry }) !outline_shown
-      end) !outline_edits;
+        | Some p when Js.Str.equal p path -> Some (editor_doc ())
+        | _ -> Option.map Cm.State.doc (Js_map.find_opt states path) in
+      Option.iter (fun after ->
+          let move (e : Outline.entry) =
+            if not (Js.Str.equal e.file path) || e.line > Cm.Text.lines before then e
+            else
+              let pos = Cm.Changes.map_pos changes (Cm.Text.line before e.line).from 1 in
+              { e with line = (Cm.Text.line_at after pos).number } in
+          outline_done := List.map move !outline_done;
+          outline_shown := List.map (fun s -> { s with entry = move s.entry }) !outline_shown)
+        after) !outline_edits;
   outline_edits := []
 
 let rec update ?(done_ = false) () =
@@ -162,7 +159,7 @@ let rec update ?(done_ = false) () =
       let busy = !busy in
       if not busy then changes_untaken := false;
       let pending = Option.is_some !debounce || !dirty
-                    || Jv.to_int (Jv.get edited "size") > 0 || !changes_untaken in
+                    || Js_set.length edited > 0 || !changes_untaken in
       if not done_ && pending then render ()
       else begin
         let t = App_index.tag_index () in
@@ -193,7 +190,7 @@ let edited path changes before =
     outline_done := []
   end else begin
     let entry = match List.find_map (fun (p, x) -> if Js.Str.equal p path then Some x else None) !outline_edits with
-      | Some (pending, before) -> Jv.call pending "compose" [| changes |], before
+      | Some (pending, before) -> Cm.Changes.compose pending changes, before
       | None -> changes, before in
     if List.exists (fun (p, _) -> Js.Str.equal p path) !outline_edits then
       outline_edits := List.map (fun (p, x) -> if Js.Str.equal p path then p, entry else p, x) !outline_edits
@@ -208,8 +205,8 @@ let show_side side =
     (Dom.query_all (Document.body G.document) ".side-tab");
   let is_outline = Js.Str.equal side (v "outline") in
   El.set_class (v "outline-mode") is_outline (el "sidebar");
-  Dom.set_prop (el "outline") "hidden" (Jv.of_bool (not is_outline));
-  Jv.set (App_layout.l ()) "side" (Jv.of_jstr side);
+  El.set_prop El.Prop.hidden (not is_outline) (el "outline");
+  App_layout.set_side side;
   App_layout.save_layout ();
   if is_outline then begin
     outline_key := "";
@@ -218,5 +215,6 @@ let show_side side =
 
 let setup () =
   List.iter (fun tab ->
-      Dom.on' tab Ev.click (fun _ -> show_side (Option.value ~default:(Jv.to_jstr Jv.undefined) (Dom.data tab "side"))))
+      (* (each has its side) *)
+      Dom.on' tab Ev.click (fun _ -> Option.iter show_side (Dom.data tab "side")))
     (Dom.query_all (Document.body G.document) ".side-tab")
