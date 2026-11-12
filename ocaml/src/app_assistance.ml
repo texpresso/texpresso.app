@@ -36,7 +36,7 @@ let ai_edit_idle_ms = 1500.
 let rec wait_typing () =
   let left = !last_edit +. ai_edit_idle_ms -. performance_now () in
   if left > 0. then
-    let* _ = Sync.await_js (new_promise (fun resolve -> ignore (Jv.call Jv.global "setTimeout" [| resolve; Jv.of_float left |]))) in
+    let* _ = Js_error.await (new_promise (fun resolve -> ignore (Jv.call Jv.global "setTimeout" [| resolve; Jv.of_float left |]))) in
     wait_typing ()
   else ok ()
 let wait_idle () =
@@ -182,8 +182,8 @@ let page_image index width region : Assist_tools.image Fut.or_error =
                 [| canvas; Jv.of_float (r.(0) *. k); Jv.of_float (r.(1) *. k); Jv.get part "width"; Jv.get part "height";
                    Jv.of_int 0; Jv.of_int 0; Jv.get part "width"; Jv.get part "height" |]);
       part in
-  let* blob = Sync.await_js (new_promise (fun resolve -> ignore (Jv.call canvas "toBlob" [| resolve; Jv.of_string "image/png" |]))) in
-  let* url = Sync.await_js (new_promise (fun resolve ->
+  let* blob = Js_error.await (new_promise (fun resolve -> ignore (Jv.call canvas "toBlob" [| resolve; Jv.of_string "image/png" |]))) in
+  let* url = Js_error.await (new_promise (fun resolve ->
       let reader = Jv.new' (Jv.get Jv.global "FileReader") [||] in
       Jv.set reader "onload" (Jv.callback ~arity:1 (fun _ -> ignore (Jv.apply resolve [| Jv.get reader "result" |]); Jv.undefined));
       ignore (Jv.call reader "readAsDataURL" [| blob |]))) in
@@ -251,7 +251,7 @@ let tools_app : Assist_tools.app = {
       | "busy" -> "compiling" | "ok" -> "compiled" | "error" -> "failed" | _ -> "undefined"));
   edit = ai_edit;
   create = ai_create;
-  compiled = (fun () -> Fut.map (Result.map ignore) (Sync.await_js (App_compile.idle ())));
+  compiled = (fun () -> Fut.map (Result.map ignore) (Js_error.await (App_compile.idle ())));
   where = where_now;
   pages = {
     count = (fun () -> Array.length (viewer ()).doc.pages);

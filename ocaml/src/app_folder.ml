@@ -105,7 +105,7 @@ let start_folder link : unit Fut.or_error =
     ok ()
   | remote ->
     Sync.guard (fun () ->
-        let s = Sync.create (project ()) (if dropbox then link else Folder.upgrade_folder_link link) remote hooks in
+        let s = Sync.create (project ()) (Sync_link.of_jv (if dropbox then link else Folder.upgrade_folder_link link)) remote hooks in
         folder_sync := Some s;
         linked link;
         ignore (Sync.start s);
@@ -187,7 +187,7 @@ let switching_from kind : bool Fut.or_error =
   match !folder_sync with
   | None -> ok true
   | Some s ->
-    let k = Jv.get s.link "kind" in
+    let k = Jv.get (Sync_link.stored s.link) "kind" in
     let k = if Jv.is_none k then Jv.of_string "folder" else k in
     if Jv.strict_equal k (Jv.of_string kind) then let* () = unlink () in ok false
     else if not (Jv.to_bool (Jv.call Jv.global "confirm" [| Jv.of_jstr (Jstr.concat [
@@ -261,7 +261,7 @@ let setup () =
           let* switching = switching_from "folder" in
           if not switching then ok ()
           else
-            let picked = Sync.await_js (Jv.call Jv.global "showDirectoryPicker"
+            let picked = Js_error.await (Jv.call Jv.global "showDirectoryPicker"
                                           [| Jv.obj [| "id", Jv.of_string "texpresso-project"; "mode", Jv.of_string "readwrite" |] |]) in
             Fut.bind picked (function
                 | Error err ->

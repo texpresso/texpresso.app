@@ -30,11 +30,11 @@ let base = lazy (Jv.new' (Jv.get global "URL") [| Jv.of_string (Js.url "vendor/d
 let fetch_bytes name : Brr.Tarray.uint8 Fut.or_error =
   let ( let* ) = Sync.( let* ) in
   let url = Jv.new' (Jv.get global "URL") [| Jv.of_string name; Lazy.force base |] in
-  let* r = Sync.await_js (Jv.apply (Jv.get global "fetch") [| url |]) in
+  let* r = Js_error.await (Jv.apply (Jv.get global "fetch") [| url |]) in
   if not (Js.truthy (Jv.get r "ok")) then
     Fut.return (Error (Jv.Error.v (Jstr.v (Printf.sprintf "%s: %d" name (Jv.to_int (Jv.get r "status"))))))
   else
-    let* buffer = Sync.await_js (Jv.call r "arrayBuffer" [||]) in
+    let* buffer = Js_error.await (Jv.call r "arrayBuffer" [||]) in
     Fut.return (Ok (Brr.Tarray.of_buffer Brr.Tarray.Uint8 (Brr.Tarray.Buffer.of_jv buffer)))
 
 (* file → its dictionary, or None (tried again next time) *)

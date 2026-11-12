@@ -29,8 +29,8 @@ let get name as_ : Jv.t Fut.t =
   let url = Jv.new' (Jv.get Jv.global "URL") [| Jv.of_jstr name; Lazy.force base |] in
   Fut.map (function Ok x -> x | Error _ -> Jv.null)
     (guard (fun () ->
-         let* r = Sync.await_js (Jv.apply (Jv.get Jv.global "fetch") [| url |]) in
-         if Js.truthy (Jv.get r "ok") then Sync.await_js (Jv.call r as_ [||]) else ok Jv.null))
+         let* r = Js_error.await (Jv.apply (Jv.get Jv.global "fetch") [| url |]) in
+         if Js.truthy (Jv.get r "ok") then Js_error.await (Jv.call r as_ [||]) else ok Jv.null))
 
 (* (futures shared, as the promises of JavaScript: made once) *)
 let shared f = let x = ref None in fun () -> match !x with Some fut -> fut | None -> let fut = f () in x := Some fut; fut
