@@ -65,7 +65,7 @@ and render_list () : unit Fut.or_error =
     let d = current b -. current a in
     let d = if d <> 0. then d else Jv.to_float (Jv.get b "modified") -. Jv.to_float (Jv.get a "modified") in
     if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1 in
-  let list = List.stable_sort cmp (Jv.to_list Fun.id list) in
+  let list = List.stable_sort cmp (List.map Untyped.jv list) in
   let list =
     if List.exists is_current list then list
     else Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "engine", Jv.of_jstr t.engine; "modified", Jv.of_float (now ()) |]
@@ -111,7 +111,7 @@ and rename p : unit Fut.or_error =
         let* () = Project.set_name (project ()) name in
         Option.iter (fun sh -> Collab.set_name sh name) (shared ());
         ok ()
-      end else Project.set_name_of (id_of p) (Jv.of_jstr name) in
+      end else Project.set_name_of (id_of p) name in
     render_projects ();
     render_list ()
   | _ -> ok ()
@@ -120,8 +120,8 @@ and duplicate p : unit Fut.or_error =
   match prompt "Name of the copy:" (Jstr.append (name_of p) (v " (copy)")) with
   | Some name when not (Jstr.is_empty name) ->
     let* () = if is_current p then (save_edits (); Project.flush (project ())) else ok () in
-    let* id = Project.copy (id_of p) (Jv.of_jstr name) in
-    if Js.truthy id then open_project (str id);
+    let* id = Project.copy (id_of p) name in
+    Option.iter open_project id;
     ok ()
   | _ -> ok ()
 
@@ -141,15 +141,15 @@ and delete p : unit Fut.or_error =
       Project.discard t;
       let* () = match shared () with Some sh -> Sync.guard (fun () -> Collab.clear sh) | None -> ok () in
       set_shared None;
-      let* () = forget t.share in
+      let* () = forget (Untyped.nullable t.share) in
       let* () = Project.delete_project t.id in
       let* others = Project.list () in
       let others = List.stable_sort (fun a b ->
           let d = Jv.to_float (Jv.get b "modified") -. Jv.to_float (Jv.get a "modified") in
-          if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1) (Jv.to_list Fun.id others) in
+          if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1) (List.map Untyped.jv others) in
       let* id = match others with
         | first :: _ when not (Jv.is_none (Jv.get first "id")) -> ok (id_of first)
-        | _ -> Project.create (Jv.of_string "My project") [] in
+        | _ -> Project.create (Jstr.v "My project") [] in
       open_project id;
       ok ()
     end
@@ -178,7 +178,7 @@ let use_engine name why = reopen_with (fun t -> Project.set_engine t name) why
 
 let current_project () =
   let t = project () in
-  Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "share", t.share |]
+  Jv.obj [| "id", Jv.of_jstr t.id; "name", Jv.of_jstr t.name; "share", Untyped.nullable t.share |]
 
 let setup () =
   Dom.on' (el "project") Ev.click (fun _ -> show ());
@@ -203,7 +203,7 @@ let setup () =
   Dom.on' (el "new-project") Ev.click (fun _ ->
       match prompt "Name of the new project:" (v "Untitled") with
       | Some name when not (Jstr.is_empty name) ->
-        ignore (Fut.map (function Ok id -> open_project id | Error _ -> ()) (Project.create (Jv.of_jstr name) []))
+        ignore (Fut.map (function Ok id -> open_project id | Error _ -> ()) (Project.create name []))
       | _ -> ());
   Dom.on' (el "rename-project") Ev.click (fun _ -> ignore (rename (current_project ())));
   Dom.on' (el "delete-project") Ev.click (fun _ -> ignore (delete (current_project ())))

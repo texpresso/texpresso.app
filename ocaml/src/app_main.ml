@@ -37,7 +37,7 @@ let preview_js () =
 
 (* window.texpresso: the app for the tests and the console *)
 let console_api () =
-  let project = Project.to_js (App.project ()) in
+  let project = Project_js.to_js (App.project ()) in
   let thunk f = Jv.callback ~arity:1 (fun _ -> f ()) in
   let unit_promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard f) in
   Jv.obj [|
@@ -60,7 +60,7 @@ let console_api () =
             App_files.add_files ~into (Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Jv.Jarray.get e 1) entries)));
     "projectZip", thunk (fun () -> Fut.to_promise ~ok:Brr.Blob.to_jv (App_files.project_zip ()));
     "slides", thunk (fun () -> Jv.of_bool !App_slides.slides);
-    "Project", Project.class_js;
+    "Project", Project_js.class_js;
     "openProject", Jv.callback ~arity:1 (fun id -> App_projects.open_project (Jv.to_jstr id); Jv.undefined);
     "layout", thunk (fun () ->
         Jv.obj [| "mode", Jv.of_string !App_layout.mode; "orient", Jv.of_string !App_layout.orient;

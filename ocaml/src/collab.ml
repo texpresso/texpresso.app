@@ -619,11 +619,11 @@ let on_remote_meta t =
       if named && not (Js.Str.equal (str name) project.name) then t.on_name (str name);
       (* Once the document has come (with a name): shared before bundles
          had names, it has none *)
-      let bundle = Project.bundle_name (meta_get t "bundle") in
+      let bundle = Project.bundle_name (Untyped.value (meta_get t "bundle")) in
       let same_bundle = Js.Str.equal bundle project.bundle in
       if named && not same_bundle then t.on_bundle bundle;
       (* (none: shared before there was a choice, XeLaTeX) *)
-      let engine = Project.engine_name (meta_get t "engine") in
+      let engine = Project.engine_name (Untyped.value (meta_get t "engine")) in
       if named && same_bundle && not (Js.Str.equal engine project.engine) then t.on_engine engine)
 
 let apply t paths =

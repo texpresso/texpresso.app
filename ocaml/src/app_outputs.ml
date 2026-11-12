@@ -21,7 +21,7 @@ let kept_timer = ref 0
 let save_kept () =
   G.stop_timer !kept_timer;
   kept_timer := G.set_timeout ~ms:500 (fun () ->
-      ignore (Project.set_outputs (project ()).id (kept ())))
+      ignore (Project.set_outputs (project ()).id (Untyped.option (kept ()))))
 
 let same_bytes a b =
   Js.truthy a && Js.truthy b

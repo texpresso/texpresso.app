@@ -9,11 +9,8 @@ type t
 val of_jv : Jv.t -> t
 (** The link, as Project.folder gives it. *)
 
-val stored : t -> Jv.t
+val value : t -> Idb.value
 (** The object, for Project.set_folder. *)
-
-val no_link : Jv.t
-(** [null], for Project.set_folder: synced with nothing. *)
 
 val prefer : t -> Jstr.t option
 (** [link.prefer] ("folder" or "project": who wins the first pass). *)

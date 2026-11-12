@@ -7,7 +7,7 @@ let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 let p () = project ()
-let meta () = (p ()).meta
+let meta () = Untyped.jv (p ()).meta
 let paths () = Project.paths (p ())
 let is_main path = match main () with Some m -> Js.Str.equal m path | None -> false
 let has path = has_file path
@@ -124,7 +124,7 @@ let set_hidden paths hide =
   List.iter (fun path ->
       if hide_aux () && is_aux path = hide then Jv.delete' hidden path
       else Jv.set' hidden path (Jv.of_bool hide)) paths;
-  Project.set_meta (p ()) (Jv.obj [| "hidden", hidden |]);
+  Project.set_meta (p ()) (Untyped.value (Jv.obj [| "hidden", hidden |]));
   render_files ()
 
 let render_hidden () =
@@ -376,7 +376,7 @@ let confirm_replace entries =
 
 let normalize_entries entries =
   List.filter_map (fun (path, d) -> Option.map (fun p -> p, d) (normalized path)) entries
-let put_all l = Project.put_all (p ()) (List.map (fun (path, d) -> path, Project.bytes_of d) l)
+let put_all l = Project.put_all (p ()) (List.map (fun (path, d) -> path, Project_js.bytes_of d) l)
 
 (* Uploads, from the file input or drag and drop (with folders). For an
    archive at the top (zip, tar, gzip), the user chooses where its files
@@ -413,8 +413,8 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
                           let b = Jv.call (Config.get "BUNDLES") "get" [| Config.get "DEFAULT_BUNDLE" |] in
                           not (Jv.is_none b) && Js.truthy (Jv.get b "luatexFormat")
                         | Some _ -> true | None -> false in
-                      let* id = Project.create ?engine:(if usable then Option.map Jv.of_jstr asked else None)
-                          (Jv.of_jstr (Zip.archive_base path)) files in
+                      let* id = Project.create ?engine:(if usable then asked else None)
+                          (Zip.archive_base path) (List.map (fun (p, d) -> p, Untyped.value d) files) in
                       App_projects.open_project id;
                       ok None
                     | Some placed -> go plain (expanded @ placed) rest)) in
@@ -663,7 +663,7 @@ let setup () =
       (* (the choices made for auxiliary files are for the other setting) *)
       let hidden = Jv.obj [||] in
       List.iter (fun (p, h) -> if has p && not (is_aux p) then Jv.set' hidden p h) (entries (hidden_map ()));
-      Project.set_meta (p ()) (Jv.obj [| "hideAux", Jv.get (Jv.get e "target") "checked"; "hidden", hidden |]);
+      Project.set_meta (p ()) (Untyped.value (Jv.obj [| "hideAux", Jv.get (Jv.get e "target") "checked"; "hidden", hidden |]));
       render_files ());
   listen (El.to_jv (el "hidden")) "click" (fun e ->
       let li = closest e "#hidden li" in
