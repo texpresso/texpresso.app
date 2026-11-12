@@ -6,7 +6,7 @@ let v = Jstr.v
 let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let await_js = Sync.await_js
+let await_js = Js_error.await
 
 let folder_supported () = Js.Str.equal (Jv.typeof (Jv.get Jv.global "showDirectoryPicker")) (v "function")
 
@@ -43,7 +43,7 @@ let parent_of root path create =
   go root parts
 
 let text x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
-let stamp_of file = Jv.of_jstr (Jstr.concat [ text (Jv.get file "lastModified"); v ":"; text (Jv.get file "size") ])
+let stamp_of file = Jstr.concat [ text (Jv.get file "lastModified"); v ":"; text (Jv.get file "size") ]
 
 (* Links made before stamps: { hash, mtime, size } entries *)
 let upgrade_folder_link link =
@@ -103,7 +103,7 @@ let remote handle : Sync.remote =
                let* _ = await_js (Jv.call dir "removeEntry" [| Jv.of_jstr name |]) in
                ok ())));
     failure = (fun err ->
-        match name_of err with
+        match name_of (Jv.of_error err) with
         | Some "NotAllowedError" -> Some "permission"
         | Some "NotFoundError" -> Some "gone"
         | _ -> None);

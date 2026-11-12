@@ -570,7 +570,7 @@ let () = render_files_ref := render_files_now
 
 let read_file file = Fut.map (function
     | Ok b -> Ok (Jv.new' (Jv.get Jv.global "Uint8Array") [| b |])
-    | Error e -> Error e) (Sync.await_js (Jv.call file "arrayBuffer" [||]))
+    | Error e -> Error e) (Js_error.await (Jv.call file "arrayBuffer" [||]))
 
 (* Files of a dropped entry *)
 let rec read_entry ?(prefix = Jstr.empty) entry : (Jstr.t * Jv.t) list Fut.t =

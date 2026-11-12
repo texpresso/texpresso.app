@@ -13,7 +13,7 @@ let v = Jstr.v
 let ( let* ) = Sync.( let* )
 let guard = Sync.guard
 let ok = Sync.ok
-let await_js = Sync.await_js
+let await_js = Js_error.await
 
 type usage = { input : float; output : float; cached : float }
 

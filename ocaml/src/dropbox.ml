@@ -14,7 +14,7 @@ let v = Jstr.v
 let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let await_js = Sync.await_js
+let await_js = Js_error.await
 
 (* (config.js without the entry, older or written by hand, is fine) *)
 let dropbox () = let d = Config.get "DROPBOX" in if Jv.is_none d then Jv.null else d
@@ -347,7 +347,7 @@ let list s : (Jstr.t * Sync.file) list Fut.or_error =
           let* bytes = call ~json:false ~arg:(Jv.obj [| "path", Jv.of_jstr (Jstr.append (v "rev:") (text rev)) |])
               (content ()) "files/download" in
           ok (Tarray.of_jv bytes) in
-        Some (path, { Sync.stamp = rev; size; read }))
+        Some (path, { Sync.stamp = Jv.to_jstr rev; size; read }))
       (files_in_order s))
 
 let remote_state link =
@@ -370,10 +370,10 @@ let remote_of s : Sync.remote =
     list = (fun () -> list s);
     write = (fun path data listed ->
         let mode = match listed with
-          | Some l when Js.truthy l -> Jv.obj [| ".tag", Jv.of_string "update"; "update", Jv.get l "stamp" |]
+          | Some stamp -> Jv.obj [| ".tag", Jv.of_string "update"; "update", Jv.of_jstr stamp |]
           | _ -> Jv.obj [| ".tag", Jv.of_string "add" |] in
         Fut.map (function
-            | Ok meta -> Ok (Some (Jv.get meta "rev"))
+            | Ok meta -> Ok (Some (Jv.to_jstr (Jv.get meta "rev")))
             | Error err ->
               let e = Jv.of_error err in
               if Jv.strict_equal (Jv.get e "status") (Jv.of_int 409) && summary_matches conflict_re e then Ok None
@@ -383,7 +383,7 @@ let remote_of s : Sync.remote =
                                    "strict_conflict", Jv.true'; "mode", mode |])
                  ~body:(Tarray.to_jv data) (content ()) "files/upload")));
     remove = (fun path known ->
-        let stamp = if Jv.is_none known then Jv.undefined else Jv.get known "stamp" in
+        let stamp = match known with Some s -> Jv.of_jstr s | None -> Jv.undefined in
         let arg = Jv.obj (Array.append [| "path", Jv.of_jstr (full s path) |]
                             (if Js.truthy stamp then [| "parent_rev", stamp |] else [||])) in
         Fut.map (function
@@ -393,6 +393,7 @@ let remote_of s : Sync.remote =
             | Error err -> Error err)
           (guard (fun () -> rpc ~arg "files/delete_v2")));
     failure = (fun err ->
+        let err = Jv.of_error err in
         let status = if Jv.is_none err then Jv.undefined else Jv.get err "status" in
         let no_account = match !account with Some a -> not (Js.truthy a) | None -> true in
         if Jv.strict_equal status (Jv.of_int 401) || (Jv.strict_equal status (Jv.of_int 400) && no_account) then Some "permission"

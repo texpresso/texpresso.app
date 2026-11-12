@@ -14,7 +14,7 @@ let v = Jstr.v
 let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let await_js = Sync.await_js
+let await_js = Js_error.await
 
 let ping_interval = 30000
 let connect_timeout = 20000 (* a peer that does not connect by then is dropped *)
@@ -573,10 +573,10 @@ let meta_set t k x = ignore (Jv.call t.meta "set" [| Jv.of_string k; x |])
 let states t = entries (Jv.call t.sawareness "getStates" [||])
 
 let can_keep t = Option.is_some t.mailbox
-let kept t = match t.mailbox with Some m -> let s = Mailbox.state m in if Jv.is_none s then Jv.null else s | None -> Jv.null
+let kept t = match t.mailbox with Some m -> Js.nullable Mailbox_protocol.state_to_jv (Mailbox.state m) | None -> Jv.null
 let no_mailbox k = Jv.throw ~name:(v "TypeError") (Jstr.concat [ v "Cannot read properties of null (reading '"; v k; v "')" ])
-let keep t = match t.mailbox with Some m -> Mailbox.keep m | None -> no_mailbox "keep"
-let stop_keeping t = match t.mailbox with Some m -> Mailbox.stop m | None -> no_mailbox "stop"
+let keep t = match t.mailbox with Some m -> Fut.map (Result.map (fun () -> Jv.undefined)) (Mailbox.keep m) | None -> no_mailbox "keep"
+let stop_keeping t = match t.mailbox with Some m -> Fut.map (Result.map (fun () -> Jv.undefined)) (Mailbox.stop m) | None -> no_mailbox "stop"
 let peers t = match t.provider with Some p -> count p | None -> 0
 
 (* A file of the project into the document *)
@@ -788,18 +788,21 @@ let create project share ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on
   ignore (Jv.call awareness "setLocalStateField"
             [| Jv.of_string "user"; user_state share (Jv.get user "name") (Jv.get user "color") |]);
   if not (List.is_empty mailbox) then
-    t.mailbox <- Some (Mailbox.create mailbox share doc
-                         ~user:(fun () -> let u = get_user () in
-                                 Jv.obj [| "name", Jv.get u "name"; "color", Jv.get u "color" |])
-                         ~author_of:(fun client -> Jv.call authors "get" [| client |])
+    t.mailbox <- Some (Mailbox.create mailbox ~room:(str (Jv.get share "room")) ~key:(str (Jv.get share "key"))
+                         (Yjs_update.doc_of_jv doc)
+                         ~user:(fun () -> Mailbox_protocol.user_of_jv (get_user ()))
+                         ~author_of:(fun client ->
+                             let u = Jv.call authors "get" [| Jv.of_float client |] in
+                             if Jv.is_none u then None else Some (Mailbox_protocol.user_of_jv u))
                          ~peers:(fun () -> peers t)
                          ~on_state:(fun state ->
+                             let state = Js.nullable Mailbox_protocol.state_to_jv state in
                              ignore (Jv.call awareness "setLocalStateField" [| Jv.of_string "kept"; Jv.of_bool (Js.truthy state) |]);
                              on_kept state)
                          ~on_away:(fun users away ->
-                             List.iter (fun e -> ignore (Jv.call authors "set" [| Jv.Jarray.get e 0; Jv.Jarray.get e 1 |]))
-                               (entries away);
-                             on_away users));
+                             List.iter (fun (c, u) -> ignore (Jv.call authors "set" [| Jv.of_float c; Mailbox_protocol.user_to_jv u |]))
+                               away;
+                             on_away (List.map Mailbox_protocol.user_to_jv users)));
   (* Another peer keeps the room, or stopped: read it *)
   let others_kept = ref false in
   ignore (Jv.call awareness "on" [| Jv.of_string "change"; callback (fun _ ->
@@ -807,7 +810,7 @@ let create project share ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on
       let kept = List.exists (fun e ->
           Js.truthy (Jv.get (Jv.Jarray.get e 1) "kept") && not (Jv.strict_equal (Jv.Jarray.get e 0) own)) (states t) in
       (match t.mailbox with
-       | Some m when kept <> !others_kept && kept <> Js.truthy (Mailbox.state m) -> ignore (Mailbox.refresh m)
+       | Some m when kept <> !others_kept && kept <> Option.is_some (Mailbox.state m) -> ignore (Mailbox.refresh m)
        | _ -> ());
       others_kept := kept;
       Jv.undefined) |]);
