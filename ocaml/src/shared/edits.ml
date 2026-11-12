@@ -134,7 +134,7 @@ let whole t path version bytes =
   f.text <- Some bytes;
   f.pending <- [];
   match old with
-  | Some old when Jv.strict_equal (Brr.Tarray.to_jv old) (Brr.Tarray.to_jv bytes) -> ()
+  | Some old when old == bytes -> ()
   | None ->
     (* (the text before is not known: none of it is kept) *)
     f.steps <- Array.append f.steps [| { version; kept = [||] } |]

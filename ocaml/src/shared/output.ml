@@ -22,20 +22,20 @@ let shown t =
   | _ when Tarray.length t.kept <= n -> live
   | None -> live
   | Some sep ->
-    let end_ = Jv.to_int (Jv.call (Tarray.to_jv t.kept) "indexOf" [| Jv.of_int sep; Jv.of_int (Int.max 0 (n - 1)) |]) in
+    let end_ = Uint8.index_of t.kept sep ~from:(Int.max 0 (n - 1)) in
     if end_ < 0 || end_ + 1 = Tarray.length t.kept then live
     else begin
       let tail = Tarray.sub ~start:(end_ + 1) t.kept in
       let glue = if n > 0 && Js.byte live (n - 1) <> sep then 1 else 0 in
       let shown = Tarray.create Tarray.Uint8 (n + glue + Tarray.length tail) in
       Tarray.set_tarray shown ~dst:0 live;
-      if glue = 1 then Jv.Jarray.set (Tarray.to_jv shown) n (Jv.of_int sep);
+      if glue = 1 then Uint8.set shown n sep;
       Tarray.set_tarray shown ~dst:(n + glue) tail;
       shown
     end
 
 let truncate t offset =
-  if Option.is_some t.separator && offset < t.length then t.kept <- Tarray.of_jv (Jv.call (Tarray.to_jv (shown t)) "slice" [||]);
+  if Option.is_some t.separator && offset < t.length then t.kept <- Tarray.slice (shown t);
   t.version <- t.version + 1;
   t.length <- Int.min t.length offset;
   t.changed <- Float.min t.changed (float offset)
