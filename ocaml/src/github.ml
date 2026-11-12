@@ -12,227 +12,254 @@
 
 open Brr
 
+module J = Json_value
+let ( |? ) = J.( |? )
+module Fetch = Brr_io.Fetch
+
 let v = Jstr.v
 let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let await_js = Js_error.await
 
 let trailing_slashes = Js.re {|\/+$|}
 let api () =
-  let g = Config.get "GITHUB" in
-  Js.replace trailing_slashes ~by:"" (if Jv.is_none g then v "https://api.github.com" else Jv.to_jstr g)
+  let g = J.of_json (Config.get "GITHUB") in
+  Js.replace trailing_slashes ~by:"" (if J.is_none g then v "https://api.github.com" else J.as_jstr g)
 let max_size = 50. *. 1024. *. 1024. (* larger files of the repository are left out *)
-
-
-let text x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
 
 (* new GitHubError(status, message) *)
 let error status message =
-  let m = if Js.truthy message then text message else Jstr.append (v "HTTP ") (text status) in
-  let e = Jv.new' (Jv.get Jv.global "Error") [| Jv.of_jstr (Jstr.append (v "GitHub: ") m) |] in
-  Jv.set e "status" status;
-  e
-let fail status message = Fut.return (Error (Jv.to_error (error (Jv.of_int status) message)))
+  let m = if J.truthy message then J.text message else Jstr.append (v "HTTP ") (v (string_of_int status)) in
+  Js_error.v ~status (Jstr.append (v "GitHub: ") m)
+let fail status message = Fut.return (Error (error status message))
 
 let hex (bytes : Tarray.uint8) =
   Jstr.concat (List.init (Tarray.length bytes) (fun i -> v (Printf.sprintf "%02x" (Js.byte bytes i))))
 
-let to_base64 (bytes : Tarray.uint8) =
-  let b = Tarray.to_jv bytes in
-  if Js.truthy (Jv.get b "toBase64") then Jv.to_jstr (Jv.call b "toBase64" [||])
-  else begin
-    let n = Tarray.length bytes and parts = ref [] and i = ref 0 in
-    while !i < n do
-      parts := Js.latin1 (Tarray.sub ~start:!i ~stop:(Int.min n (!i + 0x8000)) bytes) :: !parts;
-      i := !i + 0x8000
-    done;
-    Jv.to_jstr (Jv.apply (Jv.get Jv.global "btoa") [| Jv.of_jstr (Jstr.concat (List.rev !parts)) |])
-  end
-
 let enc_path path =
   Jstr.concat ~sep:(v "/")
-    (List.map (fun p -> Jv.to_jstr (Jv.apply (Jv.get Jv.global "encodeURIComponent") [| Jv.of_jstr p |]))
+    (List.map (fun p -> match Uri.encode_component p with Ok e -> e | Error e -> Js_error.raise e)
        (Jstr.cuts ~sep:(v "/") path))
 
 (* The git blob SHA-1 of bytes (what the repository names them by) *)
-let shas = lazy (Jv.new' (Jv.get Jv.global "WeakMap") [||])
+let shas : (Tarray.uint8, Jstr.t) Weak_map.t Lazy.t = lazy (Weak_map.create ())
 let blob_sha (bytes : Tarray.uint8) : Jstr.t Fut.or_error =
   let shas = Lazy.force shas in
-  let sha = Jv.call shas "get" [| Tarray.to_jv bytes |] in
-  if Js.truthy sha then ok (Jv.to_jstr sha)
-  else begin
+  match Weak_map.find_opt shas bytes with
+  | Some sha when not (Jstr.is_empty sha) -> ok sha
+  | _ ->
     let head = Js.encode (Jstr.concat [ v "blob "; v (string_of_int (Tarray.length bytes)); v "\000" ]) in
     let all = Tarray.create Tarray.Uint8 (Tarray.length head + Tarray.length bytes) in
     Tarray.set_tarray all ~dst:0 head;
     Tarray.set_tarray all ~dst:(Tarray.length head) bytes;
-    let subtle = Jv.get (Jv.get Jv.global "crypto") "subtle" in
-    let* digest = await_js (Jv.call subtle "digest" [| Jv.of_string "SHA-1"; Tarray.to_jv all |]) in
-    let sha = hex (Tarray.of_buffer Tarray.Uint8 (Tarray.Buffer.of_jv digest)) in
-    ignore (Jv.call shas "set" [| Tarray.to_jv bytes; Jv.of_jstr sha |]);
+    let* digest = guard (fun () ->
+        Brr_webcrypto.(Subtle_crypto.digest (Crypto.subtle Crypto.crypto) (Crypto_algo.v (v "SHA-1")) all)) in
+    let sha = hex (Tarray.of_buffer Tarray.Uint8 digest) in
+    Weak_map.replace shas bytes sha;
     ok sha
-  end
 
-(* The account of this browser: { token, login } (None: not loaded yet) *)
-let account : Jv.t option ref = ref None
+(* The account of this browser (None: none; not loaded yet: None in the
+   ref) *)
+type account = { token : Jstr.t; login : J.t }
+let account : account option option ref = ref None
 let load_account () =
   match !account with
   | Some a -> ok a
   | None ->
     let* a = Project.state "github" in
-    account := Some (if Jv.is_none a then Jv.null else a);
-    ok (Option.get !account)
+    let a = J.of_json a in
+    let a = if J.truthy a then Some { token = J.text (J.get a "token" |? J.of_string ""); login = J.get a "login" }
+      else None in
+    account := Some a;
+    ok a
 let save_account value =
   account := Some value;
-  Project.set_state "github" value
+  Project.set_state "github"
+    (J.to_json (match value with
+         | Some a -> J.obj [ "token", J.of_jstr a.token; "login", a.login ]
+         | None -> J.null))
 
 let not_accessible = Js.re ~flags:"i" "not accessible by (personal access|integration)"
 
-(* A call to the API: JSON in and out, or the bytes of a blob (raw). Not
-   cached: the browser asks again with the ETag, an answer 304 is free. *)
-let call ?(meth = "GET") ?body ?(raw = false) ?token path : Jv.t Fut.or_error =
+(* A request to the API, its answer if ok given to k. Not cached: the
+   browser asks again with the ETag, an answer 304 is free. *)
+let request ?(meth = "GET") ?body ?(raw = false) ?token path (k : Fetch.Response.t -> 'a Fut.or_error) : 'a Fut.or_error =
   let* token = match token with
-    | Some t when not (Jv.is_none t) -> ok t
-    | _ -> let* a = load_account () in ok (if Js.truthy a then Jv.get a "token" else Jv.undefined) in
-  if not (Js.truthy token) then fail 401 (Jv.of_string "not connected")
+    | Some t -> ok t
+    | None -> let* a = load_account () in ok (match a with Some a -> a.token | None -> Jstr.empty) in
+  if Jstr.is_empty token then fail 401 (J.of_string "not connected")
   else begin
-    let headers = Jv.obj [| "Authorization", Jv.of_jstr (Jstr.append (v "Bearer ") (text token));
-                            "Accept", Jv.of_string (if raw then "application/vnd.github.raw+json" else "application/vnd.github+json") |] in
-    if Option.is_some body then Jv.set headers "Content-Type" (Jv.of_string "application/json");
-    let* response = await_js (Jv.apply (Jv.get Jv.global "fetch") [|
-        Jv.of_jstr (Jstr.append (api ()) path);
-        Jv.obj [| "method", Jv.of_string meth; "headers", headers; "cache", Jv.of_string "no-cache";
-                  "body", (match body with Some b -> Jv.call Dom.json "stringify" [| b |] | None -> Jv.undefined) |] |]) in
-    let status = Jv.to_int (Jv.get response "status") in
-    if Js.truthy (Jv.get response "ok") then
-      if raw then
-        let* buffer = await_js (Jv.call response "arrayBuffer" [||]) in
-        ok (Jv.new' (Jv.get Jv.global "Uint8Array") [| buffer |])
-      else if status = 204 then ok Jv.null
-      else await_js (Jv.call response "json" [||])
+    let headers = [ "Authorization", Jstr.to_string (Jstr.append (v "Bearer ") token);
+                    "Accept", (if raw then "application/vnd.github.raw+json" else "application/vnd.github+json") ]
+                  @ (if Option.is_some body then [ "Content-Type", "application/json" ] else []) in
+    let* response = Http.fetch ~meth ~headers ~cache:"no-cache" ?body:(Option.map J.stringify body)
+        (Jstr.append (api ()) path) in
+    let status = Fetch.Response.status response in
+    if Fetch.Response.ok response then k response
     else begin
-      let* body_text = await_js (Jv.call response "text" [||]) in
+      let* body_text = Fetch.Body.text (Fetch.Response.as_body response) in
       let message =
-        try let m = Jv.get (Jv.call Dom.json "parse" [| body_text |]) "message" in if Jv.is_none m then body_text else m
-        with Jv.Error _ -> body_text in
+        match Js_error.catch (fun () ->
+            match J.parse body_text with
+            | None -> J.of_jstr body_text
+            | Some j -> let m = J.get j "message" in if J.is_none m then J.of_jstr body_text else m) with
+        | Ok m -> m
+        | Error _ -> J.of_jstr body_text in
       (* A fine-grained token without the permission it needs *)
       let message =
-        if status = 403 && Js.test not_accessible (text message) then
-          Jv.of_string "the token lacks the permission Contents: Read and write on this repository \
-                        (to add in the token's settings on GitHub: Permissions, Contents)"
+        if status = 403 && Js.test not_accessible (J.text message) then
+          J.of_string "the token lacks the permission Contents: Read and write on this repository \
+                       (to add in the token's settings on GitHub: Permissions, Contents)"
         else message in
       fail status message
     end
   end
 
+(* A call to the API: JSON in and out *)
+let call ?meth ?body ?token path : J.t Fut.or_error =
+  request ?meth ?body ?token path (fun response ->
+      if Fetch.Response.status response = 204 then ok J.null else Http.json response)
+
 (* Checked (its user), then kept *)
 let connect token =
   let* user = call ~token (v "/user") in
-  let* () = save_account (Jv.obj [| "token", token; "login", Jv.get user "login" |]) in
-  ok (Jv.get user "login")
+  let login = J.get user "login" in
+  let* () = save_account (Some { token; login }) in
+  ok (J.as_jstr login)
 
-let connected () = let* a = load_account () in ok (Js.truthy a)
+let connected () = let* a = load_account () in ok (Option.is_some a)
 let login () =
   let* a = load_account () in
-  ok (if Js.truthy a then let l = Jv.get a "login" in if Jv.is_none l then Jv.null else l else Jv.null)
-let disconnect () = save_account Jv.null
+  ok (match a with Some { login; _ } when not (J.is_none login) -> Some (J.as_jstr login) | _ -> None)
+let disconnect () = save_account None
 
 let repos_path name = Jstr.append (v "/repos/") (enc_path name)
 
-(* The repositories the token reaches, last pushed first: [{ name, branch }] *)
+type repo = { name : Jstr.t; branch : Jstr.t }
+
+(* The repositories the token reaches, last pushed first *)
 let repos () =
   let* list = call (v "/user/repos?per_page=100&sort=pushed") in
-  ok (Jv.of_list (fun r -> Jv.obj [| "name", Jv.get r "full_name"; "branch", Jv.get r "default_branch" |])
-        (Jv.to_list Fun.id list))
+  ok (List.map (fun r -> { name = J.as_jstr (J.get r "full_name"); branch = J.as_jstr (J.get r "default_branch") })
+        (J.to_list list))
 
-(* { name, branch (the default), push (allowed) } *)
+type repo_info = { full_name : Jstr.t; default_branch : Jstr.t; push : bool }
+
 let repo_info name =
   let* r = call (repos_path name) in
-  let permissions = Jv.get r "permissions" in
-  let push = if Jv.is_none permissions then Jv.undefined else Jv.get permissions "push" in
-  ok (Jv.obj [| "name", Jv.get r "full_name"; "branch", Jv.get r "default_branch";
-                "push", Jv.of_bool (not (Jv.strict_equal push Jv.false')) |])
+  let permissions = J.get r "permissions" in
+  let push = J.field permissions "push" in
+  ok { full_name = J.as_jstr (J.get r "full_name"); default_branch = J.as_jstr (J.get r "default_branch");
+       push = not (J.equal push (J.of_bool false)) }
 
 let branches name =
   let* list = call (Jstr.append (repos_path name) (v "/branches?per_page=100")) in
-  ok (Jv.of_list (fun b -> Jv.get b "name") (Jv.to_list Fun.id list))
+  ok (List.map (fun b -> J.as_jstr (J.get b "name")) (J.to_list list))
 
 (* A new branch, at the commit sha *)
 let create_branch name branch sha =
-  let* _ = call ~meth:"POST" ~body:(Jv.obj [| "ref", Jv.of_jstr (Jstr.append (v "refs/heads/") branch); "sha", sha |])
+  let* _ = call ~meth:"POST" ~body:(J.obj [ "ref", J.of_jstr (Jstr.append (v "refs/heads/") branch); "sha", J.of_jstr sha ])
       (Jstr.append (repos_path name) (v "/git/refs")) in
   ok ()
 
-(* The commit at the head of a branch, or null (no such branch; an empty
+(* The commit at the head of a branch, or None (no such branch; an empty
    repository) *)
-let head name branch =
+let head name branch : Jstr.t option Fut.or_error =
   Fut.map (function
-      | Ok r -> Ok (Jv.get (Jv.get r "object") "sha")
+      | Ok r -> Ok (Some (J.as_jstr (J.get (J.get r "object") "sha")))
       | Error err ->
-        let status = Jv.get (Jv.of_error err) "status" in
-        if Jv.strict_equal status (Jv.of_int 404) || Jv.strict_equal status (Jv.of_int 409) then Ok Jv.null
-        else Error err)
+        (match Js_error.status err with
+         | Some (404 | 409) -> Ok None
+         | _ -> Error err))
     (guard (fun () -> call (Jstr.concat [ repos_path name; v "/git/ref/heads/"; enc_path branch ])))
 
 (* A repository of a project *)
 
+(* The link, as stored: base, path → { sha, mode? } (an object, kept as
+   such: its keys in their order) *)
+type link = {
+  repo : Jstr.t;
+  branch : Jstr.t;
+  dir : J.t;
+  mutable head : Jstr.t option;
+  mutable tree : Jstr.t option;
+  mutable base : J.t;
+  prefer : J.t;
+}
+
+let link_of_json j =
+  let opt k = let x = J.get j k in if J.is_none x then None else Some (J.as_jstr x) in
+  { repo = J.text (J.get j "repo"); branch = J.text (J.get j "branch"); dir = J.get j "dir";
+    head = opt "head"; tree = opt "tree"; base = J.get j "base"; prefer = J.get j "prefer" }
+
+let link_to_json l =
+  let opt = function Some s -> J.of_jstr s | None -> J.null in
+  J.obj ([ "repo", J.of_jstr l.repo; "branch", J.of_jstr l.branch; "dir", l.dir; "head", opt l.head;
+           "tree", opt l.tree; "base", l.base ]
+         @ if J.is_undefined l.prefer then [] else [ "prefer", l.prefer ])
+
 type t = {
   project : Project.t;
-  link : Jv.t;
+  link : link;
   hooks : Sync.hooks;
   r : Jstr.t;
 }
 
-let str_field o k = Jv.to_jstr (Jv.get o k)
-let dir t = let d = Jv.get t.link "dir" in if Js.truthy d then Some (text d) else None
+let dir t = let d = t.link.dir in if J.truthy d then Some (J.text d) else None
 
-let name t = Jstr.append (text (Jv.get t.link "repo")) (match dir t with Some d -> Jstr.append (v "/") d | None -> Jstr.empty)
-let where t = Jstr.concat [ name t; v " ("; text (Jv.get t.link "branch"); v ")" ]
+let name t = Jstr.append t.link.repo (match dir t with Some d -> Jstr.append (v "/") d | None -> Jstr.empty)
+let where t = Jstr.concat [ name t; v " ("; t.link.branch; v ")" ]
 
-let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) t.link
+let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) (J.to_json (link_to_json t.link))
 
 let to_repo t path = match dir t with Some d -> Jstr.concat [ d; v "/"; path ] | None -> path
 
-let make project link hooks = { project; link; hooks; r = repos_path (text (Jv.get link "repo")) }
+let make project link hooks =
+  let link = link_of_json (J.of_json link) in
+  { project; link; hooks; r = repos_path link.repo }
 
-type entry = { sha : Jv.t; mode : Jv.t }
+type entry = { sha : Jstr.t; mode : Jstr.t }
 
 (* The files of a commit under dir, synced: tree, and (path, { sha, mode })
    in the order of the tree *)
 let list t commit =
-  let* c = call (Jstr.concat [ t.r; v "/git/commits/"; text commit ]) in
-  let* tree = call (Jstr.concat [ t.r; v "/git/trees/"; text (Jv.get (Jv.get c "tree") "sha"); v "?recursive=1" ]) in
-  if Js.truthy (Jv.get tree "truncated") then fail 0 (Jv.of_string "the repository has too many files")
+  let* c = call (Jstr.concat [ t.r; v "/git/commits/"; commit ]) in
+  let* tree = call (Jstr.concat [ t.r; v "/git/trees/"; J.text (J.get (J.get c "tree") "sha"); v "?recursive=1" ]) in
+  if J.truthy (J.get tree "truncated") then fail 0 (J.of_string "the repository has too many files")
   else begin
     let prefix = match dir t with Some d -> Jstr.append d (v "/") | None -> Jstr.empty in
     let all = List.filter_map (fun e ->
-        let path = str_field e "path" and size = Jv.get e "size" in
-        if Jv.strict_equal (Jv.get e "type") (Jv.of_string "blob") && not (Jv.strict_equal (Jv.get e "mode") (Jv.of_string "120000"))
-           && Jstr.starts_with ~prefix path && not (Js.Str.equal (Jv.typeof size) (v "number") && Jv.to_float size > max_size)
-        then Some (Jstr.slice ~start:(Jstr.length prefix) path, { sha = Jv.get e "sha"; mode = Jv.get e "mode" })
+        let path = J.as_jstr (J.get e "path") and size = J.get e "size" in
+        if J.equal_jstr (J.get e "type") (v "blob") && not (J.equal_jstr (J.get e "mode") (v "120000"))
+           && Jstr.starts_with ~prefix path && not (J.is_number size && J.as_float size > max_size)
+        then Some (Jstr.slice ~start:(Jstr.length prefix) path,
+                   { sha = J.as_jstr (J.get e "sha"); mode = J.as_jstr (J.get e "mode") })
         else None)
-        (Jv.to_list Fun.id (Jv.get tree "tree")) in
+        (J.to_list (J.get tree "tree")) in
     (* (a Map: a path given twice keeps its first place, its last value) *)
     let tbl = Js.Tbl.create 64 in
     List.iter (fun (p, e) -> Js.Tbl.replace tbl p e) all;
     let seen = Js.Tbl.create 64 in
     let unique = List.filter (fun (p, _) -> if Js.Tbl.mem seen p then false else (Js.Tbl.replace seen p (); true)) all in
     let synced = Sync.synced_paths (List.map fst unique) in
-    ok (Jv.get tree "sha", List.map (fun p -> p, Js.Tbl.find tbl p) synced)
+    ok (J.as_jstr (J.get tree "sha"), List.map (fun p -> p, Js.Tbl.find tbl p) synced)
   end
 
 let blob t sha =
-  let* bytes = call ~raw:true (Jstr.concat [ t.r; v "/git/blobs/"; text sha ]) in
-  ok (Tarray.of_jv bytes)
+  request ~raw:true (Jstr.concat [ t.r; v "/git/blobs/"; sha ]) (fun response ->
+      let* buffer = Fetch.Body.array_buffer (Fetch.Response.as_body response) in
+      ok (Tarray.of_buffer Tarray.Uint8 buffer))
 
-let repo_head t = head (text (Jv.get t.link "repo")) (text (Jv.get t.link "branch"))
+let repo_head t = head t.link.repo t.link.branch
 
-let gone t = fail 404 (Jv.of_jstr (Jstr.concat [ v "the branch "; text (Jv.get t.link "branch"); v " is gone" ]))
+let gone t = fail 404 (J.of_jstr (Jstr.concat [ v "the branch "; t.link.branch; v " is gone" ]))
+
+let same_head h (l : Jstr.t option) = Option.equal Js.Str.equal h l
 
 let behind t =
   let* h = repo_head t in
-  if not (Js.truthy h) && Js.truthy (Jv.get t.link "head") then gone t
-  else ok (not (Jv.strict_equal h (Jv.get t.link "head")))
+  if Option.is_none h && Option.is_some t.link.head then gone t
+  else ok (not (same_head h t.link.head))
 
 (* The project's files that are synced: (path, bytes) *)
 let local t =
@@ -249,77 +276,79 @@ let js_compare a b =
 
 type change = { path : Jstr.t; kind : string; data : Tarray.uint8 option }
 
-let base t = Jv.get t.link "base"
-let known_keys base = Jv.to_list Jv.to_jstr (Jv.call (Jv.get Jv.global "Object") "keys" [| base |])
+(* The base: path → { sha, mode? } *)
+let base t = t.link.base
+let known_sha known = J.get known "sha"
 
 let changes t =
   let local = local t and base = base t in
   let rec go acc = function
     | [] -> ok (List.rev acc)
     | (path, data) :: rest ->
-      let known = Jv.get' base path in
-      if not (Js.truthy known) then go ({ path; kind = "added"; data = Some data } :: acc) rest
+      let known = J.get' base path in
+      if not (J.truthy known) then go ({ path; kind = "added"; data = Some data } :: acc) rest
       else
         let* sha = blob_sha data in
-        if not (Jv.strict_equal (Jv.of_jstr sha) (Jv.get known "sha")) then go ({ path; kind = "modified"; data = Some data } :: acc) rest
+        if not (J.equal_jstr (known_sha known) sha) then go ({ path; kind = "modified"; data = Some data } :: acc) rest
         else go acc rest in
   let* out = go [] local in
   let here = Js.Tbl.create 64 in
   List.iter (fun (p, _) -> Js.Tbl.replace here p ()) local;
   let deleted = List.filter_map (fun path ->
       if Js.Tbl.mem here path then None else Some { path; kind = "deleted"; data = None })
-      (known_keys base) in
+      (J.keys base) in
   ok (List.stable_sort (fun a b -> js_compare a.path b.path) (out @ deleted))
-
-let delete o k = ignore (Jv.call (Jv.get Jv.global "Reflect") "deleteProperty" [| o; Jv.of_jstr k |])
 
 type pulled = { applied : int; removed : int; conflicts : int }
 
 let pull t : pulled Fut.or_error =
   let* head = repo_head t in
   let link = t.link in
-  if not (Js.truthy head) && Js.truthy (Jv.get link "head") then gone t
-  else if Jv.strict_equal head (Jv.get link "head") then ok { applied = 0; removed = 0; conflicts = 0 }
+  if Option.is_none head && Option.is_some link.head then gone t
+  else if same_head head link.head then ok { applied = 0; removed = 0; conflicts = 0 }
   else begin
+    let head = Option.get head in
     let* tree, there = list t head in
-    let base = base t and first = not (Js.truthy (Jv.get link "head")) and here = local t in
+    let base = base t and first = Option.is_none link.head and here = local t in
     let entry_of f =
-      Jv.obj (Array.append [| "sha", f.sha |]
-                (if not (Jv.strict_equal f.mode (Jv.of_string "100644")) then [| "mode", f.mode |] else [||])) in
+      J.obj ([ "sha", J.of_jstr f.sha ] @ (if not (Js.Str.equal f.mode (v "100644")) then [ "mode", J.of_jstr f.mode ] else [])) in
     let table l = let t = Js.Tbl.create 64 in List.iter (fun (p, x) -> Js.Tbl.replace t p x) l; t in
     let there_tbl = table there and here_tbl = table here in
     let there_of = Js.Tbl.find_opt there_tbl and here_of = Js.Tbl.find_opt here_tbl in
     (* What to do: (path, file or None (removed), the project's bytes
        expected, a conflict copy?) *)
-    let next = Js.merge base (Jv.obj [||]) in
+    let next = J.assign [ base; J.obj [] ] in
     let conflicts = ref 0 in
     let paths =
       let seen = Js.Tbl.create 64 in
       List.filter (fun p -> if Js.Tbl.mem seen p then false else (Js.Tbl.replace seen p (); true))
-        (List.map fst there @ known_keys base) in
+        (List.map fst there @ J.keys base) in
     let rec each acc = function
       | [] -> ok (List.rev acc)
       | path :: rest ->
-        let known = Jv.get' base path and file = there_of path and app = here_of path in
+        let known = J.get' base path and file = there_of path and app = here_of path in
         let unchanged = match file with
-          | Some f -> Js.truthy known && Jv.strict_equal (Jv.get known "sha") f.sha
-          | None -> not (Js.truthy known) in
+          | Some f -> J.truthy known && J.equal_jstr (known_sha known) f.sha
+          | None -> not (J.truthy known) in
         if unchanged then each acc rest (* unchanged there *)
         else begin
-          let* app_sha = match app with Some a -> let* s = blob_sha a in ok (Jv.of_jstr s) | None -> ok Jv.null in
-          let file_sha = match file with Some f -> if Jv.is_none f.sha then Jv.null else f.sha | None -> Jv.null in
-          if Jv.strict_equal app_sha file_sha then begin
+          let* app_sha = match app with Some a -> let* s = blob_sha a in ok (Some s) | None -> ok None in
+          let file_sha = match file with Some f -> Some f.sha | None -> None in
+          if Option.equal Js.Str.equal app_sha file_sha then begin
             (* the same on both sides *)
-            (match file with Some f -> Jv.set' next path (entry_of f) | None -> delete next path);
+            (match file with Some f -> J.set' next path (entry_of f) | None -> J.delete next path);
             each acc rest
           end else begin
-            let app_changed = if Js.truthy known then not (Jv.strict_equal app_sha (Jv.get known "sha")) else Option.is_some app in
+            let app_changed =
+              if J.truthy known then
+                not (match app_sha with Some s -> J.equal_jstr (known_sha known) s | None -> J.equal (known_sha known) J.null)
+              else Option.is_some app in
             let acc = match file, app with
               | _ when not app_changed -> (path, file, app, false) :: acc (* changed there only *)
-              | None, _ -> delete next path; acc (* deleted there, edited here: kept *)
+              | None, _ -> J.delete next path; acc (* deleted there, edited here: kept *)
               | Some _, None -> (path, file, None, false) :: acc (* deleted here, edited there: kept *)
-              | Some f, Some _ when first && Jv.strict_equal (Jv.get link "prefer") (Jv.of_string "project") ->
-                Jv.set' next path (entry_of f); acc (* kept: a change to commit *)
+              | Some f, Some _ when first && J.equal_jstr link.prefer (v "project") ->
+                J.set' next path (entry_of f); acc (* kept: a change to commit *)
               | Some _, Some _ -> if not first then incr conflicts; (path, file, app, not first) :: acc in
             each acc rest
           end
@@ -340,17 +369,17 @@ let pull t : pulled Fut.or_error =
     List.iter2 (fun (path, file, app, copy) bytes ->
         let current = Js.Tbl.find_opt now path in
         if not (Sync.same_bytes current app) then begin
-          let b = Jv.get' base path in
-          if Js.truthy b then Jv.set' next path b else delete next path;
+          let b = J.get' base path in
+          if J.truthy b then J.set' next path b else J.delete next path;
           if copy then decr conflicts
         end else match file with
           | Some f ->
             entries := (path, Option.get bytes) :: !entries;
-            Jv.set' next path (entry_of f);
+            J.set' next path (entry_of f);
             if copy then entries := (Sync.conflict_name path, Option.get app) :: !entries
           | None ->
             if Option.is_some app then removed := path :: !removed;
-            delete next path)
+            J.delete next path)
       ops fetched;
     let entries = List.rev !entries and removed = List.rev !removed in
     if not (List.is_empty entries) then t.hooks.apply entries;
@@ -358,88 +387,92 @@ let pull t : pulled Fut.or_error =
     (* The files written before the base that says so (a reload in between:
        they would look changed here, and a commit undo the pull) *)
     let* () = Project.flush t.project in
-    ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| link; Jv.obj [| "head", head; "tree", tree; "base", next |] |]);
+    link.head <- Some head; link.tree <- Some tree; link.base <- next;
     let* () = save t in
     ok { applied = List.length entries; removed = List.length removed; conflicts = !conflicts }
   end
 
 (* The project's changes as one commit on the branch (pulled first if it
-   moved; a conflict then: no commit): sha (or null), files, pulled *)
-let commit t message : (Jv.t * int * pulled option) Fut.or_error =
+   moved; a conflict then: no commit): sha (or None), files, pulled *)
+let commit t message : (Jstr.t option * int * pulled option) Fut.or_error =
   let link = t.link in
   let rec attempt n pulled =
     let* head = repo_head t in
-    if not (Js.truthy head) && Js.truthy (Jv.get link "head") then gone t
+    if Option.is_none head && Option.is_some link.head then gone t
     else begin
       let* head, pulled, stop =
-        if not (Jv.strict_equal head (Jv.get link "head")) then
+        if not (same_head head link.head) then
           let* p = pull t in
-          if p.conflicts <> 0 then ok (head, Some p, true) else ok (Jv.get link "head", Some p, false)
+          if p.conflicts <> 0 then ok (head, Some p, true) else ok (link.head, Some p, false)
         else ok (head, pulled, false) in
-      if stop then ok (Jv.null, 0, pulled)
+      if stop then ok (None, 0, pulled)
       else
         let* changes = changes t in
-        if List.is_empty changes then ok (Jv.null, 0, pulled)
+        if List.is_empty changes then ok (None, 0, pulled)
         else begin
-          let base = Js.merge (base t) (Jv.obj [||]) in
+          let base = J.assign [ base t; J.obj [] ] in
           (* An empty repository: the API makes no commit there but through
              a file's contents; then all of them in one root commit instead *)
           let* head, tree, parents, force, rest =
-            if Js.truthy head then ok (head, Jv.get link "tree", [ head ], false, changes)
-            else begin
+            match head with
+            | Some head -> ok (head, link.tree, [ head ], false, changes)
+            | None ->
               let one = List.hd changes in
               let* put = call ~meth:"PUT"
-                  ~body:(Jv.obj [| "message", message; "content", Jv.of_jstr (to_base64 (Option.get one.data));
-                                   "branch", Jv.get link "branch" |])
+                  ~body:(J.obj [ "message", J.of_jstr message; "content", J.of_jstr (Base64_bytes.encode (Option.get one.data));
+                                 "branch", J.of_jstr link.branch ])
                   (Jstr.concat [ t.r; v "/contents/"; enc_path (to_repo t one.path) ]) in
-              Jv.set' base one.path (Jv.obj [| "sha", Jv.get (Jv.get put "content") "sha" |]);
-              let c = Jv.get put "commit" in
-              ok (Jv.get c "sha", Jv.get (Jv.get c "tree") "sha", [], true, List.tl changes)
-            end in
+              J.set' base one.path (J.obj [ "sha", J.get (J.get put "content") "sha" ]);
+              let c = J.get put "commit" in
+              ok (J.as_jstr (J.get c "sha"), Some (J.as_jstr (J.get (J.get c "tree") "sha")), [], true, List.tl changes) in
           let* result =
             if List.is_empty rest then ok (`Done head)
             else begin
               let rec entries acc = function
                 | [] -> ok (List.rev acc)
                 | c :: more ->
-                  let known = Jv.get' base c.path in
-                  let mode = let m = if Jv.is_none known then Jv.undefined else Jv.get known "mode" in
-                    if Jv.is_none m then Jv.of_string "100644" else m in
-                  if c.kind = "deleted" then begin
-                    delete base c.path;
-                    entries (Jv.obj [| "path", Jv.of_jstr (to_repo t c.path); "mode", mode; "type", Jv.of_string "blob";
-                                       "sha", Jv.null |] :: acc) more
+                  let known = J.get' base c.path in
+                  let mode = let m = J.field known "mode" in if J.is_none m then J.of_string "100644" else m in
+                  if String.equal c.kind "deleted" then begin
+                    J.delete base c.path;
+                    entries (J.obj [ "path", J.of_jstr (to_repo t c.path); "mode", mode; "type", J.of_string "blob";
+                                     "sha", J.null ] :: acc) more
                   end else begin
                     let* b = call ~meth:"POST"
-                        ~body:(Jv.obj [| "content", Jv.of_jstr (to_base64 (Option.get c.data)); "encoding", Jv.of_string "base64" |])
+                        ~body:(J.obj [ "content", J.of_jstr (Base64_bytes.encode (Option.get c.data));
+                                       "encoding", J.of_string "base64" ])
                         (Jstr.append t.r (v "/git/blobs")) in
-                    let sha = Jv.get b "sha" in
-                    Jv.set' base c.path
-                      (Jv.obj (Array.append [| "sha", sha |]
-                                 (if not (Jv.strict_equal mode (Jv.of_string "100644")) then [| "mode", mode |] else [||])));
-                    entries (Jv.obj [| "path", Jv.of_jstr (to_repo t c.path); "mode", mode; "type", Jv.of_string "blob";
-                                       "sha", sha |] :: acc) more
+                    let sha = J.get b "sha" in
+                    J.set' base c.path
+                      (J.obj ([ "sha", sha ] @ (if not (J.equal_jstr mode (v "100644")) then [ "mode", mode ] else [])));
+                    entries (J.obj [ "path", J.of_jstr (to_repo t c.path); "mode", mode; "type", J.of_string "blob";
+                                     "sha", sha ] :: acc) more
                   end in
               let* entries = entries [] rest in
-              let* made = call ~meth:"POST" ~body:(Jv.obj [| "base_tree", tree; "tree", Jv.of_list Fun.id entries |])
+              let opt = function Some s -> J.of_jstr s | None -> J.null in
+              let* made = call ~meth:"POST" ~body:(J.obj [ "base_tree", opt tree; "tree", J.array entries ])
                   (Jstr.append t.r (v "/git/trees")) in
-              let tree = Jv.get made "sha" in
-              let* c = call ~meth:"POST" ~body:(Jv.obj [| "message", message; "tree", tree; "parents", Jv.of_list Fun.id parents |])
+              let tree = J.as_jstr (J.get made "sha") in
+              let* c = call ~meth:"POST"
+                  ~body:(J.obj [ "message", J.of_jstr message; "tree", J.of_jstr tree;
+                                 "parents", J.array (List.map J.of_jstr parents) ])
                   (Jstr.append t.r (v "/git/commits")) in
+              let sha = J.as_jstr (J.get c "sha") in
               Fut.map (function
-                  | Ok _ -> Ok (`Moved (Jv.get c "sha", tree))
+                  | Ok _ -> Ok (`Moved (sha, Some tree))
                   | Error err ->
                     (* Moved meanwhile: pulled, and again *)
-                    if Jv.strict_equal (Jv.get (Jv.of_error err) "status") (Jv.of_int 422) && not force && n < 2 then Ok `Again
-                    else Error err)
+                    (match Js_error.status err with
+                     | Some 422 when not force && n < 2 -> Ok `Again
+                     | _ -> Error err))
                 (guard (fun () ->
-                     call ~meth:"PATCH" ~body:(Jv.obj [| "sha", Jv.get c "sha"; "force", Jv.of_bool force |])
-                       (Jstr.concat [ t.r; v "/git/refs/heads/"; enc_path (text (Jv.get link "branch")) ])))
+                     call ~meth:"PATCH" ~body:(J.obj [ "sha", J.of_jstr sha; "force", J.of_bool force ])
+                       (Jstr.concat [ t.r; v "/git/refs/heads/"; enc_path link.branch ])))
             end in
           let finish head tree =
-            ignore (Jv.call (Jv.get Jv.global "Object") "assign" [| link; Jv.obj [| "head", head; "tree", tree; "base", base |] |]);
+            link.head <- Some head; link.tree <- tree; link.base <- base;
             let* () = save t in
-            ok (head, List.length changes, pulled) in
+            ok (Some head, List.length changes, pulled) in
           match result with
           | `Again -> attempt (n + 1) pulled
           | `Done head -> finish head tree

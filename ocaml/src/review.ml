@@ -17,7 +17,7 @@ type t = {
   restore : Jstr.t -> int -> int -> Jstr.t -> int * Jstr.t;
   remove : Jstr.t -> unit;
   changed : unit -> unit;
-  mutable extension : Jv.t;
+  mutable extension : Cm_extension.t;
 }
 
 let next_id = ref 1
@@ -102,7 +102,7 @@ let buttons_widget t path (hunk : hunk) =
       span)
 
 let create ~decoration ~view_plugin ~path ~restore ~remove ~changed =
-  let t = { hunks = Dynarray.create (); rejected = []; path; restore; remove; changed; extension = Jv.null } in
+  let t = { hunks = Dynarray.create (); rejected = []; path; restore; remove; changed; extension = Cm_extension.empty } in
   let build view =
     let path = t.path () and length = Cm.Text.length (Cm.State.doc (Cm.View.state view)) in
     let ranges = List.concat_map (fun (h : hunk) ->

@@ -51,9 +51,18 @@ let local_re = Js.re {|^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:|$)|}
 
 (* Why an endpoint did not answer (the browser does not say: no answer, or
    one it may not read) *)
+let url_host url =
+  match Brr.Uri.of_jstr (Jstr.v url) with
+  | Error _ -> None
+  | Ok u ->
+    Some (Jstr.to_string (match Brr.Uri.port u with
+        | Some p -> Jstr.concat [ Brr.Uri.host u; Jstr.v ":"; Jstr.of_int p ]
+        | None -> Brr.Uri.host u))
+
+let host url = Option.value (url_host url) ~default:url
+
 let no_answer url =
-  let host = try Jv.to_string (Jv.get (Jv.new' (Jv.get Jv.global "URL") [| Jv.of_string url |]) "host")
-    with Jv.Error _ -> url in
+  let host = host url in
   if Js.test local_re (Jstr.v host) then
     Printf.sprintf "No answer from %s, which is the computer of this browser: is the server running here (not on \
                     another machine)? From a website, the browser may also ask to allow it to reach local devices." host
@@ -87,63 +96,73 @@ let auth_headers config key =
 let http_re = Js.re {|^https?:\/\/|}
 
 (* Strings in the order of Array.prototype.sort (UTF-16 code units) *)
-let sort_strings l = Jv.to_list Jv.to_string (Jv.call (Jv.of_list Jv.of_string l) "sort" [||])
+let js_compare a b =
+  let la = Js.Str.length a and lb = Js.Str.length b in
+  let rec go i =
+    if i = la || i = lb then Int.compare la lb
+    else let c = Int.compare (Js.Str.code_at a i) (Js.Str.code_at b i) in if c <> 0 then c else go (i + 1) in
+  go 0
+let sort_strings l = List.map Jstr.to_string (List.stable_sort js_compare (List.map Jstr.v l))
+
 
 let list_models config key : (string list, string) result Fut.t =
   if not (Js.test http_re (Jstr.v config.url)) then Fut.return (Error "The URL of the endpoint is missing.")
   else if config.needs_key && key = "" then Fut.return (Error "The API key is missing.")
   else begin
-    let headers = Jv.obj (Array.of_list (List.map (fun (k, v) -> k, Jv.of_string v) (auth_headers config key))) in
-    let request = try Jv.apply (Jv.get Jv.global "fetch") [| Jv.of_string (config.url ^ "/models"); Jv.obj [| "headers", headers |] |]
-      with Jv.Error e -> Jv.Promise.reject e in
-    Fut.bind (Js.await_js request) (function
+    let request = Http.fetch ~headers:(auth_headers config key) (Jstr.v (config.url ^ "/models")) in
+    Fut.bind request (function
         | Error _ -> Fut.return (Error (no_answer config.url))
         | Ok response ->
-          let status = Jv.to_int (Jv.get response "status") in
+          let status = Brr_io.Fetch.Response.status response in
           if status = 401 || status = 403 then
             Fut.return (Error (if key <> "" then Printf.sprintf "The endpoint refused the key (HTTP %d)." status
                                else Printf.sprintf "The endpoint asks for a key (HTTP %d)." status))
-          else if not (Jv.to_bool (Jv.get response "ok")) then
+          else if not (Brr_io.Fetch.Response.ok response) then
             Fut.return (Error (Printf.sprintf "The endpoint answered HTTP %d." status))
           else
             Fut.map (fun body ->
                 (* (both formats list { data: [{ id }] }; not a list: none) *)
-                let data = match body with Ok b when not (Jv.is_none b) -> Jv.get b "data" | _ -> Jv.undefined in
-                let models = if Jv.is_array data then Jv.to_list Fun.id data else [] in
+                let module J = Json_value in
+                let data = match body with Ok b when not (J.is_none b) -> J.get b "data" | _ -> J.undefined in
+                let models = if J.is_array data then J.to_list data else [] in
                 let ids = List.filter_map (fun m ->
-                    if Jv.is_none m then None
-                    else let id = Jv.get m "id" in if Js.Str.equal (Jv.typeof id) (Jstr.v "string") then Some (Jv.to_string id) else None)
+                    if J.is_none m then None
+                    else Option.map Jstr.to_string (J.string (J.get m "id")))
                     models in
                 Ok (sort_strings ids))
-              (Js.await_js (Jv.call response "json" [||])))
+              (Http.json response))
   end
 
 let key provider = "texpresso.ai.key." ^ provider
 
 (* localStorage, sessionStorage (they may throw: blocked) *)
-let storage name = Jv.get Jv.global name
-let get_item s k = Jv.to_option Jv.to_string (Jv.call (storage s) "getItem" [| Jv.of_string k |])
+module Storage = Brr_io.Storage
+let local () = Storage.local Brr.G.window
+let session () = Storage.session Brr.G.window
+let get_item s k = Option.map Jstr.to_string (Storage.get_item (s ()) (Jstr.v k))
 
 let load_key provider =
-  try match get_item "localStorage" (key provider) with
-    | Some k -> k
-    | None -> Option.value (get_item "sessionStorage" (key provider)) ~default:""
-  with Jv.Error _ -> ""
+  match Js_error.catch (fun () ->
+      match get_item local (key provider) with
+      | Some k -> k
+      | None -> Option.value (get_item session (key provider)) ~default:"") with
+  | Ok k -> k
+  | Error _ -> ""
 
-let key_remembered provider = try Option.is_some (get_item "localStorage" (key provider)) with Jv.Error _ -> false
+let key_remembered provider =
+  match Js_error.catch (fun () -> Option.is_some (get_item local (key provider))) with Ok b -> b | Error _ -> false
 
 let save_key provider k ~remember =
-  try
-    ignore (Jv.call (storage "localStorage") "removeItem" [| Jv.of_string (key provider) |]);
-    ignore (Jv.call (storage "sessionStorage") "removeItem" [| Jv.of_string (key provider) |]);
-    if k <> "" then
-      ignore (Jv.call (storage (if remember then "localStorage" else "sessionStorage")) "setItem"
-                [| Jv.of_string (key provider); Jv.of_string k |])
-  with Jv.Error _ -> ()
+  ignore (Js_error.catch (fun () ->
+      Storage.remove_item (local ()) (Jstr.v (key provider));
+      Storage.remove_item (session ()) (Jstr.v (key provider));
+      if k <> "" then
+        ignore (Storage.set_item (if remember then local () else session ()) (Jstr.v (key provider)) (Jstr.v k))))
 
 (* The config of the settings of AI assistance (JSON: provider, url,
    format) *)
 let settings_config ai =
-  let field k = if Jv.is_none ai then None else
-      let x = Jv.get ai k in if Jv.is_none x then None else Some (Jv.to_string x) in
+  let ai = Json_value.of_json ai in
+  let field k = if Json_value.is_none ai then None else
+      let x = Json_value.get ai k in if Json_value.is_none x then None else Some (Jstr.to_string (Json_value.as_jstr x)) in
   provider_config ?provider:(field "provider") ?url:(field "url") ?format:(field "format") ()

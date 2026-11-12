@@ -10,9 +10,10 @@ let page_px = 1000 and zoom = 3
 let v = Jstr.v
 let cat = Jstr.concat ?sep:None
 let len = Js.Str.length
-let fail parts = Jv.throw (cat parts)
+module J = Json_value
+let fail parts = Js_error.throw (cat parts)
 (* String(x), `${x}` *)
-let str x = Jv.to_jstr (Jv.apply (Jv.get Jv.global "String") [| x |])
+let str = J.text
 let num n = v (Js.num_str n)
 let int n = v (string_of_int n)
 let lines_of text = Jstr.cuts ~sep:(v "\n") text
@@ -47,7 +48,7 @@ let mismatch text old =
   if !lo < 10 then v "Not even its beginning is."
   else begin
     let at = Js.Str.index_of text (Js.Str.slice old 0 !lo) 0 + !lo in
-    let show t = Jv.to_jstr (Jv.call (Jv.get Jv.global "JSON") "stringify" [| Jv.of_jstr (Js.Str.slice t 0 60) |]) in
+    let show t = J.stringify (J.of_jstr (Js.Str.slice t 0 60)) in
     cat [ v "Its first "; int !lo; v " characters are, at line "; int (List.length (lines_of (Js.Str.slice text 0 at)));
           v "; then the file has "; show (Js.Str.slice_from text at); v " where old_text has ";
           show (Js.Str.slice_from old !lo); v "." ]
@@ -57,15 +58,14 @@ let mismatch text old =
    common to the start and the end of the old and the new text left as they
    are *)
 let changes_of path text edits =
-  if not (Jv.is_array edits) || Jv.Jarray.length edits = 0 then fail [ v "No edits." ];
+  if not (J.is_array edits) || J.length edits = 0 then fail [ v "No edits." ];
   let path = str path in
   let changes = List.mapi (fun i e ->
       let n = int (i + 1) in
-      let field k = if Jv.is_none e then Jv.undefined else Jv.get e k in
-      let old = field "old_text" and now = field "new_text" in
-      if not (Js.Str.equal (Jv.typeof old) (v "string") && Js.Str.equal (Jv.typeof now) (v "string")) then
+      let old = J.field e "old_text" and now = J.field e "new_text" in
+      if not (J.is_string old && J.is_string now) then
         fail [ v "Edit "; n; v ": old_text and new_text are strings." ];
-      let old = ref (Jv.to_jstr old) and now = ref (Jv.to_jstr now) in
+      let old = ref (J.as_jstr old) and now = ref (J.as_jstr now) in
       let at =
         if Jstr.is_empty !old then begin
           if not (Jstr.is_empty text) then fail [ v "Edit "; n; v ": an empty old_text is only for an empty file." ];
@@ -101,7 +101,7 @@ let changes_of path text edits =
       while !p > 0 && word old (!p - 1) && (word old !p || word now !p) do decr p done;
       while !q > 0 && word old (lo - !q) && (word old (lo - !q - 1) || word now (ln - !q - 1)) do decr q done;
       { from = at + !p; to_ = at + lo - !q; insert = Js.Str.slice now !p (ln - !q) })
-      (Jv.to_list Fun.id edits) in
+      (J.to_list edits) in
   let changes = List.stable_sort (fun a b -> compare a.from b.from) changes in
   ignore (List.fold_left (fun prev c ->
       (match prev with Some p when c.from < p.to_ -> fail [ v "Two edits overlap: make them one." ] | _ -> ());
@@ -109,11 +109,11 @@ let changes_of path text edits =
   List.filter (fun c -> c.to_ > c.from || not (Jstr.is_empty c.insert)) changes
 
 (* Lines of a text: a range, or those matching a pattern (with some after) *)
-let lines_in name text ?(from_line = Jv.undefined) ?(to_line = Jv.undefined) ?(pattern = Jv.undefined) ?(after = 3.) () =
+let lines_in name text ?(from_line = J.undefined) ?(to_line = J.undefined) ?(pattern = J.undefined) ?(after = 3.) () =
   let lines = Array.of_list (lines_of text) in
   let n = Array.length lines in
-  if Js.truthy pattern then begin
-    let re = Brr.Regexp.of_jv (Jv.new' (Jv.get Jv.global "RegExp") [| pattern |]) in
+  if J.truthy pattern then begin
+    let re = Brr.Regexp.create (J.text pattern) in
     let shown = Array.make n false and any = ref false in
     Array.iteri (fun i l ->
         if Js.test re l then
@@ -134,8 +134,8 @@ let lines_in name text ?(from_line = Jv.undefined) ?(to_line = Jv.undefined) ?(p
       cat [ name; v ": "; int n; v " lines\n"; Jstr.concat ~sep:(v "\n") (List.rev !out) ]
     end
   end else begin
-    let from = Int.max 1 (match Js.to_int32 from_line with 0 -> 1 | f -> f) in
-    let to_ = Int.min n (Int.min (if Js.truthy to_line then Js.to_int32 to_line else n) (from + max_lines - 1)) in
+    let from = Int.max 1 (match J.to_int32 from_line with 0 -> 1 | f -> f) in
+    let to_ = Int.min n (Int.min (if J.truthy to_line then J.to_int32 to_line else n) (from + max_lines - 1)) in
     (* (lines.slice(from - 1, to): a negative end from the end) *)
     let stop = if to_ < 0 then Int.max 0 (n + to_) else to_ in
     let start = Int.min n (from - 1) in
@@ -147,7 +147,7 @@ let lines_in name text ?(from_line = Jv.undefined) ?(to_line = Jv.undefined) ?(p
     done;
     let to_ = from + List.length !out - 1 in
     cat [ name; v ": lines "; int from; v "–"; int to_; v " of "; int n; v "\n"; numbered !out from;
-          (if to_ < n && not (Js.truthy to_line)
+          (if to_ < n && not (J.truthy to_line)
            then cat [ v "\n["; int (n - to_); v " more lines: read from line "; int (to_ + 1); v "]" ] else Jstr.empty) ]
   end
 
@@ -178,22 +178,22 @@ type pages = {
   size : int -> (float * float) Fut.or_error;
   image : int -> int -> float array option -> image Fut.or_error;
   source_at : int -> float -> float -> [ `No_tags | `Nothing | `Found of source ] Fut.or_error;
-  places_of : Jv.t -> Jv.t -> (int * rect list) list option Fut.or_error;
+  places_of : J.t -> J.t -> (int * rect list) list option Fut.or_error;
 }
 
 type app = {
   files : unit -> file list;
   main : unit -> Jstr.t option;
-  text : Jv.t -> Jstr.t option;
+  text : J.t -> Jstr.t option;
   problems : unit -> problem list;
   log : unit -> Jstr.t;
   status : unit -> Jstr.t;
-  edit : Jv.t -> (Jstr.t -> change list) -> (int * int) list Fut.or_error;
-  create : Jv.t -> Jstr.t -> Jstr.t Fut.or_error;
+  edit : J.t -> (Jstr.t -> change list) -> (int * int) list Fut.or_error;
+  create : J.t -> Jstr.t -> Jstr.t Fut.or_error;
   compiled : unit -> unit Fut.or_error;
   where : unit -> where;
   pages : pages;
-  bundle_text : Jv.t -> Jstr.t option Fut.or_error;
+  bundle_text : J.t -> Jstr.t option Fut.or_error;
   bundle_names : unit -> Jstr.t list Fut.or_error;
 }
 
@@ -248,11 +248,11 @@ type tool = {
   name : string;
   description : string;
   input_schema : string; (* JSON *)
-  run : Jv.t -> output Fut.or_error;
+  run : J.t -> output Fut.or_error;
 }
 
 (* (an exception of the run: its error, also in the continuations) *)
-let guard f = try f () with Jv.Error e -> Fut.return (Error e)
+let guard f = match Js_error.catch f with Ok x -> x | Error e -> Fut.return (Error e)
 let ( let* ) f k = Fut.bind f (function Ok x -> guard (fun () -> k x) | Error e -> Fut.return (Error e))
 let text t = Fut.return (Ok (Text t))
 
@@ -260,8 +260,8 @@ let text t = Fut.return (Ok (Text t))
 let page_index app page =
   let count = app.pages.count () in
   if count = 0 then fail [ v "The document has no pages yet." ];
-  let p = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| page |]) in
-  if not (Js.Str.equal (Jv.typeof page) (v "number")) || not (Float.is_integer p) || p < 1. || p > float count then
+  let p = J.number page in
+  if not (J.is_number page) || not (Float.is_integer p) || p < 1. || p > float count then
     fail [ v "No page "; str page; v ": the document has "; int count; v "." ];
   int_of_float p - 1
 
@@ -276,8 +276,8 @@ let problem_list app =
 let problems_or_none app = match problem_list app with [] -> v "No problems." | l -> Jstr.concat ~sep:(v "\n") l
 
 let no_text path = fail [ v "No text file "; str path; v " in the project (see list_files)." ]
-let get input k = if Jv.is_none input then Jv.undefined else Jv.get input k
-let number x = Jv.to_float (Jv.apply (Jv.get Jv.global "Number") [| x |])
+let get = J.field
+let number = J.number
 let plural n = if n > 1 then v "s" else Jstr.empty
 
 let binary_re = Js.re {|\.[^.]*$|}
@@ -303,7 +303,7 @@ let tools app = [
         | None -> no_text path
         | Some t ->
           let from_line = get input "from_line" in
-          let from_line = if Jv.is_undefined from_line then Jv.of_int 1 else from_line in
+          let from_line = if J.is_undefined from_line then J.of_int 1 else from_line in
           text (lines_in (str path) t ~from_line ~to_line:(get input "to_line") ())) };
   { name = "get_problems";
     description = "The errors and warnings of the last run of TeX (as in the Problems pane), with their file and \
@@ -338,8 +338,8 @@ let tools app = [
     input_schema = {|{"type":"object","properties":{"path":{"type":"string","description":"Relative to the project, folders included (chapters/intro.tex)"},"content":{"type":"string"}},"required":["path","content"]}|};
     run = (fun input ->
         let content = get input "content" in
-        if not (Js.Str.equal (Jv.typeof content) (v "string")) then fail [ v "content is a string." ];
-        let content = Jv.to_jstr content in
+        if not (J.is_string content) then fail [ v "content is a string." ];
+        let content = J.as_jstr content in
         let* made = app.create (get input "path") content in
         let n = List.length (lines_of content) in
         text (cat [ v "Created "; made; v " ("; int n; v " line"; plural n; v "), for the user to keep or delete." ])) };
@@ -364,14 +364,14 @@ let tools app = [
     run = (fun input ->
         let log = app.log () in
         let pattern = get input "pattern" in
-        if Js.truthy pattern then begin
+        if J.truthy pattern then begin
           let after = get input "after" in
-          text (lines_in (v "The log") log ~pattern ~after:(if Jv.is_undefined after then 4. else number after) ())
+          text (lines_in (v "The log") log ~pattern ~after:(if J.is_undefined after then 4. else number after) ())
         end else begin
           let lines = lines_of log in
           let total = List.length lines in
           let last = get input "last" in
-          let n = Int.min (Int.max 1 (if Jv.is_undefined last then 150 else Js.to_int32 last)) max_lines in
+          let n = Int.min (Int.max 1 (if J.is_undefined last then 150 else J.to_int32 last)) max_lines in
           let k = Int.min n total in
           text (numbered (List.filteri (fun i _ -> i >= total - k) lines) (Int.max 1 (total - n + 1)))
         end) };
@@ -391,12 +391,12 @@ let tools app = [
         let page_n = int (index + 1) in
         let* bp, shown =
           guard (fun () ->
-              if not (Js.truthy region) then
+              if not (J.truthy region) then
                 Fut.return (Ok (None, cat [ v "page "; page_n; v " of "; int (app.pages.count ()); v ", "; int page_px; v "×";
                                             num full_height; v " px" ]))
               else begin
-                if not (Jv.is_array region) || Jv.Jarray.length region <> 4 then fail [ v "region is [x0, y0, x1, y1]." ];
-                let r = Array.init 4 (fun i -> number (Jv.Jarray.get region i)) in
+                if not (J.is_array region) || J.length region <> 4 then fail [ v "region is [x0, y0, x1, y1]." ];
+                let r = Array.init 4 (fun i -> number (J.nth region i)) in
                 let x0 = Float.max 0. r.(0) and y0 = Float.max 0. r.(1) in
                 let x1 = Float.min px r.(2) and y1 = Float.min full_height r.(3) in
                 if not (x1 > x0 && y1 > y0) then
@@ -426,11 +426,11 @@ let tools app = [
         let scale = float page_px /. width in
         let* found = app.pages.source_at index (number x /. scale) (number y /. scale) in
         match found with
-        | `No_tags -> Fut.return (Error (Jv.Error.v (v "The engine of this project does not tell the places (no tags).")))
+        | `No_tags -> Fut.return (Error (Js_error.v (v "The engine of this project does not tell the places (no tags).")))
         | `Nothing -> text (cat [ v "Nothing of the sources at ("; str x; v ", "; str y; v ") of page "; str page; v "." ])
         | `Found f ->
           let line = if f.line < 1 then None
-            else Option.bind (app.text (Jv.of_jstr f.source_path)) (fun t -> List.nth_opt (lines_of t) (f.line - 1)) in
+            else Option.bind (app.text (J.of_jstr f.source_path)) (fun t -> List.nth_opt (lines_of t) (f.line - 1)) in
           text (cat [ f.source_path; v ":"; int f.line; v ", column "; int (f.column + 1);
                       (match line with Some l -> cat [ v ":\n"; numbered [ l ] f.line ] | None -> Jstr.empty) ])) };
   { name = "place_of";
@@ -442,7 +442,7 @@ let tools app = [
         if Option.is_none (app.text path) then no_text path;
         let* places = app.pages.places_of path line in
         match places with
-        | None -> Fut.return (Error (Jv.Error.v (v "The engine of this project does not tell the places (no tags).")))
+        | None -> Fut.return (Error (Js_error.v (v "The engine of this project does not tell the places (no tags).")))
         | Some [] -> text (cat [ str path; v ":"; str line; v " is on no page (not typeset, or not yet)." ])
         | Some places ->
           let rec go acc = function
@@ -467,13 +467,13 @@ let tools app = [
         match t with
         | Some t ->
           let from_line = get input "from_line" in
-          let from_line = if Jv.is_undefined from_line then Jv.of_int 1 else from_line in
+          let from_line = if J.is_undefined from_line then J.of_int 1 else from_line in
           guard (fun () -> text (lines_in (str name) t ~from_line ~to_line:(get input "to_line") ~pattern:(get input "pattern") ()))
         | None ->
           let* names = app.bundle_names () in
           let stem = Jstr.lowercased (Js.replace binary_re ~by:"" (str name)) in
           let like = List.filteri (fun i _ -> i < 30) (List.filter (fun n -> includes (Jstr.lowercased n) stem) names) in
-          Fut.return (Error (Jv.Error.v (cat [ v "No "; str name; v " in this TeX Live.";
+          Fut.return (Error (Js_error.v (cat [ v "No "; str name; v " in this TeX Live.";
                                                (if not (List.is_empty like) then cat [ v " Names like it: "; Jstr.concat ~sep:(v ", ") like ] else Jstr.empty) ])))) };
   { name = "where";
     description = "Where the user is now: the file open in the editor, the cursor and the selection, the pages \
