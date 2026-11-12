@@ -10,14 +10,14 @@ val unavailable : string
 val hooks : Sync.hooks
 (** What a sync does to the project (the GitHub link too) *)
 
-val start_folder : Jv.t -> unit Fut.or_error
+val start_folder : Idb.value -> unit Fut.or_error
 (** The sync of a link (a folder handle or Dropbox), the one before
     stopped; the first time, the files joined as the user chooses *)
 
-val ask_folder : ?kind:string -> Jstr.t -> int -> int -> bool -> Jv.t Fut.t
+val ask_folder : ?kind:string -> Jstr.t -> int -> int -> bool -> string option Fut.t
 (** [ask_folder ~kind name there here has_document]: the dialog of a first
     link ("folder" by default, or "github") to [name], with [there] files,
     a document among them or not, the project [here] files: the choice
-    ("replace", "folder" or "project"), null if cancelled *)
+    ("replace", "folder" or "project"), None if cancelled *)
 
 val setup : unit -> unit

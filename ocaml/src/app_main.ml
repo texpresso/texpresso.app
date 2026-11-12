@@ -37,7 +37,7 @@ let preview_js () =
 
 (* window.texpresso: the app for the tests and the console *)
 let console_api () =
-  let project = Project_js.to_js (App.project ()) in
+  let project = Exports.to_jv (Project_js.to_js (App.project ())) in
   let thunk f = Jv.callback ~arity:1 (fun _ -> f ()) in
   let unit_promise f = Fut.to_promise ~ok:(fun () -> Jv.undefined) (Sync.guard f) in
   Jv.obj [|
@@ -57,10 +57,10 @@ let console_api () =
     "addFiles", Jv.callback ~arity:2 (fun entries o ->
         let into = if Jv.is_none o then Jstr.empty else let i = Jv.get o "into" in if Jv.is_none i then Jstr.empty else Jv.to_jstr i in
         unit_promise (fun () ->
-            App_files.add_files ~into (Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Jv.Jarray.get e 1) entries)));
+            App_files.add_files ~into (Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Project_api.bytes_of (Jv.Jarray.get e 1)) entries)));
     "projectZip", thunk (fun () -> Fut.to_promise ~ok:Brr.Blob.to_jv (App_files.project_zip ()));
     "slides", thunk (fun () -> Jv.of_bool !App_slides.slides);
-    "Project", Project_js.class_js;
+    "Project", Exports.to_jv Project_js.class_js;
     "openProject", Jv.callback ~arity:1 (fun id -> App_projects.open_project (Jv.to_jstr id); Jv.undefined);
     "layout", thunk (fun () ->
         Jv.obj [| "mode", Jv.of_string !App_layout.mode; "orient", Jv.of_string !App_layout.orient;

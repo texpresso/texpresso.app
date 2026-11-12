@@ -14,3 +14,9 @@ val register : string -> t -> unit
 val of_jv : Jv.t -> t
 (** (for the bindings, and the sections not typed yet: their objects of
     JavaScript) *)
+
+(* B2 group 1: the objects made for JavaScript, to the sections not typed
+   yet *)
+
+val to_jv : t -> Jv.t
+(** (for app_main.ml, the console, until it is typed) *)

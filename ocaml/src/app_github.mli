@@ -9,7 +9,7 @@ val refresh : ?remote:bool -> unit -> unit Fut.t
 (** The status: changes to commit, commits to pull (remote: the branch
     asked again) *)
 
-val start : Jv.t -> unit
+val start : Idb.value -> unit
 (** The repository of a link *)
 
 val setup : unit -> unit

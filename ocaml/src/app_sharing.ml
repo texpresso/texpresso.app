@@ -190,7 +190,7 @@ let open_share_dialog () =
   render_share ()
 
 (* A new project starts with the example document *)
-let example = ref Jv.null (* the text of the example, as seeded *)
+let example = ref None (* the text of the example, as seeded *)
 let size () = Project.size (project ())
 let seed () : unit Fut.or_error =
   if size () > 0 then ok ()
@@ -199,7 +199,7 @@ let seed () : unit Fut.or_error =
     let* text = Js_error.await (Jv.call r "text" [||]) in
     if size () > 0 then ok ()
     else begin
-      example := text;
+      example := Some (Jv.to_jstr text);
       Project.put_text (project ()) (v "manual.tex") (Jv.to_jstr text);
       open_file (v "manual.tex");
       ok ()

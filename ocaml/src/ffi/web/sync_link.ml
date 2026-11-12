@@ -20,3 +20,6 @@ let find t path =
 let set t path ~hash ~stamp = Jv.set' (base t) path (Jv.obj [| "hash", Jv.of_jstr hash; "stamp", Jv.of_jstr stamp |])
 
 let remove t path = ignore (Jv.call (Jv.get Jv.global "Reflect") "deleteProperty" [| base t; Jv.of_jstr path |])
+
+(* B2 group 1: the link as Project.folder gives it *)
+let of_value v = Idb.Value.to_jv v

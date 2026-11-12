@@ -48,3 +48,10 @@ type writable = Jv.t
 let create_writable h = await Fun.id (fun () -> Jv.call h "createWritable" [||])
 let write w data = await ignore_ok (fun () -> Jv.call w "write" [| Brr.Tarray.to_jv data |])
 let close w = await ignore_ok (fun () -> Jv.call w "close" [||])
+
+(* B2 group 1: a folder picked; as IndexedDB keeps it *)
+let show_directory_picker ~id ~mode =
+  Fut.map (Result.map of_jv)
+    (Js_error.await (Jv.call Jv.global "showDirectoryPicker" [| Jv.obj [| "id", Jv.of_string id; "mode", Jv.of_string mode |] |]))
+let dir_of_value v = Idb.Value.to_jv v
+let dir_to_value d = Idb.Value.of_jv d

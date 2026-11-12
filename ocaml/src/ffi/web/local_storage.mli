@@ -16,3 +16,11 @@ val load : string -> Jv.t -> Jv.t
 val save : string -> Jv.t -> unit
 (** [localStorage[k] = JSON.stringify(v)], nothing when it fails. *)
 
+
+(* B2 group 1: an item removed; read, failing when blocked *)
+
+val remove_item : string -> unit
+(** [localStorage.removeItem(k)], nothing when blocked. *)
+
+val get_item_exn : string -> Jstr.t option
+(** [localStorage.getItem(k)]. @raise Js_error.Error when blocked. *)
