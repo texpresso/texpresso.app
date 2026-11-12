@@ -277,7 +277,7 @@ let setup () =
   (* Taps outside the drawer close it *)
   Dom.on' (main_el ()) (Ev.Type.void (v "pointerdown")) (fun e ->
       if has_class "drawer" body
-      && not (match Dom.target e with Some t -> Dom_views.contains (el "sidebar") t | None -> false) then
+      && not (match Dom.target e with Some t -> Dom_more.contains (el "sidebar") t | None -> false) then
         toggle_drawer ~openning:false ());
   Dom.on' (el "more") Ev.click (fun _ ->
       let header = header () in

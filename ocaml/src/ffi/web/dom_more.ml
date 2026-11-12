@@ -60,3 +60,10 @@ let on_attributes e names f =
 let contains_target e node =
   Jv.to_bool (Jv.call (jv e) "contains" [| match node with Some n -> Brr.Ev.target_to_jv n | None -> Jv.null |])
 let platform () = Jv.to_jstr (Jv.get (Jv.get Jv.global "navigator") "platform")
+
+(* B2 group 2: the state of the page, for a crash report *)
+
+let service_worker_controlled () =
+  let sw = Jv.get (Jv.get Jv.global "navigator") "serviceWorker" in
+  not (Jv.is_none sw) && Js.truthy (Jv.get sw "controller")
+

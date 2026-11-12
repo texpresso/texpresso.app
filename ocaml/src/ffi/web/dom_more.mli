@@ -102,3 +102,9 @@ val contains_target : Brr.El.t -> Brr.Ev.target option -> bool
 
 val platform : unit -> Jstr.t
 (** [navigator.platform] *)
+
+(* B2 group 2: the state of the page, for a crash report *)
+
+val service_worker_controlled : unit -> bool
+(** [!!navigator.serviceWorker?.controller]: a service worker controls the
+    page. *)

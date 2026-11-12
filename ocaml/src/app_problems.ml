@@ -2,30 +2,23 @@
 
 open Brr
 open App
-open App_jv
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
 
 let severity_name = Diagnostics.severity_name
-let el_of ?cls ?text tag =
-  let e = Dom.el tag in
-  Option.iter (fun c -> Dom.set_prop e "className" (Jv.of_string c)) cls;
-  Option.iter (fun t -> Dom.set_text e t) text;
-  e
+let el_of ?cls ?text tag = Dom.el ?cls ?text tag
+let set_jstr k x e = El.set_prop (El.Prop.jstr (v k)) x e
 let button ~cls ~text ~title =
   let b = el_of "button" ~cls ~text:(v text) in
-  Dom.set_prop b "type" (Jv.of_string "button");
-  Dom.set_prop b "title" (Jv.of_string title);
+  set_jstr "type" (v "button") b;
+  set_jstr "title" (v title) b;
   b
 let msg li = Option.get (Dom.query li ".msg")
 (* The number of a question to the engine *)
 let query name = snd (List.find (fun (n, _) -> String.equal n name) Complete.query)
 let stop e = Ev.stop_propagation e
 let num x = string_of_int x
-
-(* The JavaScript object of a problem, as collectProblems made them *)
-let problem_js (i, p) = Diagnostics.to_js ~i p
 
 (* A problem fixed by AI assistance, when on *)
 let ai_fix_link li (p : Diagnostics.problem) =
@@ -40,6 +33,7 @@ let ai_fix_link li (p : Diagnostics.problem) =
       ask_ai (Jstr.concat [ v "Fix this "; v (severity_name p.severity); at; v ": "; p.message ]))
 
 let command_re = lazy (Js.re {|^\\(?:[A-Za-z@]+|.)|})
+let leading_space_re = lazy (Js.re {|^\s+|}) (* (as trimStart) *)
 let bundle_prefix = "bundle://"
 
 (* The trace of an error, asked of the engine when shown: the token at
@@ -51,25 +45,29 @@ let trace_link li (p : Diagnostics.problem) error =
   El.append_children (msg li) [ b ];
   Dom.on' b Ev.click (fun e ->
       stop e;
-      let next = Jv.get (El.to_jv li) "nextElementSibling" in
-      if not (Jv.is_none next) && El.class' (v "trace") (El.of_jv next) then El.remove (El.of_jv next)
-      else
+      let next = match El.parent li with
+        | None -> None
+        | Some parent ->
+          let rec after = function x :: (y :: _ as r) -> if x == li then Some y else after r | _ -> None in
+          after (El.children ~only_els:true parent) in
+      match next with
+      | Some next when El.class' (v "trace") next -> El.remove next
+      | _ ->
         ignore (
-          let question = Jv.obj [| "kind", Jv.of_int (query "trace");
-                                   "path", Jv.of_jstr (Option.value ~default:Jstr.empty p.file);
-                                   "line", Jv.of_int 0; "column", Jv.of_int 0; "flag", Jv.of_int error |] in
+          let question = { Engine_messages.Page.kind = query "trace"; path = Option.value ~default:Jstr.empty p.file;
+                           line = 0; column = 0; arg = None; flag = Some error } in
           let* fields = ask_engine question in
-          let fields = if Jv.is_none fields then [||] else Array.of_list (Jv.to_list Fun.id fields) in
+          let fields = Array.of_list (Option.value ~default:[] fields) in
           let box = el_of "li" ~cls:"trace" in
           let list = Dom.el "ol" in
           El.append_children box [ list ];
           let last = ref None in
           let i = ref 0 in
           while !i + 4 <= Array.length fields do
-            let path = Jv.to_jstr fields.(!i) in
-            let number x = int_of_float (Js.number (str x)) in
+            let path = fields.(!i) in
+            let number x = int_of_float (Js.number x) in
             let line = number fields.(!i + 1) and column = number fields.(!i + 2) in
-            let text = Jv.to_jstr fields.(!i + 3) in
+            let text = fields.(!i + 3) in
             let place = Jstr.concat [ path; v ":"; v (num line); v ":"; v (num column) ] in
             if not (match !last with Some l -> Js.Str.equal l place | None -> false) then begin
               last := Some place;
@@ -84,7 +82,7 @@ let trace_link li (p : Diagnostics.problem) error =
                                        v ":"; v (num line); v ":"; v (num column) ]) in
               let code = Dom.el "code" in
               El.append_children item [ loc; code ];
-              let before = Jv.to_jstr (Jv.call (Jv.of_jstr (Jstr.slice ~stop:at text)) "trimStart" [||]) in
+              let before = Js.replace (Lazy.force leading_space_re) ~by:"" (Jstr.slice ~stop:at text) in
               let n = Jstr.length name in
               let mark = el_of "mark" ~text:(if n > 0 then name else Jstr.slice ~start:at ~stop:(at + 1) text) in
               El.append_children code
@@ -92,7 +90,7 @@ let trace_link li (p : Diagnostics.problem) error =
                   El.txt (Jstr.slice ~stop:60 (Jstr.slice ~start:(at + (if n > 0 then n else 1)) text)) ];
               if bundle || has_file path then begin
                 El.set_class (v "link") true item;
-                Dom.set_prop item "title" (Jv.of_string (if bundle then "Show in the distribution" else "Show in the editor"));
+                set_jstr "title" (v (if bundle then "Show in the distribution" else "Show in the editor")) item;
                 Dom.on' item Ev.click (fun _ ->
                     if bundle then
                       show_bundle_file ~name ~path ~line ~column:(column - 1)
@@ -104,7 +102,7 @@ let trace_link li (p : Diagnostics.problem) error =
             end;
             i := !i + 4
           done;
-          if Jv.to_int (Jv.get (Jv.get (El.to_jv list) "children") "length") = 0 then
+          if List.is_empty (El.children ~only_els:true list) then
             Dom.set_text box (v "The engine does not have this error any more: compile again.");
           El.insert_siblings `After li [ box ];
           ok ()))
@@ -122,8 +120,8 @@ let add_package name =
     open_file main;
     App_layout.reveal "edit";
     let editor = editor () in
-    let doc = Jv.get (Jv.get editor "state") "doc" in
-    let text = Jv.to_jstr (Jv.call doc "toString" [||]) in
+    let doc = Cm.State.doc (Cm.View.state editor) in
+    let text = Cm.Text.to_string doc in
     let end_ = Regexp.search (Lazy.force begin_document_re) text in
     let preamble = if end_ < 0 then text else Jstr.slice ~stop:end_ text in
     let last = match List.rev (Array.to_list (Js.match_all (Lazy.force usepackage_re) preamble)) with
@@ -132,14 +130,13 @@ let add_package name =
       | Some m -> Regexp.Result.start_index m + Jstr.length (Option.get (Js.group m 0)) + 1
       | None -> if end_ < 0 then 0 else end_ in
     let insert = Jstr.concat [ v "\\usepackage{"; name; v "}\n" ] in
-    let length = Jv.to_int (Jv.get doc "length") in
+    let length = Cm.Text.length doc in
     let pos = Int.min at length in
-    ignore (Jv.call editor "dispatch" [| Jv.obj [|
-        "changes", Jv.obj [| "from", Jv.of_int pos;
-                             "insert", Jv.of_jstr (if pos = length && Option.is_some last then Jstr.append (v "\n") insert else insert) |];
-        "selection", Jv.obj [| "anchor", Jv.of_int (pos + Jstr.length insert - 1) |];
-        "scrollIntoView", Jv.true' |] |]);
-    ignore (Jv.call editor "focus" [||])
+    Cm.View.dispatch editor
+      ~changes:[ { Cm.from = pos; to_ = None;
+                   insert = (if pos = length && Option.is_some last then Jstr.append (v "\n") insert else insert) } ]
+      ~anchor:(pos + Jstr.length insert - 1) ~scroll_into_view:true;
+    Cm.View.focus editor
 
 (* An undefined command: the package defining it (hints.ml), with a button
    adding it to the preamble *)
@@ -149,13 +146,11 @@ let command_name_re = lazy (Js.re ~flags:"g" {|\\([A-Za-z@]+)|})
 let suggest_packages li (p : Diagnostics.problem) =
   match p.file, p.line with
   | Some file, Some line when Js.test (Lazy.force undefined_re) p.message && not (Jstr.is_empty file) && line <> 0 ->
-    let bytes = Js.nullable Tarray.to_jv (App_index.text_of file) in
-    let text =
-      if Js.truthy bytes then
-        let lines = Jv.call (Jv.of_jstr (decode bytes)) "split" [| Jv.of_string "\n" |] in
-        let l = Jv.Jarray.get lines (line - 1) in
-        if Jv.is_none l then Jstr.empty else Jv.to_jstr l
-      else Jstr.empty in
+    let text = match App_index.text_of file with
+      | Some bytes ->
+        if line < 1 then Jstr.empty
+        else Option.value ~default:Jstr.empty (List.nth_opt (Jstr.cuts ~sep:(v "\n") (decode bytes)) (line - 1))
+      | None -> Jstr.empty in
     let seen = ref [] in
     (* (the command at the column of the error, else those of its line) *)
     let at = match p.column with Some c when c <> 0 -> Some (Complete.from_bytes text (c - 1)) | _ -> None in
@@ -170,13 +165,11 @@ let suggest_packages li (p : Diagnostics.problem) =
           if List.is_empty names || List.exists (Js.Str.equal command) !seen then each rest
           else begin
             seen := command :: !seen;
-            let column = Jv.to_int (Jv.get (Jv.call (Jv.get Jv.global "Array") "from"
-                                              [| Jv.of_jstr (Jstr.slice ~stop:(index + 1) text) |]) "length") in
-            let* def = ask_engine (Jv.obj [| "kind", Jv.of_int (query "definition");
-                                             "path", Jv.of_jstr file; "line", Jv.of_int line;
-                                             "column", Jv.of_int column; "arg", Jv.of_jstr text |]) in
-            if Jv.is_none def || Js.truthy (Jv.Jarray.get def 1)
-               || not (Jv.strict_equal (Jv.Jarray.get def 2) (Jv.of_string "undefined")) then each rest
+            let column = Array.length (Js.chars (Jstr.slice ~stop:(index + 1) text)) in
+            let* def = ask_engine { Engine_messages.Page.kind = query "definition"; path = file; line; column; arg = Some text; flag = None } in
+            let nth i = Option.bind def (fun d -> List.nth_opt d i) in
+            if Option.is_none def || (match nth 1 with Some f -> not (Jstr.is_empty f) | None -> false)
+               || not (match nth 2 with Some f -> Js.Str.equal f (v "undefined") | None -> false) then each rest
             else
               let* loaded = Fut.map (fun l -> Ok l)
                   (Fut.of_list (List.map (fun n -> package_loaded n line file) names)) in
@@ -185,9 +178,8 @@ let suggest_packages li (p : Diagnostics.problem) =
                 let fix = el_of "span" ~cls:"fix" in
                 let first = List.hd names in
                 let add = el_of "button" ~text:(Jstr.concat [ v "Add \\usepackage{"; first; v "}" ]) in
-                Dom.set_prop add "type" (Jv.of_string "button");
-                Dom.set_prop add "title" (Jv.of_jstr (Jstr.concat [ v "\\"; command; v " is defined by ";
-                                                                    Jstr.concat ~sep:(v ", ") names ]));
+                set_jstr "type" (v "button") add;
+                set_jstr "title" (Jstr.concat [ v "\\"; command; v " is defined by "; Jstr.concat ~sep:(v ", ") names ]) add;
                 Dom.on' add Ev.click (fun e -> stop e; add_package first);
                 El.append_children fix [ El.txt (Jstr.concat [ v "\\"; command; v ": " ]); add ];
                 El.append_children (msg li) [ fix ];
@@ -210,7 +202,7 @@ let key (p : Diagnostics.problem) =
     Diagnostics.field_text p.of_log p.error ]
 
 let update () =
-  let collected = Diagnostics.collect_problems (Tarray.of_jv (diag_shown ())) (decode (log_shown ())) (match !fatal_message with Some m when not (Jstr.is_empty m) -> Some m | _ -> None) in
+  let collected = Diagnostics.collect_problems (diag_shown ()) (decode (log_shown ())) (match !fatal_message with Some m when not (Jstr.is_empty m) -> Some m | _ -> None) in
   problems := List.map (fun (i, (p : Diagnostics.problem)) ->
       i, { p with file = Option.map App_engine.project_file p.file }) collected;
   let all = List.map snd !problems in
@@ -232,9 +224,9 @@ let update () =
         row
       | None ->
         let li = Dom.el "li" in
-        Jv.set (Dom.get_prop li "dataset") "key" (Jv.of_jstr key);
-        Dom.set_prop li "className" (Jv.of_string (severity_name p.severity));
-        Dom.set_prop li "innerHTML" (Jv.of_string "<span class=\"sev\"></span><span class=\"loc\"></span><span class=\"msg\"></span>");
+        El.set_at (v "data-key") (Some key) li;
+        set_jstr "className" (v (severity_name p.severity)) li;
+        set_jstr "innerHTML" (v "<span class=\"sev\"></span><span class=\"loc\"></span><span class=\"msg\"></span>") li;
         let q sel = Option.get (Dom.query li sel) in
         Dom.set_text (q ".sev") (v (icon p.severity));
         Dom.set_text (q ".loc") (match p.file with
@@ -249,9 +241,9 @@ let update () =
         (match p.file with
          | Some f when not (Jstr.is_empty f) && has_file f ->
            El.set_class (v "link") true li;
-           Dom.set_prop li "title" (Jv.of_string "Show in the editor");
+           set_jstr "title" (v "Show in the editor") li;
            Dom.on' li Ev.click (fun _ -> open_file ?line:p.line ?column:p.column f; App_layout.reveal "edit")
          | _ -> ());
         li) all);
-  if List.is_empty all then Dom.set_prop list "innerHTML" (Jv.of_string "<li class=\"empty\">No problems</li>");
+  if List.is_empty all then set_jstr "innerHTML" (v "<li class=\"empty\">No problems</li>") list;
   App_engine.show_fix ()

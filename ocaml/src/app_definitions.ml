@@ -5,31 +5,12 @@ open App
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let query name = Json_value.of_int (snd (List.find (fun (n, _) -> String.equal n name) Complete.query))
+let query name = snd (List.find (fun (n, _) -> String.equal n name) Complete.query)
 let doc () = Cm.State.doc (Cm.View.state (editor ()))
 
-(* The fields of the answer, null without an engine (or after 3 s) *)
-let questions : (Json_value.t -> unit) Js.Ints.t = Js.Ints.create 8
-let question_id = ref 0
-let ask question : Json_value.t Fut.t =
-  match !worker with
-  | None -> Fut.return Json_value.null
-  | Some worker ->
-    incr question_id;
-    let qid = !question_id in
-    let answer, set = Fut.create () in
-    Js.Ints.replace questions qid set;
-    Engine_requests.query worker ~qid question;
-    ignore (G.set_timeout ~ms:3000 (fun () ->
-        if Js.Ints.mem questions qid then begin
-          Js.Ints.remove questions qid;
-          set Json_value.null
-        end));
-    answer
-let answered o =
-  let qid = Json_value.as_int (Json_value.get o "qid") in
-  (match Js.Ints.find_opt questions qid with Some f -> f (Json_value.get o "fields") | None -> ());
-  Js.Ints.remove questions qid
+(* The fields of the answer, None without an engine (or after 3 s): asked
+   by app_compile.ml *)
+let ask question = hooks.ask_engine question
 
 let tex_file = Js.re ~flags:"i" {|\.(tex|sty|cls|ltx|dtx|bbx|cbx|def)$|}
 let is_tex_file path = Js.test tex_file (Option.value path ~default:Jstr.empty)
@@ -60,17 +41,16 @@ let document_labels () =
 let tex_complete = lazy (Complete.tex_completion ~ask ~path:open_path ~labels:document_labels
                            ~files:App_preview.bundle_names)
 
-let path_json = function Some p -> Json_value.of_jstr p | None -> Json_value.null
-
 (* Whether the document loads the package at that line of the file open
    (LaTeX defines \ver@NAME.sty) *)
 let package_loaded ?path name line =
   let path = match path with Some p -> Some p | None -> open_path () in
   let arg = Jstr.concat [ v "ver@"; name; v ".sty" ] in
-  Fut.map (fun fields ->
-      Json_value.truthy fields && Json_value.length fields > 0 && Json_value.equal_jstr (Json_value.nth fields 0) arg)
-    (ask (Json_value.obj [ "kind", query "prefix"; "path", path_json path; "line", Json_value.of_int line;
-                           "column", Json_value.of_int 0; "arg", Json_value.of_jstr arg; "flag", Json_value.of_int 0 ]))
+  match path with
+  | None -> Fut.return false
+  | Some path ->
+    Fut.map (function Some (first :: _) -> Jstr.equal first arg | _ -> false)
+      (ask { Engine_messages.Page.kind = query "prefix"; path; line; column = 0; arg = Some arg; flag = Some 0 })
 
 let primitive_re = Js.re "primitive" and format_re = Js.re "format"
 
@@ -81,21 +61,21 @@ let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_erro
   | None -> ok None
   | Some { Hints.from; environment = Some env; _ } ->
     let line = Cm.Text.line_at (Cm.State.doc state) from in
-    let* fields = Fut.map Result.ok
-        (ask (Json_value.obj [ "kind", query "environments"; "path", path_json (open_path ());
-                               "line", Json_value.of_int line.number; "column", Json_value.of_int (from - line.from);
-                               "arg", Json_value.of_jstr env ])) in
-    let where = ref (if Json_value.truthy fields then Some (Hints.defined_in (v "?")) else None) in
-    let n = if Json_value.is_none fields then 0 else Json_value.length fields in
-    let i = ref 0 in
-    while !i + 5 <= n do
-      if Json_value.equal_jstr (Json_value.nth fields !i) env then begin
-        let path = Json_value.nth fields (!i + 2) in
-        where := Some (Hints.defined_in (if Json_value.is_none path then Jstr.empty else Json_value.text path))
-      end;
-      i := !i + 5
-    done;
-    Hints.hint_for ~kind:"environments" env !where
+    let* fields = match open_path () with
+      | None -> ok None
+      | Some path ->
+        Fut.map Result.ok
+          (ask { Engine_messages.Page.kind = query "environments"; path; line = line.number; column = from - line.from;
+                 arg = Some env; flag = None }) in
+    (* (groups of 5 fields: name, kind, path, line, text) *)
+    let rec where found = function
+      | name :: _ :: path :: _ :: _ :: rest ->
+        where (if Jstr.equal name env then Some (Hints.defined_in path) else found) rest
+      | _ -> found in
+    let where = match fields with
+      | None -> None
+      | Some fields -> where (Some (Hints.defined_in (v "?"))) fields in
+    Hints.hint_for ~kind:"environments" env where
   | Some { Hints.from; to_; environment = None } ->
     let* def = Fut.map Result.ok (Complete.definition_at state (from + 1) ask (Option.get (open_path ()))) in
     match def with
@@ -276,6 +256,5 @@ let setup () =
       end)
 
 let () =
-  hooks.ask_engine <- ask;
   hooks.show_bundle_file <- (fun ~name ~path ~line ~column -> ignore (show_bundle_file ~name ~path ~line ~column));
   hooks.package_loaded <- (fun name line path -> package_loaded ~path name line)

@@ -167,3 +167,142 @@ let post reply =
     | Exported { pdf = Some p; _ } -> [ Brr.Tarray.Buffer.to_jv (Brr.Tarray.buffer p) ]
     | _ -> [] in
   ignore (Jv.apply (Jv.get Jv.global "postMessage") [| Jv.obj (Array.of_list (fields reply)); Jv.of_list Fun.id transfer |])
+
+(* B2 group 2: the page's side (app_compile.ml) *)
+
+module Page = struct
+  let id n = Jv.of_int n
+
+  let send w ?(transfer = []) fields =
+    let w = Brr_webworkers.Worker.to_jv w and m = Jv.obj (Array.of_list fields) in
+    ignore (if List.is_empty transfer then Jv.call w "postMessage" [| m |]
+            else Jv.call w "postMessage" [| m; Jv.of_list Fun.id transfer |])
+
+  let version = function Some v -> [ "version", Jv.of_int v ] | None -> []
+  let bytes_obj l = Jv.obj (Array.of_list (List.map (fun (p, d) -> p, Brr.Tarray.to_jv d) l))
+
+  let post w (m : message) =
+    match m with
+    | Files { put; remove; version = v } ->
+      let contents = function Text t -> Jv.of_jstr t | Bytes b -> Brr.Tarray.to_jv b in
+      send w ([ cmd "files"; "put", Jv.obj (Array.of_list (List.map (fun (p, c) -> p, contents c) put));
+                "remove", Jv.of_list Jv.of_string remove ] @ version v)
+    | Patch { path; edits; version = v } ->
+      send w ([ cmd "patch"; "path", Jv.of_string path;
+                "edits", Jv.of_list (fun (a, b, d) -> Jv.of_list Fun.id [ Jv.of_int a; Jv.of_int b; Brr.Tarray.to_jv d ]) edits ]
+              @ version v)
+    | Cursor { path; offset } -> send w [ cmd "cursor"; "path", Jv.of_string path; "offset", Jv.of_int offset ]
+    | Start { id; name; seeds } -> send w [ cmd "start"; "id", id; "name", Jv.of_string name; "seeds", bytes_obj seeds ]
+    | Stop -> send w [ cmd "stop" ]
+    | View { page; last } -> send w [ cmd "view"; "page", Jv.of_float page; "last", Jv.of_float last ]
+    | Power low -> send w [ cmd "power"; "low", Jv.of_bool low ]
+    | Whole -> send w [ cmd "whole" ]
+    | Drawn -> send w [ cmd "drawn" ]
+    | Query { qid; kind; path; line; column; arg; flag } ->
+      send w [ cmd "query"; "qid", qid; "kind", Jv.of_int kind; "path", Jv.of_string path; "line", Jv.of_int line;
+               "column", Jv.of_int column; "arg", Jv.of_string arg; "flag", Jv.of_int flag ]
+    | Export { id; xdv } ->
+      send w ~transfer:[ Brr.Tarray.Buffer.to_jv (Brr.Tarray.buffer xdv) ]
+        [ cmd "export"; "id", id; "xdv", Brr.Tarray.to_jv xdv ]
+    | Unknown raw ->
+      ignore (Jv.call (Brr_webworkers.Worker.to_jv w) "postMessage" [| raw |])
+
+  type question = { kind : int; path : Jstr.t; line : int; column : int; arg : Jstr.t option; flag : int option }
+
+  let ask w ~qid q =
+    send w ([ cmd "query"; "qid", Jv.of_int qid; "kind", Jv.of_int q.kind; "path", Jv.of_jstr q.path;
+              "line", Jv.of_int q.line; "column", Jv.of_int q.column ]
+            @ (match q.arg with Some a -> [ "arg", Jv.of_jstr a ] | None -> [])
+            @ (match q.flag with Some f -> [ "flag", Jv.of_int f ] | None -> []))
+
+  type event =
+    | Output of { channel : int; offset : int; data : Brr.Tarray.uint8; version : int option }
+    | Answer of { qid : int; fields : Jstr.t list option }
+    | Page of int
+    | Ready
+    | Done
+    | Outputs of { id : int option; put : (Jstr.t * Brr.Tarray.uint8) list; remove : Jstr.t list; all : bool }
+    | Exported of { pdf : Brr.Tarray.uint8 option; log : Jstr.t; message : Jstr.t option }
+    | Paused
+    | Shown of int
+    | Typing of { id : int option; page : int }
+    | Idled of { id : int option; ms : float }
+    | Failed of Jstr.t option
+    | Prefetch of string list
+    | Downloads of { name : string option; count : int }
+    | File of { name : string; data : Brr.Tarray.uint8 }
+    | Network of { name : Jstr.t; detail : Jstr.t }
+    | Unchanged
+    | Result of { id : int option; success : bool; fatal : Jstr.t option }
+    | Error of { id : int option; loading : bool; message : Jstr.t; stack : Jstr.t option }
+    | Unknown
+
+  (* String(x) *)
+  let text x = Jv.to_jstr (Jv.call Jv.global "String" [| x |])
+  let int_id x = if Jv.is_none x || not (Jv.to_bool (Jv.call (Jv.get Jv.global "Number") "isInteger" [| x |])) then None
+    else Some (Jv.to_int x)
+  let jstr_entries o =
+    if Jv.is_none o then []
+    else Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Brr.Tarray.of_jv (Jv.Jarray.get e 1))
+        (Jv.call (Jv.get Jv.global "Object") "entries" [| o |])
+
+  let event data =
+    let get k = Jv.get data k in
+    let cmd = get "cmd" in
+    if Jv.strict_equal cmd (Jv.of_string "answer") then
+      Answer { qid = Jv.to_int (get "qid"); fields = Jv.to_option (Jv.to_list Jv.to_jstr) (get "fields") }
+    else if Jv.strict_equal (get "command") (Jv.of_string "output") then
+      Output { channel = Jv.to_int (get "channel"); offset = Jv.to_int (get "offset");
+               data = Brr.Tarray.of_buffer Brr.Tarray.Uint8 (Brr.Tarray.Buffer.of_jv (get "data"));
+               version = (let v = get "version" in if Jv.is_undefined v then None else Some (Jv.to_int v)) }
+    else if not (Js.Str.equal (Jv.typeof cmd) string_type) then Unknown
+    else match Jv.to_string cmd with
+      | "page" -> Page (Jv.to_int (get "page"))
+      | "ready" -> Ready
+      | "done" -> Done
+      | "outputs" ->
+        Outputs { id = int_id (get "id"); put = jstr_entries (get "put"); remove = Jv.to_list Jv.to_jstr (get "remove");
+                  all = Js.truthy (get "all") }
+      | "exported" ->
+        let log = get "log" in
+        Exported { pdf = (let p = get "pdf" in if Js.truthy p then Some (Brr.Tarray.of_jv p) else None);
+                   log = (if Jv.is_undefined log then Jstr.empty else text log);
+                   message = Jv.to_option text (get "message") }
+      | "paused" -> Paused
+      | "shown" -> Shown (Jv.to_int (get "page"))
+      | "typing" -> Typing { id = int_id (get "id"); page = Jv.to_int (get "page") }
+      | "idled" -> Idled { id = int_id (get "id"); ms = Jv.to_float (get "ms") }
+      | "failed" -> Failed (Jv.to_option text (get "message"))
+      | "prefetch" -> Prefetch (Jv.to_list Jv.to_string (get "names"))
+      | "downloads" -> Downloads { name = Jv.to_option Jv.to_string (get "name"); count = Jv.to_int (get "count") }
+      | "file" -> File { name = Jv.to_string (get "name"); data = Brr.Tarray.of_jv (get "data") }
+      | "network" -> Network { name = text (get "name"); detail = text (get "detail") }
+      | "unchanged" -> Unchanged
+      | "result" ->
+        let fatal = get "fatal" in
+        Result { id = int_id (get "id"); success = Js.truthy (get "success");
+                 fatal = (if Js.truthy fatal then Some (text fatal) else None) }
+      | "error" ->
+        Error { id = int_id (get "id"); loading = Jv.is_undefined (get "id"); message = text (get "message");
+                stack = Jv.to_option text (get "stack") }
+      | _ -> Unknown
+
+  let on_event w f =
+    Jv.set (Brr_webworkers.Worker.to_jv w) "onmessage" (Jv.callback ~arity:1 (fun e ->
+        let data = Jv.get e "data" in
+        if Js.truthy data then f data (event data);
+        Jv.undefined))
+
+  type error = { message : Jstr.t; stack : Jstr.t; event : raw }
+
+  let on_error w f =
+    Jv.set (Brr_webworkers.Worker.to_jv w) "onerror" (Jv.callback ~arity:1 (fun ev ->
+        let message = Jv.get ev "message" and error = Jv.get ev "error" in
+        let stack = if Jv.is_none error then Jv.undefined else Jv.get error "stack" in
+        f { message = (if Jv.is_none message then Jstr.empty else text message);
+            stack = (if not (Jv.is_none stack) then text stack
+                     else Jstr.concat [ text (Jv.get ev "filename"); Jstr.v ":"; text (Jv.get ev "lineno"); Jstr.v ":";
+                                        text (Jv.get ev "colno") ]);
+            event = ev };
+        Jv.undefined))
+end

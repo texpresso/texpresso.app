@@ -28,19 +28,34 @@ type shared = {
   kept : Collab_protocol.Room.t option;
 }
 
+type run_end = Success of bool | Fatal of Jstr.t
+
+type export = { pdf : Brr.Tarray.uint8 option; log : Jstr.t; left : Jstr.t list }
+
+type problem = {
+  i : int;
+  severity : string;
+  file : Jstr.t option;
+  line : int option;
+  column : int option;
+  message : Jstr.t;
+  error : int option;
+  of_log : bool;
+}
+
 type t = {
   project : Jv.t;
   share : unit -> Idb.value option;
   share_link : Collab_protocol.Share.t -> Jstr.t;
   open_file : Jstr.t option -> int option -> int option -> unit;
   compile : unit -> unit Fut.t;
-  idle : unit -> Jv.t;
+  idle : unit -> unit Fut.t;
   get_text : unit -> Jstr.t;
   set_text : Jstr.t -> unit;
   editor : Cm.View.t;
   preview : preview;
-  render_pages : unit -> Jv.t;
-  run : Jv.t -> Jv.t;
+  render_pages : unit -> int Fut.t;
+  run : Jstr.t -> run_end Fut.or_error;
   add_files : into:Jstr.t -> (Jstr.t * Jv.t) list -> unit Fut.or_error;
   project_zip : unit -> Brr.Blob.t Fut.or_error;
   slides : unit -> bool;
@@ -60,19 +75,19 @@ type t = {
   preview_at : Jstr.t -> int -> int option;
   pages_showing : Jstr.t -> int -> int -> int list;
   show_in_preview : unit -> bool;
-  ask_engine : Json_value.t -> Json_value.t Fut.t;
+  ask_engine : Engine_messages.Page.question -> Jstr.t list option Fut.t;
   go_to_definition : int option -> unit Fut.t;
   go_back : unit -> bool;
   outline : unit -> Json_value.t list;
   go_to_source : int * float * float -> unit;
-  problems : unit -> Jv.t list;
+  problems : unit -> problem list;
   worker : unit -> Brr_webworkers.Worker.t option;
   written : unit -> Brr.Tarray.uint8 Js_map.t;
   kept : unit -> Idb.value;
   folder_sync : unit -> bool;
   github : unit -> Jstr.t option;
-  seeds : unit -> Jv.t;
-  export_pdf : download:bool -> Jv.t Fut.t;
+  seeds : unit -> (Jstr.t * Brr.Tarray.uint8) list;
+  export_pdf : download:bool -> export option Fut.t;
 }
 
 let thunk f = Jv.callback ~arity:1 (fun _ -> f ())
@@ -111,6 +126,28 @@ let preview_js p =
   Js.getter o "scale" (fun () -> Jv.of_float (p.scale ()));
   o
 
+(* A question of the console: its fields as they are (kind, line, column
+   as integers) *)
+let question q : Engine_messages.Page.question =
+  let get k = Jv.get q k in
+  let opt k f = let x = get k in if Jv.is_undefined x then None else Some (f x) in
+  { kind = Jv.to_int (get "kind"); path = Jv.to_jstr (get "path"); line = Jv.to_int (get "line");
+    column = Jv.to_int (get "column"); arg = opt "arg" Jv.to_jstr; flag = opt "flag" Jv.to_int }
+
+(* A problem as the problems pane had it in JavaScript *)
+let problem_js p =
+  let open Jv in
+  let fields =
+    [ "severity", of_string p.severity;
+      "file", Js.nullable of_jstr p.file;
+      "line", Js.nullable of_int p.line ]
+    @ (if p.of_log then [ "message", of_jstr p.message ]
+       else [ "column", Js.nullable of_int p.column;
+              "message", of_jstr p.message;
+              "error", Js.nullable of_int p.error ])
+    @ [ "i", of_int p.i ] in
+  obj (Array.of_list fields)
+
 let register a =
   let project = a.project in
   let api = Jv.obj [|
@@ -119,11 +156,14 @@ let register a =
           a.open_file (if Jv.is_none path then None else Some (Jv.to_jstr path)) (opt_int line) (opt_int column);
           Jv.undefined);
       "compile", thunk (fun () -> undefined_promise (Fut.map Result.ok (a.compile ())));
-      "idle", thunk a.idle;
+      "idle", thunk (fun () -> undefined_promise (Fut.map Result.ok (a.idle ())));
       "getText", thunk (fun () -> Jv.of_jstr (a.get_text ()));
       "setText", Jv.callback ~arity:1 (fun text -> a.set_text (Jv.to_jstr text); Jv.undefined);
       "editor", Cm.view_jv a.editor; "preview", preview_js a.preview;
-      "renderPages", thunk a.render_pages; "run", Jv.callback ~arity:1 a.run;
+      "renderPages", thunk (fun () -> Fut.to_promise ~ok:Jv.of_int (Fut.map Result.ok (a.render_pages ())));
+      "run", Jv.callback ~arity:1 (fun name ->
+          Fut.to_promise ~ok:(function Success b -> Jv.of_bool b | Fatal f -> Jv.obj [| "fatal", Jv.of_jstr f |])
+            (a.run (Jv.to_jstr name)));
       "setFile", Jv.callback ~arity:2 (fun path contents -> Jv.call project "put" [| path; contents |]);
       "removeFile", Jv.callback ~arity:1 (fun path -> Jv.call project "remove" [| path |]);
       "addFiles", Jv.callback ~arity:2 (fun entries o ->
@@ -157,7 +197,8 @@ let register a =
       "pagesShowing", Jv.callback ~arity:3 (fun path l0 l1 ->
           Jv.of_list Jv.of_int (if Js.truthy path then a.pages_showing (Jv.to_jstr path) (Jv.to_int l0) (Jv.to_int l1) else []));
       "showInPreview", thunk (fun () -> Jv.of_bool (a.show_in_preview ()));
-      "askEngine", Jv.callback ~arity:1 (fun q -> value_promise (Fut.map Json_value.to_json (a.ask_engine (Json_value.of_json q))));
+      "askEngine", Jv.callback ~arity:1 (fun q ->
+          value_promise (Fut.map (Js.nullable (Jv.of_list Jv.of_jstr)) (a.ask_engine (question q))));
       "goToDefinition", Jv.callback ~arity:1 (fun pos ->
           undefined_promise (Fut.map Result.ok (a.go_to_definition (opt_int pos))));
       "goBack", thunk (fun () -> Jv.of_bool (a.go_back ()));
@@ -165,7 +206,7 @@ let register a =
       "goToSource", Jv.callback ~arity:1 (fun p ->
           a.go_to_source (Jv.to_int (Jv.get p "index"), Jv.to_float (Jv.get p "x"), Jv.to_float (Jv.get p "y"));
           Jv.undefined);
-      "problems", thunk (fun () -> Jv.of_list Fun.id (a.problems ()));
+      "problems", thunk (fun () -> Jv.of_list problem_js (a.problems ()));
       "worker", thunk (fun () -> Js.nullable Brr_webworkers.Worker.to_jv (a.worker ()));
       "written", thunk (fun () -> Js_map.to_jv (a.written ()));
       "kept", thunk (fun () -> Idb.Value.to_jv (a.kept ()));
@@ -173,9 +214,13 @@ let register a =
       "github", thunk (fun () -> match a.github () with
         | Some where -> Jv.obj [| "where", Jv.of_jstr where |]
         | None -> Jv.null);
-      "seeds", thunk a.seeds;
+      "seeds", thunk (fun () -> Jv.obj' (Array.of_list (List.map (fun (p, d) -> p, Brr.Tarray.to_jv d) (a.seeds ()))));
       "exportPdf", Jv.callback ~arity:1 (fun o ->
           let download = Jv.is_none o || (let d = Jv.get o "download" in Jv.is_undefined d || Js.truthy d) in
-          value_promise (a.export_pdf ~download));
+          value_promise (Fut.map (function
+              | Some { pdf; log; left } ->
+                Jv.obj [| "pdf", Js.nullable Brr.Tarray.to_jv pdf; "log", Jv.of_jstr log; "left", Jv.of_list Jv.of_jstr left |]
+              | None -> Jv.null)
+              (a.export_pdf ~download)));
     |] in
   Jv.set Jv.global "texpresso" api

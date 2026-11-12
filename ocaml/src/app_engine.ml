@@ -2,14 +2,17 @@
 
 open Brr
 open App
-open App_jv
 
 (* The engine a document asks for: "% !TEX program = lualatex" (or
    TS-program, of TeXShop) in its first lines, else None *)
 let magic_re = lazy (Js.re ~flags:"im" {|^%\s*!TEX\s+(?:TS-)?program\s*=\s*(\w+)|})
+let newline = Jstr.v "\n"
 let magic_engine text =
-  let first = Jv.call (Jv.call (Jv.of_jstr text) "split" [| Jv.of_string "\n"; Jv.of_int 20 |]) "join" [| Jv.of_string "\n" |] in
-  match Js.exec (Lazy.force magic_re) (Jv.to_jstr first) with
+  (* (its first 20 lines: text.split('\n', 20).join('\n')) *)
+  let rec cut n from =
+    let i = Js.Str.index_of text newline from in
+    if i < 0 then text else if n = 1 then Js.Str.slice text 0 i else cut (n - 1) (i + 1) in
+  match Js.exec (Lazy.force magic_re) (cut 20 0) with
   | None -> None
   | Some m ->
     match Jstr.to_string (Js.Str.lower (Option.get (Js.group m 1))) with
@@ -19,9 +22,10 @@ let magic_engine text =
 
 (* A file of the project (or a value of a test) as text *)
 let text_of_data data =
-  if Js.Str.equal (Jv.typeof data) (v "string") then Jv.to_jstr data
-  else if Jv.instanceof data ~cons:(Jv.get Jv.global "Uint8Array") then decode data
-  else str (if Jv.is_none data then Jv.of_string "" else data)
+  match Json_value.string data, Json_value.uint8 data with
+  | Some s, _ -> s
+  | None, Some bytes -> decode bytes
+  | None, None -> if Json_value.is_none data then Jstr.empty else Json_value.text data
 
 (* In the error messages of the log ("! ..." and the lines after it): the
    commands or the words of the packages that need an engine *)
@@ -32,6 +36,8 @@ let needs_luatex = needs "luatex" and needs_xetex = needs "xetex"
 let error_block_re = lazy (Js.re ~flags:"gm" {|^! .*(?:\n.+){0,8}|})
 
 let fix_dismissed = ref false
+let set_jstr k x e = El.set_prop (El.Prop.jstr (v k)) x e
+let set_hidden e b = El.set_prop (El.Prop.bool (v "hidden")) b e
 
 type suggestion = { engine : Jstr.t; why : Jstr.t }
 
@@ -42,7 +48,7 @@ let suggestion () =
   else begin
     let magic = match main () with
       | Some main when not (Jstr.is_empty main) ->
-        Option.bind (file main) (fun data -> Option.map (fun e -> main, e) (magic_engine (decode (Tarray.to_jv data))))
+        Option.bind (file main) (fun data -> Option.map (fun e -> main, e) (magic_engine (decode data)))
       | _ -> None in
     match magic with
     | Some (main, e) when Js.Str.equal e other ->
@@ -63,9 +69,9 @@ let rec show_fix () =
   let fix = suggestion () in
   let menu = el "engine-menu" in
   El.set_class (v "suggest") (Option.is_some fix) menu;
-  Dom.set_prop menu "title" (Jv.of_jstr (match fix with
+  set_jstr "title" (match fix with
       | Some f -> Jstr.append (v "This document seems to need ") (engine_title f.engine)
-      | None -> Jstr.empty));
+      | None -> Jstr.empty) menu;
   let problems = el "problems" in
   Option.iter El.remove (Dom.query problems ".engine-fix");
   match fix with
@@ -73,9 +79,9 @@ let rec show_fix () =
   | Some fix ->
     Option.iter El.remove (Dom.query problems ".empty");
     let li = Dom.el "li" in
-    Dom.set_prop li "className" (Jv.of_string "engine-fix info");
-    Dom.set_prop li "innerHTML" (Jv.of_string "<span class=\"sev\">ⓘ</span><span class=\"msg\"></span>\
-                                               <button class=\"switch\"></button><button class=\"icon\" title=\"Not now\">✕</button>");
+    set_jstr "className" (v "engine-fix info") li;
+    set_jstr "innerHTML" (v "<span class=\"sev\">ⓘ</span><span class=\"msg\"></span>\
+                             <button class=\"switch\"></button><button class=\"icon\" title=\"Not now\">✕</button>") li;
     let q sel = Option.get (Dom.query li sel) in
     let title = engine_title fix.engine in
     Dom.set_text (q ".msg") (Jstr.concat [ v "This document seems to need "; title; v ": "; fix.why; v "." ]);
@@ -128,11 +134,13 @@ let setup () =
           List.iter (fun t -> El.set_class (v "active") (t == tab) t) (Dom.query_all (Document.body G.document) "#bottom .tab");
           let shown = Dom.data tab "tab" in
           let is s = match shown with Some t -> Js.Str.equal t (v s) | None -> false in
-          Dom.set_prop (el "problems") "hidden" (Jv.of_bool (not (is "problems")));
-          Dom.set_prop (el "stdout") "hidden" (Jv.of_bool (not (is "stdout")));
+          set_hidden (el "problems") (not (is "problems"));
+          set_hidden (el "stdout") (not (is "stdout"));
           El.set_class (v "collapsed") false (el "bottom");
           Dom.set_text (el "toggle-bottom") (v "▾")))
     tabs;
   Dom.on' (el "toggle-bottom") Ev.click (fun _ ->
-      let collapsed = Jv.to_bool (Jv.call (Jv.get (El.to_jv (el "bottom")) "classList") "toggle" [| Jv.of_string "collapsed" |]) in
+      let bottom = el "bottom" in
+      let collapsed = not (El.class' (v "collapsed") bottom) in
+      El.set_class (v "collapsed") collapsed bottom;
       Dom.set_text (el "toggle-bottom") (v (if collapsed then "▴" else "▾")))

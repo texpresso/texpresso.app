@@ -40,6 +40,28 @@ type shared = {
   kept : Collab_protocol.Room.t option;
 }
 
+(** How a run ended (run(name)): true or false (success), or
+    [{ fatal }]. *)
+type run_end = Success of bool | Fatal of Jstr.t
+
+(** The PDF exported (exportPdf()): [{ pdf, log, left }], pdf null if
+    none. *)
+type export = { pdf : Brr.Tarray.uint8 option; log : Jstr.t; left : Jstr.t list }
+
+(** A problem (problems()): [{ severity, file, line, column, message,
+    error, i }], file, line, column and error null when unknown; those of
+    the log ([of_log]) without column nor error. *)
+type problem = {
+  i : int;
+  severity : string;
+  file : Jstr.t option;
+  line : int option;
+  column : int option;
+  message : Jstr.t;
+  error : int option;
+  of_log : bool;
+}
+
 type t = {
   project : Jv.t;
   (** The project as an object of JavaScript (see project_js.ml); setFile
@@ -50,13 +72,14 @@ type t = {
   open_file : Jstr.t option -> int option -> int option -> unit;
   (** openFile(path, line, column), each may be null *)
   compile : unit -> unit Fut.t;
-  idle : unit -> Jv.t;
+  idle : unit -> unit Fut.t;
   get_text : unit -> Jstr.t;
   set_text : Jstr.t -> unit;
   editor : Cm.View.t;
   preview : preview;
-  render_pages : unit -> Jv.t;
-  run : Jv.t -> Jv.t;
+  render_pages : unit -> int Fut.t;
+  run : Jstr.t -> run_end Fut.or_error;
+  (** run(name): rejects with an Error of the failure *)
   add_files : into:Jstr.t -> (Jstr.t * Jv.t) list -> unit Fut.or_error;
   (** addFiles([[path, bytes]...], { into }) *)
   project_zip : unit -> Brr.Blob.t Fut.or_error;
@@ -82,13 +105,15 @@ type t = {
   pages_showing : Jstr.t -> int -> int -> int list;
   (** pagesShowing(path, line0, line1): [] for a falsy path *)
   show_in_preview : unit -> bool;
-  ask_engine : Json_value.t -> Json_value.t Fut.t;
+  ask_engine : Engine_messages.Page.question -> Jstr.t list option Fut.t;
+  (** askEngine({ kind, path, line, column, arg, flag }): the fields of the
+      answer, or null *)
   go_to_definition : int option -> unit Fut.t;
   go_back : unit -> bool;
   outline : unit -> Json_value.t list;
   go_to_source : int * float * float -> unit;
   (** goToSource({ index, x, y }) *)
-  problems : unit -> Jv.t list;
+  problems : unit -> problem list;
   worker : unit -> Brr_webworkers.Worker.t option;
   written : unit -> Brr.Tarray.uint8 Js_map.t;
   kept : unit -> Idb.value;
@@ -96,9 +121,10 @@ type t = {
   (** folderSync(): {} or null *)
   github : unit -> Jstr.t option;
   (** github(): [{ where }] or null *)
-  seeds : unit -> Jv.t;
-  export_pdf : download:bool -> Jv.t Fut.t;
-  (** exportPdf({ download }): download unless false *)
+  seeds : unit -> (Jstr.t * Brr.Tarray.uint8) list;
+  (** seeds(): an object, path -> bytes *)
+  export_pdf : download:bool -> export option Fut.t;
+  (** exportPdf({ download }): download unless false; null if no PDF *)
 }
 
 val register : t -> unit

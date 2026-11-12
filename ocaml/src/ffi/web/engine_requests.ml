@@ -13,6 +13,3 @@ let patch w ~path ~version edits =
 
 let cursor w ~path ~offset =
   post w (Jv.obj [| "cmd", Jv.of_string "cursor"; "path", Jv.of_jstr path; "offset", Jv.of_int offset |]) None
-
-let query w ~qid question =
-  post w (Js.merge (Jv.obj [| "cmd", Jv.of_string "query"; "qid", Jv.of_int qid |]) (Json_value.to_json question)) None

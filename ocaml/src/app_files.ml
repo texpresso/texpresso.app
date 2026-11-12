@@ -406,7 +406,7 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
                       (* (with the engine its main file asks for) *)
                       let asked = List.find_map (fun (p, d) ->
                           if not (Js.test tex_file p) then None
-                          else let t = App_engine.text_of_data d in
+                          else let t = App_engine.text_of_data (Json_value.of_json d) in
                             if Js.test documentclass t then App_engine.magic_engine t else None) files in
                       let usable = match asked with
                         | Some e when Js.Str.equal e (v "luatex") ->

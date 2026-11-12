@@ -58,12 +58,12 @@ let restore_view path fresh =
         ~effects:[ Cm.View.scroll_into_view ~y:"start" ~y_margin:0 top ]
 
 (* Preview of files that are not text *)
-let binary_url = ref Dom_views.no_object_url
+let binary_url = ref None
 let image_types = [ "png", "image/png"; "jpg", "image/jpeg"; "jpeg", "image/jpeg"; "gif", "image/gif"; "webp", "image/webp" ]
 let show_binary path data =
   let box = el "binary" in
-  Dom_views.revoke_object_url !binary_url;
-  binary_url := Dom_views.no_object_url;
+  Option.iter Blob_url.revoke !binary_url;
+  binary_url := None;
   let length = match data with Some d -> Tarray.length d | None -> 0 in
   Dom.set_text box (match path with
       | Some p when is_set path ->
@@ -75,8 +75,9 @@ let show_binary path data =
     (match List.find_map (fun (e, t) -> if String.equal e ext then Some t else None) image_types with
      | Some type_ ->
        let img = Dom.el "img" in
-       binary_url := Dom_views.object_url data ~type_;
-       El.set_at At.Name.src (Some (Dom_views.url !binary_url)) img;
+       let url = Blob_url.create (Uint8.to_blob ~type':(v type_) [ data ]) in
+       binary_url := Some url;
+       El.set_at At.Name.src (Some url) img;
        El.append_children box [ img ]
      | None ->
        if ext = "pdf" then
@@ -128,10 +129,8 @@ let open_file path line column =
      Cm.View.set_state ed (state_of p);
      Cm.View.dispatch_effects ed [
        Cm.View.reconfigure (Lazy.force editor_theme) (if is_dark () then Cm.Extension.export "oneDark" else Cm.Extension.list []);
-       (* (B2: the spelling of App_spelling as a value of JavaScript, until
-          its section is typed) *)
        Cm.View.reconfigure (Lazy.force editor_keys) !App_settings.keys;
-       Cm.View.reconfigure (Lazy.force editor_spell) (Cm_jv.to_extension (App_spelling.spell_for (Jv.of_jstr p))) ];
+       Cm.View.reconfigure (Lazy.force editor_spell) (App_spelling.spell_for (Some p)) ];
      (match line with
       | Some line when line <> 0 ->
         let doc = Cm.State.doc (Cm.View.state ed) in

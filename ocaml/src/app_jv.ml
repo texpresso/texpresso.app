@@ -19,5 +19,4 @@ let diag_shown () = Brr.Tarray.to_jv (App.diag_shown ())
 let hash_params () = Brr.Uri.Params.to_jv (App.hash_params ())
 let outputs () = Js_map.to_jv (App.outputs ())
 let worker_jv () = match !App.worker with Some w -> Brr_webworkers.Worker.to_jv w | None -> Jv.null
-let ask_engine q = Fut.map (Result.map Json_value.to_json) (App.ask_engine (Json_value.of_json q))
 let state_of path = Cm_jv.state (App.state_of path)

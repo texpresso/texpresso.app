@@ -28,4 +28,3 @@ val worker_jv : unit -> Jv.t
 
 val state_of : Jstr.t -> Jv.t
 
-val ask_engine : Jv.t -> Jv.t Fut.or_error
