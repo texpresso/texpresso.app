@@ -12,6 +12,7 @@
    - { type: 'cursor', path, line, column, offset }: the cursor of the
      editor (line from 1, column in code points from 0; offset in bytes,
      for the engine), marked on the pages
+   - { type: 'cache' }: how many files are kept, told as a status
 
    To it:
    - { type: 'loaded' }, then { type: 'status', text }
@@ -19,7 +20,9 @@
      source of the glyph clicked
    - { type: 'problems', problems: [{ severity, path, line, column,
      message }] } once the document is finished (column: in bytes from 1,
-     or null) *)
+     or null)
+   - { type: 'outline', entries: [{ level, kind, path, line, column,
+     title }] } then (see outline.mli) *)
 
 open Brr
 
@@ -28,6 +31,37 @@ let vscode = lazy (Jv.call Jv.global "acquireVsCodeApi" [||])
 let tell fields = ignore (Jv.call (Lazy.force vscode) "postMessage" [| Jv.obj fields |])
 let status text = tell [| "type", Jv.of_string "status"; "text", Jv.of_string text |]
 let json x = Jv.to_string (Jv.call Dom.json "stringify" [| x |])
+
+(* A script from its source (the CSP of the webview allows blobs) *)
+let script_url source =
+  let blob = Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Jv.of_string [ source ]; Jv.obj [| "type", Jv.of_string "text/javascript" |] |] in
+  Jv.to_string (Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| blob |])
+
+(* The cache of what comes from the server, in the page and in the worker:
+   a webview has no service worker of its own, so fetch does what the
+   app's does (sw.js). An immutable copy (the files of the bundles) is
+   used as it is; anything else is asked for, kept, and used offline. The
+   Cache API's storage is the webview's origin, which VS Code keeps for a
+   view of an extension across sessions. *)
+let cache_fetch = {js|{
+  const network = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.method !== 'GET' || !/^https?:/.test(request.url) || request.headers.has('range')) return network(request);
+    let cache = null, cached = null;
+    try { cache = await caches.open('texpresso'); cached = await cache.match(request); } catch (e) {}
+    if (cached && /\bimmutable\b/.test(cached.headers.get('Cache-Control') ?? '')) return cached;
+    try {
+      const response = await network(request);
+      if (cache && response.ok && response.status === 200 && response.type !== 'opaque')
+        cache.put(request, response.clone()).catch(() => {});
+      return response;
+    } catch (e) {
+      if (cached) return cached;
+      throw e;
+    }
+  };
+}|js}
 
 (* The files: path → a text (string) or contents (Uint8Array) *)
 let files : Jv.t Js.Strings.t = Js.Strings.create 16
@@ -120,11 +154,9 @@ let start config bundle =
      webview delays each request of a worker to localhost or 127.0.0.1 by
      30 s, its port mapping waiting for an answer: serve on another
      address, as 127.0.0.2, see test.sh) *)
-  let source = Printf.sprintf "for (const k of ['warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', text: 'worker ' + k + ': ' + a.map(x => x && x.stack || String(x)).join(' ') }); }; } import(%s).catch(e => postMessage({ cmd: 'error', message: 'loading the engine: ' + e }));"
+  let source = cache_fetch ^ Printf.sprintf "for (const k of ['warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', text: 'worker ' + k + ': ' + a.map(x => x && x.stack || String(x)).join(' ') }); }; } import(%s).catch(e => postMessage({ cmd: 'error', message: 'loading the engine: ' + e }));"
       (json (Jv.of_string (server ^ "worker.js"))) in
-  let blob = Jv.new' (Jv.get Jv.global "Blob") [| Jv.of_list Jv.of_string [ source ]; Jv.obj [| "type", Jv.of_string "text/javascript" |] |] in
-  let url = Jv.call (Jv.get Jv.global "URL") "createObjectURL" [| blob |] in
-  let worker = Jv.new' (Jv.get Jv.global "Worker") [| url; Jv.obj [| "type", Jv.of_string "module" |] |] in
+  let worker = Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_string (script_url source); Jv.obj [| "type", Jv.of_string "module" |] |] in
   let send fields = ignore (Jv.call worker "postMessage" [| Jv.obj fields |]) in
   let put () = Jv.obj (Array.of_list (Js.Strings.fold (fun k x acc -> (k, x) :: acc) files [])) in
 
@@ -252,7 +284,8 @@ let () =
          let handler, set = Fut.create () in
          started := Some (fun m -> Fut.await handler (fun f -> f m));
          (* (the bundles of the server: its default one) *)
-         Fut.await (Js.await_js (Js.import (server ^ "config.js"))) (function
+         Fut.await (Fut.bind (Js.await_js (Js.import (script_url cache_fetch)))
+                      (fun _ -> Js.await_js (Js.import (server ^ "config.js")))) (function
              | Ok config ->
                let bundle = Jv.call (Jv.get config "BUNDLES") "get" [| Jv.get config "DEFAULT_BUNDLE" |] in
                set (start data bundle)
@@ -261,6 +294,12 @@ let () =
          put (Jv.get data "put");
          Option.iter (fun f -> f data) !started
        | "cursor" -> Option.iter (fun f -> f data) !started
+       | "cache" ->
+         (* (how many files are kept: for the tests) *)
+         Fut.await (Fut.bind (Js.await_js (Jv.call (Jv.get Jv.global "caches") "open" [| Jv.of_string "texpresso" |]))
+                      (function Ok c -> Js.await_js (Jv.call c "keys" [||]) | Error e -> Fut.error e)) (function
+             | Ok keys -> status (Printf.sprintf "cache: %d files" (Jv.Jarray.length keys))
+             | Error e -> status ("cache: " ^ Jstr.to_string (Jv.Error.message e)))
        | _ -> ());
       Jv.undefined) |]);
   tell [| "type", Jv.of_string "loaded" |]

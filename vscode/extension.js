@@ -166,6 +166,7 @@ async function showPages(context) {
                 const list = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', doc.uri);
                 const names = s => s.name + (s.children.length ? ' (' + s.children.map(names).join(', ') + ')' : '');
                 setStatus('outline: ' + (list || []).map(names).join(', '), folder);
+                panel.webview.postMessage({ type: 'cache' });
             } else if (test && /^caret/.test(m.text) && panel.tested === 'cursor') {
                 panel.tested = 'edit';
                 const end = doc.getText().indexOf('\\end{document}');
