@@ -425,9 +425,10 @@ let kept id =
       { keep = map_of V.truthy (field "keep"); files = map_of V.to_bytes (field "files");
         over = map_of V.to_bytes (field "over") }))
     (outputs id)
-let set_kept id k =
+let encode_kept k =
   let obj f m = V.obj' (List.map (fun (p, x) -> p, f x) (Js_map.bindings m)) in
-  set_outputs id (Some (V.obj [| "keep", obj V.of_bool k.keep; "files", obj V.of_bytes k.files; "over", obj V.of_bytes k.over |]))
+  V.obj [| "keep", obj V.of_bool k.keep; "files", obj V.of_bytes k.files; "over", obj V.of_bytes k.over |]
+let set_kept id k = set_outputs id (Some (encode_kept k))
 
 let update id values : unit Fut.or_error =
   let* tx = transaction ~mode:"readwrite" [ "projects" ] in

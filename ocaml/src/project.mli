@@ -251,6 +251,10 @@ val kept : Jstr.t -> kept Fut.or_error
 
 val set_kept : Jstr.t -> kept -> unit Fut.or_error
 
+val encode_kept : kept -> Idb.value
+(** As the state store keeps it ([{ keep, files, over }]; for the
+    console too) *)
+
 (** {1 Other versions of the app} *)
 
 val on_replaced : (unit -> unit) -> unit

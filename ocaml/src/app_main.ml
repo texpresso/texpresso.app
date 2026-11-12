@@ -95,8 +95,8 @@ let console_api () =
         App_tags.go_to_source (Jv.to_int (Jv.get p "index"), Jv.to_float (Jv.get p "x"), Jv.to_float (Jv.get p "y"));
         Jv.undefined);
     "problems", thunk (fun () -> Jv.of_list App_problems.problem_js !App.problems);
-    "worker", thunk (fun () -> !App.worker);
-    "written", thunk App.outputs; "kept", thunk App.kept;
+    "worker", thunk App_jv.worker_jv;
+    "written", thunk App.outputs; "kept", thunk (fun () -> Idb.Value.to_jv (Project.encode_kept (App.kept ())));
     (* whether a folder is synced; the GitHub repository linked *)
     "folderSync", thunk (fun () -> if Option.is_some !App.folder_sync then Jv.obj [||] else Jv.null);
     "github", thunk (fun () -> match !App_github.github with
