@@ -55,11 +55,19 @@ let on_attributes e names f =
   let observer = Jv.new' (Jv.get Jv.global "MutationObserver") [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |] in
   ignore (Jv.call observer "observe" [| jv e; Jv.obj [| "attributes", Jv.true'; "attributeFilter", Jv.of_list Jv.of_string names |] |])
 
+let form_value form name = Jv.to_jstr (Jv.get (Jv.get (Jv.get (jv form) "elements") name) "value")
+let set_form_value form name value = Jv.set (Jv.get (Jv.get (jv form) "elements") name) "value" (Jv.of_jstr value)
+let alert text = ignore (Jv.call Jv.global "alert" [| Jv.of_jstr text |])
+let prompt message default =
+  let r = Jv.call Jv.global "prompt" [| Jv.of_jstr message; Jv.of_jstr default |] in
+  if Jv.is_none r then None else Some (Jv.to_jstr r)
+
 (* B2 group 3: the editor *)
 
 let contains_target e node =
   Jv.to_bool (Jv.call (jv e) "contains" [| match node with Some n -> Brr.Ev.target_to_jv n | None -> Jv.null |])
 let platform () = Jv.to_jstr (Jv.get (Jv.get Jv.global "navigator") "platform")
+let css_escape s = Jv.to_jstr (Jv.call (Jv.get Jv.global "CSS") "escape" [| Jv.of_jstr s |])
 
 (* B2 group 2: the state of the page, for a crash report *)
 

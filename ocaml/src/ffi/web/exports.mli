@@ -20,3 +20,8 @@ val of_jv : Jv.t -> t
 val async : (unit -> unit Fut.or_error) -> t
 (** A function of JavaScript (its arguments ignored) that runs [f]: a
     promise of undefined, rejected with the error. *)
+(* B2 group 1: the objects made for JavaScript, to the sections not typed
+   yet *)
+
+val to_jv : t -> Jv.t
+(** (for app_main.ml, the console, until it is typed) *)

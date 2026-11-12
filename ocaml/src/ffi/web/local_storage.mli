@@ -26,3 +26,10 @@ val set_item_exn : string -> Jstr.t -> unit
 val remove_item_exn : string -> unit
 (** [localStorage.removeItem(k)].
     @raise Js_error.Error when blocked. *)
+(* B2 group 1: an item removed; read, failing when blocked *)
+
+val remove_item : string -> unit
+(** [localStorage.removeItem(k)], nothing when blocked. *)
+
+val get_item_exn : string -> Jstr.t option
+(** [localStorage.getItem(k)]. @raise Js_error.Error when blocked. *)

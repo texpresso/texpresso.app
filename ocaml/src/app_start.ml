@@ -2,7 +2,6 @@
 
 open Brr
 open App
-open App_jv
 
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
@@ -12,51 +11,53 @@ let ok = Sync.ok
    room, or a new one that gets its files from the other peers. *)
 let welcomed = "texpresso.welcomed"
 
-let param params k = Jv.call params "get" [| Jv.of_string k |]
+module V = Idb.Value
+let hidden = El.Prop.hidden
 
 (* The project opened (App.the_project), the outputs it keeps, its bundle
    and engine *)
 let open_project () : unit Fut.or_error =
-  let join = Js.nullable Collab_protocol.Share.to_jv
-      (Collab.parse_join (Option.value ~default:Jstr.empty (Jv.to_option str (param (hash_params ()) "join")))) in
+  let join = Collab.parse_join (Option.value ~default:Jstr.empty (Uri.Params.find (v "join") (hash_params ()))) in
   (* A newer version of the app waits for the tabs of the former one to
      close the database (see on_blocked in project.ml) *)
   Project.on_blocked (fun () ->
       Dom.set_text (el "lock-message") (v "TeXpresso was updated: close its other tabs, which still run the \
                                           former version, to open it here.");
-      Dom.set_prop (el "lock-claim") "hidden" Jv.true';
-      Dom.set_prop (el "lock") "hidden" Jv.false');
+      El.set_prop hidden true (el "lock-claim");
+      El.set_prop hidden false (el "lock"));
   let* () =
     Fut.map (fun r -> first_visit := (match r with Ok b -> b | Error _ -> false); Ok ())
       (Sync.guard (fun () ->
-           if Js.truthy join then ok false
-           else if Js.truthy (Jv.call (Local_storage.storage ()) "getItem" [| Jv.of_string welcomed |]) then ok false
+           if Option.is_some join then ok false
+           else if (match Local_storage.get_item_exn welcomed with Some s -> not (Jstr.is_empty s) | None -> false)
+           then ok false
            else let* list = Project.list () in ok (List.is_empty list))) in
   let* id =
-    if Js.truthy join then
+    match join with
+    | Some { room; key } ->
       let* list = Project.list () in
-      let room = Jv.get join "room" in
       let found = List.find_opt (fun p ->
-          let share = Jv.get p "share" in
-          Jv.strict_equal (if Jv.is_none share then Jv.undefined else Jv.get share "room") room)
-          (List.map Idb.Value.to_jv list) in
-      match Option.map (fun p -> Jv.get p "id") found with
-      | Some id when not (Jv.is_none id) -> ok id
-      | _ -> let* id = Project.create ~share:(Idb.Value.of_jv join) (v "Shared project") [] in ok (Jv.of_jstr id)
-    else ok (param (hash_params ()) "project") in
-  let* t = Project.open_ (if Js.truthy id then Some (Jv.to_jstr id) else None) in
+          let share = V.get p "share" in
+          V.equal (if V.is_none share then V.undefined else V.get share "room") (V.of_jstr room))
+          list in
+      (match Option.map (fun p -> V.get p "id") found with
+       | Some id when not (V.is_none id) -> ok (Some (V.to_jstr id))
+       | _ ->
+         let share = V.obj [| "room", V.of_jstr room; "key", V.of_jstr key |] in
+         let* id = Project.create ~share (v "Shared project") [] in ok (Some id))
+    | None -> ok (Uri.Params.find (v "project") (hash_params ())) in
+  let* t = Project.open_ (match id with Some id when not (Jstr.is_empty id) -> Some id | _ -> None) in
   the_project := Some t;
-  Dom.set_prop (el "lock") "hidden" Jv.true';
-  Dom.set_prop (el "lock-claim") "hidden" Jv.false';
+  El.set_prop hidden true (el "lock");
+  El.set_prop hidden false (el "lock-claim");
   (* Files written by TeX kept for the next visit (see the outputs pane) *)
   let* kept = Project.kept t.id in
   let params = hash_params () in
-  if not (Jv.strict_equal (param params "project") (Jv.of_jstr t.id))
-  || Js.truthy (Jv.call params "has" [| Jv.of_string "join" |]) then begin
-    ignore (Jv.call params "delete" [| Jv.of_string "join" |]);
-    ignore (Jv.call params "set" [| Jv.of_string "project"; Jv.of_jstr t.id |]);
-    ignore (Jv.call (Jv.get Jv.global "history") "replaceState"
-              [| Jv.null; Jv.of_string ""; Jv.of_jstr (Jstr.append (v "#") (str params)) |])
+  if not (Option.equal Js.Str.equal (Uri.Params.find (v "project") params) (Some t.id))
+  || Uri.Params.mem (v "join") params then begin
+    Address.params_delete params "join";
+    Address.params_set params "project" t.id;
+    Address.replace (Jstr.append (v "#") (Uri.Params.to_jstr params))
   end;
   (* The bundle of TeX Live files of the project (see config.js), or the
      default one when this version of the app does not have it *)
@@ -66,7 +67,7 @@ let open_project () : unit Fut.or_error =
   let has_luatex = match bundle with
     | Some { luatex_format = Some f; _ } -> f <> ""
     | Some _ -> false
-    | None -> raise (Jv.Error (Jv.Error.v (v "no bundle"))) in
+    | None -> Js_error.throw (v "no bundle") in
   let engines = List.filter (fun name -> not (Js.Str.equal name (v "luatex")) || has_luatex) (engine_names ()) in
   let engine = if List.exists (Js.Str.equal t.engine) engines then t.engine else v "xetex" in
   the_kept := Some kept;
@@ -102,34 +103,30 @@ let blank = {|\documentclass{article}
 \end{document}
 |}
 let welcome () =
-  (try ignore (Jv.call (Local_storage.storage ()) "setItem" [| Jv.of_string welcomed; Jv.of_string "1" |]) with Jv.Error _ -> ());
+  Local_storage.set_item welcomed (v "1");
   if !first_visit then begin
-    let dialog = El.to_jv (el "welcome-dialog") in
-    ignore (Jv.call dialog "addEventListener" [| Jv.of_string "close"; Jv.callback ~arity:1 (fun _ ->
-        if Jv.strict_equal (Jv.get dialog "returnValue") (Jv.of_string "blank") then
+    let dialog = el "welcome-dialog" in
+    Dom.on' ~opts:(Ev.listen_opts ~once:true ()) dialog Ev.close (fun _ ->
+        if Js.Str.equal (Dom_more.return_value dialog) (v "blank") then
           ignore (Fut.map (function Ok id -> App_projects.open_project id | Error _ -> ())
-                    (Project.create (v "Untitled")
-                       [ v "main.tex", Idb.Value.of_jv @@ Jv.call (Jv.new' (Jv.get Jv.global "TextEncoder") [||]) "encode" [| Jv.of_string blank |] ]));
-        Jv.undefined); Jv.obj [| "once", Jv.true' |] |]);
-    ignore (Jv.call dialog "showModal" [||])
+                    (Project.create (v "Untitled") [ v "main.tex", V.of_bytes (Js.encode (v blank)) ])));
+    Dom_more.show_modal dialog
   end
 
-let on el_id typ f =
-  ignore (Jv.call (El.to_jv (el el_id)) "addEventListener"
-            [| Jv.of_string typ; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |])
+let on el_id typ f = Dom.on' (el el_id) (Ev.Type.void (v typ)) f
 
 (* A shared project gets its files from its document, a new one from the
    example *)
 let start () : unit Fut.or_error =
   on "welcome-open" "click" (fun _ ->
-      ignore (Jv.call (El.to_jv (el "welcome-dialog")) "close" [| Jv.of_string "open" |]);
+      Dom_more.close_with (el "welcome-dialog") (v "open");
       App_files.replace_example := true;
       El.click (el "upload-input"));
   on "upload-input" "cancel" (fun _ -> App_files.replace_example := false);
-  let share = Idb.Value.nullable_to_jv (project ()).share in
+  let shared = match (project ()).share with Some s -> V.truthy s | None -> false in
   let* () =
-    if Js.truthy share && App_lock.held () then App_sharing.start_shared ()
-    else if not (Js.truthy share) then App_sharing.seed ()
+    if shared && App_lock.held () then App_sharing.start_shared ()
+    else if not shared then App_sharing.seed ()
     else ok () in
   welcome ();
   App_sharing.render_share ();
@@ -143,87 +140,80 @@ let start () : unit Fut.or_error =
   hooks.open_file (Option.join first) None None;
   App_compile.start_worker ();
   (try
-     let session = Jv.get Jv.global "sessionStorage" in
-     let why = Jv.call session "getItem" [| Jv.of_string "texpresso.notice" |] in
-     ignore (Jv.call session "removeItem" [| Jv.of_string "texpresso.notice" |]);
-     if Js.truthy why then notify (Jv.to_jstr why)
-   with Jv.Error _ -> ());
+     let session = Brr_io.Storage.session G.window in
+     let why = Brr_io.Storage.get_item session (v "texpresso.notice") in
+     Brr_io.Storage.remove_item session (v "texpresso.notice");
+     match why with Some why when not (Jstr.is_empty why) -> notify why | _ -> ()
+   with Js_error.Error _ -> ());
   let bundle = (bundle ()) in
   if not (Js.Str.equal (v bundle.name) t.bundle) then
     notify ~is_error:true (Jstr.concat [ v "This project used "; t.bundle;
                                          v ", which this version of the app does not have: it is compiled with ";
                                          v bundle.title; v "." ]);
   (* An installable app (manifest.webmanifest) that works offline (sw.js) *)
-  let sw = Jv.get (Jv.get Jv.global "navigator") "serviceWorker" in
-  if not (Jv.is_none sw) then
-    ignore (Jv.call (Jv.call sw "register" [| Jv.of_string "sw.js" |]) "catch" [| Jv.callback ~arity:1 (fun err ->
-        Console.warn [ Jv.of_string "service worker:"; err ]; Jv.undefined) |]);
-  let install_prompt = ref Jv.null in
-  let window = Jv.global in
-  ignore (Jv.call window "addEventListener" [| Jv.of_string "beforeinstallprompt"; Jv.callback ~arity:1 (fun e ->
-      ignore (Jv.call e "preventDefault" [||]);
-      install_prompt := e;
-      Dom.set_prop (el "install") "hidden" Jv.false';
-      Jv.undefined) |]);
+  Pwa.register_service_worker "sw.js" ~on_error:(fun err -> Console.warn [ v "service worker:"; err ]);
+  let install_prompt = ref None in
+  Pwa.on_offer (fun offer ->
+      install_prompt := Some offer;
+      El.set_prop hidden false (el "install"));
   on "install" "click" (fun _ ->
-      Dom.set_prop (el "install") "hidden" Jv.true';
-      let p = !install_prompt in
-      let r = if Jv.is_none p then Jv.undefined else Jv.call p "prompt" [||] in
-      ignore (Fut.map (function Ok _ -> install_prompt := Jv.null | Error _ -> ()) (Fut.of_promise ~ok:Fun.id (Jv.call (Jv.get Jv.global "Promise") "resolve" [| r |]))));
-  ignore (Jv.call window "addEventListener" [| Jv.of_string "appinstalled"; Jv.callback ~arity:1 (fun _ ->
-      Dom.set_prop (el "install") "hidden" Jv.true'; Jv.undefined) |]);
+      El.set_prop hidden true (el "install");
+      ignore (Fut.map (function Ok () -> install_prompt := None | Error _ -> ()) (Pwa.prompt !install_prompt)));
+  ignore (Ev.listen (Ev.Type.void (v "appinstalled")) (fun _ -> El.set_prop hidden true (el "install"))
+            (Window.as_target G.window));
   ok ()
 
-let hidden id = Js.truthy (Dom.get_prop (el id) "hidden")
-let warn what err = Console.warn [ Jv.of_string what; err ]
+let is_hidden id = El.prop hidden (el id)
+let warn what err = Console.warn [ v what; err ]
 
 (* The links of the project, to a GitHub repository and to a folder (on
    disk, or of Dropbox), restored; the main file, the run button *)
 let links () : unit Fut.or_error =
   let id = (project ()).id in
   let* () =
-    if hidden "lock" && Option.is_some (Config.github ()) then begin
-      Dom.set_prop (el "link-github") "hidden" Jv.false';
-      Fut.map (function Ok () -> Ok () | Error err -> warn "github:" (Jv.of_error err); Ok ())
+    if is_hidden "lock" && Option.is_some (Config.github ()) then begin
+      El.set_prop hidden false (el "link-github");
+      Fut.map (function Ok () -> Ok () | Error err -> warn "github:" err; Ok ())
         (Sync.guard (fun () ->
-             let* link = Fut.map (Result.map Idb.Value.nullable_to_jv) (Project.state ("github:" ^ Jstr.to_string id)) in
-             if Js.truthy link then begin
-               App_github.start link;
+             let* link = Project.state ("github:" ^ Jstr.to_string id) in
+             match link with
+             | Some link when V.truthy link ->
+               App_github.start (Json_value.to_json (Idb.Value.to_json link));
                ignore (App_github.refresh ~remote:true ());
                ok ()
-             end
-             else ok ()))
+             | _ -> ok ()))
     end
     else ok () in
   let* () =
-    if hidden "lock" then begin
-      if Folder.folder_supported () then Dom.set_prop (el "link-folder") "hidden" Jv.false'
+    if is_hidden "lock" then begin
+      if Folder.folder_supported () then El.set_prop hidden false (el "link-folder")
       else begin
         (* Shown greyed, to say why it is not there (a click on a greyed
            button tells it too, for touch screens) *)
         let button = el "link-folder" in
-        Dom.set_prop button "hidden" Jv.false';
+        El.set_prop hidden false button;
         El.set_class (v "unavailable") true button;
         El.set_at (v "aria-disabled") (Some (v "true")) button;
-        Dom.set_prop button "title" (Jv.of_string App_folder.unavailable)
+        El.set_prop El.Prop.title (v App_folder.unavailable) button
       end;
       let dropbox_available () =
         match Config.dropbox () with Some { app_key = Some k; _ } -> not (Jstr.is_empty k) | _ -> false in
-      Dom.set_prop (el "link-dropbox") "hidden" (Jv.of_bool (not (dropbox_available ())));
-      Fut.map (function Ok () -> Ok () | Error err -> warn "sync:" (Jv.of_error err); Ok ())
+      El.set_prop hidden (not (dropbox_available ())) (el "link-dropbox");
+      Fut.map (function Ok () -> Ok () | Error err -> warn "sync:" err; Ok ())
         (Sync.guard (fun () ->
-             let* link = Fut.map (Result.map Idb.Value.nullable_to_jv) (Project.folder id) in
-             if Js.truthy link
-             && (if Jv.strict_equal (Jv.get link "kind") (Jv.of_string "dropbox") then dropbox_available ()
-                 else Folder.folder_supported ())
-             then App_folder.start_folder link
-             else ok ()))
+             let* link = Project.folder id in
+             match link with
+             | Some link when V.truthy link
+                             && (if V.equal (V.get link "kind") (V.of_jstr (v "dropbox")) then dropbox_available ()
+                                 else Folder.folder_supported ()) ->
+               App_folder.start_folder link
+             | _ -> ok ()))
     end
     else ok () in
   let main = el "main" in
   on "main" "change" (fun _ ->
-      let value = Dom.get_prop main "value" in
-      Project.set_main (project ()) (if Js.truthy value then Some (Jv.to_jstr value) else None));
+      let value = El.prop El.Prop.value main in
+      Project.set_main (project ()) (if Jstr.is_empty value then None else Some value));
   (* Start again: the auxiliary files of the run are forgotten *)
   on "run" "click" (fun _ ->
       need_restart := true;

@@ -13,10 +13,10 @@ val render_projects : unit -> unit
 val show : unit -> unit
 (** The dialog of the projects *)
 
-val current_project : unit -> Jv.t
+val current_project : unit -> Idb.value
 (** The record of the project open ([{ id, name, share }]) *)
 
-val duplicate : Jv.t -> unit Fut.or_error
+val duplicate : Idb.value -> unit Fut.or_error
 (** A copy of a project (its record), named by the user, opened *)
 
 val use_bundle : Jstr.t -> Jstr.t -> unit Fut.or_error

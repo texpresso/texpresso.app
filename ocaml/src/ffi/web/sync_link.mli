@@ -29,3 +29,8 @@ val set : t -> Jstr.t -> hash:Jstr.t -> stamp:Jstr.t -> unit
 
 val remove : t -> Jstr.t -> unit
 (** [delete base[path]] *)
+
+(* B2 group 1: the link as Project.folder gives it *)
+
+val of_value : Idb.value -> t
+(** The link, as Project.folder gives it. *)

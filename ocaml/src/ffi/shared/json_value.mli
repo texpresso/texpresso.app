@@ -148,8 +148,3 @@ val live : keys:(unit -> Jstr.t list) -> get:(Jstr.t -> t) -> set:(Jstr.t -> t -
 (** An object whose properties are [keys ()], in this order, read with
     [get] and written with [set] (a Proxy): an OCaml value seen and changed
     as an object of JavaScript (by the console, the tests). *)
-
-(* B2 group 2: bytes among the values *)
-
-val uint8 : t -> Brr.Tarray.uint8 option
-(** The value, if a Uint8Array ([x instanceof Uint8Array]). *)

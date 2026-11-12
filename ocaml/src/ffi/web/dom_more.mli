@@ -95,6 +95,20 @@ val on_attributes : Brr.El.t -> string list -> (unit -> unit) -> unit
 (** [f ()] when these attributes of the element change (a
     MutationObserver), for good. *)
 
+val form_value : Brr.El.t -> string -> Jstr.t
+(** [form.elements[name].value]: of a group of radio buttons, the one
+    checked ("" when none). *)
+
+val set_form_value : Brr.El.t -> string -> Jstr.t -> unit
+(** [form.elements[name].value = v]: of a group of radio buttons, the one
+    of this value checked. *)
+
+val alert : Jstr.t -> unit
+(** [alert(message)] *)
+
+val prompt : Jstr.t -> Jstr.t -> Jstr.t option
+(** [prompt(message, default)]: the text, None when cancelled. *)
+
 (* B2 group 3: the editor *)
 
 val contains_target : Brr.El.t -> Brr.Ev.target option -> bool
@@ -102,6 +116,9 @@ val contains_target : Brr.El.t -> Brr.Ev.target option -> bool
 
 val platform : unit -> Jstr.t
 (** [navigator.platform] *)
+
+val css_escape : Jstr.t -> Jstr.t
+(** [CSS.escape(s)]: a text as an identifier or a string of a selector. *)
 
 (* B2 group 2: the state of the page, for a crash report *)
 

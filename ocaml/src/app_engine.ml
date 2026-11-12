@@ -20,13 +20,6 @@ let magic_engine text =
     | "xelatex" | "xetex" -> Some (v "xetex")
     | _ -> None
 
-(* A file of the project (or a value of a test) as text *)
-let text_of_data data =
-  match Json_value.string data, Json_value.uint8 data with
-  | Some s, _ -> s
-  | None, Some bytes -> decode bytes
-  | None, None -> if Json_value.is_none data then Jstr.empty else Json_value.text data
-
 (* In the error messages of the log ("! ..." and the lines after it): the
    commands or the words of the packages that need an engine *)
 let needs = function

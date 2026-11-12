@@ -44,7 +44,7 @@ type problem = {
 }
 
 type t = {
-  project : Jv.t;
+  project : Exports.t;
   share : unit -> Idb.value option;
   share_link : Collab_protocol.Share.t -> Jstr.t;
   open_file : Jstr.t option -> int option -> int option -> unit;
@@ -56,10 +56,10 @@ type t = {
   preview : preview;
   render_pages : unit -> int Fut.t;
   run : Jstr.t -> run_end Fut.or_error;
-  add_files : into:Jstr.t -> (Jstr.t * Jv.t) list -> unit Fut.or_error;
+  add_files : into:Jstr.t -> (Jstr.t * Brr.Tarray.uint8) list -> unit Fut.or_error;
   project_zip : unit -> Brr.Blob.t Fut.or_error;
   slides : unit -> bool;
-  project_class : Jv.t;
+  project_class : Exports.t;
   open_project : Jstr.t -> unit;
   layout : unit -> layout;
   set_view : string -> unit;
@@ -149,7 +149,7 @@ let problem_js p =
   obj (Array.of_list fields)
 
 let register a =
-  let project = a.project in
+  let project = Exports.to_jv a.project in
   let api = Jv.obj [|
       "project", project;
       "openFile", Jv.callback ~arity:3 (fun path line column ->
@@ -168,10 +168,10 @@ let register a =
       "removeFile", Jv.callback ~arity:1 (fun path -> Jv.call project "remove" [| path |]);
       "addFiles", Jv.callback ~arity:2 (fun entries o ->
           let into = if Jv.is_none o then Jstr.empty else let i = Jv.get o "into" in if Jv.is_none i then Jstr.empty else Jv.to_jstr i in
-          undefined_promise (a.add_files ~into (Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Jv.Jarray.get e 1) entries)));
+          undefined_promise (a.add_files ~into (Jv.to_list (fun e -> Jv.to_jstr (Jv.Jarray.get e 0), Project_api.bytes_of (Jv.Jarray.get e 1)) entries)));
       "projectZip", thunk (fun () -> Fut.to_promise ~ok:Brr.Blob.to_jv (a.project_zip ()));
       "slides", thunk (fun () -> Jv.of_bool (a.slides ()));
-      "Project", a.project_class;
+      "Project", Exports.to_jv a.project_class;
       "openProject", Jv.callback ~arity:1 (fun id -> a.open_project (Jv.to_jstr id); Jv.undefined);
       "layout", thunk (fun () ->
           let l = a.layout () in

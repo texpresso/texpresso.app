@@ -16,3 +16,6 @@ let save k v = try set_item k (Jv.to_jstr (Jv.call json "stringify" [| v |])) wi
 
 let set_item_exn k v = ignore (Jv.call (storage ()) "setItem" [| Jv.of_string k; Jv.of_jstr v |])
 let remove_item_exn k = ignore (Jv.call (storage ()) "removeItem" [| Jv.of_string k |])
+(* B2 group 1: an item removed; read, failing when blocked *)
+let remove_item k = try ignore (Jv.call (storage ()) "removeItem" [| Jv.of_string k |]) with Jv.Error _ -> ()
+let get_item_exn k = Jv.to_option Jv.to_jstr (Jv.call (storage ()) "getItem" [| Jv.of_string k |])
