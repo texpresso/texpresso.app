@@ -2,9 +2,9 @@
 
 The pages of the open LaTeX file beside the editor, compiled as you type,
 in VS Code and vscode.dev. A web extension (no Node), all in OCaml: the
-extension (`../ocaml/src/vscode_extension.ml`, `media/extension.js`) runs
+extension (`../ocaml/src/vscode/vscode_extension.ml`, `media/extension.js`) runs
 in VS Code's web-worker extension host, and its webview runs the app's
-engine (WebAssembly with JSPI) and preview (`../ocaml/src/vscode_view.ml`,
+engine (WebAssembly with JSPI) and preview (`../ocaml/src/vscode/vscode_view.ml`,
 `media/view.js`); `make -C ../ocaml vscode` builds both.
 
 The extension ships its engine (`media/app/`, written by `pack.sh`): the
@@ -15,7 +15,7 @@ the page's scripts (opentype.js, pdf.js) from this tree. Only the TeX Live
 files of the bundle come from its server (the app's bucket allows any
 origin: `deploy/deploy.sh setup`). The page hands the worker its files as
 blobs (a webview's workers cannot read its resources; `texpresso_urls` in
-`../ocaml/src/runtime.js`). The webview keeps what it fetches in a Cache
+`../ocaml/src/ffi/shared/runtime.js`). The webview keeps what it fetches in a Cache
 API cache, as the app's service worker does (immutable files used as they
 are, the others offline): VS Code keeps a webview's origin across
 sessions.
@@ -49,7 +49,7 @@ sessions.
   delays by 30 s for the requests of workers (its port mapping).
 - The code: the view (`vscode_view.ml`) and the extension
   (`vscode_extension.ml`) handle typed values only; their messages are
-  `common/vscode_protocol.ml`, the webview's JavaScript
+  `ffi/vscode/vscode_protocol.ml`, the webview's JavaScript
   `vscode_webview.ml`, VS Code's API `vscode_api.ml`.
 - `test.sh`: VS Code and xvfb-run from nixpkgs, the extension in web mode
   (packed with the local app), a document shown, the cursor marked, an

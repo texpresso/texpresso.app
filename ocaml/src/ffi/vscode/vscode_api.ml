@@ -102,7 +102,7 @@ let command name = ignore_promise (call (ns "commands") "executeCommand" [| str 
 let symbols_text uri =
   let rec names l = String.concat ", " (List.map (fun s ->
       let children = Jv.to_list Fun.id (Jv.get s "children") in
-      Jv.to_string (Jv.get s "name") ^ (if children = [] then "" else " (" ^ names children ^ ")")) l) in
+      Jv.to_string (Jv.get s "name") ^ (if List.is_empty children then "" else " (" ^ names children ^ ")")) l) in
   Fut.map (function Ok l when Jv.is_some l -> names (Jv.to_list Fun.id l) | _ -> "")
     (await (call (ns "commands") "executeCommand" [| str "vscode.executeDocumentSymbolProvider"; uri |]))
 let error_message text = ignore (call window "showErrorMessage" [| str text |])

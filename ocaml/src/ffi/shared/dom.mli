@@ -1,6 +1,7 @@
 (** What the modules of the interface do with the DOM that Brr does not
     say in a word: elements with a class and a text, properties, queries,
-    inline styles, rectangles, listeners, and the storage of the browser. *)
+    inline styles, rectangles, listeners. (The storage of the browser:
+    local_storage.ml, of the website.) *)
 
 val jv : Brr.El.t -> Jv.t
 (** The element as a value of JavaScript. *)
@@ -55,23 +56,8 @@ val on' : ?opts:Brr.Ev.listen_opts -> Brr.El.t -> 'a Brr.Ev.type' -> ('a Brr.Ev.
 val target : 'a Brr.Ev.t -> Brr.El.t option
 (** The target of an event, as an element (None when it is not one). *)
 
-val storage : unit -> Jv.t
-(** [localStorage] (undefined, or throwing, when blocked). *)
-
-val get_item : string -> Jstr.t option
-(** [localStorage.getItem(k)]: None when missing or blocked. *)
-
-val set_item : string -> Jstr.t -> unit
-(** [localStorage.setItem(k, v)], nothing when blocked. *)
-
 val json : Jv.t
 (** [JSON] *)
-
-val load : string -> Jv.t -> Jv.t
-(** [JSON.parse(localStorage[k]) ?? fallback], the fallback when it fails. *)
-
-val save : string -> Jv.t -> unit
-(** [localStorage[k] = JSON.stringify(v)], nothing when it fails. *)
 
 val submit : Brr.Ev.Type.void Brr.Ev.type'
 (** The event "submit" (Brr does not name it). *)

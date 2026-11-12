@@ -28,7 +28,7 @@ let open_project () : unit Fut.or_error =
     Fut.map (fun r -> first_visit := (match r with Ok b -> b | Error _ -> false); Ok ())
       (Sync.guard (fun () ->
            if Js.truthy join then ok false
-           else if Js.truthy (Jv.call (Dom.storage ()) "getItem" [| Jv.of_string welcomed |]) then ok false
+           else if Js.truthy (Jv.call (Local_storage.storage ()) "getItem" [| Jv.of_string welcomed |]) then ok false
            else let* list = Project.list () in ok (Jv.Jarray.length list = 0))) in
   let* id =
     if Js.truthy join then
@@ -104,7 +104,7 @@ let blank = {|\documentclass{article}
 \end{document}
 |}
 let welcome () =
-  (try ignore (Jv.call (Dom.storage ()) "setItem" [| Jv.of_string welcomed; Jv.of_string "1" |]) with Jv.Error _ -> ());
+  (try ignore (Jv.call (Local_storage.storage ()) "setItem" [| Jv.of_string welcomed; Jv.of_string "1" |]) with Jv.Error _ -> ());
   if !first_visit then begin
     let dialog = El.to_jv (el "welcome-dialog") in
     ignore (Jv.call dialog "addEventListener" [| Jv.of_string "close"; Jv.callback ~arity:1 (fun _ ->

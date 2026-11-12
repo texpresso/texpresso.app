@@ -80,13 +80,13 @@ let parse_join value =
 let user_key = "texpresso.user"
 let colors = [| "#30bced"; "#6eeb83"; "#ffbc42"; "#ee6352"; "#9ac2c9"; "#8acb88"; "#1be7ff"; "#d17ee8"; "#f7a072" |]
 
-let set_user user = try Dom.set_item user_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| user |])) with Jv.Error _ -> ()
+let set_user user = try Local_storage.set_item user_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| user |])) with Jv.Error _ -> ()
 
 let math_random () = Jv.to_float (Jv.call (Jv.get Jv.global "Math") "random" [||])
 
 let get_user () =
   let user = try
-      match Dom.get_item user_key with
+      match Local_storage.get_item user_key with
       | Some s -> Jv.call Dom.json "parse" [| Jv.of_jstr s |]
       | None -> Jv.null
     with Jv.Error _ -> Jv.null in
@@ -103,19 +103,19 @@ let get_user () =
    per room): the others tell its messages in the chat by it (app_chat.ml),
    across renames; nothing links it to the other projects, nor to the id of
    feedback and crash reports *)
-let member_ids = Hashtbl.create 4 (* (storage blocked: for this page) *)
+let member_ids : Jstr.t Js.Strings.t = Js.Strings.create 4 (* (storage blocked: for this page) *)
 let member_id share =
   let room = Jstr.to_string (str (Jv.get share "room")) in
   let key = "texpresso.chat.id." ^ room in
   let made () = Jv.to_jstr (Jv.call (Jv.get Jv.global "crypto") "randomUUID" [||]) in
   try
-    match Dom.get_item key with
+    match Local_storage.get_item key with
     | Some id when not (Jstr.is_empty id) -> id
-    | _ -> let id = made () in Dom.set_item key id; id
+    | _ -> let id = made () in Local_storage.set_item key id; id
   with Jv.Error _ ->
-    match Hashtbl.find_opt member_ids room with
+    match Js.Strings.find_opt member_ids room with
     | Some id -> id
-    | None -> let id = made () in Hashtbl.replace member_ids room id; id
+    | None -> let id = made () in Js.Strings.replace member_ids room id; id
 
 let user_state share name color =
   Jv.obj [| "name", name; "color", color; "colorLight", Jv.of_jstr (Jstr.append (str color) (v "33"));

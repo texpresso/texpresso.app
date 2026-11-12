@@ -1,22 +1,13 @@
-; The app, in three scripts made by js_of_ocaml, each with only the
+; The website, in three scripts made by js_of_ocaml, each with only the
 ; modules it uses: the page (texpresso.ml, app/ocaml.js), the engine's
 ; worker (engine_worker.ml, app/ocaml-worker.js) and the spell checker's
 ; (spell_checker.ml, app/ocaml-spell.js); see the Makefile. bench.ml: the
-; page for the benchmarks, not part of the app. vscode_view.ml: the
-; preview of the VS Code extension (vscode/, an experiment), and
-; vscode_extension.ml the extension, with its own names (vscode_host.js).
+; page for the benchmarks, not part of the app. With what it shares with
+; the VS Code extension (shared/, ffi/shared/) and its own bindings
+; (ffi/web/); the extension is in vscode/.
 (executables
- (names texpresso engine_worker spell_checker bench vscode_view)
- (modules :standard \ vscode_extension)
+ (names texpresso engine_worker spell_checker bench)
  (modes js)
- (libraries brr texpresso_common texpresso_ffi)
- (js_of_ocaml
-  (flags (:standard --target-env=browser))))
-
-(executable
- (name vscode_extension)
- (modules vscode_extension)
- (modes js)
- (libraries brr texpresso_common texpresso_ffi)
+ (libraries brr texpresso_ffi_shared texpresso_shared texpresso_ffi_web)
  (js_of_ocaml
   (flags (:standard --target-env=browser))))

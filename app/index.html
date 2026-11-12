@@ -26,7 +26,7 @@
     color-scheme: light;
   }
   /* Dark theme (see settings): the pages of the document too, unless
-     darkPages is off (ocaml/src/color.ml dark_palette) */
+     darkPages is off (ocaml/src/shared/color.ml dark_palette) */
   :root[data-theme=dark] {
     --border: #3b3f45; --muted: #9aa0a8; --bar: #25272b; --hover: #2d3746; --active: #2b4263;
     --error: #ef6461; --warning: #f0b450; --info: #6d97d8;
@@ -36,7 +36,7 @@
     color-scheme: dark;
   }
   /* The page is an app: fingers scroll the panes, and do not zoom, move or
-     reload the page (pinch zooms the preview, see ocaml/src/preview.ml) */
+     reload the page (pinch zooms the preview, see ocaml/src/shared/preview.ml) */
   html { height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: pan-x pan-y; }
   body { overflow: hidden; overscroll-behavior: none; }
   .cm-scroller, #files, #problems, #stdout, #pages, #binary { overscroll-behavior: contain; }
@@ -194,7 +194,7 @@
   #files li .update { color: var(--warning); }
   #files li .kind { width: 1.8rem; color: var(--muted); font-size: .75rem; flex: none; }
   #sidebar .hint { color: var(--muted); font-size: .8rem; padding: .4rem .6rem; border-top: 1px solid var(--border); }
-  /* Files or the outline of the document (ocaml/src/outline.ml) */
+  /* Files or the outline of the document (ocaml/src/shared/outline.ml) */
   #sidebar > .bar .side-tabs { display: flex; gap: .1rem; }
   #sidebar > .bar .side-tab { font: inherit; font-weight: 600; font-size: .85rem; background: none; border: none; padding: .1rem .3rem;
     border-radius: 4px; color: var(--muted); cursor: pointer; }
@@ -464,7 +464,7 @@
   /* Preview */
   #preview { display: flex; flex-direction: column; min-height: 0; }
   #preview .bar input { width: 2.5rem; text-align: right; }
-  /* positioned: the offsetTop of the pages is in its content (ocaml/src/preview.ml) */
+  /* positioned: the offsetTop of the pages is in its content (ocaml/src/shared/preview.ml) */
   #pages { position: relative; flex: 1; overflow: auto; background: var(--pages); padding: 16px; display: flex; flex-direction: column; align-items: safe center; gap: 16px; }
   #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); user-select: none; }
   #pages.dark-pages .page { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.6); }

@@ -314,7 +314,7 @@ let speller on_change =
   let t = { worker = Jv.null; on_change; results = Js.Tbl.create 1024; pending = Js.Ints.create 16; id = 0;
             files = []; generation = 0; added = Js.Tbl.create 64; added_order = [] } in
   (try
-     let saved = Option.value (Dom.get_item words_key) ~default:(v "[]") in
+     let saved = Option.value (Local_storage.get_item words_key) ~default:(v "[]") in
      let words = Jv.call (Jv.get Jv.global "Array") "from" [| Jv.new' (Jv.get Jv.global "Set") [| Jv.call Dom.json "parse" [| Jv.of_jstr saved |] |] |] in
      List.iter (fun w -> let w = Jv.to_jstr w in Js.Tbl.replace t.added w (); t.added_order <- w :: t.added_order)
        (Jv.to_list Fun.id words)
@@ -377,7 +377,7 @@ let add_word t word =
     Js.Tbl.replace t.added word ();
     t.added_order <- word :: t.added_order
   end;
-  (try Dom.set_item words_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| Jv.of_list Jv.of_jstr (List.rev t.added_order) |]))
+  (try Local_storage.set_item words_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| Jv.of_list Jv.of_jstr (List.rev t.added_order) |]))
    with Jv.Error _ -> ());
   t.on_change ()
 

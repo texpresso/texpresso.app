@@ -32,7 +32,7 @@ let save log =
   let sorted = Jv.call entries "sort" [| Jv.callback ~arity:2 (fun a b ->
       Jv.of_float (Jv.to_float (Jv.get (Jv.Jarray.get b 1) "at") -. Jv.to_float (Jv.get (Jv.Jarray.get a 1) "at"))) |] in
   let kept = Jv.call sorted "slice" [| Jv.of_int 0; Jv.of_int sent_max |] in
-  Dom.save sent_key (Jv.call (Jv.get Jv.global "Object") "fromEntries" [| kept |])
+  Local_storage.save sent_key (Jv.call (Jv.get Jv.global "Object") "fromEntries" [| kept |])
 
 let setup ~url ~version ~bundle ~enabled =
   let sent = ref 0 in
@@ -42,7 +42,7 @@ let setup ~url ~version ~bundle ~enabled =
       let message = if Jstr.is_empty message then v "unknown error" else message in
       let stack = clean stack in
       let sig_ = signature kind message stack in
-      let log = Dom.load sent_key (Jv.obj [||]) in
+      let log = Local_storage.load sent_key (Jv.obj [||]) in
       let last = Jv.get' log sig_ in
       let last = if Js.truthy last then Some last else None in
       let now = now () in

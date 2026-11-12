@@ -1,0 +1,9 @@
+; The bindings of JavaScript of the VS Code extension only
+; (../../../FFI.md): VS Code's API (its names, vscode_host.js), the
+; webview, the messages between them.
+(library
+ (name texpresso_ffi_vscode)
+ (wrapped false)
+ (libraries brr texpresso_ffi_shared texpresso_shared)
+ (js_of_ocaml
+  (javascript_files vscode_host.js)))

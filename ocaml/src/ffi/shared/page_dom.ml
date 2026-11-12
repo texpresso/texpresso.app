@@ -49,7 +49,7 @@ let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
 
 let is_mac =
   let p = Jv.to_string (Jv.get (Jv.get Jv.global "navigator") "platform") in
-  List.exists (fun s -> Jstr.(find_sub ~sub:(v s) (v p)) <> None) [ "Mac"; "iPhone"; "iPad" ]
+  List.exists (fun s -> Option.is_some Jstr.(find_sub ~sub:(v s) (v p))) [ "Mac"; "iPhone"; "iPad" ]
 let coarse_pointer () =
   Jv.to_bool (Jv.get (Jv.call Jv.global "matchMedia" [| Jv.of_string "(pointer: coarse)" |]) "matches")
 let vibrate ms =

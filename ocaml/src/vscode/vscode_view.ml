@@ -141,7 +141,7 @@ let start ~main ~engine ~bundle ~app =
   let heard (said : W.said) =
     match said, !worker with
     | Output { channel; offset; data }, _ ->
-      (match List.assoc_opt channel channels with
+      (match List.find_map (fun (c, o) -> if Int.equal c channel then Some o else None) channels with
        | Some output ->
          Output.write output offset data;
          if output == clock_out then stale := false;

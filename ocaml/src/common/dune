@@ -1,7 +1,0 @@
-; Types the executables of src/ share across their stanzas, and with the
-; bindings (../ffi): the editor as the view of the pages sees it
-; (page_editor.ml).
-(library
- (name texpresso_common)
- (wrapped false)
- (libraries brr))
