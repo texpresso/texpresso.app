@@ -104,6 +104,13 @@
   #welcome-dialog .welcome-choices button.primary span { color: inherit; opacity: .85; }
   #welcome-dialog .dlg-note { margin: 1rem 0 0; }
   #projects-dialog .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  #projects-dialog .dlg-actions { display: flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
+  #project-current { border-bottom: 1px solid var(--border); padding-bottom: .6rem; margin-bottom: .8rem; }
+  #project-current .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.2rem; }
+  @media (max-width: 34rem) { #project-current .choices { grid-template-columns: 1fr; } }
+  #project-current label.row { display: flex; align-items: center; gap: .5rem; margin: .4rem 0 0; }
+  #project-current label.row select { flex: 1; min-width: 0; }
+  #project-current .hint { color: var(--muted); font-size: .8rem; margin: .15rem 0 .2rem; }
   #projects-list { list-style: none; margin: .6rem 0; padding: 0; max-height: min(26rem, 60vh); overflow-y: auto;
                    border: 1px solid var(--border); border-radius: 6px; }
   #projects-list li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .1rem .8rem;
@@ -836,8 +843,19 @@
 </dialog>
 <dialog id="projects-dialog" aria-labelledby="projects-title">
   <form method="dialog">
+    <section id="project-current" aria-labelledby="project-current-title">
+      <div class="dlg-head"><p class="dlg-title" id="project-current-title">This project</p>
+        <button type="button" id="project-share">Share…</button></div>
+      <div class="choices">
+        <div><label class="row">Compiled with <select id="project-bundle"></select></label>
+          <p class="hint" id="bundle-hint"></p></div>
+        <div><label class="row">Engine <select id="project-engine"></select></label>
+          <p class="hint" id="engine-hint"></p></div>
+      </div>
+    </section>
     <div class="dlg-head"><p class="dlg-title" id="projects-title">Projects</p>
-      <button type="button" class="primary" id="projects-new">New project…</button></div>
+      <span class="dlg-actions"><button type="button" id="projects-join">Join a shared project…</button>
+      <button type="button" class="primary" id="projects-new">New project…</button></span></div>
     <p class="dlg-note">Kept in this browser.</p>
     <ul id="projects-list"></ul>
     <div class="buttons"><button value="close">Close</button></div>
@@ -853,13 +871,6 @@
   <form method="dialog">
     <p class="dlg-title">Settings</p>
     <p class="dlg-note">Kept in this browser.</p>
-    <details data-topic="project">
-      <summary>This project</summary>
-      <label class="row">Compiled with <select name="bundle"></select></label>
-      <p class="hint" id="bundle-hint"></p>
-      <label class="row">Engine <select name="engine"></select></label>
-      <p class="hint" id="engine-hint"></p>
-    </details>
     <details data-topic="editor">
       <summary>Editor and preview</summary>
       <label><input type="checkbox" name="cursor"> Show the cursor in the preview</label>

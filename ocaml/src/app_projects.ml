@@ -163,8 +163,14 @@ and delete p : unit Fut.or_error =
     end
   end
 
+(* (the settings of this project, at the top of the dialog: App_settings) *)
+let on_show = ref (fun () -> ())
+
 let show () =
   ignore (render_list ());
+  !on_show ();
+  (* (Share: as the button of the header, when there is one) *)
+  El.set_prop El.Prop.hidden (El.prop El.Prop.hidden (el "share")) (el "project-share");
   Dom_more.show_modal (el "projects-dialog")
 
 (* Another bundle or engine for the project: the page opens again with it,
@@ -191,6 +197,10 @@ let current_project () =
 let setup () =
   Dom.on' (el "project") Ev.click (fun _ -> show ());
   Dom.on' (el "projects-new") Ev.click (fun _ -> El.click (el "new-project"));
+  Dom.on' (el "projects-join") Ev.click (fun _ -> ask_join ());
+  Dom.on' (el "project-share") Ev.click (fun _ ->
+      Dom_more.close_with (el "projects-dialog") Jstr.empty;
+      El.click (el "share"));
   Pwa.on_launch (function
       | Some url -> (match join_of url with Some code -> join code | None -> ())
       | None -> ());
