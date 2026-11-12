@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **XeLaTeX's engine is XeTeX of TeX Live 2026** (0.999998; it was
+  tectonic's 0.999994, of TeX Live 2022): what TeX Live changed since
+  (texpresso-engines 128e9b4). A JFLA paper failed in every footnote with
+  an undefined control sequence, `\partokencontext`, which microtype uses
+  with a recent LaTeX: it compiles now, as with TeX Live's XeLaTeX. Also
+  `\partokenname`, `\showstream`, `\ignoreprimitiveerror`,
+  `\special shipout`, the top skip of `\XeTeXupwards`, characters above
+  U+FFFF in file names and control symbols (eqtb a million entries
+  smaller), Knuth's fixes of 2021 for unbalanced `\output` and `\write`,
+  and web2c's fixes (fonts scaled to 2048pt or more refused, `\mkern` with
+  a dimension). The format changes (FORMAT_SERIAL 34): the deployment
+  makes new ones.
 - **An edit of a preamble restarts close to it.** The engine takes a
   snapshot when it reads the project after 150 ms of work since the last
   one: between the packages of a preamble, not only at the pages. A
