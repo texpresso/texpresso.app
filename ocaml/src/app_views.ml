@@ -10,7 +10,7 @@ let scrolls = Jv.new' (Jv.get Jv.global "Map") [||] (* path → { effect, doc } 
 let view_timer = ref Jv.null
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
 let clear_timeout t = ignore (Jv.call Jv.global "clearTimeout" [| t |])
-let meta () = (project ()).meta
+let meta () = Untyped.jv (project ()).meta
 let scroll_into_view pos o = Jv.call (Cm.get "EditorView") "scrollIntoView" [| Jv.of_int pos; Jv.obj o |]
 let line_of doc n = Jv.call doc "line" [| Jv.of_int (Int.max 1 (Int.min n (Jv.to_int (Jv.get doc "lines")))) |]
 
@@ -37,7 +37,7 @@ let save_view () =
             if has_file (Jv.to_jstr p) then Jv.set' fresh (Jv.to_jstr p) (Jv.Jarray.get e 1))
           (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "entries" [| views |]));
       Jv.set' fresh (Jv.to_jstr path) (Jv.obj [| "top", Jv.of_int top; "head", Jv.of_int head |]);
-      Project.set_meta (project ()) (Jv.obj [| "views", fresh |])
+      Project.set_meta (project ()) (Untyped.value (Jv.obj [| "views", fresh |]))
     end
   end
 
@@ -118,7 +118,7 @@ let open_file path line column =
   if Js.truthy current && Jv.to_bool (Jv.call states "has" [| current |]) then
     ignore (Jv.call states "set" [| current; Jv.get ed "state" |]);
   the_open_path := (let p = path in if Jv.is_none p then None else Some (Jv.to_jstr p));
-  Project.set_meta (project ()) (Jv.obj [| "open", path |]);
+  Project.set_meta (project ()) (Untyped.value (Jv.obj [| "open", path |]));
   Dom.set_text (el "file-title") (if Jv.is_none path then v "No file" else str path);
   let data = if Js.truthy path then file (Jv.to_jstr path) else None in
   let text = Js.truthy path && Project.is_text (Jv.to_jstr path) data in

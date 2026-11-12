@@ -9,34 +9,34 @@
 
     A file's stamp is its revision (rev). The folder is listed once, then
     only its changes (a cursor); a long poll on the cursor says when it
-    changes. The answers of the API, the account and the errors
-    (DropboxError: an Error with status, summary, retryAfter) are values of
-    JavaScript. *)
+    changes. The errors are DropboxErrors (see {!Dropbox_api}). *)
 
-val connect : unit -> Jv.t Fut.or_error
-(** Log in, in a window (from a click: popups are allowed then): the
-    account. *)
+val connect : unit -> unit Fut.or_error
+(** Log in, in a window (from a click: popups are allowed then). *)
 
-val connected : unit -> (bool, Jv.Error.t) result Fut.t
+val connected : unit -> bool Fut.or_error
 (** Whether this browser has an account. *)
 
-val account_name : unit -> (Jv.t, Jv.Error.t) result Fut.t
-(** The name of the account (a string), or null. *)
+val account_name : unit -> Jstr.t option Fut.or_error
+(** The name of the account (its email), if any. *)
 
-val disconnect : unit -> (unit, Jv.Error.t) result Fut.t
+val disconnect : unit -> unit Fut.or_error
 (** Revoke the tokens, forget the account. *)
 
-val folders : Jv.t -> (Jv.t, Jv.Error.t) result Fut.t
-(** The folders in a folder ("" the top): [[{ name, path }]]. *)
+(** A folder of Dropbox. *)
+type folder = { name : Jstr.t; path : Jstr.t (** as Dropbox writes it *) }
 
-val create_folder : Jv.t -> (Jv.t, Jv.Error.t) result Fut.t
+val folders : Jstr.t -> folder list Fut.or_error
+(** The folders in a folder ("" the top), in the order of their names. *)
+
+val create_folder : Jstr.t -> Jstr.t Fut.or_error
 (** Make a folder: its path as Dropbox writes it. *)
 
-val remote : Jv.t -> Sync.remote
-(** The folder of a link ([{ kind: 'dropbox', path, base, prefer }]), as a
-    remote. *)
+val remote : Jstr.t -> Sync.remote
+(** The folder of this path (that of a link [{ kind: 'dropbox', path,
+    base, prefer }]), as a remote. *)
 
-val dropbox_paths : Jv.t -> (Jstr.t list, Jv.Error.t) result Fut.t
+val dropbox_paths : Jstr.t -> Jstr.t list Fut.or_error
 (** The paths of a folder that are synced (for the first link). *)
 
 (** {1 For the other modules} *)

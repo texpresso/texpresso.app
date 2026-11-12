@@ -278,7 +278,7 @@ and pass t : unit Fut.or_error =
                                              remote.where (); v "?" ])))
   then begin
     stop t;
-    let* () = Project.set_folder project.Project.id Jv.null in
+    let* () = Project.set_folder project.Project.id None in
     t.hooks.status "stopped" (Jstr.concat [ v "No longer synced with "; name t; v ": nothing was deleted" ]);
     ok ()
   end else begin
@@ -327,7 +327,7 @@ and pass t : unit Fut.or_error =
     let* () =
       if !changed then
         let* () = Project.flush project in
-        Project.set_folder project.Project.id t.link
+        Project.set_folder project.Project.id (Some (Untyped.value t.link))
       else ok () in
     if !conflicts > 0 then
       t.hooks.status "conflict"

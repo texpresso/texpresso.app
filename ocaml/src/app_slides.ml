@@ -18,7 +18,7 @@ let current () = (preview ()).current
 let count () = Preview.count (preview ())
 let goto page = Preview.goto (preview ()) page
 let source_hidden () = Js.truthy (Dom.get_prop (el "source") "hidden")
-let meta () = (project ()).meta
+let meta () = Untyped.jv (project ()).meta
 
 let main_text () =
   match main () with
@@ -160,7 +160,7 @@ let scroll_into_view pos =
 
 let setup () =
   Dom.on' (el "slides") Ev.click (fun _ ->
-      Project.set_meta (project ()) (Jv.obj [| "slides", Jv.of_bool (not !slides) |]);
+      Project.set_meta (project ()) (Untyped.value (Jv.obj [| "slides", Jv.of_bool (not !slides) |]));
       update_slides ());
   Dom.on' (el "present") Ev.click (fun _ ->
       let pages = El.to_jv (el "pages") in

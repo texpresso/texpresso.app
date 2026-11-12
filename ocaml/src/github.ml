@@ -79,12 +79,12 @@ let load_account () =
   match !account with
   | Some a -> ok a
   | None ->
-    let* a = Project.state "github" in
+    let* a = Untyped.nullable_fut (Project.state "github") in
     account := Some (if Jv.is_none a then Jv.null else a);
     ok (Option.get !account)
 let save_account value =
   account := Some value;
-  Project.set_state "github" value
+  Project.set_state "github" (Untyped.option value)
 
 let not_accessible = Js.re ~flags:"i" "not accessible by (personal access|integration)"
 
@@ -189,7 +189,7 @@ let dir t = let d = Jv.get t.link "dir" in if Js.truthy d then Some (text d) els
 let name t = Jstr.append (text (Jv.get t.link "repo")) (match dir t with Some d -> Jstr.append (v "/") d | None -> Jstr.empty)
 let where t = Jstr.concat [ name t; v " ("; text (Jv.get t.link "branch"); v ")" ]
 
-let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) t.link
+let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) (Untyped.option t.link)
 
 let to_repo t path = match dir t with Some d -> Jstr.concat [ d; v "/"; path ] | None -> path
 

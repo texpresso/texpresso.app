@@ -289,7 +289,7 @@ let state_key () = "github:" ^ Jstr.to_string (project ()).id
 let unlink () : unit Fut.or_error =
   let w = where (Option.get !github) in
   clear_timeout !timer;
-  let* () = Project.set_state (state_key ()) Jv.null in
+  let* () = Project.set_state (state_key ()) None in
   github := None;
   show "idle" Jstr.empty;
   notify (Jstr.concat [ v "No longer linked to "; w; v ": the files stay in the repository and in the project." ]);
@@ -341,7 +341,7 @@ let link_clicked () : unit Fut.or_error =
                         else ok true in
                       if not go then ok ()
                       else
-                        let* () = Project.set_state (state_key ()) link in
+                        let* () = Project.set_state (state_key ()) (Untyped.option link) in
                         start link;
                         if Js.truthy (g "head") then Fut.map (fun () -> Ok ()) (pull ())
                         else Fut.map (fun () -> Ok ()) (refresh ()))))
