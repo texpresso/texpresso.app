@@ -114,3 +114,9 @@ type 'm api = {
 val export : 'm api -> Exports.t
 (** [{ Mailbox(urls, share, doc, { user, authorOf, peers, onState, onAway }) }]:
     the object made is the origin of the transactions of the updates read. *)
+
+(* B2 group 4: sharing *)
+
+val expires : state -> float
+(** When the room expires (the time of [new Date(state.expires)]: NaN
+    when not said). *)

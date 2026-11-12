@@ -274,3 +274,8 @@ let change_by_range ?user_event ?scroll_into_view (v : View.t) f =
   Option.iter (fun e -> Jv.set spec "userEvent" (Jv.of_string e)) user_event;
   Option.iter (fun b -> Jv.set spec "scrollIntoView" (Jv.of_bool b)) scroll_into_view;
   ignore (Jv.call v "dispatch" [| spec |])
+
+(* B2 group 4: the chat, AI assistance *)
+
+let state_read_only (s : State.t) = Js.truthy (Jv.get s "readOnly")
+let state_changes (s : State.t) (l : change list) : Changes.t = Jv.call s "changes" [| Jv.of_list change_js l |]

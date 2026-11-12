@@ -341,3 +341,12 @@ val change_by_range :
 (** A transaction of [state.changeByRange(f)] (for each range of the
     selection, its changes and its range after them), dispatched with its
     userEvent and scrollIntoView. *)
+
+(* B2 group 4: the chat, AI assistance *)
+
+val state_read_only : State.t -> bool
+(** [state.readOnly] *)
+
+val state_changes : State.t -> change list -> Changes.t
+(** [state.changes(specs)]: the changes, as a set (to map positions through
+    them before they are made). *)

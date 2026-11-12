@@ -429,9 +429,9 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
       (* (the files of the welcome's "Open my files" replace the example,
          when untouched) *)
       let example = App_sharing.(!example) in
-      let replacing = !replace_example && not (Jv.is_null example)
+      let replacing = !replace_example && Option.is_some example
                       && Js.Str.equal (Jstr.concat ~sep:(v ",") (paths ())) (v "manual.tex")
-                      && Jv.strict_equal (Jv.of_jstr (Project.decode_text (Tarray.of_jv (data_of (v "manual.tex"))))) example in
+                      && Option.equal Js.Str.equal (Some (Project.decode_text (Tarray.of_jv (data_of (v "manual.tex"))))) example in
       replace_example := false;
       if replacing then Project.remove (p ()) (v "manual.tex");
       put_all entries;
