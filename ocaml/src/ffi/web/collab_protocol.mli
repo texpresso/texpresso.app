@@ -117,3 +117,18 @@ val random_uuid : unit -> Jstr.t
 
 val math_random : unit -> float
 (** [Math.random()] *)
+
+(* B2 group 4: sharing, the chat *)
+
+val user_self : User.t -> bool
+(** [!!user.self]: the user of this browser (see {!User.with_self}). *)
+
+val user_uid : User.t -> Jstr.t option
+(** [user.uid], when truthy: the id of the user in the project (see
+    {!User.state}). *)
+
+val share_of_value : Idb.value option -> Share.t option
+(** The share as the project stores it ({!Share.of_jv}). *)
+
+val share_to_value : Share.t -> Idb.value
+(** [{ room, key }], to store. *)

@@ -9,7 +9,7 @@ val refresh : ?remote:bool -> unit -> unit Fut.t
 (** The status: changes to commit, commits to pull (remote: the branch
     asked again) *)
 
-val start : Jv.t -> unit
-(** The repository of a link *)
+val start : Brr.Json.t -> unit
+(** The repository of a link (as stored: see {!Github.make}) *)
 
 val setup : unit -> unit

@@ -294,3 +294,12 @@ end
 
 val queue_microtask : (unit -> unit) -> unit
 (** [queueMicrotask(f)] *)
+
+(* B2 group 4: the chat, AI assistance *)
+
+val state_read_only : State.t -> bool
+(** [state.readOnly] *)
+
+val state_changes : State.t -> change list -> Changes.t
+(** [state.changes(specs)]: the changes, as a set (to map positions through
+    them before they are made). *)

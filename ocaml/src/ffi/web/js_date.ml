@@ -17,3 +17,7 @@ let time at = Jv.to_jstr (Jv.call (of_time at) "toLocaleTimeString"
 let day at = Jv.to_jstr (Jv.call (of_time at) "toLocaleDateString"
                            [| Jv.of_list Fun.id []; Jv.obj [| "weekday", Jv.of_string "short"; "day", Jv.of_string "numeric";
                                                              "month", Jv.of_string "short" |] |])
+
+(* B2 group 4: the chat *)
+
+let date at = Jv.to_jstr (Jv.call (of_time at) "toLocaleDateString" [||])

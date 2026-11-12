@@ -240,3 +240,8 @@ module View_plugin = struct
 end
 
 let queue_microtask f = ignore (Jv.apply (Jv.get Jv.global "queueMicrotask") [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |])
+
+(* B2 group 4: the chat, AI assistance *)
+
+let state_read_only (s : State.t) = Js.truthy (Jv.get s "readOnly")
+let state_changes (s : State.t) (l : change list) : Changes.t = Jv.call s "changes" [| Jv.of_list change_js l |]

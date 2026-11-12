@@ -99,3 +99,10 @@ end
 
 let random_uuid () = Jv.to_jstr (Jv.call (Jv.get Jv.global "crypto") "randomUUID" [||])
 let math_random () = Jv.to_float (Jv.call (Jv.get Jv.global "Math") "random" [||])
+
+(* B2 group 4: sharing, the chat *)
+
+let user_self u = Js.truthy (Jv.get (User.to_jv u) "self")
+let user_uid u = let uid = Jv.get (User.to_jv u) "uid" in if Js.truthy uid then Some (Jv.to_jstr uid) else None
+let share_of_value v = Share.of_jv (Idb.Value.nullable_to_jv v)
+let share_to_value s = Idb.Value.of_jv (Share.to_jv s)
