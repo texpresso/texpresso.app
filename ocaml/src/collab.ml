@@ -3,41 +3,39 @@
      start shared ~seed
      connect shared / destroy shared
 
-   A peer is known to Yjs (the origin of its updates) by an object of
-   JavaScript of its own.
+   A peer is known to Yjs (the origin of its updates) by an origin of its
+   own.
 
    (A port of ui/collab.js.) *)
 
 open Brr
+open Collab_protocol
 
 let v = Jstr.v
 let guard = Sync.guard
 let ( let* ) = Sync.( let* )
 let ok = Sync.ok
-let await_js = Sync.await_js
 
 let ping_interval = 30000
 let connect_timeout = 20000 (* a peer that does not connect by then is dropped *)
 let chunk_size = 16 * 1024 (* bytes per data channel message *)
 let high_water = 1 lsl 20 (* pause sending above this buffered amount *)
 let msg_sync = 0 and msg_awareness = 1
-let nobody = 0 (* the Yjs client of the files as they were when shared *)
+let nobody = 0. (* the Yjs client of the files as they were when shared *)
 
-let lib name = Cm.get name
-let y () = lib "Y"
-let encoding () = lib "encoding"
-let decoding () = lib "decoding"
-let sync_protocol () = lib "syncProtocol"
-let awareness_protocol () = lib "awarenessProtocol"
-
-let str x = Jv.to_jstr (Jv.call Jv.global "String" [| x |])
 let warn l = Console.warn l
-let set_timeout ms f = Jv.call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
-let clear_timeout id = ignore (Jv.call Jv.global "clearTimeout" [| id |])
-let callback f = Jv.callback ~arity:1 f
-let callback2 f = Jv.callback ~arity:2 f
-let entries iterable = Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Array") "from" [| iterable |])
-let instance_of x cls = Jv.instanceof x ~cons:cls
+let set_timeout ms f = G.set_timeout ~ms f
+let clear_timeout id = G.stop_timer id
+
+(* [a < b] of JavaScript, for strings *)
+let less a b =
+  let la = Js.Str.length a and lb = Js.Str.length b in
+  let rec from i =
+    if i >= la || i >= lb then la < lb
+    else
+      let ca = Js.Str.code_at a i and cb = Js.Str.code_at b i in
+      if ca <> cb then ca < cb else from (i + 1) in
+  from 0
 
 (* -----------------------------------------------------------
    Links
@@ -46,33 +44,25 @@ let base64url = Dropbox.base64url
 let unbase64url = Mailbox.unbase64url
 let random n = Dropbox.random_bytes n
 
-let new_share () =
+let new_share () : Share.t =
   let room = base64url (random 16) in
-  Jv.obj [| "room", Jv.of_jstr room; "key", Jv.of_jstr (base64url (random 16)) |]
+  { room; key = base64url (random 16) }
 
 (* The page with #join=room.key: the key stays in the browser (the
    fragment is not sent to the server) *)
-let share_link share =
-  let url = Jv.new' (Jv.get Jv.global "URL") [| Jv.get (Jv.get Jv.global "location") "href" |] in
-  Jv.set url "hash" (Jv.of_jstr (Jstr.concat [ v "join="; str (Jv.get share "room"); v "."; str (Jv.get share "key") ]));
-  Jv.to_jstr (Jv.get url "href")
+let share_link (share : Share.t) =
+  let fragment = Jstr.concat [ v "join="; share.room; v "."; share.key ] in
+  Uri.to_jstr (Result.get_ok (Uri.with_uri ~fragment (Window.location G.window)))
 
 (* Forget the document of a share kept in this browser *)
-let forget_share share : unit Fut.t =
-  let fut, set = Fut.create () in
-  let req = Jv.call (Jv.get Jv.global "indexedDB") "deleteDatabase"
-      [| Jv.of_jstr (Jstr.append (v "texpresso-share-") (str (Jv.get share "room"))) |] in
-  let settled = ref false in
-  let resolve = callback (fun _ -> if not !settled then begin settled := true; set () end; Jv.undefined) in
-  List.iter (fun k -> Jv.set req k resolve) [ "onsuccess"; "onerror"; "onblocked" ];
-  fut
+let forget_share (share : Share.t) : unit Fut.t =
+  Yjs.Persistence.delete_database (Jstr.append (v "texpresso-share-") share.room)
 
 let join_re = lazy (Js.re {|^([A-Za-z0-9_-]{8,64})\.([A-Za-z0-9_-]{22})$|})
-let parse_join value =
-  let value = if Jv.is_none value then Jstr.empty else str value in
+let parse_join value : Share.t option =
   match Js.exec (Lazy.force join_re) value with
-  | Some m -> Jv.obj [| "room", Jv.of_jstr (Option.get (Js.group m 1)); "key", Jv.of_jstr (Option.get (Js.group m 2)) |]
-  | None -> Jv.null
+  | Some m -> Some { room = Option.get (Js.group m 1); key = Option.get (Js.group m 2) }
+  | None -> None
 
 (* -----------------------------------------------------------
    The user, as other peers see them (name and cursor color)
@@ -80,133 +70,104 @@ let parse_join value =
 let user_key = "texpresso.user"
 let colors = [| "#30bced"; "#6eeb83"; "#ffbc42"; "#ee6352"; "#9ac2c9"; "#8acb88"; "#1be7ff"; "#d17ee8"; "#f7a072" |]
 
-let set_user user = try Local_storage.set_item user_key (Jv.to_jstr (Jv.call Dom.json "stringify" [| user |])) with Jv.Error _ -> ()
-
-let math_random () = Jv.to_float (Jv.call (Jv.get Jv.global "Math") "random" [||])
+let set_user user = User.save user_key user
 
 let get_user () =
-  let user = try
-      match Local_storage.get_item user_key with
-      | Some s -> Jv.call Dom.json "parse" [| Jv.of_jstr s |]
-      | None -> Jv.null
-    with Jv.Error _ -> Jv.null in
-  let field k = if Jv.is_none user then Jv.undefined else Jv.get user k in
-  if not (Js.truthy (field "name")) || not (Js.truthy (field "color")) then begin
+  match User.load user_key with
+  | Some user -> user
+  | None ->
     let name = Printf.sprintf "Guest %d" (int_of_float (Float.floor (math_random () *. 900.)) + 100) in
     let color = colors.(int_of_float (Float.floor (math_random () *. float (Array.length colors)))) in
-    let user = Jv.obj [| "name", Jv.of_string name; "color", Jv.of_string color |] in
+    let user = User.v ~name:(v name) ~color:(v color) in
     set_user user;
     user
-  end else user
 
 (* The id of this browser in a shared project, its own (random, kept here
    per room): the others tell its messages in the chat by it (app_chat.ml),
    across renames; nothing links it to the other projects, nor to the id of
-   feedback and crash reports *)
-let member_ids : Jstr.t Js.Strings.t = Js.Strings.create 4 (* (storage blocked: for this page) *)
-let member_id share =
-  let room = Jstr.to_string (str (Jv.get share "room")) in
-  let key = "texpresso.chat.id." ^ room in
-  let made () = Jv.to_jstr (Jv.call (Jv.get Jv.global "crypto") "randomUUID" [||]) in
-  try
-    match Local_storage.get_item key with
-    | Some id when not (Jstr.is_empty id) -> id
-    | _ -> let id = made () in Local_storage.set_item key id; id
-  with Jv.Error _ ->
-    match Js.Strings.find_opt member_ids room with
-    | Some id -> id
-    | None -> let id = made () in Js.Strings.replace member_ids room id; id
+   feedback and crash reports. (Storage blocked: one each time.) *)
+let member_id (share : Share.t) =
+  let key = "texpresso.chat.id." ^ Jstr.to_string share.room in
+  match Local_storage.get_item key with
+  | Some id when not (Jstr.is_empty id) -> id
+  | _ -> let id = random_uuid () in Local_storage.set_item key id; id
 
-let user_state share name color =
-  Jv.obj [| "name", name; "color", color; "colorLight", Jv.of_jstr (Jstr.append (str color) (v "33"));
-            "uid", Jv.of_jstr (member_id share) |]
+let user_state share user = User.state user ~uid:(member_id share)
 
 (* -----------------------------------------------------------
    Signalling: a WebSocket per room, messages encrypted with AES-GCM
    ----------------------------------------------------------- *)
 type signaling = {
   url : Jstr.t;
-  key : Jv.t; (* a promise of the CryptoKey *)
-  on_message : Jv.t -> unit;
+  key : Brr_webcrypto.Crypto_key.t Fut.or_error;
+  on_message : Signal.t -> unit;
   on_open : unit -> unit;
-  mutable ws : Jv.t; (* null *)
+  mutable ws : Web_socket.t option;
   mutable closed : bool;
   mutable delay : int;
 }
 
-let subtle () = Jv.get (Jv.get Jv.global "crypto") "subtle"
-let uint8 b = Jv.new' (Jv.get Jv.global "Uint8Array") [| b |]
+let subtle () = Brr_webcrypto.Crypto.subtle Brr_webcrypto.Crypto.crypto
+let buffer_bytes b = Tarray.of_buffer Tarray.Uint8 b
 
 let rec connect_signaling s =
   if not s.closed then begin
-    let ws = Jv.new' (Jv.get Jv.global "WebSocket") [| Jv.of_jstr s.url |] in
-    s.ws <- ws;
-    Jv.set ws "binaryType" (Jv.of_string "arraybuffer");
-    let ping = ref Jv.null in
-    Jv.set ws "onopen" (callback (fun _ ->
+    let ws = Web_socket.create s.url in
+    s.ws <- Some ws;
+    let ping = ref 0 in
+    Web_socket.on_open ws (fun () ->
         s.delay <- 1000;
-        ping := Jv.call Jv.global "setInterval" [| callback (fun _ -> ignore (Jv.call ws "send" [| Jv.of_string "ping" |]); Jv.undefined);
-                                                   Jv.of_int ping_interval |];
-        s.on_open ();
-        Jv.undefined));
-    Jv.set ws "onmessage" (callback (fun e ->
-        let data = Jv.get e "data" in
-        if Js.Str.equal (Jv.typeof data) (v "string") then Jv.undefined (* pong *)
-        else begin
+        ping := G.set_interval ~ms:ping_interval (fun () -> Web_socket.send_text ws (v "ping"));
+        s.on_open ());
+    Web_socket.on_message ws (function
+        | `Text _ -> () (* pong *)
+        | `Binary data ->
           let received = guard (fun () ->
-              let data = uint8 data in
-              let iv = Jv.call data "subarray" [| Jv.of_int 0; Jv.of_int 12 |] in
-              let* key = await_js s.key in
-              let* plain = await_js (Jv.call (subtle ()) "decrypt"
-                                       [| Jv.obj [| "name", Jv.of_string "AES-GCM"; "iv", iv |]; key;
-                                          Jv.call data "subarray" [| Jv.of_int 12 |] |]) in
-              s.on_message (Jv.call Dom.json "parse" [| Jv.of_jstr (Js.decode (Tarray.of_jv (uint8 plain))) |]);
+              let* key = s.key in
+              let* plain = Brr_webcrypto.Subtle_crypto.decrypt (subtle ()) (aes_gcm ~iv:(Tarray.sub ~stop:12 data)) key
+                  (Tarray.sub ~start:12 data) in
+              s.on_message (Signal.decode (buffer_bytes plain));
               ok ()) in
           Fut.await received (function
               | Ok () -> ()
-              | Error err -> warn [ Jv.of_string "collab: dropped a signalling message:"; Jv.of_error err ]);
-          Jv.undefined
-        end));
-    Jv.set ws "onclose" (callback (fun _ ->
-        ignore (Jv.call Jv.global "clearInterval" [| !ping |]);
-        if Jv.strict_equal s.ws ws && not s.closed then begin
+              | Error err -> warn [ v "collab: dropped a signalling message:"; err ]));
+    Web_socket.on_close ws (fun () ->
+        G.stop_timer !ping;
+        if (match s.ws with Some w -> w == ws | None -> false) && not s.closed then begin
           (* Again later, waiting longer each time *)
           ignore (set_timeout s.delay (fun () -> connect_signaling s));
           s.delay <- Int.min (s.delay * 2) 30000
-        end;
-        Jv.undefined))
+        end)
   end
 
 let signaling url key on_message on_open =
-  let key = Jv.call (subtle ()) "importKey"
-      [| Jv.of_string "raw"; Tarray.to_jv (unbase64url key); Jv.of_string "AES-GCM"; Jv.false';
-         Jv.of_list Jv.of_string [ "encrypt"; "decrypt" ] |] in
-  let s = { url; key; on_message; on_open; ws = Jv.null; closed = false; delay = 1000 } in
+  let key =
+    Brr_webcrypto.Subtle_crypto.import_key (subtle ()) Brr_webcrypto.Crypto_key.Format.raw
+      (`Buffer (Tarray.buffer (Tarray.slice (unbase64url key)))) (Brr_webcrypto.Crypto_algo.v (v "AES-GCM"))
+      ~extractable:false ~usages:Brr_webcrypto.Crypto_key.Usage.[ encrypt; decrypt ] in
+  let s = { url; key; on_message; on_open; ws = None; closed = false; delay = 1000 } in
   connect_signaling s;
   s
 
 let signaling_open s =
-  not (Jv.is_none s.ws)
-  && Jv.strict_equal (Jv.get s.ws "readyState") (Jv.get (Jv.get Jv.global "WebSocket") "OPEN")
+  match s.ws with Some ws -> Web_socket.is_open ws | None -> false
 
-let send_signal s message : unit Fut.or_error =
+let send_signal s (message : Signal.t) : unit Fut.or_error =
   guard (fun () ->
       let iv = random 12 in
-      let* key = await_js s.key in
-      let plain = Js.encode (Jv.to_jstr (Jv.call Dom.json "stringify" [| message |])) in
-      let* cipher = await_js (Jv.call (subtle ()) "encrypt"
-                                [| Jv.obj [| "name", Jv.of_string "AES-GCM"; "iv", Tarray.to_jv iv |]; key;
-                                   Tarray.to_jv plain |]) in
-      let n = Jv.to_int (Jv.get cipher "byteLength") in
-      let data = Tarray.create Tarray.Uint8 (12 + n) in
-      ignore (Jv.call (Tarray.to_jv data) "set" [| Tarray.to_jv iv |]);
-      ignore (Jv.call (Tarray.to_jv data) "set" [| uint8 cipher; Jv.of_int 12 |]);
-      if signaling_open s then ignore (Jv.call s.ws "send" [| Tarray.to_jv data |]);
+      let* key = s.key in
+      let plain = Signal.encode message in
+      let* cipher = Brr_webcrypto.Subtle_crypto.encrypt (subtle ()) (aes_gcm ~iv) key plain in
+      let cipher = buffer_bytes cipher in
+      let data = Tarray.create Tarray.Uint8 (12 + Tarray.length cipher) in
+      Tarray.set_tarray data ~dst:0 iv;
+      Tarray.set_tarray data ~dst:12 cipher;
+      (match s.ws with Some ws when signaling_open s -> Web_socket.send_bytes ws data | _ -> ());
       ok ())
 
 let close_signaling s =
   s.closed <- true;
-  if not (Jv.is_none s.ws) then ignore (Jv.call s.ws "close" [||])
+  Option.iter Web_socket.close s.ws
 
 (* -----------------------------------------------------------
    A connection to another peer: a data channel carrying Yjs messages,
@@ -219,41 +180,41 @@ let close_signaling s =
    ----------------------------------------------------------- *)
 type peer = {
   provider : provider;
-  id : Jv.t;
-  mutable channel : Jv.t; (* null *)
-  queue : Jv.t Queue.t;
-  mutable received : Jv.t list; (* reversed *)
-  mutable clients : Jv.t list; (* awareness client ids of this peer, in order *)
+  id : Jstr.t;
+  mutable channel : Webrtc.Data_channel.t option;
+  queue : Tarray.uint8 Queue.t;
+  mutable received : Tarray.uint8 list; (* reversed *)
+  mutable clients : Yjs.client list; (* awareness client ids of this peer, in order *)
   mutable closed : bool;
-  mutable ops : Jv.t; (* signalling messages, handled in order: a promise *)
-  pc : Jv.t;
-  mutable timeout : Jv.t;
-  origin : Jv.t; (* the peer for Yjs *)
+  mutable ops : unit Fut.t; (* signalling messages, handled in order *)
+  pc : Webrtc.Peer_connection.t;
+  mutable timeout : G.timer_id;
+  origin : Yjs.origin; (* the peer for Yjs *)
 }
 
 and provider = {
-  doc : Jv.t;
-  awareness : Jv.t;
-  ice_servers : Jv.t;
+  doc : Yjs.doc;
+  awareness : Yjs.Awareness.t;
+  ice_servers : Webrtc.Ice_servers.t;
   on_peers : int -> unit;
-  pid : Jv.t;
-  mutable peers : (Jv.t * peer) list; (* id → peer, in the order of a Map *)
-  mutable retry : Jv.t;
+  pid : Jstr.t;
+  mutable peers : (Jstr.t * peer) list; (* id → peer, in the order of a Map *)
+  mutable retry : G.timer_id;
   mutable signaling : signaling option;
-  mutable on_update : Jv.t;
-  mutable on_awareness : Jv.t;
-  mutable on_unload : Jv.t;
+  mutable on_update : Yjs.listener option;
+  mutable on_awareness : Yjs.listener option;
+  mutable on_unload : (unit -> unit);
+  mutable unload_listener : Ev.listener option;
   mutable destroyed : bool;
 }
 
 (* (the origins of the peers: Yjs gives them back with their updates) *)
 let peer_mark = "__texpresso_collab_peer"
-let is_peer origin = not (Jv.is_none origin) && Js.truthy (Jv.get origin peer_mark)
+let is_peer origin = Yjs.Origin.has_tag origin peer_mark
 
 let sig_of p = Option.get p.signaling
 
-let channel_open (p : peer) =
-  not (Jv.is_none p.channel) && Jv.strict_equal (Jv.get p.channel "readyState") (Jv.of_string "open")
+let channel_open (p : peer) = match p.channel with Some c -> Webrtc.Data_channel.is_open c | None -> false
 
 let count t = List.length (List.filter (fun (_, p) -> channel_open p) t.peers)
 
@@ -261,68 +222,64 @@ let concat chunks =
   match chunks with
   | [ c ] -> c
   | _ ->
-    let n = List.fold_left (fun n c -> n + Jv.to_int (Jv.get c "length")) 0 chunks in
-    let result = uint8 (Jv.of_int n) in
-    ignore (List.fold_left (fun at c ->
-        ignore (Jv.call result "set" [| c; Jv.of_int at |]); at + Jv.to_int (Jv.get c "length")) 0 chunks);
+    let n = List.fold_left (fun n c -> n + Tarray.length c) 0 chunks in
+    let result = Tarray.create Tarray.Uint8 n in
+    ignore (List.fold_left (fun at c -> Tarray.set_tarray result ~dst:at c; at + Tarray.length c) 0 chunks);
     result
 
-let encoder () = Jv.call (encoding ()) "createEncoder" [||]
-let write_var_uint enc n = ignore (Jv.call (encoding ()) "writeVarUint" [| enc; Jv.of_int n |])
-let to_uint8 enc = Jv.call (encoding ()) "toUint8Array" [| enc |]
-
 let awareness_message t clients =
-  let enc = encoder () in
-  write_var_uint enc msg_awareness;
-  ignore (Jv.call (encoding ()) "writeVarUint8Array"
-            [| enc; Jv.call (awareness_protocol ()) "encodeAwarenessUpdate" [| t.awareness; Jv.of_list Fun.id clients |] |]);
-  to_uint8 enc
+  let enc = Yjs.Encoder.create () in
+  Yjs.Encoder.write_var_uint enc msg_awareness;
+  Yjs.Encoder.write_var_uint8_array enc (Yjs.Awareness_protocol.encode_update t.awareness clients);
+  Yjs.Encoder.to_uint8 enc
 
 let rec pump (p : peer) =
-  if channel_open p then
-    try
-      while not (Queue.is_empty p.queue) && Jv.to_float (Jv.get p.channel "bufferedAmount") < float high_water do
-        ignore (Jv.call p.channel "send" [| Queue.pop p.queue |])
-      done
-    with Jv.Error err ->
-      warn [ Jv.of_jstr (Jstr.concat [ v "collab: cannot send to "; str p.id; v ":" ]); Jv.of_error err ];
-      close_peer p
+  match p.channel with
+  | Some channel when channel_open p ->
+    let rec loop () =
+      if not (Queue.is_empty p.queue) && Webrtc.Data_channel.buffered_amount channel < float high_water then
+        match Webrtc.Data_channel.send channel (Queue.pop p.queue) with
+        | Ok () -> loop ()
+        | Error err ->
+          warn [ Jstr.concat [ v "collab: cannot send to "; p.id; v ":" ]; err ];
+          close_peer p in
+    loop ()
+  | _ -> ()
 
 and close_peer (p : peer) =
   if not p.closed then begin
     p.closed <- true;
     clear_timeout p.timeout;
-    (try if not (Jv.is_none p.channel) then ignore (Jv.call p.channel "close" [||]) with Jv.Error _ -> ());
-    (try ignore (Jv.call p.pc "close" [||]) with Jv.Error _ -> ());
+    Option.iter Webrtc.Data_channel.close p.channel;
+    Webrtc.Peer_connection.close p.pc;
     on_peer_close p.provider p
   end
 
 and on_peer_close t (p : peer) =
-  (match List.find_map (fun (k, q) -> if Jv.strict_equal k p.id then Some q else None) t.peers with
+  (match List.find_map (fun (k, q) -> if Js.Str.equal k p.id then Some q else None) t.peers with
    | Some q when q == p -> t.peers <- List.filter (fun (_, q) -> q != p) t.peers
    | _ -> ());
-  let own = Jv.get t.doc "clientID" in
-  let gone = List.filter (fun c -> not (Jv.strict_equal c own)) p.clients in
-  if not (List.is_empty gone) then
-    ignore (Jv.call (awareness_protocol ()) "removeAwarenessStates" [| t.awareness; Jv.of_list Fun.id gone; p.origin |]);
+  let own = Yjs.Doc.client_id t.doc in
+  let gone = List.filter (fun c -> not (Float.equal c own)) p.clients in
+  if not (List.is_empty gone) then Yjs.Awareness_protocol.remove_states t.awareness gone p.origin;
   t.on_peers (count t);
   (* The connection failed, or the peer left: tell the others we are here,
      in case it is still there (a hello would close their connections) *)
   if not t.destroyed then begin
     clear_timeout t.retry;
     t.retry <- set_timeout 3000 (fun () ->
-        ignore (send_signal (sig_of t) (Jv.obj [| "type", Jv.of_string "here"; "from", t.pid |])))
+        ignore (send_signal (sig_of t) { kind = Here; from = Some t.pid; to_ = None }))
   end
 
 let send_peer (p : peer) message =
   if not p.closed then begin
-    let len = Jv.to_int (Jv.get message "length") in
+    let len = Tarray.length message in
     let at = ref 0 in
     while !at < len || !at = 0 do
       let end_ = Int.min (!at + chunk_size) len in
-      let chunk = uint8 (Jv.of_int (1 + end_ - !at)) in
-      Jv.Jarray.set chunk 0 (Jv.of_int (if end_ = len then 1 else 0));
-      ignore (Jv.call chunk "set" [| Jv.call message "subarray" [| Jv.of_int !at; Jv.of_int end_ |]; Jv.of_int 1 |]);
+      let chunk = Tarray.create Tarray.Uint8 (1 + end_ - !at) in
+      Tarray.fill ~start:0 ~stop:1 (if end_ = len then 1 else 0) chunk;
+      Tarray.set_tarray chunk ~dst:1 (Tarray.sub ~start:!at ~stop:end_ message);
       Queue.push chunk p.queue;
       at := !at + chunk_size
     done;
@@ -330,184 +287,163 @@ let send_peer (p : peer) message =
   end
 
 let run (p : peer) op =
-  let op = callback (fun _ -> Fut.to_promise ~ok:(fun () -> Jv.undefined) (guard op)) in
-  let failed = callback (fun err ->
-      warn [ Jv.of_jstr (Jstr.concat [ v "collab: connection to "; str p.id; v ":" ]); err ];
-      close_peer p;
-      Jv.undefined) in
-  p.ops <- Jv.call (Jv.call p.ops "then" [| op |]) "catch" [| failed |]
+  p.ops <- Fut.bind p.ops (fun () ->
+      Fut.map (function
+          | Ok () -> ()
+          | Error err ->
+            warn [ Jstr.concat [ v "collab: connection to "; p.id; v ":" ]; err ];
+            close_peer p)
+        (guard op))
 
-let signal t to_ data =
-  ignore (send_signal (sig_of t) (Jv.obj [| "type", Jv.of_string "signal"; "from", t.pid; "to", to_; "data", data |]))
+let signal t to_ ?sdp ?candidate () =
+  ignore (send_signal (sig_of t) { kind = Signal { sdp; candidate }; from = Some t.pid; to_ = Some to_ })
 
-let hello t = ignore (send_signal (sig_of t) (Jv.obj [| "type", Jv.of_string "hello"; "from", t.pid |]))
+let hello t = ignore (send_signal (sig_of t) { kind = Hello; from = Some t.pid; to_ = None })
 
 let on_peer_open t p =
-  let enc = encoder () in
-  write_var_uint enc msg_sync;
-  ignore (Jv.call (sync_protocol ()) "writeSyncStep1" [| enc; t.doc |]);
-  send_peer p (to_uint8 enc);
-  send_peer p (awareness_message t (entries (Jv.call (Jv.call t.awareness "getStates" [||]) "keys" [||])));
+  let enc = Yjs.Encoder.create () in
+  Yjs.Encoder.write_var_uint enc msg_sync;
+  Yjs.Sync_protocol.write_sync_step1 enc t.doc;
+  send_peer p (Yjs.Encoder.to_uint8 enc);
+  send_peer p (awareness_message t (Yjs.Awareness.clients t.awareness));
   t.on_peers (count t)
 
 let on_peer_message t (p : peer) message =
-  let d = decoding () in
-  let dec = Jv.call d "createDecoder" [| message |] in
-  let kind = Jv.call d "readVarUint" [| dec |] in
-  if Jv.strict_equal kind (Jv.of_int msg_sync) then begin
-    let enc = encoder () in
-    write_var_uint enc msg_sync;
-    ignore (Jv.call (sync_protocol ()) "readSyncMessage" [| dec; enc; t.doc; p.origin |]);
-    if Jv.to_int (Jv.call (encoding ()) "length" [| enc |]) > 1 then send_peer p (to_uint8 enc)
-  end else if Jv.strict_equal kind (Jv.of_int msg_awareness) then begin
-    let update = Jv.call d "readVarUint8Array" [| dec |] in
+  let dec = Yjs.Decoder.create message in
+  let kind = Yjs.Decoder.read_var_uint dec in
+  if Float.equal kind (float msg_sync) then begin
+    let enc = Yjs.Encoder.create () in
+    Yjs.Encoder.write_var_uint enc msg_sync;
+    Yjs.Sync_protocol.read_sync_message dec enc t.doc p.origin;
+    if Yjs.Encoder.length enc > 1 then send_peer p (Yjs.Encoder.to_uint8 enc)
+  end else if Float.equal kind (float msg_awareness) then begin
+    let update = Yjs.Decoder.read_var_uint8_array dec in
     (* The clients of this peer, to remove when it leaves *)
-    let dd = Jv.call d "createDecoder" [| update |] in
-    let n = ref (Jv.to_float (Jv.call d "readVarUint" [| dd |])) in
+    let dd = Yjs.Decoder.create update in
+    let n = ref (Yjs.Decoder.read_var_uint dd) in
     while !n > 0. do
-      let client = Jv.call d "readVarUint" [| dd |] in
-      if not (List.exists (Jv.strict_equal client) p.clients) then p.clients <- p.clients @ [ client ];
-      ignore (Jv.call d "readVarUint" [| dd |]);
-      ignore (Jv.call d "readVarString" [| dd |]);
+      let client = Yjs.Decoder.read_var_uint dd in
+      if not (List.exists (Float.equal client) p.clients) then p.clients <- p.clients @ [ client ];
+      ignore (Yjs.Decoder.read_var_uint dd);
+      ignore (Yjs.Decoder.read_var_string dd);
       n := !n -. 1.
     done;
-    ignore (Jv.call (awareness_protocol ()) "applyAwarenessUpdate" [| t.awareness; update; p.origin |])
+    Yjs.Awareness_protocol.apply_update t.awareness update p.origin
   end
 
 let set_channel t (p : peer) channel =
-  p.channel <- channel;
-  Jv.set channel "binaryType" (Jv.of_string "arraybuffer");
-  Jv.set channel "bufferedAmountLowThreshold" (Jv.of_int (high_water / 2));
-  Jv.set channel "onopen" (callback (fun _ -> on_peer_open t p; Jv.undefined));
-  Jv.set channel "onclose" (callback (fun _ -> close_peer p; Jv.undefined));
-  Jv.set channel "onbufferedamountlow" (callback (fun _ -> pump p; Jv.undefined));
-  Jv.set channel "onmessage" (callback (fun e ->
-      let chunk = uint8 (Jv.get e "data") in
-      p.received <- Jv.call chunk "subarray" [| Jv.of_int 1 |] :: p.received;
-      if Jv.strict_equal (Jv.Jarray.get chunk 0) (Jv.of_int 1) then begin
-        let message = concat (List.rev p.received) in
-        p.received <- [];
-        on_peer_message t p message
-      end;
-      Jv.undefined))
-
-let to_json x = Jv.call x "toJSON" [||]
+  p.channel <- Some channel;
+  Webrtc.Data_channel.setup channel ~low_threshold:(high_water / 2)
+    ~on_open:(fun () -> on_peer_open t p)
+    ~on_close:(fun () -> close_peer p)
+    ~on_low:(fun () -> pump p)
+    ~on_message:(fun chunk ->
+        p.received <- Tarray.sub ~start:1 chunk :: p.received;
+        if Js.byte chunk 0 = 1 then begin
+          let message = concat (List.rev p.received) in
+          p.received <- [];
+          on_peer_message t p message
+        end)
 
 let new_peer t id initiator =
-  let pc = Jv.new' (Jv.get Jv.global "RTCPeerConnection") [| Jv.obj [| "iceServers", t.ice_servers |] |] in
-  let origin = Jv.obj [| peer_mark, Jv.true'; "id", id |] in
-  let p = { provider = t; id; channel = Jv.null; queue = Queue.create (); received = []; clients = []; closed = false;
-            ops = Jv.call (Jv.get Jv.global "Promise") "resolve" [||]; pc; timeout = Jv.null; origin } in
+  let pc = Webrtc.Peer_connection.create ~ice_servers:t.ice_servers in
+  let origin = Yjs.Origin.make ~tag:peer_mark ~id in
+  let p = { provider = t; id; channel = None; queue = Queue.create (); received = []; clients = []; closed = false;
+            ops = Fut.return (); pc; timeout = 0; origin } in
   p.timeout <- set_timeout connect_timeout (fun () -> if not (channel_open p) then close_peer p);
-  Jv.set pc "onicecandidate" (callback (fun e ->
-      let candidate = Jv.get e "candidate" in
-      if Js.truthy candidate then signal t id (Jv.obj [| "candidate", to_json candidate |]);
-      Jv.undefined));
-  Jv.set pc "onconnectionstatechange" (callback (fun _ ->
-      let s = Jv.get pc "connectionState" in
-      if Jv.strict_equal s (Jv.of_string "failed") || Jv.strict_equal s (Jv.of_string "closed") then close_peer p;
-      Jv.undefined));
+  Webrtc.Peer_connection.on_ice_candidate pc (fun candidate ->
+      signal t id ~candidate ());
+  Webrtc.Peer_connection.on_connection_state_change pc (fun s ->
+      if Js.Str.equal s (v "failed") || Js.Str.equal s (v "closed") then close_peer p);
   if initiator then begin
-    set_channel t p (Jv.call pc "createDataChannel" [| Jv.of_string "yjs"; Jv.obj [| "ordered", Jv.true' |] |]);
+    set_channel t p (Webrtc.Peer_connection.create_data_channel pc (v "yjs") ~ordered:true);
     run p (fun () ->
-        let* offer = await_js (Jv.call pc "createOffer" [||]) in
-        let* _ = await_js (Jv.call pc "setLocalDescription" [| offer |]) in
-        signal t id (Jv.obj [| "sdp", to_json (Jv.get pc "localDescription") |]);
+        let* offer = Webrtc.Peer_connection.create_offer pc in
+        let* () = Webrtc.Peer_connection.set_local_description pc offer in
+        signal t id ~sdp:(Webrtc.Peer_connection.local_description pc) ();
         ok ())
   end else
-    Jv.set pc "ondatachannel" (callback (fun e -> set_channel t p (Jv.get e "channel"); Jv.undefined));
+    Webrtc.Peer_connection.on_data_channel pc (fun channel -> set_channel t p channel);
   p
 
-let on_peer_signal (p : peer) data =
-  let sdp = Jv.get data "sdp" and candidate = Jv.get data "candidate" in
+let on_peer_signal (p : peer) sdp candidate =
   let pc = p.pc in
   run p (fun () ->
-      if Js.truthy sdp then begin
-        let* _ = await_js (Jv.call pc "setRemoteDescription" [| sdp |]) in
-        if Jv.strict_equal (Jv.get sdp "type") (Jv.of_string "offer") then begin
-          let* answer = await_js (Jv.call pc "createAnswer" [||]) in
-          let* _ = await_js (Jv.call pc "setLocalDescription" [| answer |]) in
-          signal p.provider p.id (Jv.obj [| "sdp", to_json (Jv.get pc "localDescription") |]);
+      match sdp, candidate with
+      | Some sdp, _ ->
+        let* () = Webrtc.Peer_connection.set_remote_description pc sdp in
+        if Webrtc.Description.is_offer sdp then begin
+          let* answer = Webrtc.Peer_connection.create_answer pc in
+          let* () = Webrtc.Peer_connection.set_local_description pc answer in
+          signal p.provider p.id ~sdp:(Webrtc.Peer_connection.local_description pc) ();
           ok ()
         end else ok ()
-      end else if Js.truthy candidate then
-        let* _ = await_js (Jv.call pc "addIceCandidate" [| candidate |]) in
-        ok ()
-      else ok ())
+      | None, Some candidate -> Webrtc.Peer_connection.add_ice_candidate pc candidate
+      | None, None -> ok ())
 
 let connect_to t id initiator =
   let p = new_peer t id initiator in
   (* (Map.set: in place when there) *)
-  if List.exists (fun (k, _) -> Jv.strict_equal k id) t.peers then t.peers <- List.map (fun (k, q) -> if Jv.strict_equal k id then k, p else k, q) t.peers
+  if List.exists (fun (k, _) -> Js.Str.equal k id) t.peers then
+    t.peers <- List.map (fun (k, q) -> if Js.Str.equal k id then k, p else k, q) t.peers
   else t.peers <- t.peers @ [ id, p ];
   p
 
-let find_peer t id = List.find_map (fun (k, p) -> if Jv.strict_equal k id then Some p else None) t.peers
+let find_peer t id = List.find_map (fun (k, p) -> if Js.Str.equal k id then Some p else None) t.peers
 
-let on_signal t m =
-  let ty = Jv.get m "type" and from = Jv.get m "from" and to_ = Jv.get m "to" and data = Jv.get m "data" in
-  let is s = Jv.strict_equal ty (Jv.of_string s) in
-  if not (not (Js.truthy from) || Jv.strict_equal from t.pid || (Js.truthy to_ && not (Jv.strict_equal to_ t.pid)))
-  then begin
+let on_signal t (m : Signal.t) =
+  match m.from with
+  | Some from when not (Js.Str.equal from t.pid) && (match m.to_ with Some to_ -> Js.Str.equal to_ t.pid | None -> true) ->
     let peer = find_peer t from in
-    if is "hello" || is "here" then begin
-      let go = match peer with
-        | Some p when not p.closed ->
-          (* It started again: forget the former connection *)
-          if is "hello" then (close_peer p; true) else false
-        | _ -> true in
-      if go then
-        if Js.less t.pid from then ignore (connect_to t from true)
-        else ignore (send_signal (sig_of t) (Jv.obj [| "type", Jv.of_string "here"; "from", t.pid; "to", from |]))
-    end else if is "signal" then begin
-      let sdp = Jv.get data "sdp" in
-      let peer = match peer with
-        | None when not (Jv.is_none sdp) && Jv.strict_equal (Jv.get sdp "type") (Jv.of_string "offer") ->
-          Some (connect_to t from false)
-        | p -> p in
-      Option.iter (fun p -> on_peer_signal p data) peer
-    end else if is "bye" then Option.iter close_peer peer
-  end
+    (match m.kind with
+     | Hello | Here ->
+       let go = match peer with
+         | Some p when not p.closed ->
+           (* It started again: forget the former connection *)
+           (match m.kind with Hello -> close_peer p; true | _ -> false)
+         | _ -> true in
+       if go then
+         if less t.pid from then ignore (connect_to t from true)
+         else ignore (send_signal (sig_of t) { kind = Here; from = Some t.pid; to_ = Some from })
+     | Signal { sdp; candidate } ->
+       let peer = match peer, sdp with
+         | None, Some sdp when Webrtc.Description.is_offer sdp -> Some (connect_to t from false)
+         | p, _ -> p in
+       Option.iter (fun p -> on_peer_signal p sdp candidate) peer
+     | Bye -> Option.iter close_peer peer
+     | Other -> ())
+  | _ -> ()
 
-let window_listen meth ev f = ignore (Jv.call Jv.global meth [| Jv.of_string ev; f |])
+let pagehide = Ev.Type.void (v "pagehide")
 
-let create_provider doc awareness ~room ~key ~signaling:url ~ice_servers ~on_peers =
-  let t = { doc; awareness; ice_servers; on_peers; pid = Jv.of_jstr (base64url (random 9)); peers = [];
-            retry = Jv.null; signaling = None; on_update = Jv.undefined; on_awareness = Jv.undefined;
-            on_unload = Jv.undefined; destroyed = false } in
-  t.signaling <- Some (signaling (Jstr.append (str url) (str room)) (str key) (fun m -> on_signal t m) (fun () -> hello t));
+let create_provider doc awareness ~(share : Share.t) ~signaling:url ~ice_servers ~on_peers =
+  let t = { doc; awareness; ice_servers; on_peers; pid = base64url (random 9); peers = [];
+            retry = 0; signaling = None; on_update = None; on_awareness = None;
+            on_unload = (fun () -> ()); unload_listener = None; destroyed = false } in
+  t.signaling <- Some (signaling (Jstr.append url share.room) share.key (fun m -> on_signal t m) (fun () -> hello t));
   let broadcast message = List.iter (fun (_, p) -> if channel_open p then send_peer p message) t.peers in
-  t.on_update <- callback2 (fun update origin ->
+  t.on_update <- Some (Yjs.Doc.on_update doc (fun update origin ->
       if not (is_peer origin) then begin (* from a peer: it has it *)
-        let enc = encoder () in
-        write_var_uint enc msg_sync;
-        ignore (Jv.call (sync_protocol ()) "writeUpdate" [| enc; update |]);
-        broadcast (to_uint8 enc)
-      end;
-      Jv.undefined);
-  t.on_awareness <- callback2 (fun changes origin ->
-      if not (is_peer origin) then begin
-        let l k = entries (Jv.get changes k) in
-        broadcast (awareness_message t (l "added" @ l "updated" @ l "removed"))
-      end;
-      Jv.undefined);
-  ignore (Jv.call doc "on" [| Jv.of_string "update"; t.on_update |]);
-  ignore (Jv.call awareness "on" [| Jv.of_string "update"; t.on_awareness |]);
-  t.on_unload <- callback (fun _ ->
-      ignore (Jv.call (awareness_protocol ()) "removeAwarenessStates"
-                [| awareness; Jv.of_list Fun.id [ Jv.get doc "clientID" ]; Jv.of_string "unload" |]);
-      Jv.undefined);
-  window_listen "addEventListener" "pagehide" t.on_unload;
+        let enc = Yjs.Encoder.create () in
+        Yjs.Encoder.write_var_uint enc msg_sync;
+        Yjs.Sync_protocol.write_update enc update;
+        broadcast (Yjs.Encoder.to_uint8 enc)
+      end));
+  t.on_awareness <- Some (Yjs.Awareness.on_update awareness (fun clients origin ->
+      if not (is_peer origin) then broadcast (awareness_message t clients)));
+  t.on_unload <- (fun () ->
+      Yjs.Awareness_protocol.remove_states awareness [ Yjs.Doc.client_id doc ] (Yjs.Origin.of_string "unload"));
+  t.unload_listener <- Some (Ev.listen pagehide (fun _ -> t.on_unload ()) (Window.as_target G.window));
   t
 
 let destroy_provider t : unit Fut.or_error =
   t.destroyed <- true;
   clear_timeout t.retry;
-  ignore (Jv.apply t.on_unload [||]); (* the others remove our cursor *)
-  ignore (Jv.call t.doc "off" [| Jv.of_string "update"; t.on_update |]);
-  ignore (Jv.call t.awareness "off" [| Jv.of_string "update"; t.on_awareness |]);
-  window_listen "removeEventListener" "pagehide" t.on_unload;
-  Fut.bind (send_signal (sig_of t) (Jv.obj [| "type", Jv.of_string "bye"; "from", t.pid |])) (fun _ ->
+  t.on_unload (); (* the others remove our cursor *)
+  Option.iter (Yjs.Doc.off_update t.doc) t.on_update;
+  Option.iter (Yjs.Awareness.off_update t.awareness) t.on_awareness;
+  Option.iter Ev.unlisten t.unload_listener;
+  Fut.bind (send_signal (sig_of t) { kind = Bye; from = Some t.pid; to_ = None }) (fun _ ->
       guard (fun () ->
           close_signaling (sig_of t);
           List.iter (fun (_, p) -> close_peer p) t.peers;
@@ -516,14 +452,14 @@ let destroy_provider t : unit Fut.or_error =
 (* -----------------------------------------------------------
    A shared project: the project and its Yjs document, kept the same
    ----------------------------------------------------------- *)
-let same_bytes a b =
-  let n = Jv.to_int (Jv.get a "length") in
-  n = Jv.to_int (Jv.get b "length")
-  && (let rec from i = i >= n || (Jv.strict_equal (Jv.Jarray.get a i) (Jv.Jarray.get b i) && from (i + 1)) in from 0)
+let same_bytes (a : Tarray.uint8) (b : Tarray.uint8) =
+  let n = Tarray.length a in
+  n = Tarray.length b
+  && (let rec from i = i >= n || (Js.byte a i = Js.byte b i && from (i + 1)) in from 0)
 
 (* Change a Y.Text into a text, by replacing only what differs *)
 let set_text ytext text =
-  let old = Jv.to_jstr (Jv.call ytext "toString" [||]) in
+  let old = Yjs.Text.to_jstr ytext in
   if not (Js.Str.equal old text) then begin
     let lo = Jstr.length old and lt = Jstr.length text in
     let code s i = Js.Str.code_at s i in
@@ -533,97 +469,98 @@ let set_text ytext text =
     let end_ = ref 0 in
     while !end_ < lo - start && !end_ < lt - start && code old (lo - 1 - !end_) = code text (lt - 1 - !end_) do incr end_ done;
     let end_ = !end_ in
-    ignore (Jv.call (Jv.get ytext "doc") "transact" [| callback (fun _ ->
-        ignore (Jv.call ytext "delete" [| Jv.of_int start; Jv.of_int (lo - start - end_) |]);
-        ignore (Jv.call ytext "insert" [| Jv.of_int start; Jv.of_jstr (Jstr.slice ~start ~stop:(lt - end_) text) |]);
-        Jv.undefined) |])
+    Yjs.Doc.transact (Yjs.Text.doc ytext) (fun () ->
+        Yjs.Text.delete ytext start (lo - start - end_);
+        Yjs.Text.insert ytext start (Jstr.slice ~start ~stop:(lt - end_) text))
   end
 
 type shared = {
   project : Project.t;
-  share : Jv.t;
+  share : Share.t;
   is_open : Jstr.t -> bool;
-  signaling_url : Jv.t;
-  ice_servers : Jv.t;
+  signaling_url : Jstr.t;
+  ice_servers : Webrtc.Ice_servers.t;
   shared_on_peers : int -> unit;
   on_name : Jstr.t -> unit;
   on_bundle : Jstr.t -> unit;
   on_engine : Jstr.t -> unit;
-  sdoc : Jv.t;
-  files : Jv.t;
-  meta : Jv.t;
-  sawareness : Jv.t;
-  undo_managers : Jv.t Js.Tbl.t; (* path → Y.UndoManager *)
+  sdoc : Yjs.doc;
+  files : Yjs.map;
+  meta : Yjs.map;
+  sawareness : Yjs.Awareness.t;
+  undo_managers : Yjs.Undo_manager.t Js.Tbl.t; (* path → Y.UndoManager *)
   (* The users of the clients seen since the page was opened, kept when
      they leave: client → { name, color } (see authors.ml), a Map *)
-  authors : Jv.t;
+  authors : Client_users.t;
   mutable provider : provider option;
   mutable applying : bool; (* changes from the document are put in the project *)
-  mutable persistence : Jv.t;
+  persistence : Yjs.Persistence.t;
   mutable mailbox : Mailbox.t option;
   mutable sdestroyed : bool;
 }
 
-let get_file t path = match Project.file t.project path with Some d -> Tarray.to_jv d | None -> Jv.undefined
-let y_text () = Jv.get (y ()) "Text"
-let is_ytext x = instance_of x (y_text ())
-let transact t f = ignore (Jv.call t.sdoc "transact" [| callback (fun _ -> f (); Jv.undefined) |])
-let meta_get t k = Jv.call t.meta "get" [| Jv.of_string k |]
-let meta_set t k x = ignore (Jv.call t.meta "set" [| Jv.of_string k; x |])
-let states t = entries (Jv.call t.sawareness "getStates" [||])
+let transact t f = Yjs.Doc.transact t.sdoc f
+let meta_set t k x = Yjs.Map.set_string t.meta k x
+
+(* The modules not typed yet (Mailbox, Project), as JavaScript *)
+let kept_of_mailbox state = Room.of_jv state
+let mailbox_result fut = Fut.map (Result.map ignore) fut
+let meta_jv : Yjs.Map.string_value -> Jv.t = function
+  | Undefined -> Jv.undefined | Null -> Jv.null | String s -> Jv.of_jstr s
 
 let can_keep t = Option.is_some t.mailbox
-let kept t = match t.mailbox with Some m -> let s = Mailbox.state m in if Jv.is_none s then Jv.null else s | None -> Jv.null
-let no_mailbox k = Jv.throw ~name:(v "TypeError") (Jstr.concat [ v "Cannot read properties of null (reading '"; v k; v "')" ])
-let keep t = match t.mailbox with Some m -> Mailbox.keep m | None -> no_mailbox "keep"
-let stop_keeping t = match t.mailbox with Some m -> Mailbox.stop m | None -> no_mailbox "stop"
+let kept t = match t.mailbox with Some m -> kept_of_mailbox (Mailbox.state m) | None -> None
+let keep t = match t.mailbox with Some m -> mailbox_result (Mailbox.keep m) | None -> Room.missing "keep"
+let stop_keeping t = match t.mailbox with Some m -> mailbox_result (Mailbox.stop m) | None -> Room.missing "stop"
 let peers t = match t.provider with Some p -> count p | None -> 0
 
 (* A file of the project into the document *)
 let put_file t path =
   match Project.file t.project path with
-  | None -> ignore (Jv.call t.files "delete" [| Jv.of_jstr path |])
+  | None -> Yjs.Map.delete t.files path
   | Some bytes ->
-    let data = Tarray.to_jv bytes in
-    let value = Jv.call t.files "get" [| Jv.of_jstr path |] in
+    let value = Yjs.Map.file t.files path in
     if Project.is_text path (Some bytes) then begin
       let text = Project.decode_text bytes in
-      if is_ytext value then set_text value text
-      else ignore (Jv.call t.files "set" [| Jv.of_jstr path; Jv.new' (y_text ()) [| Jv.of_jstr text |] |])
-    end else if not (instance_of value (Jv.get Jv.global "Uint8Array") && same_bytes value data) then
-      ignore (Jv.call t.files "set" [| Jv.of_jstr path; data |])
+      match value with
+      | Text ytext -> set_text ytext text
+      | _ -> Yjs.Map.set_text t.files path (Yjs.Text.create text)
+    end else
+      match value with
+      | Bytes b when same_bytes b bytes -> ()
+      | _ -> Yjs.Map.set_bytes t.files path bytes
 
 let on_local t (change : Project.change) =
   transact t (fun () ->
-      List.iter (fun path -> ignore (Jv.call t.files "delete" [| Jv.of_jstr path |])) change.remove;
+      List.iter (fun path -> Yjs.Map.delete t.files path) change.remove;
       List.iter (put_file t) change.put;
-      if change.main_changed then meta_set t "main" (Js.nullable Jv.of_jstr (Project.main t.project)))
+      if change.main_changed then meta_set t "main" (Project.main t.project))
 
-let set_name t name = meta_set t "name" (Jv.of_jstr name)
-let set_bundle t bundle = meta_set t "bundle" (Jv.of_jstr bundle)
-let set_engine t engine = meta_set t "engine" (Jv.of_jstr engine)
+let set_name t name = meta_set t "name" (Some name)
+let set_bundle t bundle = meta_set t "bundle" (Some bundle)
+let set_engine t engine = meta_set t "engine" (Some engine)
 
 let on_remote_meta t =
   t.applying <- true;
   Fun.protect ~finally:(fun () -> t.applying <- false) (fun () ->
       let project = t.project in
-      let main = meta_get t "main" in
-      if not (Jv.is_undefined main) then begin
-        let main = if Jv.is_null main then None else Some (str main) in
-        if not (Option.equal Js.Str.equal main (Project.main project))
-           && (match main with None -> true | Some m -> Project.has project m) then
-          Project.set_main project main
-      end;
-      let name = meta_get t "name" in
-      let named = Js.truthy name in
-      if named && not (Js.Str.equal (str name) project.name) then t.on_name (str name);
+      (match Yjs.Map.string t.meta "main" with
+       | Undefined -> ()
+       | m ->
+         let main = match m with String s -> Some s | _ -> None in
+         if not (Option.equal Js.Str.equal main (Project.main project))
+            && (match main with None -> true | Some m -> Project.has project m) then
+           Project.set_main project main);
+      let name = match Yjs.Map.string t.meta "name" with String s when not (Jstr.is_empty s) -> Some s | _ -> None in
+      let named = Option.is_some name in
+      (match name with Some name when not (Js.Str.equal name project.name) -> t.on_name name | _ -> ());
       (* Once the document has come (with a name): shared before bundles
          had names, it has none *)
-      let bundle = Project.bundle_name (meta_get t "bundle") in
+      let bundle = Project.bundle_name (meta_jv (Yjs.Map.string t.meta "bundle")) in
       let same_bundle = Js.Str.equal bundle project.bundle in
       if named && not same_bundle then t.on_bundle bundle;
       (* (none: shared before there was a choice, XeLaTeX) *)
-      let engine = Project.engine_name (meta_get t "engine") in
+      let engine = Project.engine_name (meta_jv (Yjs.Map.string t.meta "engine")) in
       if named && same_bundle && not (Js.Str.equal engine project.engine) then t.on_engine engine)
 
 let apply t paths =
@@ -632,77 +569,72 @@ let apply t paths =
     t.applying <- true;
     Fun.protect ~finally:(fun () -> t.applying <- false) (fun () ->
         List.iter (fun path ->
-            let value = Jv.call t.files "get" [| path |] and path = str path in
-            if Jv.is_undefined value then begin
-              if Project.has t.project path then Project.remove t.project path
-            end else begin
-              let data = if is_ytext value then Js.encode (Jv.to_jstr (Jv.call value "toString" [||])) else Tarray.of_jv value in
+            match Yjs.Map.file t.files path with
+            | Absent -> if Project.has t.project path then Project.remove t.project path
+            | value ->
+              let data = match value with
+                | Text ytext -> Js.encode (Yjs.Text.to_jstr ytext)
+                | Bytes b | Other b -> b
+                | Absent -> assert false in
               Project.put_file ~silent:true t.project path data;
-              put := path :: !put
-            end) paths;
+              put := path :: !put) paths;
         if not (List.is_empty !put) then Project.notify t.project (Project.change ~put:(List.rev !put) ()));
     (* The main file may have come before its file *)
     on_remote_meta t
   end
 
-let same t path value =
-  let data = get_file t path in
-  Js.truthy data
-  && (if is_ytext value then same_bytes (Tarray.to_jv (Js.encode (Jv.to_jstr (Jv.call value "toString" [||])))) data
-      else same_bytes value data)
+let same t path (value : Yjs.Map.file) =
+  match Project.file t.project path with
+  | None -> false
+  | Some data ->
+    match value with
+    | Text ytext -> same_bytes (Js.encode (Yjs.Text.to_jstr ytext)) data
+    | Bytes b | Other b -> same_bytes b data
+    | Absent -> false
 
 (* The project like the document. Files only in the project (added while
    the document could not be saved) go in the document. *)
 let pull t =
-  let changed = List.filter_map (fun e ->
-      let path = Jv.Jarray.get e 0 in
-      if same t (str path) (Jv.Jarray.get e 1) then None else Some path) (entries t.files) in
+  let changed = List.filter_map (fun (path, value) -> if same t path value then None else Some path)
+      (Yjs.Map.files t.files) in
   apply t changed;
-  let extra = List.filter (fun p -> not (Jv.to_bool (Jv.call t.files "has" [| Jv.of_jstr p |]))) (Project.keys t.project) in
+  let extra = List.filter (fun p -> not (Yjs.Map.has t.files p)) (Project.keys t.project) in
   if not (List.is_empty extra) then transact t (fun () -> List.iter (put_file t) extra);
   on_remote_meta t
 
 let on_remote t events =
   let paths = ref [] and replaced = ref [] in
-  let add l x = if not (List.exists (Jv.strict_equal x) !l) then l := x :: !l in
+  let add l x = if not (List.exists (Js.Str.equal x) !l) then l := x :: !l in
   List.iter (fun event ->
-      if Jv.strict_equal (Jv.get event "target") t.files then
-        List.iter (fun key -> add paths key; add replaced key)
-          (entries (Jv.call (Jv.get (Jv.get event "changes") "keys") "keys" [||]))
-      else begin
-        let first = Jv.Jarray.get (Jv.get event "path") 0 in
-        if Js.Str.equal (Jv.typeof first) (v "string") then add paths first
-      end) (entries events);
+      if Yjs.Map.Event.target_is event t.files then
+        List.iter (fun key -> add paths key; add replaced key) (Yjs.Map.Event.keys event)
+      else Option.iter (add paths) (Yjs.Map.Event.path_key event)) events;
   (* The open file gets the edits of its text in the editor *)
-  apply t (List.filter (fun p -> List.exists (Jv.strict_equal p) !replaced || not (t.is_open (str p))) (List.rev !paths))
+  apply t (List.filter (fun p -> List.exists (Js.Str.equal p) !replaced || not (t.is_open p)) (List.rev !paths))
 
 (* Load the document, then put in it the project's files if seed (the
    first time it is shared), else make the project like it *)
 let start t ~seed : unit Fut.or_error =
-  let* _ = await_js (Jv.get t.persistence "whenSynced") in
-  if seed then begin
+  let* () = Yjs.Persistence.when_synced t.persistence in
+  if seed then
     (* The files as they are when shared were written by nobody: their
        text is not marked as the sharer's (see authors.ml) *)
-    let own = Jv.get t.sdoc "clientID" in
-    Jv.set t.sdoc "clientID" (Jv.of_int nobody);
-    transact t (fun () ->
-        List.iter (put_file t) (Project.keys t.project);
-        let p = t.project in
-        meta_set t "main" (Js.nullable Jv.of_jstr (Project.main p));
-        List.iter (fun (k, x) -> meta_set t k (Jv.of_jstr x)) [ "name", p.name; "bundle", p.bundle; "engine", p.engine ]);
-    Jv.set t.sdoc "clientID" own
-  end else pull t;
-  ignore (Jv.call t.files "observeDeep" [| callback2 (fun events txn ->
-      if not (Js.truthy (Jv.get txn "local")) then on_remote t events; Jv.undefined) |]);
-  ignore (Jv.call t.meta "observe" [| callback2 (fun _ txn ->
-      if not (Js.truthy (Jv.get txn "local")) then on_remote_meta t; Jv.undefined) |]);
+    Yjs.Doc.as_client t.sdoc nobody (fun () ->
+        transact t (fun () ->
+            List.iter (put_file t) (Project.keys t.project);
+            let p = t.project in
+            meta_set t "main" (Project.main p);
+            List.iter (fun (k, x) -> meta_set t k (Some x)) [ "name", p.name; "bundle", p.bundle; "engine", p.engine ]))
+  else pull t;
+  Yjs.Map.observe_deep t.files (fun events ~local -> if not local then on_remote t events);
+  Yjs.Map.observe t.meta (fun ~local -> if not local then on_remote_meta t);
   Project.on_change t.project (fun change -> if not (t.applying || t.sdestroyed) then on_local t change);
   ok ()
 
 let connect t =
   if Option.is_none t.provider then begin
     Option.iter (fun m -> ignore (Mailbox.start m)) t.mailbox;
-    t.provider <- Some (create_provider t.sdoc t.sawareness ~room:(Jv.get t.share "room") ~key:(Jv.get t.share "key")
+    t.provider <- Some (create_provider t.sdoc t.sawareness ~share:t.share
                           ~signaling:t.signaling_url ~ice_servers:t.ice_servers
                           ~on_peers:(fun count ->
                               (* The others left: the mailbox stores after a pause *)
@@ -712,37 +644,35 @@ let connect t =
 
 (* The users here, this one first: [{ name, color, self }] *)
 let users t =
-  let own = Jv.get t.sdoc "clientID" in
-  let users = List.filter_map (fun e ->
-      let state = Jv.Jarray.get e 1 in
-      let user = Jv.get state "user" in
-      if Js.truthy user then begin
-        let self = Jv.strict_equal (Jv.Jarray.get e 0) own in
-        Some (self, Js.merge user (Jv.obj [| "self", Jv.of_bool self |]))
-      end else None) (states t) in
-  List.map snd (List.stable_sort (fun (a, _) (b, _) -> compare b a) users)
+  let own = Yjs.Doc.client_id t.sdoc in
+  let users = List.filter_map (fun (client, state) ->
+      match User.of_state state with
+      | Some user ->
+        let self = Float.equal client own in
+        Some (self, User.with_self user self)
+      | None -> None) (Yjs.Awareness.states t.sawareness) in
+  List.map snd (List.stable_sort (fun (a, _) (b, _) -> Bool.compare b a) users)
 
 let set_user_name t name =
-  let user = Js.merge (get_user ()) (Jv.obj [| "name", name |]) in
+  let user = User.with_name (get_user ()) name in
   set_user user;
-  ignore (Jv.call t.sawareness "setLocalStateField" [| Jv.of_string "user"; user_state t.share name (Jv.get user "color") |])
+  User.local t.sawareness (user_state t.share user)
 
 let text t path =
-  let value = Jv.call t.files "get" [| Jv.of_jstr path |] in
-  if is_ytext value then value else Jv.null
+  match Yjs.Map.file t.files path with Text ytext -> Some ytext | _ -> None
 
 let undo_manager t path =
-  let ytext = text t path in
+  let ytext = Option.get (text t path) in
   let manager = Js.Tbl.find_opt t.undo_managers path in
   match manager with
-  | Some m when Jv.strict_equal (Jv.Jarray.get (Jv.get m "scope") 0) ytext -> m
+  | Some m when Yjs.Undo_manager.is_of m ytext -> m
   | _ ->
-    Option.iter (fun m -> ignore (Jv.call m "destroy" [||])) manager;
-    let m = Jv.new' (Jv.get (y ()) "UndoManager") [| ytext |] in
+    Option.iter Yjs.Undo_manager.destroy manager;
+    let m = Yjs.Undo_manager.create ytext in
     Js.Tbl.replace t.undo_managers path m;
     m
 
-let flush_mailbox t = match t.mailbox with Some m -> Fut.map (Result.map ignore) (Mailbox.flush m) | None -> ok ()
+let flush_mailbox t = match t.mailbox with Some m -> mailbox_result (Mailbox.flush m) | None -> ok ()
 
 let destroy t : unit Fut.or_error =
   t.sdestroyed <- true;
@@ -750,9 +680,9 @@ let destroy t : unit Fut.or_error =
   Option.iter Mailbox.destroy t.mailbox;
   let* () = match t.provider with Some p -> destroy_provider p | None -> ok () in
   t.provider <- None;
-  Js.Tbl.iter (fun _ m -> ignore (Jv.call m "destroy" [||])) t.undo_managers;
-  let* _ = await_js (Jv.call t.persistence "destroy" [||]) in
-  ignore (Jv.call t.sdoc "destroy" [||]);
+  Js.Tbl.iter (fun _ m -> Yjs.Undo_manager.destroy m) t.undo_managers;
+  let* () = Yjs.Persistence.destroy t.persistence in
+  Yjs.Doc.destroy t.sdoc;
   ok ()
 
 (* Stop sharing: forget the document (the project keeps its files) *)
@@ -762,53 +692,50 @@ let clear t : unit Fut.or_error =
   Option.iter (fun m -> Mailbox.destroy m; Mailbox.forget m) t.mailbox;
   let* () = match t.provider with Some p -> destroy_provider p | None -> ok () in
   t.provider <- None;
-  let* _ = await_js (Jv.call t.persistence "clearData" [||]) in
-  ignore (Jv.call t.sdoc "destroy" [||]);
+  let* () = Yjs.Persistence.clear_data t.persistence in
+  Yjs.Doc.destroy t.sdoc;
   ok ()
 
-let create project share ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on_bundle ~on_engine ~mailbox ~on_kept
-    ~on_away =
-  let doc = Jv.new' (Jv.get (y ()) "Doc") [||] in
-  let awareness = Jv.new' (Jv.get (awareness_protocol ()) "Awareness") [| doc |] in
-  let authors = Jv.new' (Jv.get Jv.global "Map") [||] in
+let create project (share : Share.t) ~is_open ~signaling ~ice_servers ~on_peers ~on_name ~on_bundle ~on_engine
+    ~mailbox ~on_kept ~on_away =
+  let doc = Yjs.Doc.create () in
+  let awareness = Yjs.Awareness.create doc in
+  let authors = Client_users.create () in
+  let persistence = Yjs.Persistence.create (Jstr.append (v "texpresso-share-") share.room) doc in
   let t = {
     project; share; is_open; signaling_url = signaling; ice_servers; shared_on_peers = on_peers; on_name; on_bundle;
-    on_engine; sdoc = doc; files = Jv.call doc "getMap" [| Jv.of_string "files" |];
-    meta = Jv.call doc "getMap" [| Jv.of_string "meta" |]; sawareness = awareness; undo_managers = Js.Tbl.create 4;
-    authors; provider = None; applying = false; persistence = Jv.undefined; mailbox = None; sdestroyed = false } in
-  ignore (Jv.call awareness "on" [| Jv.of_string "change"; callback (fun _ ->
-      List.iter (fun e ->
-          let user = Jv.get (Jv.Jarray.get e 1) "user" in
-          if Js.truthy user then ignore (Jv.call authors "set" [| Jv.Jarray.get e 0; user |])) (states t);
-      Jv.undefined) |]);
-  let persistence = Jv.new' (lib "IndexeddbPersistence")
-      [| Jv.of_jstr (Jstr.append (v "texpresso-share-") (str (Jv.get share "room"))); doc |] in
-  t.persistence <- persistence;
-  let user = get_user () in
-  ignore (Jv.call awareness "setLocalStateField"
-            [| Jv.of_string "user"; user_state share (Jv.get user "name") (Jv.get user "color") |]);
+    on_engine; sdoc = doc; files = Yjs.Doc.get_map doc "files"; meta = Yjs.Doc.get_map doc "meta";
+    sawareness = awareness; undo_managers = Js.Tbl.create 4; authors; provider = None; applying = false; persistence;
+    mailbox = None; sdestroyed = false } in
+  ignore (Yjs.Awareness.on_change awareness (fun () ->
+      List.iter (fun (client, state) ->
+          Option.iter (Client_users.replace authors client) (User.of_state state)) (Yjs.Awareness.states awareness)));
+  User.local awareness (user_state share (get_user ()));
   if not (List.is_empty mailbox) then
-    t.mailbox <- Some (Mailbox.create mailbox share doc
-                         ~user:(fun () -> let u = get_user () in
-                                 Jv.obj [| "name", Jv.get u "name"; "color", Jv.get u "color" |])
-                         ~author_of:(fun client -> Jv.call authors "get" [| client |])
+    t.mailbox <- Some (Mailbox.create mailbox (Share.to_jv share) (Yjs.Doc.to_jv doc)
+                         ~user:(fun () -> User.to_jv (User.basic (get_user ())))
+                         ~author_of:(fun client ->
+                             match Client_users.find authors (Jv.to_float client) with
+                             | Some u -> User.to_jv u
+                             | None -> Jv.undefined)
                          ~peers:(fun () -> peers t)
                          ~on_state:(fun state ->
-                             ignore (Jv.call awareness "setLocalStateField" [| Jv.of_string "kept"; Jv.of_bool (Js.truthy state) |]);
+                             let state = kept_of_mailbox state in
+                             Kept.local awareness (Option.is_some state);
                              on_kept state)
                          ~on_away:(fun users away ->
-                             List.iter (fun e -> ignore (Jv.call authors "set" [| Jv.Jarray.get e 0; Jv.Jarray.get e 1 |]))
-                               (entries away);
-                             on_away users));
+                             Client_users.add_all authors (Client_users.of_jv away);
+                             on_away (List.map User.of_jv users)));
   (* Another peer keeps the room, or stopped: read it *)
   let others_kept = ref false in
-  ignore (Jv.call awareness "on" [| Jv.of_string "change"; callback (fun _ ->
-      let own = Jv.get doc "clientID" in
-      let kept = List.exists (fun e ->
-          Js.truthy (Jv.get (Jv.Jarray.get e 1) "kept") && not (Jv.strict_equal (Jv.Jarray.get e 0) own)) (states t) in
+  ignore (Yjs.Awareness.on_change awareness (fun () ->
+      let own = Yjs.Doc.client_id doc in
+      let kept = List.exists (fun (client, state) -> Kept.of_state state && not (Float.equal client own))
+          (Yjs.Awareness.states awareness) in
       (match t.mailbox with
-       | Some m when kept <> !others_kept && kept <> Js.truthy (Mailbox.state m) -> ignore (Mailbox.refresh m)
+       | Some m when not (Bool.equal kept !others_kept)
+                     && not (Bool.equal kept (Option.is_some (kept_of_mailbox (Mailbox.state m)))) ->
+         ignore (Mailbox.refresh m)
        | _ -> ());
-      others_kept := kept;
-      Jv.undefined) |]);
+      others_kept := kept));
   t

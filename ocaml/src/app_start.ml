@@ -16,7 +16,8 @@ let param params k = Jv.call params "get" [| Jv.of_string k |]
 (* The project opened (App.the_project), the outputs it keeps, its bundle
    and engine *)
 let open_project () : unit Fut.or_error =
-  let join = Collab.parse_join (param (hash_params ()) "join") in
+  let join = Js.nullable Collab_protocol.Share.to_jv
+      (Collab.parse_join (Option.value ~default:Jstr.empty (Jv.to_option str (param (hash_params ()) "join")))) in
   (* A newer version of the app waits for the tabs of the former one to
      close the database (see on_blocked in project.ml) *)
   Project.on_blocked (fun () ->
