@@ -139,7 +139,7 @@ the page on the right follow. The window has three parts:</p>
   <li><strong>The preview</strong>, on the right: the pages, as they will print.</li>
 </ul>
 <p>Above them, from the left: the name of the project (a click lists your projects), the menus
-<span class="ui">Project</span>, <span class="ui">Edit</span>, <span class="ui">View</span> and
+<span class="ui">File</span>, <span class="ui">Edit</span>, <span class="ui">View</span> and
 <span class="ui">Document</span>, which hold every action with its keyboard shortcut
 (<kbd>F10</kbd> reaches them from the keyboard), <span class="ui">Share</span>, the engine
 (<span class="ui">XeLaTeX</span>), the status (✓), and at the right
@@ -147,7 +147,7 @@ the page on the right follow. The window has three parts:</p>
 <span class="ui">?</span>.</p>
 <figure><a href="manual/menu.webp" target="_blank"><img src="manual/menu.webp" alt="The Document menu open: main file, engine (XeLaTeX checked), TeX Live, rebuild from scratch" width="760" height="330" loading="lazy"></a>
   <figcaption>The <span class="ui">Document</span> menu, and its engines.</figcaption></figure>
-<p>To write your own document, create a project (<span class="ui">Project ▸ New project…</span>),
+<p>To write your own document, create a project (the project's name ▸ <span class="ui">New project…</span>),
 or bring one you have: drop its folder or its <code>.zip</code> on the window.
 <span class="ui">Reset…</span>, at the bottom of the file list, brings the example back.</p>
 <p>This manual opens from <span class="ui">?</span> at the top right of the app, in a tab of its
@@ -162,7 +162,7 @@ project goes like this:</p>
 <ol class="steps">
   <li><strong>Start a project.</strong> Drop the folder or the <code>.zip</code> of a document you
     have on the window, and choose <span class="ui">Open it as a new project</span>; or create an
-    empty one with <span class="ui">Project ▸ New project…</span>. The project and its files stay in your
+    empty one with the project's name ▸ <span class="ui">New project…</span>. The project and its files stay in your
     browser (<a href="#projects">Projects</a>).</li>
   <li><strong>Write, and watch.</strong> Type in the editor: the pages follow within moments. Keep
     your eyes on the text; glance at the page when you want to see it. The pages show your
@@ -176,7 +176,7 @@ project goes like this:</p>
     server when the others leave: whoever comes back gets them
     (<a href="#keeping">Changes kept for the absent</a>).</li>
   <li><strong>Keep a copy.</strong> Download the project as a <code>.zip</code>
-    (<span class="ui">⇩</span>, or <span class="ui">Project ▸ Download as .zip</span>) from time to time, and to send it to a journal or a colleague who
+    (<span class="ui">⇩</span>, or <span class="ui">File ▸ Download as .zip</span>) from time to time, and to send it to a journal or a colleague who
     compiles elsewhere: it holds your sources, not the PDF. Or keep it in a folder of your disk,
     synced as you work (<a href="#folder">A folder on your disk</a>), or in your Dropbox
     (<a href="#dropbox">A folder of your Dropbox</a>), or commit it to a repository of GitHub
@@ -272,7 +272,7 @@ as in the text around; on a touch screen, a tap follows the link).</p>
     its bar, closing that window, or another choice (<span class="ui">Both</span>...) puts it back.
     Your browser may ask you to allow pop-ups first. On a narrower screen (a tablet, a small
     window), <span class="ui">Window</span> is among the buttons at the bottom; not on phones.</li>
-  <li><span class="ui">Project ▸ Export PDF</span> downloads the PDF of the document, made as
+  <li><span class="ui">File ▸ Export PDF</span> downloads the PDF of the document, made as
     <code>xelatex</code> would (with <code>xdvipdfmx</code>): fonts embedded, links and bookmarks
     working. It is made from what the preview shows, once the last edit is compiled.
     PostScript images (<code>.eps</code>, <code>.ps</code>) are left out, with a warning: convert
@@ -303,7 +303,7 @@ highlighted meanwhile (<a href="#engines">Engines</a>).</p>
 (<code>.sty</code>, <code>.cls</code>), bibliographies, pictures (PNG, JPEG, PDF).</p>
 <ul>
   <li><span class="ui">+</span> creates a file; <span class="ui">📁</span> uploads a folder;
-    <span class="ui">Project ▸ Upload files…</span> uploads files, or a project as <code>.zip</code>.
+    <span class="ui">File ▸ Upload files…</span> uploads files, or a project as <code>.zip</code>.
     You can also drop files, folders or a <code>.zip</code> anywhere on the window.</li>
   <li><span class="ui">⇩</span> downloads the whole project as a <code>.zip</code>.</li>
   <li>A <code>.zip</code> you bring asks what to do with it: open it as a new project, add its files
@@ -335,7 +335,7 @@ highlighted meanwhile (<a href="#engines">Engines</a>).</p>
 
 <h3 id="folder">A folder on your disk</h3>
 <p>In Chrome, Edge or Opera on a computer, <span class="ui">⇄</span> links the project to a folder
-on your disk (also <span class="ui">Project ▸ Sync with a folder…</span>), synced both ways while the
+on your disk (also <span class="ui">File ▸ Sync with a folder…</span>), synced both ways while the
 project is open: an edit in TeXpresso is written to the
 folder within a few seconds, and a change in the folder (another editor, <code>git pull</code>)
 comes into the project. The first time, if both have files, you choose: open the folder's files
@@ -448,8 +448,12 @@ uses that <code>.bbl</code>: BibTeX runs only when all its databases are there.<
 <p>The name of the project, at the top left, lists your projects, the current one first, then the
 last edited: a click opens one, and each has <span class="ui">Rename</span>,
 <span class="ui">Duplicate</span> and <span class="ui">Delete</span>; <span class="ui">New
-project</span> creates one. The same actions, for the current project, are in the
-<span class="ui">Project</span> menu.</p>
+project</span> creates one, <span class="ui">Join a shared project…</span> opens one shared with you
+(<a href="#sharing">Sharing</a>). Also from <span class="ui">File ▸ Projects…</span>.</p>
+<p>At its top, <span class="ui">This project</span>: <span class="ui">Share…</span>, and how it is
+compiled. <em>Compiled with</em> is its version of TeX Live: another version may typeset it a little
+differently; for a shared project, it changes for everyone. <em>Engine</em>: XeLaTeX or LuaLaTeX
+(<a href="#engines">Engines</a>).</p>
 <figure class="small"><a href="manual/projects.webp" target="_blank"><img src="manual/projects.webp" alt="The projects: talk (open), paper and My project, each with Rename, Duplicate and Delete" width="568" height="341" loading="lazy"></a>
   <figcaption>The projects of this browser.</figcaption></figure>
 <div class="warn">
@@ -499,13 +503,13 @@ project, it changes for everyone.</p>
   <figcaption>The cursor in the frame “The idea”: the preview shows its slide.</figcaption></figure>
 
 <h2 id="sharing">Editing together</h2>
-<p><span class="ui">Share</span>, at the top (or <span class="ui">Project ▸ Share…</span>), makes a link: anyone who opens it edits the project
+<p><span class="ui">Share</span>, at the top (or <span class="ui">Share…</span> in the dialog of the projects), makes a link: anyone who opens it edits the project
 with you, at the same time, and sees your cursor. Send it as you would a document: whoever has
 the link can edit. In the share dialog, <span class="ui">Copy</span> copies the link, and
 <span class="ui">Send…</span>, where your system has it (phones, the installed app), sends it with
 another app.</p>
 <p>To join, open the link. In the installed app, which has no address bar, use
-<span class="ui">Project ▸ Join a shared project…</span> and paste it; with Chrome or Edge, a link
+<span class="ui">Join a shared project…</span> in the dialog of the projects and paste it; with Chrome or Edge, a link
 opened elsewhere goes to the app.</p>
 <ul>
   <li>In the share dialog, set <strong>your name</strong>, as the others see it, and see who is there.
@@ -556,7 +560,7 @@ server</strong> (you can also turn it on in the share dialog). Then:</p>
 </div>
 
 <h2 id="settings">Settings</h2>
-<p><span class="ui">Project ▸ Settings…</span>. Settings are kept in this browser, and apply at
+<p><span class="ui">File ▸ Settings…</span>. Settings are kept in this browser, and apply at
 once; most are also in the <span class="ui">View</span> menu.</p>
 <figure class="small"><a href="manual/settings.webp" target="_blank"><img src="manual/settings.webp" alt="The settings dialog" width="568" height="486" loading="lazy"></a>
   <figcaption>The settings.</figcaption></figure>
@@ -580,9 +584,6 @@ once; most are also in the <span class="ui">View</span> menu.</p>
   <tr><td>Theme</td><td>Light, dark, or as your system. <em>Theme applies to the preview</em> (also in
     the View menu): in the dark theme, the pages are dark too, their colors inverted; the images keep
     theirs, and the PDF those of the document.</td></tr>
-  <tr><td>Compiled with</td><td>The version of TeX Live of this project. Another version may
-    typeset it a little differently; for a shared project, it changes for everyone.</td></tr>
-  <tr><td>Engine</td><td>XeLaTeX or LuaLaTeX, for this project (<a href="#engines">Engines</a>).</td></tr>
 </table></div>
 <figure><a href="manual/dark.webp" target="_blank"><img src="manual/dark.webp" alt="The app in the dark theme" width="1280" height="800" loading="lazy"></a>
   <figcaption>The dark theme, here with the pages as they will print (<em>Theme applies to the

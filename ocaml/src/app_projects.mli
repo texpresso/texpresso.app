@@ -10,6 +10,10 @@ val open_project : Jstr.t -> unit
 val render_projects : unit -> unit
 (** The projects in the header and the dialog *)
 
+val on_show : (unit -> unit) ref
+(** Run as the dialog opens: the settings of this project (bundle, engine)
+    shown at its top. *)
+
 val show : unit -> unit
 (** The dialog of the projects *)
 

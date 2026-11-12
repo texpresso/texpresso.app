@@ -21,16 +21,9 @@ let menus () =
   let platform = App_tags.platform and mod_ = App_tags.mod_ in
   let alt = if platform = "mac" then "⌥" else "Alt+" in
   let editor () = editor () in
-  let project_menu () = [
-    item "Open a project…" ~action:App_projects.show;
-    item "New project…" ~action:(click "new-project");
-    item "Duplicate…" ~action:(fun () -> ignore (App_projects.duplicate (App_projects.current_project ())));
-    item "Rename…" ~action:(click "rename-project");
-    item "Delete…" ~action:(click "delete-project");
-    Menubar.Separator;
-    item "Share…" ~action:(click "share");
-    item "Join a shared project…" ~action:App_projects.ask_join;
-    Menubar.Separator;
+  (* (the projects, this one's sharing and settings: in the dialog of the
+     projects, as from the project's name) *)
+  let file_menu () = [
     item "New file…" ~action:(click "new-file");
     item "Upload files…" ~action:(click "upload");
     item "Upload a folder…" ~action:(click "upload-folder");
@@ -41,6 +34,7 @@ let menus () =
     item "Sync with Dropbox…" ~action:(click "link-dropbox") ~hidden:(not (shown "link-dropbox")) ~checked:(pressed "link-dropbox");
     item "GitHub…" ~action:(click "link-github") ~hidden:(not (shown "link-github")) ~checked:(pressed "link-github");
     Menubar.Separator;
+    item "Projects…" ~action:App_projects.show;
     item "Settings…" ~action:(click "settings");
   ] in
   let edit_menu () =
@@ -126,7 +120,7 @@ let menus () =
             ~action:(fun () -> if not same then ignore (App_settings.change_bundle (v b.name)))) bundles);
       Menubar.Separator;
       item "Rebuild from scratch" ~action:(click "run") ~disabled:(disabled "run") ] in
-  [ { Menubar.label = v "Project"; title = None; items = project_menu };
+  [ { Menubar.label = v "File"; title = None; items = file_menu };
     { label = v "Edit"; title = None; items = edit_menu };
     { label = v "View"; title = None; items = view_menu };
     { label = v "Document"; title = None; items = document_menu } ]

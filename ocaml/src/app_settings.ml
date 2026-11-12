@@ -188,7 +188,7 @@ let render_bundles () =
   let bundles = Config.bundles () in
   let size = List.length bundles in
   let bundle = (bundle ()) and project = project () and shared = Option.is_some (shared ()) in
-  let select = control "bundle" in
+  let select = el "project-bundle" in
   El.set_children select (List.map (fun (b : Engine_messages.bundle) -> option (v b.title) ~value:(v b.name)) bundles);
   set_value select (v bundle.name);
   El.set_prop disabled (size < 2) select;
@@ -200,7 +200,7 @@ let render_bundles () =
      else Jstr.append (v "Another version of TeX Live may typeset the document differently.") everyone);
   let engines = engines () and engine = engine () in
   let n = List.length engines in
-  let select = control "engine" in
+  let select = el "project-engine" in
   El.set_children select (List.map (fun name -> option (engine_option name) ~value:name) engines);
   set_value select engine;
   El.set_prop disabled (n < 2) select;
@@ -256,7 +256,6 @@ let fill_form () =
   El.set_prop El.Prop.hidden no_crashes (Option.get (Dom.closest (control "crashes") "label"));
   set_radio_value "theme" (match st.theme with Some t -> t | None -> v "undefined");
   set_checked "darkPages" (flag st.dark_pages);
-  render_bundles ();
   fill_ai ();
   let topics = Option.value ~default:[] (s ()).open_ in
   List.iter (fun topic ->
@@ -344,9 +343,7 @@ let changed e =
   | None -> ()
   | Some target ->
     let st = s () in
-    if target == control "bundle" then ignore (change_bundle (value target))
-    else if target == control "engine" then ignore (change_engine (value target))
-    else if Jstr.starts_with ~prefix:(v "ai") (El.prop El.Prop.name target) then change_ai target
+    if Jstr.starts_with ~prefix:(v "ai") (El.prop El.Prop.name target) then change_ai target
     else begin
       if target == control "cursor" then Settings.set_cursor st (checked "cursor");
       (* (typing is shown at the cursor) *)
@@ -380,6 +377,10 @@ let changed e =
     end
 
 let setup () =
+  (* The settings of this project: in the dialog of the projects *)
+  App_projects.on_show := render_bundles;
+  Dom.on' (el "project-bundle") Ev.change (fun _ -> ignore (change_bundle (value (el "project-bundle"))));
+  Dom.on' (el "project-engine") Ev.change (fun _ -> ignore (change_engine (value (el "project-engine"))));
   Dom_more.Media_query.on_change (Lazy.force system_dark) (fun () ->
       match (s ()).theme with Some t when Js.Str.equal t (v "auto") -> set_theme () | _ -> ());
   if vim_on () then ignore (set_keys ());
