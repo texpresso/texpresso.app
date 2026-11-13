@@ -809,19 +809,17 @@ and edit t index record base_doc changes now =
       let start = page.start and end_ = page.end_ in
       (* (in the order applied; the cuts as JavaScript keeps them: in place) *)
       let cuts = sort_cuts (List.rev !cuts) in
-      let out = ref (Array.init (end_ - start) (fun i -> Js.byte record.bytes (start + i))) in
-      List.iter (fun (from, to_, add) ->
+      (* (applied from the end, each on the bytes of those after: in one
+         pass from the start, the same) *)
+      let of_list l = let a = Brr.Tarray.create Brr.Tarray.Uint8 (List.length l) in List.iteri (Uint8.set a) l; a in
+      let edits = List.rev_map (fun (from, to_, add) ->
           if from < start || to_ > end_ then raise Cannot_edit;
-          let o = !out and at = from - start in
-          out := Array.concat [ Array.sub o 0 at; Array.of_list add; Array.sub o (to_ - start) (Array.length o - (to_ - start)) ])
-        cuts;
-      let page_bytes = Brr.Tarray.create Brr.Tarray.Uint8 (Array.length !out) in
-      Array.iteri (fun i x -> Uint8.set page_bytes i x) !out;
-      let bytes = Brr.Tarray.create Brr.Tarray.Uint8 (start + Array.length !out) in
-      Brr.Tarray.set_tarray bytes ~dst:0 (Brr.Tarray.sub ~stop:start record.bytes);
-      Brr.Tarray.set_tarray bytes ~dst:start page_bytes;
+          from - start, to_ - start, of_list add) cuts in
+      let page_bytes =
+        try Uint8.splice (Brr.Tarray.sub ~start ~stop:end_ record.bytes) edits with Invalid_argument _ -> raise Cannot_edit in
+      let bytes = Uint8.concat [ Brr.Tarray.sub ~stop:start record.bytes; page_bytes ] in
       let doc = { record.rdoc with pages = Array.init (index + 1) (fun i ->
-          if i = index then { page with end_ = start + Array.length !out } else pages.(i)) } in
+          if i = index then { page with end_ = start + Brr.Tarray.length page_bytes } else pages.(i)) } in
       (* The caret at head (in the text now): (pos, index, after), a glyph
          of the page edited and the side of it, or None *)
       let inverse = Cm.Changes.invert changes base_doc in

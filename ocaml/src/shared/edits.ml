@@ -110,20 +110,7 @@ let patch t path version ranges =
 (* The text last sent of f: with its patches *)
 let text f =
   List.iter (fun ranges ->
-      let old = Option.get f.text in
-      let len = List.fold_left (fun len (from, to_, bytes) -> len + Brr.Tarray.length bytes - (to_ - from))
-          (Brr.Tarray.length old) ranges in
-      let data = Brr.Tarray.create Brr.Tarray.Uint8 len in
-      let src = ref 0 and dst = ref 0 in
-      List.iter (fun (from, to_, bytes) ->
-          Brr.Tarray.set_tarray data ~dst:!dst (Brr.Tarray.sub ~start:!src ~stop:from old);
-          dst := !dst + (from - !src);
-          Brr.Tarray.set_tarray data ~dst:!dst bytes;
-          dst := !dst + Brr.Tarray.length bytes;
-          src := to_)
-        ranges;
-      Brr.Tarray.set_tarray data ~dst:!dst (Brr.Tarray.sub ~start:!src old);
-      f.text <- Some data)
+      f.text <- Some (Uint8.splice (Option.get f.text) ranges))
     f.pending;
   f.pending <- [];
   f.text

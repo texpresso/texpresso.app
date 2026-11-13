@@ -27,3 +27,18 @@ let concat = function
     result
 
 let hex a = String.concat "" (List.init (Brr.Tarray.length a) (fun i -> Printf.sprintf "%02x" (get a i)))
+
+let splice old edits =
+  let len = List.fold_left (fun n (from, to_, b) -> n + Brr.Tarray.length b - (to_ - from)) (Brr.Tarray.length old) edits in
+  let data = Brr.Tarray.create Brr.Tarray.Uint8 len in
+  let src = ref 0 and dst = ref 0 in
+  List.iter (fun (from, to_, b) ->
+      if from < !src || to_ < from || to_ > Brr.Tarray.length old then invalid_arg "Uint8.splice";
+      Brr.Tarray.set_tarray data ~dst:!dst (Brr.Tarray.sub ~start:!src ~stop:from old);
+      dst := !dst + (from - !src);
+      Brr.Tarray.set_tarray data ~dst:!dst b;
+      dst := !dst + Brr.Tarray.length b;
+      src := to_)
+    edits;
+  Brr.Tarray.set_tarray data ~dst:!dst (Brr.Tarray.sub ~start:!src old);
+  data
