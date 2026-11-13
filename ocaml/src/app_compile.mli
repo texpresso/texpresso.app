@@ -56,5 +56,5 @@ val rebuild : unit -> unit
 
 val passes : unit -> bool
 val set_passes : bool -> unit
-(** The passes at the end of the document (the button ↻ Passes): whether
+(** The passes at the end of the document (the button ↻): whether
     they run; turned on, they run at once if the engine is idle *)

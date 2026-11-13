@@ -19,7 +19,7 @@ let set_disabled e b = El.set_prop (prop_bool "disabled") b e
 let ready = ref false
 let post_message = post_engine
 
-(* The passes at the end of the document (the button ↻ Passes, after ⏸):
+(* The passes at the end of the document (the button ↻, before ⏸):
    on when the project opens, until they settle (the worker says so, and
    the button is released); pushed again, they run at once if the engine
    is idle *)
