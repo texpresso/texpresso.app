@@ -94,7 +94,10 @@ val file_of : t -> entry -> Jstr.t option
 val offset_of : ?target:int -> t -> int -> int -> int
 
 (** The place of a glyph: of its tag, or of the innermost macro call made
-    in the project (the text made by macros of the distribution). *)
+    in the project (the text made by macros of the distribution). Text read
+    before the call it was made in (a definition: a macro of a style file,
+    a shorthand set at \\begin\{document\}) is placed at that call, and so
+    on outwards. *)
 val place_of_glyph : ?shown:(Jstr.t -> bool) -> t -> glyph -> (Jstr.t -> Brr.Tarray.uint8 option) -> place option
 (** The place of a glyph: of its tag, or of the innermost macro call made in
     the project (text made by the macros of the distribution). With shown,

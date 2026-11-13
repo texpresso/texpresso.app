@@ -217,7 +217,19 @@ let rec exists_outward t c p =
 
 (* The place of a glyph: of its tag, or of the innermost macro call made in
    the project (the text made by macros of the distribution) *)
+(* Text read before the call it was made in comes from a definition (a
+   macro of a style file, a shorthand set at \begin{document}): the glyph
+   is placed at that call instead, and so on outwards (the tags are the
+   clock: the text of an argument, or of a file read in a call, is read
+   after it) *)
+let rec out_of_definitions t tag c =
+  if c > 0 && c < Array.length t.calls && tag < t.calls.(c).tag
+  then out_of_definitions t t.calls.(c).tag t.calls.(c).parent
+  else tag, c
+
 let place_of_glyph ?shown t (g : glyph) text_of =
+  let tag, context = out_of_definitions t g.tag g.context in
+  let g = { g with tag; context } in
   let first () =
     match place t g.tag text_of with
     | Some _ as found -> found
