@@ -524,7 +524,7 @@
   #settings-dialog .hint { color: var(--muted); font-size: .8rem; margin: -.2rem 0 .3rem 1.6rem; }
   /* an option of the one above it: grayed out while that one is off */
   #settings-dialog .sub-option { margin-left: 1.6rem; }
-  #settings-dialog .sub-option:has(input:disabled) { opacity: .5; }
+  #settings-dialog .sub-option:has(> label input:disabled) { opacity: .5; }
   /* (a list of its own height: the rest of the settings stays in view) */
   #spell-dicts { max-height: 10rem; overflow-y: auto; overscroll-behavior: contain; margin: .2rem 0 .3rem;
                  border: 1px solid var(--border); border-radius: 4px; padding: .1rem .5rem; }
@@ -894,7 +894,11 @@
       <p class="hint">The preview scrolls to keep it in view.</p>
       <div class="sub-option">
         <label><input type="checkbox" name="predict"> Show typing immediately</label>
-        <p class="hint">Before the engine catches up, without kerning.</p>
+        <p class="hint">Before the engine catches up.</p>
+        <div class="sub-option">
+          <label><input type="checkbox" name="justify"> Keep the width of the line</label>
+          <p class="hint">Its spaces stretch or shrink, as if the lines were broken at the same places; else the rest of the line moves.</p>
+        </div>
       </div>
       <label><input type="checkbox" name="swap"> Preview on the left</label>
       <label><input type="checkbox" name="vim"> Vim keys</label>

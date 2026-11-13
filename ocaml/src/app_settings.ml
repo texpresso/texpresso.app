@@ -216,7 +216,9 @@ let fill_form () =
   let or_true = function None -> true | Some b -> b in
   set_checked "cursor" (or_true st.cursor);
   set_checked "predict" (or_true st.predict);
+  set_checked "justify" (or_true st.justify);
   El.set_prop disabled (not (checked "cursor")) (control "predict");
+  El.set_prop disabled (not (checked "cursor" && checked "predict")) (control "justify");
   set_checked "swap" (flag st.swap);
   set_checked "vim" (flag st.vim);
   set_radio_value "spell" (v (spell_mode ()));
@@ -348,7 +350,9 @@ let changed e =
       if target == control "cursor" then Settings.set_cursor st (checked "cursor");
       (* (typing is shown at the cursor) *)
       El.set_prop disabled (not (checked "cursor")) (control "predict");
+      El.set_prop disabled (not (checked "cursor" && checked "predict")) (control "justify");
       if target == control "predict" then Settings.set_predict st (checked "predict");
+      if target == control "justify" then Settings.set_justify st (checked "justify");
       Settings.set_swap st (checked "swap");
       let vim_changed = differs st.vim (checked "vim") in
       Settings.set_vim st (checked "vim");

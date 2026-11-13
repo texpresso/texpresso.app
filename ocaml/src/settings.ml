@@ -48,6 +48,7 @@ type t = {
   mutable open_ : Jstr.t list option;
   mutable ai : ai option;
   mutable predict : bool option;
+  mutable justify : bool option;
   mutable spell : spell option;
   mutable spell_auto : bool option;
   mutable spell_langs : Jstr.t list option;
@@ -96,7 +97,7 @@ let decode_ai x =
 let clear t k = match Jstr.to_string k with
   | "cursor" -> t.cursor <- None | "swap" -> t.swap <- None | "vim" -> t.vim <- None | "theme" -> t.theme <- None
   | "darkPages" -> t.dark_pages <- None | "crashes" -> t.crashes <- None | "lowPower" -> t.low_power <- None
-  | "open" -> t.open_ <- None | "ai" -> t.ai <- None | "predict" -> t.predict <- None | "spell" -> t.spell <- None
+  | "open" -> t.open_ <- None | "ai" -> t.ai <- None | "predict" -> t.predict <- None | "justify" -> t.justify <- None | "spell" -> t.spell <- None
   | "spellAuto" -> t.spell_auto <- None | "spellLangs" -> t.spell_langs <- None | _ -> ()
 
 let set_field t k x =
@@ -110,6 +111,7 @@ let set_field t k x =
     | "crashes" -> some_bool (fun b -> t.crashes <- b)
     | "lowPower" -> some_bool (fun b -> t.low_power <- b)
     | "predict" -> some_bool (fun b -> t.predict <- b)
+    | "justify" -> some_bool (fun b -> t.justify <- b)
     | "spellAuto" -> some_bool (fun b -> t.spell_auto <- b)
     | "theme" when J.is_string x -> typed t.fields k; t.theme <- J.string x; true
     | "spell" when J.is_string x -> typed t.fields k; t.spell <- Option.map (fun s -> Spell_mode s) (J.string x); true
@@ -126,6 +128,7 @@ let field t k =
   | "cursor", { cursor; _ } when not (List.exists (fun (k', _) -> Js.Str.equal k k') t.fields.other) -> nullable b cursor
   | "swap", { swap = Some x; _ } | "vim", { vim = Some x; _ } | "darkPages", { dark_pages = Some x; _ }
   | "crashes", { crashes = Some x; _ } | "lowPower", { low_power = Some x; _ } | "predict", { predict = Some x; _ }
+  | "justify", { justify = Some x; _ }
   | "spellAuto", { spell_auto = Some x; _ } -> b x
   | "theme", { theme = Some x; _ } -> J.of_jstr x
   | "spell", { spell = Some (Spell_bool x); _ } -> b x
@@ -142,7 +145,7 @@ let create ~provider =
   ai.ai_fields.keys <- [ v "enabled"; v "provider"; v "models" ];
   { cursor = None; swap = Some false; vim = Some false; theme = Some (v "auto"); dark_pages = Some true;
     crashes = Some true; low_power = Some false; open_ = Some [ v "editor" ]; ai = Some ai;
-    predict = None; spell = None; spell_auto = None; spell_langs = None;
+    predict = None; justify = None; spell = None; spell_auto = None; spell_langs = None;
     fields = { keys = List.map v [ "cursor"; "swap"; "vim"; "theme"; "darkPages"; "crashes"; "lowPower"; "open"; "ai" ];
                other = [] } }
 
@@ -165,6 +168,7 @@ let save t = Local_storage.set_item key (J.stringify (encode t))
 let set t k f = typed t.fields (v k); f t
 let set_cursor t b = set t "cursor" (fun t -> t.cursor <- Some b)
 let set_predict t b = set t "predict" (fun t -> t.predict <- Some b)
+let set_justify t b = set t "justify" (fun t -> t.justify <- Some b)
 let set_swap t b = set t "swap" (fun t -> t.swap <- Some b)
 let set_vim t b = set t "vim" (fun t -> t.vim <- Some b)
 let set_spell t s = set t "spell" (fun t -> t.spell <- Some (Spell_mode s))
