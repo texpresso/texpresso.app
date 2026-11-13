@@ -4,6 +4,8 @@ type t = {
   checksum : int32;
   design_size : float;              (* in points *)
   width : int -> float -> float;    (* width of code at the given scale (both in DVI units) *)
+  glue : float -> float * float * float * float;
+    (* the interword glue at a scale: space, stretch, shrink, extra space after a sentence (DVI units) *)
   space : float -> float;           (* the interword space at the given scale (DVI units) *)
 }
 
@@ -31,9 +33,11 @@ let parse_tfm (bytes : Brr.Tarray.uint8) : (t, string) result =
     done;
     (* The interword space (parameter 2), relative to the design size *)
     let params = widths + nw + nh + nd + ni + nl + nk + ne in
-    let space = if np >= 2 && 4 * (params + 2) <= length then int32 (params + 1) /. 1048576. else 0. in
+    let param k = if np >= k && 4 * (params + k) <= length then int32 (params + k - 1) /. 1048576. else 0. in
+    let space = param 2 and stretch = param 3 and shrink = param 4 and extra = param 7 in
     Ok { checksum = word header;
          design_size = int32 (header + 1) /. 1048576.;
          width = (fun code scale -> if code < 256 then char_width.(code) *. scale else 0.);
-         space = (fun scale -> space *. scale) }
+         space = (fun scale -> space *. scale);
+         glue = (fun scale -> space *. scale, stretch *. scale, shrink *. scale, extra *. scale) }
   end

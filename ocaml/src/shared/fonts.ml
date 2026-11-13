@@ -165,7 +165,7 @@ let native_file_names name =
   if Js.test (Js.re ~flags:"i" {|\.(otf|ttf)$|}) (Jstr.v file) then [file]
   else [file ^ ".otf"; file ^ ".ttf"; file]
 
-type metrics = { width : int -> float -> float }
+type metrics = { width : int -> float -> float; glue : float -> float * float * float * float }
 
 type glyph = { gpath : Canvas.path; gbox : float array option; matrix : float array; gcolor : string option }
 
@@ -262,7 +262,8 @@ let open_type_metrics t name =
       { width = (fun id scale ->
             if id < num_glyphs font then
               Opentype.advance_width (glyph_of font id) /. units_per_em font *. scale
-            else 0.) }))
+            else 0.);
+        glue = (fun _ -> 0., 0., 0., 0.) }))
     (open_type t name)
 
 (* Load what is needed to interpret pages: metrics of all TFM fonts (of
@@ -272,7 +273,7 @@ let prepare_metrics t (defs : def list) =
       | Tfm d when not (Js.Strings.mem t.metrics_by_name d.name) -> Some d | _ -> None) defs in
   Fut.map ignore (Fut.of_list (List.map (fun (d : tfm_def) ->
       let m = if d.opentype then open_type_metrics t d.name
-        else Fut.map (Option.map (fun (tfm : Tfm.t) -> { width = tfm.width }))
+        else Fut.map (Option.map (fun (tfm : Tfm.t) -> { width = tfm.width; glue = tfm.glue }))
             (load t t.tfms (d.name ^ ".tfm") (sync Tfm.parse_tfm)) in
       Fut.map (fun m -> Js.Strings.replace t.metrics_by_name d.name m) m)
       todo))
