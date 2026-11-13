@@ -151,6 +151,10 @@ let typing_idle_ms = 300.
 (* The page shown by the UI (index), whose display comes first, and the last
    page in the viewport (infinity: the space after the pages too) *)
 let view = ref (-1.) and view_last = ref Float.infinity
+(* The passes at the end of the document (see converge in rmain.c): on
+   until they settle, as the page asks; the times they settled in the engine
+   running (its count), to tell the page *)
+let converge_on = ref true and converge_settled = ref 0
 let low_power = ref false
 let page_wait_ms = 150
 
@@ -538,7 +542,16 @@ let main bundles default_bundle =
   (* Called by the engine (host_poll): non-zero to stop it, or a promise of
      that. *)
   let poll s reason cycle =
-    if reason = poll_done then post_outputs engine_files s;
+    if reason = poll_done then begin
+      post_outputs engine_files s;
+      let n = M.tex_converge_settled s.m in
+      (* (not those of a run stopped: a new one starts with its own) *)
+      if n > !converge_settled && not s.stop_requested then begin
+        converge_settled := n;
+        converge_on := false;
+        post (Converged s.id)
+      end
+    end;
     if s.stop_requested then Now 1
     else begin
       let now_ = now () in
@@ -903,6 +916,8 @@ let main bundles default_bundle =
       s.id <- id;
       s.live <- true;
       seed_outputs s seeds;
+      converge_settled := 0;
+      M.tex_set_converge m !converge_on;
       Option.iter (fun (path, offset) -> set_cursor s path offset) !cursor;
       M.tex_set_memory_limit m memory_limit_mb;
       Queue.clear stderr_tail;
@@ -1004,6 +1019,14 @@ let main bundles default_bundle =
     | Power low ->
       low_power := low;
       Option.iter (fun s -> Option.iter (fun f -> f ()) s.recheck) !session
+    (* The passes on (at once if the run is finished) or off *)
+    | Converge on ->
+      converge_on := on;
+      Option.iter (fun s ->
+          if not s.stop_requested then begin
+            M.tex_set_converge s.m on;
+            if on && String.equal s.state "done" then resume s 0
+          end) (live ())
     (* The whole document wanted (the PDF), until it is finished *)
     | Whole ->
       Option.iter (fun s -> s.whole <- true; Option.iter (fun f -> f ()) s.recheck) !session

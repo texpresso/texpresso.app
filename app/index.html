@@ -651,6 +651,7 @@
   #share, #engine-menu .menu-trigger, #panes button, #install, #feedback-open {
     box-sizing: border-box; height: 1.65rem; padding-top: 0; padding-bottom: 0; }
   #share.on { border-color: var(--info); color: var(--info); }
+  #converge[aria-pressed=true] { background: var(--active); border-color: var(--info); color: var(--info); }
   #binary .zip-list { margin: .6rem 0 0; padding-left: 1.2rem; font-size: .85rem; columns: 2; }
 
   #drop { position: fixed; inset: 0; background: rgba(74,111,165,.25); border: 3px dashed var(--info); display: none;
@@ -697,6 +698,7 @@
   <nav id="menubar" aria-label="Main menu"></nav>
   <label class="secondary in-menu">Main file <select id="main"></select></label>
   <button id="run" class="secondary in-menu" disabled title="Compile again from scratch, with empty auxiliary files (.aux, .toc…). Edits are compiled as you type.">Rebuild</button>
+  <button id="converge" class="secondary in-menu" aria-pressed="true" title="Passes: at the end of the document, compile again while the auxiliary files (.aux, .toc…) change, at most 4 times. Released once they settle; push it to run them again.">↻ Passes</button>
   <button id="export-pdf" class="in-menu" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
   <button id="share" title="Edit this project with others">Share</button>
   <span id="engine-menu" class="secondary"></span><button class="icon secondary" id="engine-pause" aria-pressed="false"

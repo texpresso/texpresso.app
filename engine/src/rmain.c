@@ -4001,6 +4001,48 @@ static unsigned int run_bibtex(void)
 
 enum { MAX_PASSES = 4 };
 
+// The passes, on or off: by default at the end of each run. The host may
+// turn them off (tex_set_converge), then on until they settle (or reach
+// MAX_PASSES): they turn off again, and tex_converge_settled counts that,
+// for the host to tell. Turned on while the run is finished, they run at
+// once.
+static bool converge_on = true, converge_by_host = false, converge_now = false;
+static int converge_settled_count = 0;
+
+EMSCRIPTEN_KEEPALIVE
+void tex_set_converge(int on)
+{
+  converge_by_host = true;
+  converge_on = on != 0;
+  converge_now = converge_on;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int tex_converge_settled(void)
+{
+  return converge_settled_count;
+}
+
+static bool converge(void);
+
+// The passes at the end of a run, if on: true if the run has to continue;
+// settled (or given up), they turn off when the host turned them on
+static bool converge_if_on(void)
+{
+  converge_now = false;
+  if (!converge_on)
+    return false;
+  if (converge())
+    return true;
+  state.passes = 0;
+  if (converge_by_host)
+  {
+    converge_on = false;
+    converge_settled_count += 1;
+  }
+  return false;
+}
+
 static bool converge(void)
 {
   // (the .bbl, if BibTeX ran: base version, compared to nothing below)
@@ -4273,13 +4315,17 @@ static int drive(void)
       else
       {
         fprintf(stderr, "# Finished in %d steps (history %d)\n", state.cycle, r);
-        // Rerun if auxiliary files changed, otherwise wait for a change that
-        // invalidates part of the run
-        if (!converge())
-          state.passes = 0;
+        // Rerun if auxiliary files changed (the passes on), otherwise wait
+        // for a change that invalidates part of the run, or the passes
+        // turned on
+        converge_if_on();
         while (state.invalid_cycle == NO_CYCLE)
+        {
           if (host_poll(POLL_DONE, state.cycle))
             return TEX_DONE;
+          if (converge_now && state.invalid_cycle == NO_CYCLE)
+            converge_if_on();
+        }
       }
     }
 

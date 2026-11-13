@@ -72,6 +72,9 @@ type message =
       (** [{ cmd: 'view', page, last }]: the page shown, the last in the
           viewport (that page if not given) *)
   | Power of bool  (** [{ cmd: 'power', low }] *)
+  | Converge of bool
+      (** [{ cmd: 'converge', on }]: the passes at the end of the document,
+          until they settle *)
   | Whole
   | Drawn
   | Query of { qid : id; kind : int; path : string; line : int; column : int; arg : string; flag : int }
@@ -96,6 +99,7 @@ type reply =
   | Downloads of { name : string option; count : int }
   | Prefetch of string list  (** files the pages will need *)
   | Done of id
+  | Converged of id  (** the passes settled (or gave up): they are off *)
   | Failed of { id : id; message : string option }
   | Paused of { id : id; cycle : int }
   | Unchanged of id
@@ -151,6 +155,7 @@ module Page : sig
     | Page of int
     | Ready
     | Done
+    | Converged
     | Outputs of { id : int option; put : (Jstr.t * Brr.Tarray.uint8) list; remove : Jstr.t list; all : bool }
     | Exported of { pdf : Brr.Tarray.uint8 option; log : Jstr.t; message : Jstr.t option }
         (** (log: "" if not given; message: why there is no PDF) *)

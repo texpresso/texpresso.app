@@ -170,6 +170,15 @@ val tex_set_cursor : t -> int -> int -> unit
 val tex_set_memory_limit : t -> int -> unit
 (** In MB. *)
 
+val tex_set_converge : t -> bool -> unit
+(** The passes at the end of the document on (until they settle) or off;
+    on, at once if the run is finished (nothing when the engine has no
+    tex_set_converge). *)
+
+val tex_converge_settled : t -> int
+(** How many times the passes settled (or gave up) since the engine
+    started (0 when it has no tex_converge_settled). *)
+
 (** {1 The exports of xdvipdfmx} *)
 
 val xdvipdfmx_export : t -> int -> int -> float -> int -> int Fut.or_error
