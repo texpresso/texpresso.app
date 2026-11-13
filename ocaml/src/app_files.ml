@@ -20,8 +20,8 @@ let alert = Dom_more.alert
 let notify_error text = notify ~is_error:true text
 let set_text e t = Dom.set_text e t
 let starts_with ~prefix s = Jstr.starts_with ~prefix s
-let split path = Jstr.cuts ~sep:(v "/") path
-let join parts = Jstr.concat ~sep:(v "/") parts
+let split = Path.split
+let join = Path.join
 let rec take n = function x :: r when n > 0 -> x :: take (n - 1) r | _ -> []
 let locale_sort l = List.stable_sort Js_string.locale_compare l
 let hidden = El.Prop.hidden
@@ -111,7 +111,7 @@ let minted_name = Js.re {|^_minted|\.minted$|}
 let tex_ext = Js.re {|\.tex$|}
 let is_aux path =
   let parts = split path in
-  let name = List.nth parts (List.length parts - 1) in
+  let name = Path.basename path in
   if List.exists (fun s -> Js.Str.equal s (v "_minted")) parts || Js.test minted_name name then true
   else
     let dot = Js.index_of name (v ".") in
@@ -159,7 +159,7 @@ let ask_path message initial =
   match Dom_more.prompt message initial with
   | None -> None
   | Some answer ->
-    let path = Project.normalize_path (Jstr.trim answer) in
+    let path = Path.normalize (Jstr.trim answer) in
     if Option.is_none path then alert (Jstr.append (v "Invalid file name: ") answer);
     path
 
@@ -181,10 +181,10 @@ let rename_file path =
   | _ -> ()
 
 (* Folders: 'a/b' for the files under 'a/b/' *)
-let in_dir dir path = Jstr.is_empty dir || starts_with ~prefix:(Jstr.append dir (v "/")) path
-let dir_of path = let i = Js.last_index_of path (v "/") in if i >= 0 then Jstr.slice ~stop:i path else Jstr.empty
-let base_name path = Jstr.slice ~start:(Js.last_index_of path (v "/") + 1) path
-let in_folder dir name = if Jstr.is_empty dir then name else Jstr.concat [ dir; v "/"; name ]
+let in_dir = Path.in_dir
+let dir_of = Path.dirname
+let base_name = Path.basename
+let in_folder = Path.in_folder
 
 let new_file_in dir =
   match ask_path (v "Name of the new file:") (in_folder dir (v "chapter.tex")) with
@@ -355,17 +355,16 @@ let ask_zip ?folder_name name files choices : (string * Jstr.t) option Fut.t =
 
 (* The entries of an archive placed as chosen, or None if the destination
    is invalid *)
-let slashes = Js.re ~flags:"g" {|^\/+|\/+$|}
 let place_zip files (choice, folder) =
   if not (String.equal choice "folder") then Some (project_root files)
   else
-    let folder = Js.replace slashes ~by:"" (Jstr.trim folder) in
+    let folder = Path.trim_slashes (Jstr.trim folder) in
     if Jstr.is_empty folder || Js.Str.equal folder (v ".") then Some files
-    else match Project.normalize_path folder with
+    else match Path.normalize folder with
       | None -> alert (Jstr.append (v "Invalid folder name: ") folder); None
       | Some dir ->
         (* An archive of the folder itself (icons.zip holding icons/...) *)
-        let base = let l = split dir in List.nth l (List.length l - 1) in
+        let base = Path.basename dir in
         let prefix = Jstr.append base (v "/") in
         let files =
           if List.for_all (fun (path, _) -> starts_with ~prefix path) files
@@ -373,7 +372,7 @@ let place_zip files (choice, folder) =
         Some (List.map (fun (path, d) -> Jstr.concat [ dir; v "/"; path ], d) files)
 
 (* Files that would be replaced: true to go on *)
-let normalized path = Project.normalize_path path
+let normalized path = Path.normalize path
 let confirm_replace entries =
   let existing = List.filter (fun (path, _) -> match normalized path with Some p -> has p | None -> false) entries in
   List.is_empty existing ||
@@ -535,7 +534,7 @@ let render_files_now () =
         Dom.style li "paddingLeft" (Js.num_str (0.4 +. float (List.length parts)) ^ "rem");
         El.set_prop El.Prop.title path li;
         set_data li "path" path;
-        let ext = Project.extension path in
+        let ext = Path.extension path in
         El.set_prop inner_html (v {|<span class="kind"></span><span class="name"></span><span class="actions"></span>|}) li;
         set_text (Option.get (Dom.query li ".kind")) (Jstr.slice ~stop:4 ext);
         let name_el = Option.get (Dom.query li ".name") in
@@ -619,7 +618,7 @@ let download_project () : unit Fut.or_error =
   if Project.size (p ()) = 0 then (notify (v "No files to download"); ok ())
   else
     let* blob = project_zip () in
-    let main = Option.map (fun m -> let l = split m in Js.replace tex_ext ~by:"" (List.nth l (List.length l - 1))) (main ()) in
+    let main = Option.map (fun m -> Path.stem m) (main ()) in
     let name = Jstr.trim (Js.replace file_name_chars ~by:"-" (p ()).name) in
     let name = if not (Jstr.is_empty name) then name
       else match main with Some m when not (Jstr.is_empty m) -> m | _ -> v "project" in
@@ -719,7 +718,7 @@ let setup () =
           | Some path, _ when not (Jstr.is_empty path) ->
             let dir = dir_of path in
             [ Some ("Open", fun () -> open_in_editor path) ]
-            @ (if Js.Str.equal (Project.extension path) (v "tex") && not (is_main path)
+            @ (if Js.Str.equal (Path.extension path) (v "tex") && not (is_main path)
                then [ Some ("Make it the main file", fun () -> Project.set_main (p ()) (Some path)) ] else [])
             @ (if is_archive path then [ Some ("Extract…", fun () -> ignore (extract_zip path)) ] else [])
             @ [ Some ("Rename…", fun () -> rename_file path);

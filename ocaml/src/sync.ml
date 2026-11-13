@@ -21,21 +21,20 @@ let ignored_dir name = starts_with "." name || List.exists (String.equal (Jstr.t
 let stem path = Jstr.slice ~stop:(-4) path
 
 let ignored path tex_stems =
-  let parts = Jstr.cuts ~sep:(v "/") path in
-  let dirs = List.filteri (fun i _ -> i < List.length parts - 1) parts in
-  let name = List.nth parts (List.length parts - 1) in
+  let parts = Path.split path in
+  let dirs = Path.dirs path and name = Path.basename path in
   List.exists (starts_with ".") parts
   || List.exists (fun p -> List.exists (String.equal (Jstr.to_string p)) ignored_dirs || starts_with "_minted" p) dirs
   || (let lower = Js.Str.lower name in
       Jstr.ends_with ~suffix:(v ".synctex.gz") lower || Jstr.ends_with ~suffix:(v ".run.xml") lower)
-  || (let ext = Project.extension name in
+  || (let ext = Path.extension name in
       List.exists (String.equal (Jstr.to_string ext)) outputs
       (* The PDF of a document, next to its source *)
       || (Js.Str.equal ext (v "pdf") && Js.Tbl.mem tex_stems (stem path)))
 
 let stems paths =
   let t = Js.Tbl.create 16 in
-  List.iter (fun p -> if Js.Str.equal (Project.extension p) (v "tex") then Js.Tbl.replace t (stem p) ()) paths;
+  List.iter (fun p -> if Js.Str.equal (Path.extension p) (v "tex") then Js.Tbl.replace t (stem p) ()) paths;
   t
 
 (* The paths of a remote that are synced (for the first link) *)

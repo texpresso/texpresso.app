@@ -15,9 +15,6 @@
 
 (** {1 Files} *)
 
-val extension : Jstr.t -> Jstr.t
-(** The extension of a path, in lower case ("" if none). *)
-
 val is_text : Jstr.t -> Brr.Tarray.uint8 option -> bool
 (** Whether a file is text (edited; others are only previewed): by its
     extension, else its contents (UTF-8, no NUL, 1 MB at most; empty data
@@ -25,10 +22,6 @@ val is_text : Jstr.t -> Brr.Tarray.uint8 option -> bool
 
 val decode_text : Brr.Tarray.uint8 -> Jstr.t
 (** The text of a file: UTF-8, else latin-1. *)
-
-val normalize_path : Jstr.t -> Jstr.t option
-(** A relative path without "." or ".." components ("\\" as "/"), or None
-    (".." components, nothing left). *)
 
 (** {1 Projects} *)
 

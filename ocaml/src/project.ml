@@ -20,11 +20,7 @@ let v = Jstr.v
 
 module V = Idb.Value
 
-let extension_re = Js.re {|\.([^./]+)$|}
-let extension path =
-  match Js.exec extension_re path with
-  | Some r -> Js.Str.lower (Option.get (Js.group r 1))
-  | None -> Jstr.empty
+let extension = Path.extension
 
 (* Text files are edited, others are only previewed *)
 let is_text path (data : Tarray.uint8 option) =
@@ -41,16 +37,6 @@ let decode_text (data : Tarray.uint8) =
   | Some s -> s
   | None -> Text_decoder.latin1 data
 
-(* A relative path without "." or ".." components, or None *)
-let normalize_path path =
-  let parts = Jstr.cuts ~sep:(v "/") (Jstr.concat ~sep:(v "/") (Jstr.cuts ~sep:(v "\\") path)) in
-  let rec go acc = function
-    | [] -> if List.is_empty acc then None else Some (Jstr.concat ~sep:(v "/") (List.rev acc))
-    | part :: rest ->
-      if Jstr.is_empty part || Js.Str.equal part (v ".") then go acc rest
-      else if Js.Str.equal part (v "..") then None
-      else go (part :: acc) rest in
-  go [] parts
 
 let guard = Fut_result.guard
 let ( let* ) = Fut_result.( let* )

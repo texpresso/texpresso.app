@@ -82,7 +82,7 @@ let use_spell_languages () =
 let spell_for path =
   let kind = match path with
     | Some path when not (Jstr.is_empty path) ->
-      let ext = Jstr.to_string (Project.extension path) in
+      let ext = Jstr.to_string (Path.extension path) in
       List.find_map (fun (e, kind) -> if String.equal e ext then Some kind else None) spell_kinds
     | _ -> None in
   let mode = spell_mode () in
