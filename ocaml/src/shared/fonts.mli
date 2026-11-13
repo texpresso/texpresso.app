@@ -69,6 +69,23 @@ type cmap = {
     drawn), by its name, or None. *)
 val cmap : t -> string -> cmap option
 
+(** What setting text needs of a font (overlay.ml), in DVI units: the code
+    of the glyph of a code point (0: none), the code point of a code (-1:
+    none), the advance of a code, the interword space, its glue (space,
+    stretch, shrink, extra space after a sentence: TFM's parameters, else
+    XeTeX's), the kern of a pair of codes. *)
+type text_font = {
+  code : int -> int;
+  char : int -> int;
+  advance : int -> float;
+  space : float;
+  glue : float * float * float * float;
+  kern : int -> int -> float;
+}
+
+val text_font : t -> def -> text_font option
+(** Of a font known (its metrics, or its cmap, loaded): None until then *)
+
 (** A glyph: its path in glyph units (y up), the bounds (None: empty), the
     matrix [a, b, c, d] to DVI units (y down), and the color. *)
 type glyph = { gpath : Canvas.path; gbox : float array option; matrix : float array; gcolor : string option }
