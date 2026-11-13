@@ -18,7 +18,6 @@ val text_of : Jstr.t -> Brr.Tarray.uint8 option
 
 (** {1 The glyphs of the pages} (see page_index.mli) *)
 
-val current_glyphs : unit -> unit
 val page_glyphs : int -> Tags.glyph array Fut.t
 val drawn_glyphs : int -> Xdv.result -> unit
 

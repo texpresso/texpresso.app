@@ -141,3 +141,5 @@ let create ~decoration ~view_plugin ~path ~restore ~remove ~changed =
           decorations := build (Cm.Update.view u))
       ~decorations:(fun decorations -> !decorations);
   t
+
+let extension t = t.extension

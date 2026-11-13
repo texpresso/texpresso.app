@@ -48,9 +48,6 @@ val load : provider:Jstr.t -> t
 val save : t -> unit
 (** Into localStorage (nothing when it fails). *)
 
-val encode : t -> Json_value.t
-(** As JSON *)
-
 val live : t -> Json_value.t
 (** As an object read and written by the console (texpresso.settings):
     its fields set as [o.k = x] would. *)

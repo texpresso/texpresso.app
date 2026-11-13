@@ -17,9 +17,6 @@ val open_file_menu : (string * (unit -> unit)) option list -> float -> float -> 
 (** A menu at a point of the page (client coordinates): its items, title
     and action, None for a separator *)
 
-val archive_kind : Jstr.t -> Brr.Tarray.uint8 -> bool
-(** Whether a file (path, bytes) is an archive (zip, tar, gzip) *)
-
 val replace_example : bool ref
 (** The upload replaces the example of a new project (see the welcome) *)
 

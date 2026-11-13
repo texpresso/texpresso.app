@@ -117,7 +117,7 @@ let unlink ?(quiet = false) () : unit Fut.or_error =
   match !folder_sync with
   | None -> ok ()
   | Some s ->
-    let where = s.remote.where () in
+    let where = Sync.where s in
     Sync.stop s;
     folder_sync := None;
     linked None;
@@ -192,11 +192,11 @@ let switching_from kind : bool Fut.or_error =
   match !folder_sync with
   | None -> ok true
   | Some s ->
-    let k = V.get (Sync_link.value s.link) "kind" in
+    let k = V.get (Sync_link.value (Sync.link s)) "kind" in
     let k = if V.is_none k then V.of_jstr (v "folder") else k in
     if V.equal k (V.of_jstr (v kind)) then let* () = unlink () in ok false
     else if not (Dom_more.confirm (Jstr.concat [
-        v "Stop syncing with "; s.remote.where (); v "? (the files stay there and in the project)" ]))
+        v "Stop syncing with "; Sync.where s; v "? (the files stay there and in the project)" ]))
     then ok false
     else let* () = unlink ~quiet:true () in ok true
 

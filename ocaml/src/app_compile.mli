@@ -8,9 +8,6 @@
     PDF; the questions to the engine ({!App.ask_engine}). Its state is
     App's (the compilation). *)
 
-val ready : bool ref
-(** The worker said it is ready *)
-
 val start_worker : unit -> unit
 (** The worker started (with the bundle and the engine) *)
 

@@ -28,7 +28,4 @@ val slide_page : int -> bool
 (** The slide so many before or after the one shown (whether slides are
     on) *)
 
-val slide_key : Brr.Ev.Keyboard.t Brr.Ev.t -> unit
-(** The keys of slides (a keydown event) *)
-
 val setup : unit -> unit

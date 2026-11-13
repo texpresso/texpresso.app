@@ -17,9 +17,6 @@ val create :
 val set_tags : t -> Tags.t -> unit
 (** The tags, once made (without: none, as with an engine without them) *)
 
-val tags : t -> Tags.t option
-(** The tags, as they are *)
-
 val index : t -> Tags.t option
 (** The tags, up to date with the outputs; None without the clock *)
 

@@ -49,30 +49,17 @@ type provider
 (** The connections to the peers. *)
 
 (** A shared project (read only outside). *)
-type shared = private {
-  project : Project.t;
-  share : Collab_protocol.Share.t;
-  is_open : Jstr.t -> bool;
-  signaling_url : Jstr.t;
-  ice_servers : Webrtc.Ice_servers.t;
-  shared_on_peers : int -> unit;
-  on_name : Jstr.t -> unit;
-  on_bundle : Jstr.t -> unit;
-  on_engine : Jstr.t -> unit;
-  sdoc : Yjs.doc;
-  files : Yjs.map;
-  meta : Yjs.map;
-  sawareness : Yjs.Awareness.t;    (** the awareness of the peers *)
-  undo_managers : Yjs.Undo_manager.t Js.Tbl.t;
-  authors : Collab_protocol.Client_users.t;
-  (** The users of the clients seen since the page was opened, kept when
-      they leave (see authors.ml). *)
-  mutable provider : provider option;
-  mutable applying : bool;
-  persistence : Yjs.Persistence.t;
-  mutable mailbox : Mailbox.t option;
-  mutable sdestroyed : bool;
-}
+type shared
+
+val share : shared -> Collab_protocol.Share.t
+val doc : shared -> Yjs.doc
+val awareness : shared -> Yjs.Awareness.t
+(** The awareness of the peers *)
+
+val authors : shared -> Collab_protocol.Client_users.t
+(** The users of the clients seen since the page was opened, kept when they
+    leave (see authors.ml). *)
+
 
 val create :
   Project.t -> Collab_protocol.Share.t -> is_open:(Jstr.t -> bool) -> signaling:Jstr.t ->

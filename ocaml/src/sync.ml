@@ -337,3 +337,6 @@ let create project link remote hooks =
   let t = { project; link; remote; hooks; timer = None; due = 0.; running = false; again = false;
             stopped = true; on_focus = None; subscribed = false } in
   t
+
+let where t = t.remote.where ()
+let link t = t.link
