@@ -20,7 +20,7 @@ let dvi_xdv5 = 5 and dvi_xdv7 = 7
    compartment): the context of the next native word (4 bytes), its runs of
    consecutive tags, each one its first tag (4) and length (2); a single
    run of length 0 opens a run of tags for the characters of TFM fonts set
-   after it, each one the tag after the previous.
+   after it, each one the tag after the previous, in its context.
 
    In DVI (version 2), where 250 is not an operation, it carries the tags
    of the LuaTeX engine, in the same format. *)
@@ -688,7 +688,7 @@ type tagged = { tag : int; context : int; tword : int; tglyph : int; character :
                 index : int; word : bool }
 
 type tags = { mutable tcontext : int; mutable truns : (int * int) array option; mutable words : int;
-              mutable tfm_next : int; mutable tfm_index : int }
+              mutable tfm_next : int; mutable tfm_index : int; mutable tfm_context : int }
 
 (* (floats only: unboxed, changed in place) *)
 type text_box = { mutable bx0 : float; mutable bx1 : float; mutable by0 : float; mutable by1 : float;
@@ -742,6 +742,7 @@ let read_tags it r =
     if n = 1 && snd runs.(0) = 0 then begin
       it.tags.tfm_next <- fst runs.(0);
       it.tags.tfm_index <- 0;
+      it.tags.tfm_context <- context;
       it.tags.words <- it.tags.words + 1
     end else begin
       it.tags.tcontext <- context;
@@ -761,7 +762,7 @@ let tag_char it st width code pos end_ =
     text_box it st 0. width 0. size;
     let b = it.box in
     Dynarray.add_last it.tagged
-      { tag = t.tfm_next; context = 0; tword = t.words - 1; tglyph = 0; character = t.tfm_index;
+      { tag = t.tfm_next; context = t.tfm_context; tword = t.words - 1; tglyph = 0; character = t.tfm_index;
         tx0 = b.bx0; ty0 = b.by0; tx1 = b.bx1; ty1 = b.by1; baseline = b.bbase;
         pos; dend = end_; code; dfont = st.font; dwidth = width; index = 0; word = false };
     t.tfm_next <- t.tfm_next + 1;
@@ -1150,7 +1151,7 @@ let create_interp bytes doc metrics colors =
     bscale = []; forms = []; links = Dynarray.create (); link = None;
     dests = Js.Strings.create 8; dest_order = Dynarray.create ();
     tagged = Dynarray.create ();
-    tags = { tcontext = 0; truns = None; words = 0; tfm_next = -1; tfm_index = 0 };
+    tags = { tcontext = 0; truns = None; words = 0; tfm_next = -1; tfm_index = 0; tfm_context = 0 };
     replaying = 0; box = { bx0 = 0.; bx1 = 0.; by0 = 0.; by1 = 0.; bbase = 0. };
     lin_of = [||]; lin = [||] } in
   it.dc.replay_dvi <- replay it;
