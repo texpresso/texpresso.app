@@ -28,12 +28,7 @@ let max_lines = 12 (* lines of the page searched for spaces kept or not *)
 let checkable code = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
 
 (* [c.codePointAt(0)] *)
-let code_point c =
-  let hi = Js.Str.code_at c 0 in
-  if hi >= 0xd800 && hi <= 0xdbff then
-    let lo = Js.Str.code_at c 1 in
-    if lo >= 0xdc00 && lo <= 0xdfff then (hi - 0xd800) * 0x400 + (lo - 0xdc00) + 0x10000 else hi
-  else hi
+let code_point c = Utf.code_point_at c 0
 
 (* What the overlay needs of a font, in DVI units *)
 type font = {
@@ -190,7 +185,7 @@ let text t doc : text =
       let tbytes = Js.encode string in
       { string; tbytes; ascii = Brr.Tarray.length tbytes = Js.Str.length string })
 
-let byte_offset x index = if x.ascii then index else Brr.Tarray.length (Js.encode (Js.Str.slice x.string 0 index))
+let byte_offset x index = if x.ascii then index else Utf.utf8_length x.string index
 
 (* The page index of the output drawn: its glyphs, with their places in the
    file of the editor (byte offsets in the text of its version) *)

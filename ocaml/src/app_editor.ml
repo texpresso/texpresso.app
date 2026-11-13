@@ -23,18 +23,7 @@ let is_ascii bytes =
   let rec go i = i >= n || (Js.byte bytes i < 0x80 && go (i + 1)) in
   go 0
 
-(* UTF-8 length of the first n UTF-16 units of s *)
-let utf8_length s n =
-  let bytes = ref n in
-  for k = 0 to n - 1 do
-    let c = Js.Str.code_at s k in
-    if c >= 0x80 then begin
-      if c < 0x800 then bytes := !bytes + 1
-      else if c >= 0xd800 && c < 0xdc00 then bytes := !bytes + 2 (* surrogate pair: 4 bytes *)
-      else if c < 0xdc00 || c >= 0xe000 then bytes := !bytes + 2
-    end
-  done;
-  !bytes
+let utf8_length = Utf.utf8_length
 
 (* UTF-8 offsets of ascending positions of a text *)
 let byte_offsets doc positions ascii =

@@ -465,11 +465,6 @@ let tex_completion ~ask ~path ~labels ~files =
     end in
   fun context -> guard (fun () -> source context)
 
-(* The UTF-16 index of the byte offset b of text (UTF-8) *)
-let from_bytes t b =
-  let bytes = Js.encode t in
-  Js.Str.length (Js.decode (Brr.Tarray.sub ~stop:(Int.min b (Brr.Tarray.length bytes)) bytes))
-
 (* The definition of a control sequence, as the engine has it *)
 type definition = {
   name : Jstr.t; (* (empty: no control sequence there) *)

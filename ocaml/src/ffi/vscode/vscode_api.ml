@@ -30,19 +30,11 @@ let range_js r = Jv.new' (ns "Range") [| position_js r.start; position_js r.stop
 let range_of j = { start = position_of (Jv.get j "start"); stop = position_of (Jv.get j "end") }
 
 (* Text *)
-let chars text = call (Jv.get Jv.global "Array") "from" [| Jv.of_jstr text |]
-let code_points text units = Jv.Jarray.length (chars (Jstr.slice ~stop:units text))
-let units text points =
-  Jstr.length (Jv.to_jstr (call (call (chars text) "slice" [| Jv.of_int 0; Jv.of_int points |]) "join" [| str "" |]))
 let encoder = lazy (Jv.new' (Jv.get Jv.global "TextEncoder") [||])
-let utf8_length text = Jv.Jarray.length (call (Lazy.force encoder) "encode" [| Jv.of_jstr text |])
-let units_of_bytes text bytes =
-  let cs = chars text in
-  let rec go k n i =
-    if k >= Jv.Jarray.length cs || n >= bytes then i
-    else let c = Jv.to_jstr (Jv.Jarray.get cs k) in
-      go (k + 1) (n + utf8_length c) (i + Jstr.length c) in
-  go 0 0 0
+let code_points text units = Utf.code_points ~stop:units text
+let units text points = Utf.units_of_code_points text ~from:0 points
+let utf8_length text = Utf.utf8_length text (Jstr.length text)
+let units_of_bytes = Utf.units_of_bytes
 
 (* The workspace *)
 let join uri path = call (ns "Uri") "joinPath" [| uri; str path |]

@@ -202,16 +202,7 @@ let parse_python ?(origins = false) text =
 
 (* The offsets in bytes (UTF-8) of the characters of text (UTF-16 offsets),
    and of its end *)
-let byte_offsets text =
-  let b = Array.make (len text + 1) 0 and n = ref 0 in
-  for i = 0 to len text - 1 do
-    b.(i) <- !n;
-    let c = Js.char_code text i in
-    n := !n + (if c < 0x80 then 1 else if c < 0x800 then 2 else if c >= 0xD800 && c < 0xDC00 then 4
-               else if c >= 0xDC00 && c < 0xE000 then 0 else 3)
-  done;
-  b.(len text) <- !n;
-  b
+let byte_offsets = Utf.byte_offsets
 
 (* A request: the dict with its key paths (pyopt.lexer) made dicts, and the
    offsets in bytes in the text of the characters of its code (-1 for an

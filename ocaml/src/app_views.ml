@@ -138,7 +138,7 @@ let open_file path line column =
         let pos = at.from
                   + (match column with
                       | Some column when column <> 0 ->
-                        Int.min (Complete.from_bytes (Cm.Text.slice_string doc at.from at.to_) (column - 1)) (at.to_ - at.from)
+                        Int.min (Utf.units_of_bytes (Cm.Text.slice_string doc at.from at.to_) (column - 1)) (at.to_ - at.from)
                       | _ -> 0) in
         Cm.View.dispatch ed ~anchor:pos ~effects:[ Cm.View.scroll_into_view ~y:"center" pos ]
       | _ -> if switched || fresh then restore_view p fresh);
