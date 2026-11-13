@@ -14,6 +14,11 @@ val parse : Brr.Tarray.Buffer.t -> font Fut.or_error
 val num_glyphs : font -> int
 val units_per_em : font -> float
 
+val kerning : font -> int -> int -> float
+(** [font.getKerningValue(left, right)]: the kerning of a pair of glyph
+    ids, in font units (GPOS pairs of the default script, else the kern
+    table); 0 when none, or opentype.js fails. *)
+
 val glyph : font -> int -> glyph
 (** [font.glyphs.get(id)] *)
 

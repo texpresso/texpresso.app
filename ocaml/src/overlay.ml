@@ -42,6 +42,7 @@ type font = {
   advance : int -> float;
   space : float;
   glue : float * float * float * float; (* interword: space, stretch, shrink, extra space *)
+  kern : int -> int -> float; (* of a pair of codes *)
 }
 
 (* A glyph of a page drawn, with its place in the text of the file (off: a
@@ -165,7 +166,7 @@ let font t (def : Fonts.def option) : font option =
              let (space, _, _, _) as glue = m.glue scale in
              let glue, space = if space > 0. then glue, space else (0.3 *. scale, 0., 0., 0.), 0.3 *. scale in
              Some { code = (fun ch -> if ch >= 32 && ch < 127 && width ch > 0. then ch else 0); char = Fun.id;
-                    advance = width; space; glue })
+                    advance = width; space; glue; kern = (fun _ _ -> 0.) })
         | _ ->
           match Fonts.cmap fonts (Fonts.def_name def) with
           | None -> None
@@ -178,7 +179,8 @@ let font t (def : Fonts.def option) : font option =
             let advance id = cmap.advance id *. size in
             let space = let s = advance (cmap.glyph 32) in if s <> 0. && not (Float.is_nan s) then s else 0.25 *. size *. units in
             (* (XeTeX's: half the space, a third, a third) *)
-            Some { code = cmap.glyph; char = cmap.char; advance; space; glue = space, space /. 2., space /. 3., space /. 3. } in
+            Some { code = cmap.glyph; char = cmap.char; advance; space; glue = space, space /. 2., space /. 3., space /. 3.;
+                   kern = (fun l r -> cmap.kern l r *. size) } in
       if Option.is_some info then Fonts.Defs.replace t.fonts def info;
       info
 
@@ -646,8 +648,17 @@ and edit t index record base_doc changes now =
             if not word then begin
               let widths = Array.fold_left (fun w x -> w +. x.tagged.dwidth) 0. g in
               let rest = round (extent -. widths) in
-              let ops = ref [] and count = ref 0 in
+              let ops = ref [] and count = ref 0 and last = ref None and kerns = ref 0 in
               p.starts <- Array.map (fun ch ->
+                  (match !last with
+                   | Some l when not ch.space ->
+                     let k = int_of_float (round (font.kern l ch.ccode)) in
+                     if k <> 0 then begin
+                       let op = right4 :: s32 k in
+                       ops := List.rev_append op !ops; count := !count + List.length op; kerns := !kerns + k
+                     end
+                   | _ -> ());
+                  last := if ch.space then None else Some ch.ccode;
                   let start = !count in
                   let op = if ch.space then right4 :: s32 ch.cadvance else set_char ch.ccode in
                   ops := List.rev_append op !ops;
@@ -663,7 +674,7 @@ and edit t index record base_doc changes now =
               cuts := (g0.pos, g0.pos, List.rev !ops) :: !cuts;
               p.ins <- g0.pos;
               p.nops <- !count;
-              p.delta <- Array.fold_left (fun w ch -> w + ch.cadvance) 0 chars - int_of_float (round extent)
+              p.delta <- Array.fold_left (fun w ch -> w + ch.cadvance) !kerns chars - int_of_float (round extent)
             end else begin
               (* the operations of the words: all their glyphs replaced *)
               let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
@@ -672,9 +683,13 @@ and edit t index record base_doc changes now =
               let words = List.map Option.get words in
               if List.fold_left (fun n w -> n + List.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
               let rest = round (extent -. float (List.fold_left (fun w op -> w + op.gwidth) 0 words)) in
-              let dx = ref [] and ids = ref [] and x = ref 0 and count = ref 0 in
+              let dx = ref [] and ids = ref [] and x = ref 0 and count = ref 0 and last = ref None in
               p.glyph <- Array.map (fun ch ->
                   let i = if ch.space then -1 else !count in
+                  (match !last with
+                   | Some l when not ch.space -> x := !x + int_of_float (round (font.kern l ch.ccode))
+                   | _ -> ());
+                  last := if ch.space then None else Some ch.ccode;
                   if not ch.space then begin dx := !x :: !dx; ids := ch.ccode :: !ids; incr count end;
                   x := !x + ch.cadvance;
                   i)
@@ -692,9 +707,25 @@ and edit t index record base_doc changes now =
             let advance x = if word then ix ((x.x1 -. x.x0) /. s) else ix x.tagged.dwidth in
             let extent_i = ix extent in
             let space = ix (line_space record base g0 font s) in
-            (* the change starts where its first character was *)
+            (* the kerning of a pair of codes; whether glyphs i < j were
+               of one word (no space between them in the text before) *)
+            let kern a b = ix (font.kern a b) in
+            let joined i j = ci.(i) >= 0 && ci.(j) >= 0
+                             && (let rec go c = c >= ci.(j) || (not (Js.Str.equal olds.(c) (v " ")) && go (c + 1)) in go ci.(i)) in
+            let first_new = if kp < mid_end && not chars.(kp).space then Some chars.(kp).ccode else None in
+            (* the change starts where its first character was, kerned
+               with the glyph before rather than the one it replaces *)
             let x_mid = if np < n && ci.(np) = kp then rel g.(np)
               else if np > 0 then rel g.(np - 1) + advance g.(np - 1) else 0 in
+            let x_mid = match first_new with
+              | Some c when np > 0 ->
+                let prev = g.(np - 1) in
+                x_mid + kern prev.tagged.code c - (if np < n && joined (np - 1) np then kern prev.tagged.code g.(np).tagged.code else 0)
+              | _ -> x_mid in
+            (* the kerning after the last character of the change *)
+            let kern_after last = match last with
+              | Some l when ns > 0 -> kern l g.(n - ns).tagged.code
+              | _ -> 0 in
             let x_suffix = if ns > 0 then rel g.(n - ns) else extent_i in
             let shift = ln - lo in
             (* the characters a glyph kept covers (but spaces) *)
@@ -721,12 +752,16 @@ and edit t index record base_doc changes now =
                 cover j (fun c -> glyph.(c) <- !count);
                 add (rel x) (dy_of x) x.tagged.code
               done;
-              let x = ref x_mid in
+              let x = ref x_mid and last = ref None in
               for i = kp to mid_end - 1 do
                 let ch = chars.(i) in
-                if ch.space then x := !x + (if ch.cadvance > 0 then space else 0)
-                else begin glyph.(i) <- !count; add !x 0 ch.ccode; x := !x + ch.cadvance end
+                if ch.space then begin x := !x + (if ch.cadvance > 0 then space else 0); last := None end
+                else begin
+                  Option.iter (fun l -> x := !x + kern l ch.ccode) !last;
+                  glyph.(i) <- !count; add !x 0 ch.ccode; x := !x + ch.cadvance; last := Some ch.ccode
+                end
               done;
+              x := !x + kern_after !last;
               let delta = !x - x_suffix in
               for j = n - ns to n - 1 do
                 let x = g.(j) in
@@ -755,15 +790,23 @@ and edit t index record base_doc changes now =
               let ops = ref [] and count = ref 0 in
               let emit op = ops := List.rev_append op !ops; count := !count + List.length op in
               if x_mid <> x_ins then emit (right4 :: s32 (x_mid - x_ins));
-              let starts = Array.make ln 0 and w = ref 0 in
+              let starts = Array.make ln 0 and w = ref 0 and last = ref None in
               for i = kp to mid_end - 1 do
                 let ch = chars.(i) in
-                starts.(i) <- !count;
                 if ch.space then begin
+                  starts.(i) <- !count;
                   let a = if ch.cadvance > 0 then space else 0 in
-                  emit (right4 :: s32 a); w := !w + a
-                end else begin emit (set_char ch.ccode); w := !w + ch.cadvance end
+                  emit (right4 :: s32 a); w := !w + a; last := None
+                end else begin
+                  (match !last with
+                   | Some l -> let k = kern l ch.ccode in if k <> 0 then begin emit (right4 :: s32 k); w := !w + k end
+                   | None -> ());
+                  starts.(i) <- !count;
+                  emit (set_char ch.ccode); w := !w + ch.cadvance; last := Some ch.ccode
+                end
               done;
+              let k = kern_after !last in
+              if k <> 0 then begin emit (right4 :: s32 k); w := !w + k end;
               (* (after: the suffix where the change ends, past the moves
                  kept among the glyphs cut) *)
               let back = if Array.length mid > 0 then - kept_moves else 0 in
