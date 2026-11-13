@@ -84,6 +84,8 @@ type t = {
   go_to_source : int * float * float -> unit;
   problems : unit -> problem list;
   worker : unit -> Brr_webworkers.Worker.t option;
+  pause_engine : bool -> unit;
+  engine_paused : unit -> bool;
   written : unit -> Brr.Tarray.uint8 Js_map.t;
   kept : unit -> Idb.value;
   folder_sync : unit -> bool;
@@ -220,6 +222,8 @@ let register a =
           Jv.undefined);
       "problems", thunk (fun () -> Jv.of_list problem_js (a.problems ()));
       "worker", thunk (fun () -> Js.nullable Brr_webworkers.Worker.to_jv (a.worker ()));
+      "pauseEngine", Jv.callback ~arity:1 (fun on ->
+          a.pause_engine (Jv.is_undefined on || Js.truthy on); Jv.of_bool (a.engine_paused ()));
       "written", thunk (fun () -> Js_map.to_jv (a.written ()));
       "kept", thunk (fun () -> Idb.Value.to_jv (a.kept ()));
       "folderSync", thunk (fun () -> if a.folder_sync () then Jv.obj [||] else Jv.null);

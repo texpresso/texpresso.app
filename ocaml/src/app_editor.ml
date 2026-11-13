@@ -111,7 +111,7 @@ let send_patches () =
           let edits = List.mapi (fun i (_, _, text) -> offsets.(2 * i), offsets.(2 * i + 1), text) ranges in
           let version = next_version () in
           Edits.patch sent_edits path version edits;
-          Engine_messages.Page.post (Option.get !worker)
+          post_engine
             (Patch { path = Jstr.to_string path; edits; version = Some version });
           sent_text.doc <- Cm.State.doc state;
           sent_text.changes <- None;
@@ -134,14 +134,14 @@ let cursor_timer = Timer.create ()
 let send_cursor () =
   Timer.cancel cursor_timer;
   match !worker, open_path () with
-  | Some worker, Some path when not (El.prop El.Prop.hidden (el "source")) ->
+  | Some _, Some path when not (El.prop El.Prop.hidden (el "source")) ->
     let state = Cm.View.state (editor ()) in
     let head = Cm.Selection.head (Cm.Selection.main (Cm.State.selection state)) in
     (* The sent text is ASCII if the current one is: patches are sent just
        after *)
     let ascii = match sent_text_find path with Some s -> s.ascii | None -> false in
     let offset = List.hd (byte_offsets (Cm.State.doc state) [ head ] ascii) in
-    Engine_messages.Page.post worker (Cursor { path = Jstr.to_string path; offset })
+    post_engine (Cursor { path = Jstr.to_string path; offset })
   | _ -> ()
 
 (* The frames and the slide shown follow the cursor and the edits *)
