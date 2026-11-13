@@ -122,6 +122,7 @@ let toggle_bottom () =
   Dom.set_text (el "toggle-bottom") (v (if collapsed then "▴" else "▾"))
 
 let setup () =
+  Dom.on' (el "engine-pause") Ev.click (fun _ -> pause_engine (not (engine_paused ())));
   let engine = App.engine () in
   ignore (Menubar.create ~f10:false (el "engine-menu")
             [ { label = engine_title engine;

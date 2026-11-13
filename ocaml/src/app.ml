@@ -123,11 +123,22 @@ let post_engine message =
   | Some l -> held := Some (message :: l)
   | None -> Option.iter (fun w -> Engine_messages.Page.post w message) !worker
 
+(* (the button next to the engine: ⏸ pauses, ▶ resumes) *)
+let show_paused on =
+  match Document.find_el_by_id G.document (v "engine-pause") with
+  | None -> ()
+  | Some b ->
+    Dom.set_text b (v (if on then "▶" else "⏸"));
+    El.set_at (v "aria-pressed") (Some (v (string_of_bool on))) b;
+    El.set_at (v "title") (Some (v (if on then "Resume the engine: the edits held are compiled"
+                                    else "Pause the engine: edits are shown at once, not compiled"))) b
+
 let pause_engine on =
-  match on, !held with
-  | true, None -> held := Some []; notify (v "The engine is paused: texpresso.pauseEngine(false) resumes it.")
-  | false, Some l -> held := None; List.iter post_engine (List.rev l); notify (v "The engine resumed.")
-  | _ -> ()
+  (match on, !held with
+   | true, None -> held := Some []; notify (v "The engine is paused: edits are shown, not compiled.")
+   | false, Some l -> held := None; List.iter post_engine (List.rev l); notify (v "The engine resumed.")
+   | _ -> ());
+  show_paused on
 let engine_paused () = Option.is_some !held
 let notify_error text = notify ~is_error:true text
 let error_text = Js_error.describe

@@ -39,6 +39,10 @@ let bundle_prefix = "bundle://"
    fault, the macro calls it was in, innermost first, and the place TeX
    was reading, each opening its place (a file of the distribution: read
    only) *)
+let trace_question (p : Diagnostics.problem) error =
+  { Engine_messages.Page.kind = Trace; path = Option.value ~default:Jstr.empty p.file;
+    line = 0; column = 0; arg = None; flag = Some error }
+
 let trace_link li (p : Diagnostics.problem) error =
   let b = button ~cls:"trace-link" ~text:"trace" ~title:"The token at fault, and the macro calls it was in" in
   El.append_children (msg li) [ b ];
@@ -53,9 +57,7 @@ let trace_link li (p : Diagnostics.problem) error =
       | Some next when El.class' (v "trace") next -> El.remove next
       | _ ->
         ignore (
-          let question = { Engine_messages.Page.kind = Trace; path = Option.value ~default:Jstr.empty p.file;
-                           line = 0; column = 0; arg = None; flag = Some error } in
-          let* fields = ask_engine question in
+          let* fields = ask_engine (trace_question p error) in
           let fields = Array.of_list (Option.value ~default:[] fields) in
           let box = el_of "li" ~cls:"trace" in
           let list = Dom.el "ol" in
@@ -108,6 +110,27 @@ let trace_link li (p : Diagnostics.problem) error =
 
 (* \usepackage{name} in the preamble of the main file: after its last
    \usepackage, else before \begin{document} *)
+
+(* A problem shown in the editor: at its place; in a file hidden (a
+   package of the project...), at the first place of its trace, outward,
+   in a file shown (else its own) *)
+let show_problem (p : Diagnostics.problem) file =
+  let show ?line ?column path = open_file ?line ?column path; App_layout.reveal "edit" in
+  match p.error with
+  | Some error when App_files.is_hidden file ->
+    Fut.await (ask_engine (trace_question p error)) (fun fields ->
+        let fields = match fields with Ok (Some l) -> Array.of_list l | _ -> [||] in
+        let number x = int_of_float (Js.number x) in
+        let rec shown i =
+          if i + 4 > Array.length fields then None
+          else
+            let path = fields.(i) in
+            if has_file path && not (App_files.is_hidden path) then Some (path, number fields.(i + 1), number fields.(i + 2))
+            else shown (i + 4) in
+        match shown 0 with
+        | Some (path, line, column) -> show ~line ~column path
+        | None -> show ?line:p.line ?column:p.column file)
+  | _ -> show ?line:p.line ?column:p.column file
 let begin_document_re = lazy (Js.re ~flags:"m" {|^[ \t]*\\begin\{document\}|})
 let usepackage_re = lazy (Js.re ~flags:"gm" {|^[ \t]*\\usepackage\b.*$|})
 
@@ -241,7 +264,7 @@ let update () =
          | Some f when not (Jstr.is_empty f) && has_file f ->
            El.set_class (v "link") true li;
            set_jstr "title" (v "Show in the editor") li;
-           Dom.on' li Ev.click (fun _ -> open_file ?line:p.line ?column:p.column f; App_layout.reveal "edit")
+           Dom.on' li Ev.click (fun _ -> show_problem p f)
          | _ -> ());
         li) all);
   if List.is_empty all then set_jstr "innerHTML" (v "<li class=\"empty\">No problems</li>") list;

@@ -27,6 +27,9 @@ val extract_zip : Jstr.t -> unit Fut.t
 val project_zip : unit -> Brr.Blob.t Fut.or_error
 (** The project as a zip, with the latest edits *)
 
+val is_hidden : Jstr.t -> bool
+(** Whether a file is hidden in the files (by the user, or auxiliary). *)
+
 val new_file : unit -> unit
 (** A new file, its name asked. *)
 
