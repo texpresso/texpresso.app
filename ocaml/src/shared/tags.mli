@@ -102,6 +102,20 @@ val place_of_glyph : ?shown:(Jstr.t -> bool) -> t -> glyph -> (Jstr.t -> Brr.Tar
     calls the glyph was made in, innermost first, then the places that read
     its file (\\input); none shown: as without. *)
 
+(** A frame of the stack of a glyph: the glyph itself (its tag), a macro
+    call it was made in, a place that read the file of the outermost call
+    (\input). file and offset of the tag in the clock (None, -1: unknown);
+    at, its place when the file is one of the project. *)
+type frame_kind = Glyph | Call | Input
+type frame = { kind : frame_kind; tag : int; file : Jstr.t option; offset : int; at : place option }
+
+(** [stack t glyph text_of]: the glyph, its macro calls innermost first,
+    then the \input places outwards *)
+val stack : t -> glyph -> (Jstr.t -> Brr.Tarray.uint8 option) -> frame list
+
+(** The glyph nearest to a point of a page (in bp) *)
+val nearest : glyph array -> float -> float -> glyph option
+
 (** [source_at ?caret t glyphs x y text_of]: the source of the glyph of a
     page nearest to a point of it (in bp). With caret, the place of a caret
     there: after the character of the glyph when the point is on its right

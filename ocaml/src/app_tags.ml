@@ -160,6 +160,20 @@ let cm_editor : E.t = {
 (* ----------------------------------------------------------------
    The pages and the editor (page_select.ml) *)
 
+(* Ctrl-click in the pages: the stack of the glyph there, a line by frame
+   (its place, else the file of the clock and the offset), to go to *)
+let show_stack (frames : Tags.frame list) x y =
+  let kind = function Tags.Glyph -> "text" | Call -> "macro" | Input -> "input" in
+  Context_menu.open_ (List.map (fun (f : Tags.frame) ->
+      let where, go = match f.at, f.file with
+        | Some p, _ ->
+          let path = project_file p.file in
+          Printf.sprintf "%s:%d:%d" (Jstr.to_string path) p.line (p.column + 1),
+          (fun () -> cm_editor.go_to path { E.line = p.line; column = p.column })
+        | None, Some file -> Printf.sprintf "%s @%d" (Jstr.to_string file) f.offset, ignore
+        | None, None -> "?", ignore in
+      Some (Printf.sprintf "%s  %s  (tag %d)" (kind f.kind) where f.tag, go)) frames) x y
+
 let pages : Page_select.t option ref = ref None
 let page_select () = Option.get !pages
 
@@ -246,7 +260,7 @@ let setup () =
                        (* (the tags of the text before: the mark stays) *)
                        changes_pending ())
                    ~pending:(fun () -> !busy || !dirty || Timer.pending debounce)
-                   ~menu ());
+                   ~menu ~on_stack:show_stack ());
   Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); Cm.View.focus (editor ()))
 
 let () = hooks.show_in_preview <- show_in_preview
