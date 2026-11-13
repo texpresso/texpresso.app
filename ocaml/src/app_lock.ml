@@ -3,8 +3,8 @@
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let lock_name () = Jstr.append (v "texpresso-project-") (project ()).id
 let channel = lazy (Broadcast_channel.create "texpresso-locks")
@@ -14,7 +14,7 @@ let release_lock : (unit -> unit) option ref = ref None
 let held () = Option.is_some !release_lock
 
 let destroy_shared () =
-  let r = match shared () with Some sh -> Sync.guard (fun () -> Collab.destroy sh) | None -> Sync.ok () in
+  let r = match shared () with Some sh -> Fut_result.guard (fun () -> Collab.destroy sh) | None -> Fut_result.ok () in
   set_shared None;
   r
 
@@ -85,7 +85,7 @@ let give_way () : unit Fut.or_error =
     let t = project () in
     let* () = Project.flush t in
     Project.discard t;
-    let* () = match shared () with Some sh -> Sync.guard (fun () -> Collab.destroy sh) | None -> ok () in
+    let* () = match shared () with Some sh -> Fut_result.guard (fun () -> Collab.destroy sh) | None -> ok () in
     set_shared None;
     release_lock := None;
     locked_out taken;

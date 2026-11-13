@@ -12,9 +12,9 @@ open Brr
 open Collab_protocol
 
 let v = Jstr.v
-let guard = Sync.guard
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let ping_interval = 30000
 let connect_timeout = 20000 (* a peer that does not connect by then is dropped *)

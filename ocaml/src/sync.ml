@@ -43,9 +43,9 @@ let synced_paths paths =
   let stems = stems paths in
   List.filter (fun p -> not (ignored p stems)) paths
 
-let guard = Js_error.guard
-let ( let* ) f k = Fut.bind f (function Ok x -> guard (fun () -> k x) | Error e -> Fut.return (Error e))
-let ok x = Fut.return (Ok x)
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let hashes : (Tarray.uint8, Jstr.t) Weak_map.t Lazy.t = lazy (Weak_map.create ()) (* bytes → hex SHA-256 *)
 let hash_of (bytes : Tarray.uint8) : Jstr.t Fut.or_error =

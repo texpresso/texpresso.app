@@ -3,9 +3,9 @@
 let poll_ms = 2000.
 
 let v = Jstr.v
-let guard = Sync.guard
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let folder_supported = Fs_access.supported
 

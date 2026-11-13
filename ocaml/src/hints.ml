@@ -3,9 +3,9 @@
 open Brr
 
 let v = Jstr.v
-let guard = Sync.guard
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 let text = Json_value.text
 
 (* Where a name is defined, as the engine says *)

@@ -3,8 +3,8 @@
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let peers_before = ref 0
 let others_before = ref []
@@ -99,7 +99,7 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   let project = project () in
   let why what = Jstr.concat [ v "\""; project.name; v "\" is now compiled with "; what;
                                v ", chosen by another person editing it." ] in
-  let run f = ignore (Sync.guard f) in
+  let run f = ignore (Fut_result.guard f) in
   let sh = Collab.create project (share_of_project project)
       ~is_open:(fun path ->
           is_open path
@@ -130,7 +130,7 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
           run (fun () -> App_projects.use_engine name (why (engine_title name)))) in
   set_shared (Some sh);
   ignore (Yjs.Awareness.on_change sh.sawareness render_share);
-  let* () = Sync.guard (fun () -> Collab.start sh ~seed) in
+  let* () = Fut_result.guard (fun () -> Collab.start sh ~seed) in
   Collab.connect sh;
   ok ()
 
@@ -161,7 +161,7 @@ let stop_sharing () : unit Fut.or_error =
     flush_edits ();
     let old = Option.get (shared ()) in
     set_shared None;
-    let* () = Sync.guard (fun () -> Collab.clear old) in
+    let* () = Fut_result.guard (fun () -> Collab.clear old) in
     let* () = Project.set_share (project ()) None in
     rebind_states ();
     render_share ();
@@ -184,7 +184,7 @@ let keep_changes () : unit Fut.t =
                                            | Some r -> r | None -> Collab_protocol.Room.missing "expires"); v "." ])
        | Error err -> notify_error (Jstr.concat [ v "The changes cannot be kept: "; Js_error.message err; v "." ]));
       render_share ())
-    (match shared () with Some sh -> Sync.guard (fun () -> Collab.keep sh) | None -> Sync.ok ())
+    (match shared () with Some sh -> Fut_result.guard (fun () -> Collab.keep sh) | None -> Fut_result.ok ())
 
 let open_share_dialog () =
   let dialog = share_dialog () in
@@ -262,7 +262,7 @@ let setup () =
                | Ok _ -> ()
                | Error err -> notify_error (Jstr.concat [ v "Not stopped: "; Js_error.message err; v "." ]));
               render_share ())
-              (Sync.guard (fun () -> Collab.stop_keeping sh))));
+              (Fut_result.guard (fun () -> Collab.stop_keeping sh))));
   Dom.on' (el "keep-yes") Ev.click (fun _ -> ignore (keep_changes ()));
   Dom.on' (el "keep-no") Ev.click (fun _ -> keep_declined := true; set_hidden "keep-offer" true);
   Dom.on' (el "share") Ev.click (fun _ -> open_share_dialog ());
@@ -278,7 +278,7 @@ let setup () =
       ignore (Fut.map (function
           | Ok _ -> notify (v "Link copied")
           | Error _ -> Dom_more.exec_copy ())
-          (Sync.guard (fun () ->
+          (Fut_result.guard (fun () ->
                Brr_io.Clipboard.write_text (Brr_io.Clipboard.of_navigator G.navigator) (El.prop El.Prop.value link)))));
   (* The system's sharing (phones, the installed app), where there is one *)
   if Dom_more.can_share () then begin

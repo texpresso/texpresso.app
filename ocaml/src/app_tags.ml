@@ -89,7 +89,7 @@ let write_clipboard text : bool Fut.t =
   Fut.map (function
       | Ok _ -> true
       | Error _ -> notify_error "The browser refused to copy: use the keyboard (Ctrl+C) instead"; false)
-    (Sync.guard (fun () -> Brr_io.Clipboard.write_text (clipboard ()) text))
+    (Fut_result.guard (fun () -> Brr_io.Clipboard.write_text (clipboard ()) text))
 let editing = [
   "cut", (fun () -> let t = selected_text () in
            if not (Jstr.is_empty t) then
@@ -99,7 +99,7 @@ let editing = [
       ignore (Fut.map (function
           | Ok text -> replace_selection text "input.paste"
           | Error _ -> notify_error "The browser refused to paste: use the keyboard (Ctrl+V) instead")
-          (Sync.guard (fun () -> Brr_io.Clipboard.read_text (clipboard ())))));
+          (Fut_result.guard (fun () -> Brr_io.Clipboard.read_text (clipboard ())))));
   "undo", (fun () -> ignore (run_key [ "Mod-z" ]));
   "redo", (fun () -> ignore (run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ]));
   "selectAll", (fun () -> ignore (run_key [ "Mod-a" ])) ]

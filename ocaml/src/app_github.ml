@@ -5,8 +5,8 @@ open App
 
 module J = Json_value
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let github : Github.t option ref = ref None (* if linked *)
 let behind = ref false
@@ -61,7 +61,7 @@ let refresh ?(remote = false) () : unit Fut.t =
             El.set_prop disabled (n = 0) (el "github-commit")
           end
         | Error err -> if still () then show "error" (Jstr.concat [ where repo; v ": "; message err ]))
-      (Sync.guard (fun () ->
+      (Fut_result.guard (fun () ->
            let* changes = Github.changes repo in
            let* () =
              if remote then
@@ -98,7 +98,7 @@ let ask_dialog dialog (check : unit -> 'a Fut.or_error) init : 'a option Fut.t =
                | Ok r -> result := Some r; Dom_more.close_with dialog (v "ok")
                | Error err -> set_error (message err));
               checking := false)
-              (Sync.guard check))
+              (Fut_result.guard check))
         end
       | _ -> ()) in
   Dom_more.set_return_value dialog Jstr.empty;
@@ -120,7 +120,7 @@ let ask_token ?(why = "") () : bool Fut.or_error =
       Fut.map (function
           | Ok x -> Ok x
           | Error err -> Error (if refused err 401 then error "GitHub refused this token" else err))
-        (Sync.guard (fun () -> Github.connect token)))
+        (Fut_result.guard (fun () -> Github.connect token)))
       (fun () ->
          El.set_prop El.Prop.value Jstr.empty (el "github-token");
          Dom.set_text (Option.get (Dom.query dialog ".dlg-error")) (v why))) in
@@ -147,7 +147,7 @@ let choose_repo () : chosen option Fut.or_error =
         defaults := List.rev_map (fun (r : Github.repo) -> r.name, r.branch) repos;
         El.set_children (el "github-repos") (List.map (fun (r : Github.repo) -> option r.name) repos)
       | Error _ -> ())
-      (Sync.guard Github.repos));
+      (Fut_result.guard Github.repos));
   let branches () =
     let name = value "github-repo" in
     El.set_prop (El.Prop.jstr (v "placeholder"))
@@ -157,20 +157,20 @@ let choose_repo () : chosen option Fut.or_error =
       ignore (Fut.map (fun r ->
           let names = match r with Ok l -> l | Error _ -> [] in
           El.set_children (el "github-branches") (List.map option names))
-          (Sync.guard (fun () -> Github.branches name)))
+          (Fut_result.guard (fun () -> Github.branches name)))
     else El.set_children (el "github-branches") [] in
   Dom_more.set_handler repo_in "change" branches;
   Dom_more.set_handler (el "github-disconnect") "click" (fun () ->
       Dom_more.close dialog;
       ignore (Fut.map (function Ok _ -> notify (v "Disconnected from GitHub") | Error _ -> ())
-                (Sync.guard Github.disconnect)));
+                (Fut_result.guard Github.disconnect)));
   ignore (Fut.map (function
       | Ok login ->
         set_text "github-account" (match login with
             | Some login when not (Jstr.is_empty login) -> Jstr.append (v "GitHub: ") login
             | _ -> v "GitHub")
       | Error _ -> ())
-      (Sync.guard Github.login));
+      (Fut_result.guard Github.login));
   Fut.map (fun r -> Ok r) (ask_dialog dialog (fun () ->
       let name = Js.replace git_suffix ~by:"" (Js.replace github_url ~by:"" (value "github-repo")) in
       if not (Js.test repo_name name) then Fut.return (Error (error "The repository: owner/name"))
@@ -181,7 +181,7 @@ let choose_repo () : chosen option Fut.or_error =
                                   then Js_error.v (Jstr.concat [ v "No repository "; name;
                                                                  v " that the token reaches (its Repository access, on GitHub)" ])
                                   else err))
-            (Sync.guard (fun () -> Github.repo_info name)) in
+            (Fut_result.guard (fun () -> Github.repo_info name)) in
         let branch = let b = value "github-branch" in if Jstr.is_empty b then repo.default_branch else b in
         let dir = Js.replace slashes ~by:"" (value "github-dir") in
         let rname = repo.full_name in
@@ -214,7 +214,7 @@ let run what (f : unit -> unit Fut.or_error) : unit Fut.t =
     busy := true;
     show "busy" (Jstr.append (v what) (v "…"));
     let rec attempt n =
-      Fut.bind (Sync.guard f) (function
+      Fut.bind (Fut_result.guard f) (function
           | Ok () -> ok ()
           | Error err when refused err 401 && n = 0 ->
             let* again = ask_token ~why:"GitHub refused the token: another one?" () in
@@ -249,7 +249,7 @@ let pull () =
 
 let commit () =
   let repo = Option.get !github in
-  Fut.bind (Sync.guard (fun () -> Github.changes repo)) (function
+  Fut.bind (Fut_result.guard (fun () -> Github.changes repo)) (function
       | Error err -> notify_error (message err); Fut.return ()
       | Ok changes ->
         if List.is_empty changes then (notify (v "Nothing to commit"); Fut.return ())
@@ -308,14 +308,14 @@ let link_clicked () : unit Fut.or_error =
         v "Unlink "; where repo; v "? (the files stay in the repository and in the project)" ])
     then unlink () else ok ()
   | None ->
-    let connected = Sync.guard (fun () ->
+    let connected = Fut_result.guard (fun () ->
         let* c = Github.connected () in
         if c then ok true else ask_token ()) in
     Fut.bind connected (function
         | Error err -> notify_error (Jstr.append (v "Not connected to GitHub: ") (message err)); ok ()
         | Ok false -> ok ()
         | Ok true ->
-          Fut.bind (Sync.guard choose_repo) (function
+          Fut.bind (Fut_result.guard choose_repo) (function
               | Error err -> notify_error (message err); ok ()
               | Ok None -> ok ()
               | Ok (Some chosen) ->
@@ -323,7 +323,7 @@ let link_clicked () : unit Fut.or_error =
                 let link = J.obj [ "repo", J.of_jstr chosen.repo; "branch", J.of_jstr chosen.branch; "dir", J.of_jstr chosen.dir;
                                    "head", J.null; "tree", J.null; "base", J.obj []; "prefer", J.of_string "folder" ] in
                 (* The first time: what the repository's files replace or join *)
-                let there = Sync.guard (fun () ->
+                let there = Fut_result.guard (fun () ->
                     match chosen.head with
                     | Some head ->
                       let* _, files = Github.list (Github.make (project ()) (J.to_json link) hooks) head in

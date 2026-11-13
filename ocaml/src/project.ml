@@ -52,9 +52,9 @@ let normalize_path path =
       else go (part :: acc) rest in
   go [] parts
 
-let guard = Js_error.guard
-let ( let* ) f k = Fut.bind f (function Ok x -> guard (fun () -> k x) | Error e -> Fut.return (Error e))
-let ok x = Fut.return (Ok x)
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 (* A future set once: the first of its callbacks *)
 let once () =

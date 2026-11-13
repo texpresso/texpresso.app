@@ -25,9 +25,7 @@ let decode bytes enc =
 let base = lazy (Jstr.v (Js.url "vendor/dictionaries/"))
 
 let fetch_bytes name : Brr.Tarray.uint8 Fut.or_error =
-  let ( let* ) f k = Fut.bind f (function
-      | Ok x -> (try k x with Js_error.Error e -> Fut.return (Error e))
-      | Error e -> Fut.return (Error e)) in
+  let ( let* ) = Fut_result.( let* ) in
   let url = Brr.Uri.to_jstr (Brr.Uri.v ~base:(Lazy.force base) (Jstr.v name)) in
   let* r = Fetch_now.url url in
   if not (Brr_io.Fetch.Response.ok r) then

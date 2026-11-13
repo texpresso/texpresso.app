@@ -14,9 +14,9 @@ module Api = Dropbox_api
 module V = Idb.Value
 
 let v = Jstr.v
-let guard = Sync.guard
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 (* (config.js without the entry, older or written by hand, is fine) *)
 let setting k default =

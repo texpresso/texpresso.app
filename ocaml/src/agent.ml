@@ -125,9 +125,9 @@ let type_is b ty = match b with
   | Other j -> J.equal_jstr (J.get j "type") (Jstr.v ty)
 
 let v = Jstr.v
-let ( let* ) = Sync.( let* )
-let guard = Sync.guard
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let guard = Fut_result.guard
+let ok = Fut_result.ok
 let error msg = Js_error.v msg
 
 (* A message of the user: after another one (a turn stopped), in it *)

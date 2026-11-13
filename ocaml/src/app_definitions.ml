@@ -3,8 +3,8 @@
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 let query name = snd (List.find (fun (n, _) -> String.equal n name) Complete.query)
 let doc () = Cm.State.doc (Cm.View.state (editor ()))
 

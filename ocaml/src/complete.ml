@@ -4,9 +4,9 @@
    (A port of ui/complete.js.) *)
 
 let v = Jstr.v
-let guard = Sync.guard
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 let text = Json_value.text
 let opt' o k = if Json_value.is_none o then Json_value.undefined else Json_value.get' o k
 let opt = Json_value.field
