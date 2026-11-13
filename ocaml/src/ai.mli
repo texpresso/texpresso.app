@@ -43,6 +43,10 @@ val settings_config : Brr.Json.t -> config
 (** The config of the settings of AI assistance (JSON: provider, url,
     format; null: the default). *)
 
+val lacks : config -> string -> [ `Url | `Key ] option
+(** What a request to the endpoint lacks, with a key ("": none): its URL
+    (http or https), or the key it needs *)
+
 val auth_headers : config -> string -> (string * string) list
 (** The headers of a request to the endpoint, with a key ("": none). *)
 

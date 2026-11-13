@@ -104,10 +104,10 @@ let ai_provider () : Assist.provider =
   let models = J.get ai "models" in
   let model = if J.is_none models then J.undefined else J.get' models (J.text provider) in
   let model = if J.is_none model then "" else Jstr.to_string (J.as_jstr model) in
-  if not (Js.test (Js.re {|^https?:\/\/|}) (v config.url)) then Missing (v "Enter the URL of the endpoint in")
-  else if config.needs_key && key = "" then Missing (v "Enter your API key (kept for this tab, unless remembered) in")
-  else if model = "" then Missing (v "Choose a model in")
-  else Ready { config; key; model }
+  match Ai.lacks config key with
+  | Some `Url -> Missing (v "Enter the URL of the endpoint in")
+  | Some `Key -> Missing (v "Enter your API key (kept for this tab, unless remembered) in")
+  | None -> if model = "" then Missing (v "Choose a model in") else Ready { config; key; model }
 
 (* Where the user is, for AI assistance (Assist_tools.where_text) *)
 let where_now () : Assist_tools.where =

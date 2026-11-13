@@ -356,47 +356,11 @@ let openai_events blocks on =
         (J.to_list (J.get delta "tool_calls" |? J.array []))
     end
 
-let blank_line = lazy (Js.re {|\r?\n\r?\n|})
-let leading_blank_line = lazy (Js.re {|^\r?\n\r?\n|})
-let newline = lazy (Js.re {|\r?\n|})
-let leading_spaces = lazy (Js.re {|^\s+|})
-
 (* The data of server-sent events, parsed, each given to handle *)
-let events response signal handle : unit Fut.or_error =
-  let reader = Text_stream.reader response in
-  let buffer = ref Jstr.empty in
-  let rec drain () =
-    let end_ = match Js.exec (Lazy.force blank_line) !buffer with
-      | Some m -> Brr.Regexp.Result.start_index m | None -> -1 in
-    if end_ >= 0 then begin
-      let event = Jstr.slice ~stop:end_ !buffer in
-      buffer := Js.replace (Lazy.force leading_blank_line) ~by:"" (Jstr.slice ~start:end_ !buffer);
-      let lines = Array.to_list (Js.split (Lazy.force newline) event) in
-      let data = Jstr.concat ~sep:(v "\n") (List.filter_map (fun l ->
-          if Jstr.starts_with ~prefix:(v "data:") l then
-            Some (Js.replace (Lazy.force leading_spaces) ~by:"" (Jstr.slice ~start:5 l))
-          else None) lines) in
-      (if not (Jstr.is_empty data || Js.Str.equal data (v "[DONE]")) then
-         match J.parse data with
-         | Some parsed -> handle parsed
-         | None -> ());
-      drain ()
-    end in
-  let rec loop () =
-    let* chunk = Text_stream.read reader in
-    match chunk with
-    | None -> ok ()
-    | Some chunk ->
-      buffer := Jstr.append !buffer chunk;
-      drain ();
-      loop () in
-  Fut.bind (guard loop) (fun r ->
-      guard (fun () ->
-          if aborted signal then Text_stream.cancel reader;
-          Text_stream.release_lock reader;
-          match r with
-          | Error e -> Fut.return (Error e)
-          | Ok () -> throw_if_aborted signal; ok ()))
+let events response signal handle =
+  let* () = Sse.json_events response ~aborted:(fun () -> aborted signal) handle in
+  throw_if_aborted signal;
+  ok ()
 
 module Fetch = Brr_io.Fetch
 

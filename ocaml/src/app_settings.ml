@@ -120,10 +120,7 @@ let enable_ai () =
   El.set_class (v "ai") enabled (Document.body G.document);
   Option.iter (fun (a : Assist.t) -> a.configured ()) !the_assist
 
-(* URL(url).host *)
-let url_host url =
-  let u = Uri.v (v url) in
-  match Uri.port u with Some p -> Jstr.concat [ Uri.host u; v ":"; Jstr.of_int p ] | None -> Uri.host u
+let url_host url = v (Option.value (Ai.url_host url) ~default:"")
 
 let fill_ai_provider () =
   let provider = Jstr.to_string (value (control "aiProvider")) in
