@@ -70,6 +70,18 @@ let open_project () : unit Fut.or_error =
     | None -> Js_error.throw (v "no bundle") in
   let engines = List.filter (fun name -> not (Js.Str.equal name (v "luatex")) || has_luatex) (engine_names ()) in
   let engine = if List.exists (Js.Str.equal (Project.engine t)) engines then Project.engine t else v "xetex" in
+  (* The engine its main file asks for, "% !TEX program = lualatex": that
+     of the project from now on (said at the start) *)
+  let asked = Option.bind (Project.main t) (fun main ->
+      Option.bind (Project.file t main) (fun data ->
+          Option.map (fun e -> main, e) (App_engine.magic_engine (Js.decode data)))) in
+  let* engine = match asked with
+    | Some (main, e) when not (Js.Str.equal e engine) && List.exists (Js.Str.equal e) engines ->
+      let* () = Project.set_engine t e in
+      session_set "texpresso.notice"
+        (Jstr.concat [ main; v " asks for "; engine_title e; v " (% !TEX program): it is compiled with it. Without the line, the engine menu chooses." ]);
+      ok e
+    | _ -> ok engine in
   the_kept := Some kept;
   the_bundle := bundle;
   the_engines := engines;

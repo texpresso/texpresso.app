@@ -121,12 +121,26 @@ let toggle_bottom () =
   El.set_class (v "collapsed") collapsed bottom;
   Dom.set_text (el "toggle-bottom") (v (if collapsed then "▴" else "▾"))
 
+(* Another main file, which asks for the other engine (% !TEX program):
+   the project takes it, and the page opens again with it *)
+let main_changed () =
+  match main () with
+  | Some main when not (Jstr.is_empty main) ->
+    (match Option.bind (file main) (fun data -> magic_engine (decode data)) with
+     | Some e when not (Js.Str.equal e (App.engine ())) && List.exists (Js.Str.equal e) (engines ()) ->
+       ignore (App_projects.use_engine e
+                 (Jstr.concat [ main; v " asks for "; engine_title e; v " (% !TEX program): it is compiled with it. Without the line, the engine menu chooses." ]))
+     | _ -> ())
+  | _ -> ()
+
 let setup () =
   Dom.on' (el "engine-pause") Ev.click (fun _ -> pause_engine (not (engine_paused ())));
+  Project.on_change (project ()) (fun (change : Project.change) -> if change.main_changed then main_changed ());
   let engine = App.engine () in
   ignore (Menubar.create ~f10:false (el "engine-menu")
             [ { label = engine_title engine;
-                title = Some (Jstr.append (engine_title engine) (v ": the engine of this project"));
+                title = Some (Jstr.append (engine_title engine)
+                                (v ": the engine of this project (a line % !TEX program = ... of the main file chooses it when the project opens)"));
                 items = (fun () -> Menubar.Heading (v "Engine") :: items ()) } ]);
   let tabs = Dom.query_all (G.document |> Document.body) "#bottom .tab" in
   List.iter (fun tab ->
