@@ -3,8 +3,8 @@
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let p () = project ()
 let meta () = (p ()).meta

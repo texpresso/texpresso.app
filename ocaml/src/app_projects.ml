@@ -3,8 +3,8 @@
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let ago = lazy (Relative_time.create ~numeric:"auto" ())
 let now = Js_date.now
@@ -147,7 +147,7 @@ and delete p : unit Fut.or_error =
     end else begin
       let t = project () in
       Project.discard t;
-      let* () = match shared () with Some sh -> Sync.guard (fun () -> Collab.clear sh) | None -> ok () in
+      let* () = match shared () with Some sh -> Fut_result.guard (fun () -> Collab.clear sh) | None -> ok () in
       set_shared None;
       let* () = forget (Option.value t.share ~default:V.null) in
       let* () = Project.delete_project t.id in

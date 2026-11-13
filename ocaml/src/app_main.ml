@@ -1,7 +1,7 @@
 (* (A port of what was left of the script of index.html: the order of its sections.) *)
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 (* An output for the tests (texpresso.outputs()) *)
 let output (o : Output.t) : Console_api.output =
@@ -47,7 +47,7 @@ let console_api () : Console_api.t =
           | Ok (Fatal f) -> Ok (Console_api.Fatal f)
           | Error (f : App_compile.run_failure) -> Error (Js_error.v f.message))
         (App_compile.run name));
-  add_files = (fun ~into entries -> Sync.guard (fun () -> App_files.add_files ~into entries));
+  add_files = (fun ~into entries -> Fut_result.guard (fun () -> App_files.add_files ~into entries));
   project_zip = App_files.project_zip;
   slides = (fun () -> !App_slides.slides);
   project_class = Project_js.class_js;
@@ -58,8 +58,8 @@ let console_api () : Console_api.t =
   settings = Settings.live (App.settings ());
   shared = (fun () -> Option.map (fun sh ->
       { Console_api.peers = Collab.peers sh; users = Collab.users sh; kept = Collab.kept sh }) (App.shared ()));
-  start_sharing = (fun () -> Sync.guard App_sharing.start_sharing);
-  stop_sharing = (fun () -> Sync.guard App_sharing.stop_sharing);
+  start_sharing = (fun () -> Fut_result.guard App_sharing.start_sharing);
+  stop_sharing = (fun () -> Fut_result.guard App_sharing.stop_sharing);
   dvi = (fun () -> Output.data App.dvi);
   log = output App.log; terminal = output App.terminal; diag = output App.diag;
   preview_at = App_index.preview_at;
@@ -133,4 +133,4 @@ let main () : unit Fut.or_error =
   ok ()
 
 (* The entry point of index.html: texpresso_ocaml.app.main () *)
-let exports = Exports.async (fun () -> Sync.guard main)
+let exports = Exports.async (fun () -> Fut_result.guard main)

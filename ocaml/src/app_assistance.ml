@@ -5,8 +5,8 @@ open App
 
 module J = Json_value
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let review : Review.t option ref = ref None
 let source_hidden () = El.prop El.Prop.hidden (el "source")

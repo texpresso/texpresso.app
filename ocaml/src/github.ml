@@ -17,9 +17,9 @@ let ( |? ) = J.( |? )
 module Fetch = Brr_io.Fetch
 
 let v = Jstr.v
-let guard = Sync.guard
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let trailing_slashes = Js.re {|\/+$|}
 let api () =

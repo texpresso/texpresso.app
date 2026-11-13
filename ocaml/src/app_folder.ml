@@ -3,8 +3,8 @@
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 module V = Idb.Value
 
@@ -110,7 +110,7 @@ let start_folder link : unit Fut.or_error =
     notify ~is_error:true ((Jstr.append (v "Cannot sync: ") (message err)));
     ok ()
   | remote ->
-    Sync.guard (fun () ->
+    Fut_result.guard (fun () ->
         let s = Sync.create (project ()) (Sync_link.of_value (if dropbox then link else Folder.upgrade_folder_link link)) remote hooks in
         folder_sync := Some s;
         linked (Some link);
@@ -231,7 +231,7 @@ let choose_dropbox_folder () : Jstr.t option Fut.or_error =
             if List.is_empty folders then El.set_children list [ li ~text:(v "No folders here") ]
           end
         | Error err -> El.set_children list [ li ~text:(message err) ])
-      (Sync.guard (fun () -> Dropbox.folders to_)) in
+      (Fut_result.guard (fun () -> Dropbox.folders to_)) in
   let set_onclick id f = Dom_more.set_handler (el id) "click" f in
   set_onclick "dropbox-up" (fun () ->
       let p = !path in
@@ -245,12 +245,12 @@ let choose_dropbox_folder () : Jstr.t option Fut.or_error =
           ignore (Fut.map (function
               | Ok made -> ignore (show made)
               | Error err -> notify_error (Jstr.append (v "Cannot make the folder: ") (message err)))
-              (Sync.guard (fun () -> Dropbox.create_folder (Jstr.concat [ !path; v "/"; name ])))));
+              (Fut_result.guard (fun () -> Dropbox.create_folder (Jstr.concat [ !path; v "/"; name ])))));
   set_onclick "dropbox-disconnect" (fun () ->
       Dom_more.close dialog;
       ignore (Fut.map (function Ok _ -> notify (v "Disconnected from Dropbox") | Error _ -> ())
-                (Sync.guard Dropbox.disconnect)));
-  Fut.await (Sync.guard Dropbox.account_name) (function
+                (Fut_result.guard Dropbox.disconnect)));
+  Fut.await (Fut_result.guard Dropbox.account_name) (function
       | Ok name ->
         Dom.set_text (el "dropbox-account") (match name with Some name -> Jstr.append (v "Dropbox of ") name | None -> v "Dropbox")
       | Error _ -> ());
@@ -283,7 +283,7 @@ let setup () =
       let* switching = switching_from "dropbox" in
       if not switching then ok ()
       else
-        let connected = Sync.guard (fun () ->
+        let connected = Fut_result.guard (fun () ->
             let* c = Dropbox.connected () in
             if c then ok () else Fut.map (Result.map ignore) (Dropbox.connect ())) in
         Fut.bind connected (function
@@ -297,7 +297,7 @@ let setup () =
                 ok ()
               | Some path ->
                 save_edits ();
-                Fut.bind (Sync.guard (fun () -> Dropbox.dropbox_paths path)) (function
+                Fut.bind (Fut_result.guard (fun () -> Dropbox.dropbox_paths path)) (function
                     | Error err -> notify_error (Jstr.append (v "Cannot read the folder: ") (message err)); ok ()
                     | Ok there ->
                       link_to (V.obj [| "kind", V.of_jstr (v "dropbox"); "path", V.of_jstr path |])
@@ -307,7 +307,7 @@ let setup () =
       Fut.map (function
           | Ok () -> Ok ()
           | Error err -> notify_error (Jstr.append (v "Cannot reconnect: ") (message err)); Ok ())
-        (Sync.guard (fun () ->
+        (Fut_result.guard (fun () ->
              match !folder_sync with
              | None -> ok ()
              | Some s ->

@@ -3,7 +3,7 @@
 open Brr
 open App
 
-let ok = Sync.ok
+let ok = Fut_result.ok
 
 let s () = settings ()
 let flag = function Some true -> true | _ -> false

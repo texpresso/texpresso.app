@@ -357,11 +357,11 @@ let setup pane ~provider ~tools ~where ~about ~settings ~changed ~review ~show ~
             used_input := !used_input +. u.input;
             used_output := !used_output +. u.output);
       } in
-      let sent = Sync.guard (fun () ->
+      let sent = Fut_result.guard (fun () ->
           let content = cat [ review_note (); v "<where>\n"; where (); v "\n</where>\n\n"; text ] in
           Agent.send agent content ~config:p.config ~key:p.key ~model:p.model ~signal:(Abort.signal controller) on) in
       Fut.bind sent (fun r ->
-          Sync.guard (fun () ->
+          Fut_result.guard (fun () ->
               (match r with
                | Ok () -> ()
                | Error e ->

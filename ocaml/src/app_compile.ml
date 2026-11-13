@@ -6,8 +6,8 @@ open App
 module M = Engine_messages
 module P = Engine_messages.Page
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let now () = performance_now ()
 (* setTimeout(f, ms) (ms: a delay as JavaScript has it, truncated) *)
@@ -364,7 +364,7 @@ let export_pdf ?(download = true) () : export option Fut.t =
     set_disabled button true;
     let low_power () = Option.value ~default:false (settings ()).low_power in
     let made : exported option Fut.t =
-      Fut.map (function Ok x -> x | Error _ -> None) (Sync.guard (fun () ->
+      Fut.map (function Ok x -> x | Error _ -> None) (Fut_result.guard (fun () ->
           if !busy || !dirty || Option.is_some !debounce || low_power () then notify (v "The PDF, once compiled…");
           (* In low power mode, the whole document (a stop at the pages shown
              may have been said before the worker heard it: asked again) *)

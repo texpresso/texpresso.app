@@ -3,8 +3,8 @@
 open Brr
 open App
 
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 (* The project in the address (#project=id), else the one used last. A
    link to a shared project (#join=room.key) opens the project of this
@@ -27,7 +27,7 @@ let open_project () : unit Fut.or_error =
       El.set_prop hidden false (el "lock"));
   let* () =
     Fut.map (fun r -> first_visit := (match r with Ok b -> b | Error _ -> false); Ok ())
-      (Sync.guard (fun () ->
+      (Fut_result.guard (fun () ->
            if Option.is_some join then ok false
            else if (match Local_storage.get_item_exn welcomed with Some s -> not (Jstr.is_empty s) | None -> false)
            then ok false
@@ -174,7 +174,7 @@ let links () : unit Fut.or_error =
     if is_hidden "lock" && Option.is_some (Config.github ()) then begin
       El.set_prop hidden false (el "link-github");
       Fut.map (function Ok () -> Ok () | Error err -> warn "github:" err; Ok ())
-        (Sync.guard (fun () ->
+        (Fut_result.guard (fun () ->
              let* link = Project.state ("github:" ^ Jstr.to_string id) in
              match link with
              | Some link when V.truthy link ->
@@ -200,7 +200,7 @@ let links () : unit Fut.or_error =
         match Config.dropbox () with Some { app_key = Some k; _ } -> not (Jstr.is_empty k) | _ -> false in
       El.set_prop hidden (not (dropbox_available ())) (el "link-dropbox");
       Fut.map (function Ok () -> Ok () | Error err -> warn "sync:" err; Ok ())
-        (Sync.guard (fun () ->
+        (Fut_result.guard (fun () ->
              let* link = Project.folder id in
              match link with
              | Some link when V.truthy link

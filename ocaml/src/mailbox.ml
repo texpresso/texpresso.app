@@ -16,9 +16,9 @@ open Brr
 module P = Mailbox_protocol
 
 let v = Jstr.v
-let guard = Sync.guard
-let ( let* ) = Sync.( let* )
-let ok = Sync.ok
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
+let ok = Fut_result.ok
 
 let idle = 60000 (* a pause in the changes this long, then store *)
 let pull_ms = 5 * 60000 (* read the room this often *)

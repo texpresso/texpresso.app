@@ -214,7 +214,7 @@ let setup () =
           if not !App_slides.slides
           && not (match (project ()).meta.zoom with Some z -> same_zoom z zoom | None -> false) then
             Project.set_meta (project ()) [ Zoom zoom ])
-      ~on_link:(fun a -> ignore (Sync.guard (fun () -> follow_link a))) in
+      ~on_link:(fun a -> ignore (Fut_result.guard (fun () -> follow_link a))) in
   the_preview := Some preview;
   Page_bar.attach (fun () -> preview) bar;
   page_colors ();

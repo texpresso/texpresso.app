@@ -14,21 +14,7 @@
     of those synced, asks first (a project reset, a folder emptied or moved
     away).
 
-    The link and its base are those stored by Project (Sync_link). Also
-    the helpers of futures of results the modules of remotes and storage
-    share. *)
-
-(** {1 Futures of results} *)
-
-val guard : (unit -> 'a Fut.or_error) -> 'a Fut.or_error
-(** [f ()], an exception of JavaScript it raises as an error. *)
-
-val ( let* ) : 'a Fut.or_error -> ('a -> 'b Fut.or_error) -> 'b Fut.or_error
-(** The binding of futures of results, the continuation {!guard}ed. *)
-
-val ok : 'a -> ('a, 'b) result Fut.t
-
-(** {1 Paths} *)
+    The link and its base are those stored by Project (Sync_link). *)
 
 val ignored_dir : Jstr.t -> bool
 (** A folder not synced (hidden, node_modules...). *)

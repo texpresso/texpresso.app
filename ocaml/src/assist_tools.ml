@@ -252,8 +252,8 @@ type tool = {
 }
 
 (* (an exception of the run: its error, also in the continuations) *)
-let guard f = match Js_error.catch f with Ok x -> x | Error e -> Fut.return (Error e)
-let ( let* ) f k = Fut.bind f (function Ok x -> guard (fun () -> k x) | Error e -> Fut.return (Error e))
+let guard = Fut_result.guard
+let ( let* ) = Fut_result.( let* )
 let text t = Fut.return (Ok (Text t))
 
 (* A page number of the model (from 1), checked → the index *)
