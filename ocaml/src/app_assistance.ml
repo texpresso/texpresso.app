@@ -99,9 +99,10 @@ let ai_edit path changes_of : (int * int) list Fut.or_error =
 let ai_provider () : Assist.provider =
   let ai = Settings.ai_json (settings ()).ai in
   let config = Ai.settings_config (J.to_json ai) in
-  let provider = J.get ai "provider" in
-  let key = Ai.load_key (Jstr.to_string (J.as_jstr provider)) in
-  let models = J.get ai "models" in
+  (* (ai?.k: settings kept with an ai that is not an object have none) *)
+  let provider = J.field ai "provider" in
+  let key = Ai.load_key (Jstr.to_string (J.text provider)) in
+  let models = J.field ai "models" in
   let model = if J.is_none models then J.undefined else J.get' models (J.text provider) in
   let model = if J.is_none model then "" else Jstr.to_string (J.as_jstr model) in
   match Ai.lacks config key with
