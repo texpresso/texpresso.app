@@ -45,9 +45,6 @@ val get_user : unit -> Collab_protocol.User.t
 
 (** {1 Shared projects} *)
 
-type provider
-(** The connections to the peers. *)
-
 (** A shared project (read only outside). *)
 type shared
 
