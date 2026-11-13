@@ -166,7 +166,7 @@ let font t (def : Fonts.def option) : font option =
              let (space, _, _, _) as glue = m.glue scale in
              let glue, space = if space > 0. then glue, space else (0.3 *. scale, 0., 0., 0.), 0.3 *. scale in
              Some { code = (fun ch -> if ch >= 32 && ch < 127 && width ch > 0. then ch else 0); char = Fun.id;
-                    advance = width; space; glue; kern = (fun _ _ -> 0.) })
+                    advance = width; space; glue; kern = (fun l r -> m.kern l r scale) })
         | _ ->
           match Fonts.cmap fonts (Fonts.def_name def) with
           | None -> None

@@ -49,8 +49,9 @@ val prepare_faces : t -> def list -> unit Fut.t
 (** {1 Metrics and glyphs} *)
 
 (** The width of a code at a scale (both in DVI units), the interword glue
-    at a scale (Tfm.t; zero for LuaTeX's OpenType fonts). *)
-type metrics = { width : int -> float -> float; glue : float -> float * float * float * float }
+    at a scale, the kern of a pair of codes at a scale (Tfm.t; zero for
+    LuaTeX's OpenType fonts). *)
+type metrics = { width : int -> float -> float; glue : float -> float * float * float * float; kern : int -> int -> float -> float }
 
 (** The metrics of a font loaded by prepare_metrics, or None. *)
 val metrics : t -> def -> metrics option
