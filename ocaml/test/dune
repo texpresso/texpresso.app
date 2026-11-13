@@ -1,0 +1,5 @@
+; make test: the tests of the pure modules of src/, native
+(copy_files# ../src/merge3.{ml,mli})
+(test
+ (name test_merge3)
+ (modules merge3 test_merge3))

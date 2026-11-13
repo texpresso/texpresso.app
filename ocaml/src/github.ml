@@ -296,28 +296,28 @@ let pull t : pulled Fut.or_error =
         let unchanged = match file with
           | Some f -> J.truthy known && J.equal_jstr (known_sha known) f.sha
           | None -> not (J.truthy known) in
-        if unchanged then each acc rest (* unchanged there *)
+        if unchanged then each acc rest (* unchanged there: for the push *)
         else begin
           let* app_sha = match app with Some a -> let* s = blob_sha a in ok (Some s) | None -> ok None in
           let file_sha = match file with Some f -> Some f.sha | None -> None in
-          if Option.equal Js.Str.equal app_sha file_sha then begin
-            (* the same on both sides *)
-            (match file with Some f -> J.set' next path (entry_of f) | None -> J.delete next path);
-            each acc rest
-          end else begin
-            let app_changed =
-              if J.truthy known then
-                not (match app_sha with Some s -> J.equal_jstr (known_sha known) s | None -> J.equal (known_sha known) J.null)
-              else Option.is_some app in
-            let acc = match file, app with
-              | _ when not app_changed -> (path, file, app, false) :: acc (* changed there only *)
-              | None, _ -> J.delete next path; acc (* deleted there, edited here: kept *)
-              | Some _, None -> (path, file, None, false) :: acc (* deleted here, edited there: kept *)
-              | Some f, Some _ when first && J.equal_jstr link.prefer (v "project") ->
-                J.set' next path (entry_of f); acc (* kept: a change to commit *)
-              | Some _, Some _ -> if not first then incr conflicts; (path, file, app, not first) :: acc in
-            each acc rest
-          end
+          let app_changed =
+            if J.truthy known then
+              not (match app_sha with Some s -> J.equal_jstr (known_sha known) s | None -> J.equal (known_sha known) J.null)
+            else Option.is_some app in
+          let here = { Merge3.changed = app_changed; present = Option.is_some app }
+          and there = { Merge3.changed = true; present = Option.is_some file } in
+          let same = Option.equal Js.Str.equal app_sha file_sha in
+          let prefer_here = J.equal_jstr link.prefer (v "project") in
+          let acc = match Merge3.decide ~first ~prefer_here ~here ~there ~same with
+            | Nothing -> acc
+            | Record | Take_here ->
+              (* the base as there: the same, or the project's version is
+                 a change to commit *)
+              (match file with Some f -> J.set' next path (entry_of f) | None -> J.delete next path);
+              acc
+            | Take_there -> (path, file, app, false) :: acc
+            | Conflict -> incr conflicts; (path, file, app, true) :: acc in
+          each acc rest
         end in
     let* ops = each [] paths in
     (* (the blobs asked for at once) *)

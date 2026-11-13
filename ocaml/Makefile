@@ -2,9 +2,10 @@
 #
 #   make            build app/ocaml.js, app/ocaml-worker.js, app/ocaml-spell.js
 #   make polycheck  list the polymorphic comparisons and hashes (tools/polycheck.ml)
+#   make test       the tests of the pure modules (test/), native
 #   make clean
 
-.PHONY: all vscode polycheck clean
+.PHONY: all vscode polycheck test clean
 all:
 	dune build --profile release ./src/texpresso.bc.js ./src/engine_worker.bc.js ./src/spell_checker.bc.js
 	install -m 644 _build/default/src/texpresso.bc.js ../app/ocaml.js
@@ -24,6 +25,9 @@ LIBS = _build/default/src/shared/.texpresso_shared.objs/byte \
   _build/default/src/ffi/shared/.texpresso_ffi_shared.objs/byte \
   _build/default/src/ffi/web/.texpresso_ffi_web.objs/byte \
   _build/default/src/ffi/vscode/.texpresso_ffi_vscode.objs/byte
+test:
+	dune test test
+
 polycheck:
 	dune build ./src/texpresso.bc.js ./src/engine_worker.bc.js ./src/spell_checker.bc.js ./src/bench.bc.js \
 	  ./src/vscode/vscode_view.bc.js ./src/vscode/vscode_extension.bc.js ./tools/polycheck.exe

@@ -198,48 +198,37 @@ and pass t : unit Fut.or_error =
         let app_changed = match app_hash with
           | Some h -> (match known with Some k -> not (Option.equal Js.Str.equal (Some h) k.hash) | None -> true)
           | None -> Option.is_some known in
-        if not remote_changed && not app_changed then each rest
-        else begin
-          let read f =
-            let* data = f.read () in
-            let* hash = hash_of data in
-            ok { data; hash; got_stamp = f.stamp } in
-          let same got = match app_hash with Some h -> Js.Str.equal got.hash h | None -> false in
-          let keep got = set_entry base path got.hash got.got_stamp; changed := true in
-          let* () =
-            if not app_changed then begin
-              (* Changed there only *)
-              match file with
-              | None -> add remove_here path; ok ()
-              | Some f ->
-                let* got = read f in
-                if same got then keep got else add to_project (path, got, app);
-                ok ()
-            end else if not remote_changed then begin
-              (* Changed here only *)
-              (match app, app_hash with
-               | Some a, Some h -> add to_remote (path, a, Some h)
-               | _ -> add remove_there path);
-              ok ()
-            end else match file, app, app_hash with
-              | None, None, _ -> delete_entry base path; changed := true; ok ()
-              | None, Some a, h -> add to_remote (path, a, h); ok () (* edited here, deleted there: kept *)
-              | Some f, _, _ ->
-                let* got = read f in
-                (match app, app_hash with
-                 | None, _ -> add to_project (path, got, None) (* deleted here, edited there: kept *)
-                 | Some _, _ when same got -> keep got
-                 | Some a, h when first && Option.equal Js.Str.equal (Sync_link.prefer t.link) (Some (v "project")) ->
-                   add to_remote (path, a, h)
-                 | Some a, _ ->
-                   add to_project (path, got, app);
-                   if not first then begin
-                     add to_remote (conflict_name path, a, None);
-                     incr conflicts
-                   end);
-                ok () in
-          each rest
-        end in
+        let read f =
+          let* data = f.read () in
+          let* hash = hash_of data in
+          ok { data; hash; got_stamp = f.stamp } in
+        (* (there's contents: read when they changed) *)
+        let* got = match file with
+          | Some f when remote_changed -> Fut.map (Result.map Option.some) (read f)
+          | _ -> ok None in
+        let same = match got, app_hash, file with
+          | Some got, Some h, _ -> Js.Str.equal got.hash h
+          | _, None, None -> true
+          | _ -> false in
+        let here = { Merge3.changed = app_changed; present = Option.is_some app }
+        and there = { Merge3.changed = remote_changed; present = Option.is_some file } in
+        let prefer_here = Option.equal Js.Str.equal (Sync_link.prefer t.link) (Some (v "project")) in
+        (match Merge3.decide ~first ~prefer_here ~here ~there ~same, got with
+         | Nothing, _ -> ()
+         | Record, Some got -> set_entry base path got.hash got.got_stamp; changed := true
+         | Record, None -> delete_entry base path; changed := true
+         | Take_there, Some got -> add to_project (path, got, app)
+         | Take_there, None -> add remove_here path
+         | Take_here, _ ->
+           (match app with
+            | Some a -> add to_remote (path, a, app_hash)
+            | None -> add remove_there path)
+         | Conflict, Some got ->
+           add to_project (path, got, app);
+           add to_remote (conflict_name path, Option.get app, None);
+           incr conflicts
+         | Conflict, None -> assert false (* (there is present) *));
+        each rest in
   let* () = each paths in
   let to_project = List.rev !to_project and remove_here = List.rev !remove_here in
   let to_remote = List.rev !to_remote and remove_there = List.rev !remove_there in
