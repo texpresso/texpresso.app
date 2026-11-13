@@ -26,10 +26,7 @@ let save_kept () =
 
 let same_bytes a b =
   match a, b with
-  | Some a, Some b ->
-    let n = Tarray.length a in
-    n = Tarray.length b
-    && (let rec from i = i >= n || (Js.byte a i = Js.byte b i && from (i + 1)) in from 0)
+  | Some a, Some b -> Uint8.equal a b
   | _ -> false
 
 (* TeX's version of a file of the project differs from it (the file list

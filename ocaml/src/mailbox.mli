@@ -62,10 +62,6 @@ val forget : t -> unit
 val destroy : t -> unit
 (** Stop listening and polling. *)
 
-val unbase64url : Jstr.t -> Brr.Tarray.uint8
-(** The bytes of base64url text (raises an exception of JavaScript when it
-    is not). *)
-
 val api : t Mailbox_protocol.api
 (** The same, for JavaScript ([Mailbox_protocol.export]: the tests of the
     mailbox, through app/ui/mailbox.js). *)

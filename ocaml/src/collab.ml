@@ -40,9 +40,9 @@ let less a b =
 (* -----------------------------------------------------------
    Links
    ----------------------------------------------------------- *)
-let base64url = Dropbox.base64url
-let unbase64url = Mailbox.unbase64url
-let random n = Dropbox.random_bytes n
+let base64url = Base64url.encode
+let unbase64url = Base64url.decode
+let random n = Js_crypto.random_bytes n
 
 let new_share () : Share.t =
   let room = base64url (random 16) in
@@ -218,14 +218,7 @@ let channel_open (p : peer) = match p.channel with Some c -> Webrtc.Data_channel
 
 let count t = List.length (List.filter (fun (_, p) -> channel_open p) t.peers)
 
-let concat chunks =
-  match chunks with
-  | [ c ] -> c
-  | _ ->
-    let n = List.fold_left (fun n c -> n + Tarray.length c) 0 chunks in
-    let result = Tarray.create Tarray.Uint8 n in
-    ignore (List.fold_left (fun at c -> Tarray.set_tarray result ~dst:at c; at + Tarray.length c) 0 chunks);
-    result
+let concat = Uint8.concat
 
 let awareness_message t clients =
   let enc = Yjs.Encoder.create () in
@@ -452,10 +445,7 @@ let destroy_provider t : unit Fut.or_error =
 (* -----------------------------------------------------------
    A shared project: the project and its Yjs document, kept the same
    ----------------------------------------------------------- *)
-let same_bytes (a : Tarray.uint8) (b : Tarray.uint8) =
-  let n = Tarray.length a in
-  n = Tarray.length b
-  && (let rec from i = i >= n || (Js.byte a i = Js.byte b i && from (i + 1)) in from 0)
+let same_bytes = Uint8.equal
 
 (* Change a Y.Text into a text, by replacing only what differs *)
 let set_text ytext text =

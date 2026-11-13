@@ -30,16 +30,8 @@ let subtle () = Brr_webcrypto.(Crypto.subtle Crypto.crypto)
 let uint8 b = Tarray.of_buffer Tarray.Uint8 b
 let bytes a = Tarray.to_bigarray1 a (* (to set them) *)
 
-let unbase64url s =
-  let s = Jstr.concat ~sep:(v "+") (Jstr.cuts ~sep:(v "-") s) in
-  let s = Jstr.concat ~sep:(v "/") (Jstr.cuts ~sep:(v "_") s) in
-  let bin = Base64.data_to_binary_jstr (Js_error.get (Base64.decode s)) in
-  let n = Js.Str.length bin in
-  let a = Tarray.create Tarray.Uint8 n in
-  let b = bytes a in
-  for i = 0 to n - 1 do Bigarray.Array1.set b i (Js.Str.code_at bin i) done;
-  a
-let base64url = Dropbox.base64url
+let unbase64url = Base64url.decode
+let base64url = Base64url.encode
 
 (* Keys of the room, from the key of the link (HKDF-SHA256): token, AES key *)
 let room_keys key : (Jstr.t * Brr_webcrypto.Crypto_key.t) Fut.or_error =
@@ -187,11 +179,10 @@ let seal t (update : Tarray.uint8) : Tarray.uint8 Fut.or_error =
       | _ -> None)
       (Yjs_update.update_meta update) in
   let header = Js.encode (P.header_to_json (t.user ()) authors) in
-  let hn = Tarray.length header and un = Tarray.length update in
-  let body = Tarray.create Tarray.Uint8 (4 + hn + un) in
-  List.iteri (fun i shift -> Bigarray.Array1.set (bytes body) i ((hn lsr shift) land 255)) [ 24; 16; 8; 0 ];
-  Tarray.set_tarray body ~dst:4 header;
-  Tarray.set_tarray body ~dst:(4 + hn) update;
+  let hn = Tarray.length header in
+  let length = Tarray.create Tarray.Uint8 4 in
+  List.iteri (fun i shift -> Uint8.set length i ((hn lsr shift) land 255)) [ 24; 16; 8; 0 ];
+  let body = Uint8.concat [ length; header; update ] in
   let* packed = Js_error.guard (fun () -> Compression_streams.(compress Deflate_raw) body) in
   let version = if Tarray.length packed < Tarray.length body then 2 else 1 in
   let body = if version = 2 then packed else body in
@@ -205,10 +196,7 @@ let seal t (update : Tarray.uint8) : Tarray.uint8 Fut.or_error =
   let* cipher = Subtle_crypto.encrypt (subtle ())
       (Aes_gcm.params ~iv) aes plain in
   let cipher = uint8 cipher in
-  let entry = Tarray.create Tarray.Uint8 (12 + Tarray.length cipher) in
-  Tarray.set_tarray entry ~dst:0 iv;
-  Tarray.set_tarray entry ~dst:12 cipher;
-  ok entry
+  ok (Uint8.concat [ iv; cipher ])
 
 let open_entry t (entry : Tarray.uint8) : (P.header * Tarray.uint8) Fut.or_error =
   let open Brr_webcrypto in

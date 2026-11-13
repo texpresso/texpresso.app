@@ -40,13 +40,7 @@ let sleep ms = let fut, set = Fut.create () in ignore (G.set_timeout ~ms (fun ()
 let sleep_ok ms = Fut.map (fun () -> Ok ()) (sleep ms)
 let now = Js_date.now
 
-let base64url (bytes : Tarray.uint8) =
-  let b = Js_string.btoa (Js.latin1 bytes) in
-  let b = Jstr.concat ~sep:(v "-") (Jstr.cuts ~sep:(v "+") b) in
-  let b = Jstr.concat ~sep:(v "_") (Jstr.cuts ~sep:(v "/") b) in
-  let n = ref (Jstr.length b) in
-  while !n > 0 && Js.Str.code_at b (!n - 1) = Char.code '=' do decr n done;
-  Jstr.slice ~stop:!n b
+let base64url = Base64url.encode
 
 (* The account of this browser, as kept in the state store: { access,
    expires, refresh, name } (the tokens as Dropbox gave them) *)

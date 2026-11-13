@@ -234,9 +234,7 @@ let read_outputs s f =
     f path data
   done
 
-let same (a : bytes) (b : bytes) =
-  let n = Brr.Tarray.length a in
-  n = Brr.Tarray.length b && (let rec go i = i = n || (Js.byte a i = Js.byte b i && go (i + 1)) in go 0)
+let same = Uint8.equal
 
 (* The caches LuaTeX made, kept across sessions in a database of the worker
    (those of the fonts the archive does not have, luaotfload's names when it

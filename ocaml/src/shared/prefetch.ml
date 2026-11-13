@@ -138,7 +138,7 @@ let unhash_async bytes : bytes option Fut.or_error =
     let subtle = Brr_webcrypto.Crypto.(subtle crypto) in
     Fut.map (Result.map (fun digest ->
         let d = Brr.Tarray.of_buffer Brr.Tarray.Uint8 digest in
-        let hex = String.concat "" (List.init (Brr.Tarray.length d) (fun i -> Printf.sprintf "%02x" (Js.byte d i))) in
+        let hex = Uint8.hex d in
         if hex = to_string (Brr.Tarray.sub ~start:0 ~stop:(hash_line - 1) bytes) then Some data else None))
       (Brr_webcrypto.Subtle_crypto.digest subtle (Brr_webcrypto.Crypto_algo.v (Jstr.v "SHA-256")) data)
   end

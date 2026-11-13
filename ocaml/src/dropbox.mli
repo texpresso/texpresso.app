@@ -39,10 +39,3 @@ val remote : Jstr.t -> Sync.remote
 val dropbox_paths : Jstr.t -> Jstr.t list Fut.or_error
 (** The paths of a folder that are synced (for the first link). *)
 
-(** {1 For the other modules} *)
-
-val base64url : Brr.Tarray.uint8 -> Jstr.t
-(** Base64url, without padding. *)
-
-val random_bytes : int -> Brr.Tarray.uint8
-(** [crypto.getRandomValues] of n bytes. *)
