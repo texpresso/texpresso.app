@@ -27,6 +27,7 @@ type preview = {
   scale : unit -> float;
   mode : unit -> Brr.Json.t;
   set_mode : Brr.Json.t -> unit;
+  glyphs : int -> (int * (int * float * float) array) option; (* page (-1: of the overlay) → its index, code, x, baseline of its glyphs drawn last *)
 }
 
 (** The layout (texpresso.layout()). *)
