@@ -346,6 +346,21 @@ let list () : Idb.value list Fut.or_error =
   | Some tx -> Idb.await (Idb.get_all (store tx "projects"))
   | None -> ok []
 
+module Listed = struct
+  type t = { id : Jstr.t; name : Jstr.t; engine : Jstr.t option; modified : float; share : Idb.value }
+end
+
+let listed () =
+  let* list = list () in
+  let text x = if V.is_none x then Jstr.empty else V.text x in
+  let of_record p : Listed.t =
+    { id = text (V.get p "id"); name = text (V.get p "name"); engine = V.string (V.get p "engine");
+      modified = V.to_float (V.get p "modified"); share = V.get p "share" } in
+  (* (NaN: as old as any) *)
+  let newer (a : Listed.t) (b : Listed.t) =
+    let d = b.modified -. a.modified in if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1 in
+  ok (List.stable_sort newer (List.map of_record list))
+
 (* A new project, with files given as (path, bytes): its id *)
 let create_raw ?(share = V.null) ?bundle ?engine name entries : Jstr.t Fut.or_error =
   (* (undefined: the default) *)

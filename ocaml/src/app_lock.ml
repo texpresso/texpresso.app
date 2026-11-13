@@ -22,19 +22,13 @@ let hidden = El.Prop.hidden
 
 (* Rather than taking this project from the other tab, another one *)
 let lock_others () : unit Fut.or_error =
-  let* list = Project.list () in
-  let id = Idb.Value.of_jstr (project ()).id in
-  let list = List.filter (fun p -> not (Idb.Value.equal (Idb.Value.get p "id") id)) list in
-  let modified p = Idb.Value.to_float (Idb.Value.get p "modified") in
-  let list = List.stable_sort (fun a b ->
-      let d = modified b -. modified a in
-      if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1) list in
+  let* list = Project.listed () in
+  let id = (project ()).id in
+  let list = List.filter (fun (p : Project.Listed.t) -> not (Js.Str.equal p.id id)) list in
   (* (new Option(name, id)) *)
   El.set_children (el "lock-project")
-    (List.map (fun p ->
-         let name = Idb.Value.text (Idb.Value.get p "name") in
-         El.option ~at:[ At.value (Idb.Value.text (Idb.Value.get p "id")) ]
-           (if Jstr.is_empty name then [] else [ El.txt name ])) list);
+    (List.map (fun (p : Project.Listed.t) ->
+         El.option ~at:[ At.value p.id ] (if Jstr.is_empty p.name then [] else [ El.txt p.name ])) list);
   El.set_prop hidden (List.is_empty list) (el "lock-open");
   El.set_prop hidden (List.is_empty list) (el "lock-project");
   Dom.set_text (Option.get (Dom.query (el "lock-others") "label"))

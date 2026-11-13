@@ -187,7 +187,15 @@ val set_engine : t -> Jstr.t -> unit Fut.or_error
 (** {1 All the projects} *)
 
 val list : unit -> Idb.value list Fut.or_error
-(** The records of the projects. *)
+(** The records of the projects *)
+
+(** A project as the list of projects has it *)
+module Listed : sig
+  type t = { id : Jstr.t; name : Jstr.t; engine : Jstr.t option; modified : float; share : Idb.value }
+end
+
+val listed : unit -> Listed.t list Fut.or_error
+(** The projects, the latest modified first *)
 
 val create :
   ?share:Idb.value -> ?bundle:Jstr.t -> ?engine:Jstr.t -> Jstr.t -> (Jstr.t * Idb.value) list -> Jstr.t Fut.or_error
