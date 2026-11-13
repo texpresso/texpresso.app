@@ -257,253 +257,281 @@ and edit t index record base_doc changes now =
           let abut u w = Float.abs (w.x0 -. u.x1) < 0.5 && Float.abs (w.baseline -. u.baseline) < 0.5 in
           let tagged = List.filter in_place (Array.to_list all) in
           if List.is_empty tagged then raise Cannot_edit;
-          let first = ref (List.hd tagged).n and last = ref (List.nth tagged (List.length tagged - 1)).n in
-          while ligature (get (!first - 1)) && abut all.(!first - 1) all.(!first) do decr first done;
-          while ligature (get (!last + 1)) && abut all.(!last) all.(!last + 1) do incr last done;
-          let g = Array.sub all !first (!last - !first + 1) in
-          let g0 = g.(0) in
-          if g0.off <> ba && not (ligature (Some g0)) then raise Cannot_edit;
-          if Array.exists (fun x -> (not (in_place x) && not (ligature (Some x))) || Float.abs (x.baseline -. g0.baseline) > 0.5) g then
-            raise Cannot_edit;
-          let word = g0.tagged.word in
-          let font = match font t g0.dfont with Some f -> f | None -> raise Cannot_edit in
-          if Array.exists (fun x -> not (Option.equal Fonts.equal_def x.dfont g0.dfont) || x.tagged.word <> word) g then
-            raise Cannot_edit;
-          (* the characters: their codes and advances, spaces as advances *)
-          let chars = Array.of_list (List.map (fun c ->
-              let cp = code_point c in
-              if cp = 32 then { space = true; ccode = 0; cadvance = int_of_float (round font.space); units = 1 }
-              else begin
-                let code = font.code cp in
-                if code = 0 then raise Cannot_edit;
-                { space = false; ccode = code; cadvance = int_of_float (round (font.advance code)); units = Js.Str.length c }
-              end)
-              (Array.to_list (Js.chars text))) in
-          (* In text, TeX makes one space of a run of them, none at the
-             start or the end of a line: the spaces after the first of a
-             run take no room, nor those of a run next to a space kept
-             outside the place (verbatim keeps them all) *)
-          if not (literal_spaces record base g0 p.a) then begin
-            let outside ch = ch < 0 || ch = 32 || ch = 10 || ch = 13 || ch = 9 in
-            let n = Array.length chars in
-            let i = ref 0 in
-            while !i < n do
-              if chars.(!i).space then begin
-                let j = ref !i in
-                while !j < n && chars.(!j).space do incr j done;
-                let touches = (!i = 0 && outside (at (p.a - 1))) || (!j = n && outside (at p.b)) in
-                for k = (if touches then !i else !i + 1) to !j - 1 do chars.(k).cadvance <- 0 done;
-                i := !j
-              end;
-              incr i
-            done
-          end;
-          p.glyphs <- g;
-          p.chars <- chars;
-          p.word <- word;
-          (* The characters before and after the change, the same in the
-             text before and now: their glyphs stay where TeX set them, with
-             the kerns and the glue between them; only those of the change
-             are set again. A glyph covers its character and the spaces
-             after it (to the next glyph); a ligature is always set again *)
-          let olds = Js.chars old and news = Js.chars text in
-          let lo = Array.length olds and ln = Array.length news in
-          let k = let rec go i = if i < lo && i < ln && Js.Str.equal olds.(i) news.(i) then go (i + 1) else i in go 0 in
-          let m = let rec go i = if i < lo - k && i < ln - k && Js.Str.equal olds.(lo - 1 - i) news.(ln - 1 - i)
-                    then go (i + 1) else i in go 0 in
-          let byte_of = Array.make (lo + 1) ba in
-          Array.iteri (fun i c -> byte_of.(i + 1) <- byte_of.(i) + (if base.ascii then 1 else Brr.Tarray.length (Js.encode c))) olds;
-          let char_of off = let rec go i = if i > lo then -1 else if byte_of.(i) = off then i else go (i + 1) in go 0 in
-          let n = Array.length g in
-          let ci = Array.map (fun x -> if in_place x then char_of x.off else -1) g in
-          let end_ i = if i + 1 >= n then lo else if ci.(i + 1) > ci.(i) then ci.(i + 1) else ci.(i) + 1 in
-          let np = let rec go i =
-                     if i < n && ci.(i) >= 0 && (if i = 0 then ci.(0) = 0 else ci.(i) > ci.(i - 1)) && end_ i <= k
-                     then go (i + 1) else i in go 0 in
-          let ns = let rec go j = let i = n - 1 - j in
-                     if i >= np && ci.(i) >= 0 && ci.(i) >= lo - m && (i = n - 1 || ci.(i + 1) > ci.(i)) then go (j + 1) else j in
-            go 0 in
-          let kp = if np > 0 then end_ (np - 1) else 0 and ks = if ns > 0 then ci.(n - ns) else lo in
-          let mid_end = ln - (lo - ks) in
-          let extent = (g.(Array.length g - 1).x1 -. g0.x0) /. s in
-          if (np = 0 && ns = 0) || ks < kp || mid_end < kp then begin
-            (* the moves between the glyphs replaced (glue, kerns): undone *)
-            if not word then begin
-              let widths = Array.fold_left (fun w x -> w +. x.tagged.dwidth) 0. g in
-              let rest = round (extent -. widths) in
-              let ops = ref [] and count = ref 0 and last = ref None and kerns = ref 0 in
-              p.starts <- Array.map (fun ch ->
-                  (match !last with
-                   | Some l when not ch.space ->
-                     let k = int_of_float (round (font.kern l ch.ccode)) in
-                     if k <> 0 then begin
-                       let op = right4 :: s32 k in
-                       ops := List.rev_append op !ops; count := !count + List.length op; kerns := !kerns + k
-                     end
-                   | _ -> ());
-                  last := if ch.space then None else Some ch.ccode;
-                  let start = !count in
-                  let op = if ch.space then right4 :: s32 ch.cadvance else set_char ch.ccode in
-                  ops := List.rev_append op !ops;
-                  count := !count + List.length op;
-                  start)
-                  chars;
-              if rest <> 0. && not (Float.is_nan rest) then begin
-                let op = right4 :: s32 (- (int_of_float rest)) in
-                ops := List.rev_append op !ops;
-                count := !count + List.length op
-              end;
-              Array.iter (fun x -> cuts := (x.pos, x.dend, []) :: !cuts) g;
-              cuts := (g0.pos, g0.pos, List.rev !ops) :: !cuts;
-              p.ins <- g0.pos;
-              p.nops <- !count;
-              p.delta <- Array.fold_left (fun w ch -> w + ch.cadvance) !kerns chars - int_of_float (round extent)
-            end else begin
-              (* the operations of the words: all their glyphs replaced *)
-              let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
-              let words = List.map (Xdv.read_glyphs record.bytes) positions in
-              if List.exists Option.is_none words then raise Cannot_edit;
-              let words = List.map Option.get words in
-              if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
-              let rest = round (extent -. float (List.fold_left (fun w (op : Xdv.glyphs) -> w + op.width) 0 words)) in
-              let dx = ref [] and ids = ref [] and x = ref 0 and count = ref 0 and last = ref None in
-              p.glyph <- Array.map (fun ch ->
-                  let i = if ch.space then -1 else !count in
-                  (match !last with
-                   | Some l when not ch.space -> x := !x + int_of_float (round (font.kern l ch.ccode))
-                   | _ -> ());
-                  last := if ch.space then None else Some ch.ccode;
-                  if not ch.space then begin dx := !x :: !dx; ids := ch.ccode :: !ids; incr count end;
-                  x := !x + ch.cadvance;
-                  i)
-                  chars;
-              let dx = List.rev !dx in
-              let bytes = write_glyphs !x dx (List.map (fun _ -> 0) dx) (List.rev !ids) in
-              let bytes = if rest <> 0. && not (Float.is_nan rest) then bytes @ (right4 :: s32 (- (int_of_float rest))) else bytes in
-              List.iteri (fun i (w : Xdv.glyphs) -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words;
-              p.delta <- !x - int_of_float (round extent)
-            end;
-          end else begin
-            (* where things are, in DVI units from the first glyph *)
-            let ix x = int_of_float (round x) in
-            let rel x = ix ((x.x0 -. g0.x0) /. s) in
-            let advance x = if word then ix ((x.x1 -. x.x0) /. s) else ix x.tagged.dwidth in
-            let extent_i = ix extent in
-            let space = ix (line_space record base g0 font s) in
-            (* the kerning of a pair of codes; whether glyphs i < j were
-               of one word (no space between them in the text before) *)
-            let kern a b = ix (font.kern a b) in
-            let joined i j = ci.(i) >= 0 && ci.(j) >= 0
-                             && (let rec go c = c >= ci.(j) || (not (Js.Str.equal olds.(c) (v " ")) && go (c + 1)) in go ci.(i)) in
-            let first_new = if kp < mid_end && not chars.(kp).space then Some chars.(kp).ccode else None in
-            (* the change starts where its first character was, kerned
-               with the glyph before rather than the one it replaces *)
-            let x_mid = if np < n && ci.(np) = kp then rel g.(np)
-              else if np > 0 then rel g.(np - 1) + advance g.(np - 1) else 0 in
-            let x_mid = match first_new with
-              | Some c when np > 0 ->
-                let prev = g.(np - 1) in
-                x_mid + kern prev.tagged.code c - (if np < n && joined (np - 1) np then kern prev.tagged.code g.(np).tagged.code else 0)
-              | _ -> x_mid in
-            (* the kerning after the last character of the change *)
-            let kern_after last = match last with
-              | Some l when ns > 0 -> kern l g.(n - ns).tagged.code
-              | _ -> 0 in
-            let x_suffix = if ns > 0 then rel g.(n - ns) else extent_i in
-            let shift = ln - lo in
-            (* the characters a glyph kept covers (but spaces) *)
-            let cover j f = let c0 = ci.(j) in
-              for c = c0 to end_ j - 1 do
-                let c' = if j >= n - ns then c + shift else c in
-                if c = c0 || not chars.(c').space then f c' done in
-            if word then begin
-              (* one operation of glyphs, as before, its glyphs kept at their
-                 places (and heights), the suffix's moved by the change *)
-              let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
-              let words = List.map (Xdv.read_glyphs record.bytes) positions in
-              if List.exists Option.is_none words then raise Cannot_edit;
-              let words = List.map Option.get words in
-              if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
-              let dy_of x = match List.find_opt (fun (w : Xdv.glyphs) -> w.gpos = x.pos) words with
-                | Some w when x.tagged.index < Array.length w.dy -> w.dy.(x.tagged.index)
-                | _ -> 0 in
-              let dx = ref [] and dy = ref [] and ids = ref [] and count = ref 0 in
-              let glyph = Array.make ln (-1) in
-              let add xx yy id = dx := xx :: !dx; dy := yy :: !dy; ids := id :: !ids; incr count in
-              for j = 0 to np - 1 do
-                let x = g.(j) in
-                cover j (fun c -> glyph.(c) <- !count);
-                add (rel x) (dy_of x) x.tagged.code
-              done;
-              let x = ref x_mid and last = ref None in
-              for i = kp to mid_end - 1 do
-                let ch = chars.(i) in
-                if ch.space then begin x := !x + (if ch.cadvance > 0 then space else 0); last := None end
+          (* A macro may set the text more than once (#1#1): a copy starts
+             again where the offsets go back; each is edited (the caret in
+             the first) *)
+          let copies =
+            List.rev_map List.rev
+              (List.fold_left (fun acc x -> match acc with
+                   | (y :: _ as c) :: rest when x.off > y.off -> (x :: c) :: rest
+                   | _ -> [ x ] :: acc) [] tagged) in
+          (* (copies next to each other, #1#1: one word, its text repeated) *)
+          let last_of c = List.nth c (List.length c - 1) in
+          let groups =
+            List.rev_map List.rev
+              (List.fold_left (fun acc c -> match acc with
+                   | (d :: _ as group) :: rest when abut (last_of d) (List.hd c) -> (c :: group) :: rest
+                   | _ -> [ c ] :: acc) [] copies) in
+          let lo1 = Array.length (Js.chars old) in
+          List.iteri (fun gi group ->
+            let p = if gi = 0 then p else { p with glyphs = [||]; chars = [||]; starts = [||]; nops = 0; glyph = [||];
+                                                   kept = [||]; ins = 0; delta = 0 } in
+            let r = List.length group in
+            let repeat x = if r = 1 then x else Jstr.concat (List.init r (fun _ -> x)) in
+            let old = repeat old and text = repeat text in
+            let tagged = List.concat group in
+            (* the copy of a glyph of the group, by its number *)
+            let copy_of = Js.Ints.create 16 in
+            List.iteri (fun i c -> List.iter (fun x -> Js.Ints.replace copy_of x.n i) c) group;
+            let copy x = Option.value (Js.Ints.find_opt copy_of x.n) ~default:0 in
+            let first = ref (List.hd tagged).n and last = ref (List.nth tagged (List.length tagged - 1)).n in
+            while ligature (get (!first - 1)) && abut all.(!first - 1) all.(!first) do decr first done;
+            while ligature (get (!last + 1)) && abut all.(!last) all.(!last + 1) do incr last done;
+            let g = Array.sub all !first (!last - !first + 1) in
+            let g0 = g.(0) in
+            if g0.off <> ba && not (ligature (Some g0)) then raise Cannot_edit;
+            if Array.exists (fun x -> (not (in_place x) && not (ligature (Some x))) || Float.abs (x.baseline -. g0.baseline) > 0.5) g then
+              raise Cannot_edit;
+            let word = g0.tagged.word in
+            let font = match font t g0.dfont with Some f -> f | None -> raise Cannot_edit in
+            if Array.exists (fun x -> not (Option.equal Fonts.equal_def x.dfont g0.dfont) || x.tagged.word <> word) g then
+              raise Cannot_edit;
+            (* the characters: their codes and advances, spaces as advances *)
+            let chars = Array.of_list (List.map (fun c ->
+                let cp = code_point c in
+                if cp = 32 then { space = true; ccode = 0; cadvance = int_of_float (round font.space); units = 1 }
                 else begin
-                  Option.iter (fun l -> x := !x + kern l ch.ccode) !last;
-                  glyph.(i) <- !count; add !x 0 ch.ccode; x := !x + ch.cadvance; last := Some ch.ccode
-                end
-              done;
-              x := !x + kern_after !last;
-              let delta = !x - x_suffix in
-              for j = n - ns to n - 1 do
-                let x = g.(j) in
-                cover j (fun c -> glyph.(c) <- !count);
-                add (rel x + delta) (dy_of x) x.tagged.code
-              done;
-              p.glyph <- glyph;
-              p.delta <- delta;
-              let bytes = write_glyphs (extent_i + delta) (List.rev !dx) (List.rev !dy) (List.rev !ids) in
-              let rest = round (extent -. float (List.fold_left (fun w (op : Xdv.glyphs) -> w + op.width) 0 words)) in
-              let bytes = if rest <> 0. && not (Float.is_nan rest) then bytes @ (right4 :: s32 (- (int_of_float rest))) else bytes in
-              List.iteri (fun i (w : Xdv.glyphs) -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words
+                  let code = font.code cp in
+                  if code = 0 then raise Cannot_edit;
+                  { space = false; ccode = code; cadvance = int_of_float (round (font.advance code)); units = Js.Str.length c }
+                end)
+                (Array.to_list (Js.chars text))) in
+            (* In text, TeX makes one space of a run of them, none at the
+               start or the end of a line: the spaces after the first of a
+               run take no room, nor those of a run next to a space kept
+               outside the place (verbatim keeps them all) *)
+            if not (literal_spaces record base g0 p.a) then begin
+              let outside ch = ch < 0 || ch = 32 || ch = 10 || ch = 13 || ch = 9 in
+              let n = Array.length chars in
+              let i = ref 0 in
+              while !i < n do
+                if chars.(!i).space then begin
+                  let j = ref !i in
+                  while !j < n && chars.(!j).space do incr j done;
+                  let touches = (!i = 0 && outside (at (p.a - 1))) || (!j = n && outside (at p.b)) in
+                  for k = (if touches then !i else !i + 1) to !j - 1 do chars.(k).cadvance <- 0 done;
+                  i := !j
+                end;
+                incr i
+              done
+            end;
+            p.glyphs <- g;
+            p.chars <- chars;
+            p.word <- word;
+            (* The characters before and after the change, the same in the
+               text before and now: their glyphs stay where TeX set them, with
+               the kerns and the glue between them; only those of the change
+               are set again. A glyph covers its character and the spaces
+               after it (to the next glyph); a ligature is always set again *)
+            let olds = Js.chars old and news = Js.chars text in
+            let lo = Array.length olds and ln = Array.length news in
+            let k = let rec go i = if i < lo && i < ln && Js.Str.equal olds.(i) news.(i) then go (i + 1) else i in go 0 in
+            let m = let rec go i = if i < lo - k && i < ln - k && Js.Str.equal olds.(lo - 1 - i) news.(ln - 1 - i)
+                      then go (i + 1) else i in go 0 in
+            let byte_of = Array.make (lo + 1) ba in
+            Array.iteri (fun i c -> byte_of.(i + 1) <- byte_of.(i) + (if base.ascii then 1 else Brr.Tarray.length (Js.encode c))) olds;
+            let char_of off = let rec go i = if i > lo then -1 else if byte_of.(i) = off then i else go (i + 1) in go 0 in
+            let n = Array.length g in
+            let ci = Array.map (fun x -> if in_place x then (match char_of x.off with -1 -> -1 | c -> c + copy x * lo1) else -1) g in
+            let end_ i = if i + 1 >= n then lo else if ci.(i + 1) > ci.(i) then ci.(i + 1) else ci.(i) + 1 in
+            let np = let rec go i =
+                       if i < n && ci.(i) >= 0 && (if i = 0 then ci.(0) = 0 else ci.(i) > ci.(i - 1)) && end_ i <= k
+                       then go (i + 1) else i in go 0 in
+            let ns = let rec go j = let i = n - 1 - j in
+                       if i >= np && ci.(i) >= 0 && ci.(i) >= lo - m && (i = n - 1 || ci.(i + 1) > ci.(i)) then go (j + 1) else j in
+              go 0 in
+            let kp = if np > 0 then end_ (np - 1) else 0 and ks = if ns > 0 then ci.(n - ns) else lo in
+            let mid_end = ln - (lo - ks) in
+            let extent = (g.(Array.length g - 1).x1 -. g0.x0) /. s in
+            if (np = 0 && ns = 0) || ks < kp || mid_end < kp then begin
+              (* the moves between the glyphs replaced (glue, kerns): undone *)
+              if not word then begin
+                let widths = Array.fold_left (fun w x -> w +. x.tagged.dwidth) 0. g in
+                let rest = round (extent -. widths) in
+                let ops = ref [] and count = ref 0 and last = ref None and kerns = ref 0 in
+                p.starts <- Array.map (fun ch ->
+                    (match !last with
+                     | Some l when not ch.space ->
+                       let k = int_of_float (round (font.kern l ch.ccode)) in
+                       if k <> 0 then begin
+                         let op = right4 :: s32 k in
+                         ops := List.rev_append op !ops; count := !count + List.length op; kerns := !kerns + k
+                       end
+                     | _ -> ());
+                    last := if ch.space then None else Some ch.ccode;
+                    let start = !count in
+                    let op = if ch.space then right4 :: s32 ch.cadvance else set_char ch.ccode in
+                    ops := List.rev_append op !ops;
+                    count := !count + List.length op;
+                    start)
+                    chars;
+                if rest <> 0. && not (Float.is_nan rest) then begin
+                  let op = right4 :: s32 (- (int_of_float rest)) in
+                  ops := List.rev_append op !ops;
+                  count := !count + List.length op
+                end;
+                Array.iter (fun x -> cuts := (x.pos, x.dend, []) :: !cuts) g;
+                cuts := (g0.pos, g0.pos, List.rev !ops) :: !cuts;
+                p.ins <- g0.pos;
+                p.nops <- !count;
+                p.delta <- Array.fold_left (fun w ch -> w + ch.cadvance) !kerns chars - int_of_float (round extent)
+              end else begin
+                (* the operations of the words: all their glyphs replaced *)
+                let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
+                let words = List.map (Xdv.read_glyphs record.bytes) positions in
+                if List.exists Option.is_none words then raise Cannot_edit;
+                let words = List.map Option.get words in
+                if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
+                let rest = round (extent -. float (List.fold_left (fun w (op : Xdv.glyphs) -> w + op.width) 0 words)) in
+                let dx = ref [] and ids = ref [] and x = ref 0 and count = ref 0 and last = ref None in
+                p.glyph <- Array.map (fun ch ->
+                    let i = if ch.space then -1 else !count in
+                    (match !last with
+                     | Some l when not ch.space -> x := !x + int_of_float (round (font.kern l ch.ccode))
+                     | _ -> ());
+                    last := if ch.space then None else Some ch.ccode;
+                    if not ch.space then begin dx := !x :: !dx; ids := ch.ccode :: !ids; incr count end;
+                    x := !x + ch.cadvance;
+                    i)
+                    chars;
+                let dx = List.rev !dx in
+                let bytes = write_glyphs !x dx (List.map (fun _ -> 0) dx) (List.rev !ids) in
+                let bytes = if rest <> 0. && not (Float.is_nan rest) then bytes @ (right4 :: s32 (- (int_of_float rest))) else bytes in
+                List.iteri (fun i (w : Xdv.glyphs) -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words;
+                p.delta <- !x - int_of_float (round extent)
+              end;
             end else begin
-              (* the prefix and the suffix as they are (their bytes); the
-                 glyphs of the change cut, its characters where the first
-                 was, then a move undoing those kept among the glyphs cut *)
-              let mid = Array.sub g np (n - ns - np) in
-              let ins, x_ins =
-                if Array.length mid > 0 then mid.(0).pos, rel mid.(0)
-                else if ns > 0 then g.(n - ns).pos, x_suffix
-                else let l = g.(n - 1) in l.dend, rel l + advance l in
-              let kept_moves = x_suffix - x_ins - Array.fold_left (fun w x -> w + advance x) 0 mid in
-              let kept = Array.make ln (-1) in
-              for j = 0 to np - 1 do cover j (fun c -> kept.(c) <- g.(j).pos) done;
-              for j = n - ns to n - 1 do cover j (fun c -> kept.(c) <- g.(j).pos) done;
-              let ops = ref [] and count = ref 0 in
-              let emit op = ops := List.rev_append op !ops; count := !count + List.length op in
-              if x_mid <> x_ins then emit (right4 :: s32 (x_mid - x_ins));
-              let starts = Array.make ln 0 and w = ref 0 and last = ref None in
-              for i = kp to mid_end - 1 do
-                let ch = chars.(i) in
-                if ch.space then begin
-                  starts.(i) <- !count;
-                  let a = if ch.cadvance > 0 then space else 0 in
-                  emit (right4 :: s32 a); w := !w + a; last := None
-                end else begin
-                  (match !last with
-                   | Some l -> let k = kern l ch.ccode in if k <> 0 then begin emit (right4 :: s32 k); w := !w + k end
-                   | None -> ());
-                  starts.(i) <- !count;
-                  emit (set_char ch.ccode); w := !w + ch.cadvance; last := Some ch.ccode
-                end
-              done;
-              let k = kern_after !last in
-              if k <> 0 then begin emit (right4 :: s32 k); w := !w + k end;
-              (* (after: the suffix where the change ends, past the moves
-                 kept among the glyphs cut) *)
-              let back = if Array.length mid > 0 then - kept_moves else 0 in
-              if back <> 0 then emit (right4 :: s32 back);
-              Array.iter (fun x -> cuts := (x.pos, x.dend, []) :: !cuts) mid;
-              cuts := (ins, ins, List.rev !ops) :: !cuts;
-              p.starts <- starts;
-              p.kept <- kept;
-              p.ins <- ins;
-              p.nops <- !count;
-              p.delta <- x_mid + !w - x_suffix
-            end
-          end;
-          edited := p :: !edited
+              (* where things are, in DVI units from the first glyph *)
+              let ix x = int_of_float (round x) in
+              let rel x = ix ((x.x0 -. g0.x0) /. s) in
+              let advance x = if word then ix ((x.x1 -. x.x0) /. s) else ix x.tagged.dwidth in
+              let extent_i = ix extent in
+              let space = ix (line_space record base g0 font s) in
+              (* the kerning of a pair of codes; whether glyphs i < j were
+                 of one word (no space between them in the text before) *)
+              let kern a b = ix (font.kern a b) in
+              let joined i j = ci.(i) >= 0 && ci.(j) >= 0
+                               && (let rec go c = c >= ci.(j) || (not (Js.Str.equal olds.(c) (v " ")) && go (c + 1)) in go ci.(i)) in
+              let first_new = if kp < mid_end && not chars.(kp).space then Some chars.(kp).ccode else None in
+              (* the change starts where its first character was, kerned
+                 with the glyph before rather than the one it replaces *)
+              let x_mid = if np < n && ci.(np) = kp then rel g.(np)
+                else if np > 0 then rel g.(np - 1) + advance g.(np - 1) else 0 in
+              let x_mid = match first_new with
+                | Some c when np > 0 ->
+                  let prev = g.(np - 1) in
+                  x_mid + kern prev.tagged.code c - (if np < n && joined (np - 1) np then kern prev.tagged.code g.(np).tagged.code else 0)
+                | _ -> x_mid in
+              (* the kerning after the last character of the change *)
+              let kern_after last = match last with
+                | Some l when ns > 0 -> kern l g.(n - ns).tagged.code
+                | _ -> 0 in
+              let x_suffix = if ns > 0 then rel g.(n - ns) else extent_i in
+              let shift = ln - lo in
+              (* the characters a glyph kept covers (but spaces) *)
+              let cover j f = let c0 = ci.(j) in
+                for c = c0 to end_ j - 1 do
+                  let c' = if j >= n - ns then c + shift else c in
+                  if c = c0 || not chars.(c').space then f c' done in
+              if word then begin
+                (* one operation of glyphs, as before, its glyphs kept at their
+                   places (and heights), the suffix's moved by the change *)
+                let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
+                let words = List.map (Xdv.read_glyphs record.bytes) positions in
+                if List.exists Option.is_none words then raise Cannot_edit;
+                let words = List.map Option.get words in
+                if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
+                let dy_of x = match List.find_opt (fun (w : Xdv.glyphs) -> w.gpos = x.pos) words with
+                  | Some w when x.tagged.index < Array.length w.dy -> w.dy.(x.tagged.index)
+                  | _ -> 0 in
+                let dx = ref [] and dy = ref [] and ids = ref [] and count = ref 0 in
+                let glyph = Array.make ln (-1) in
+                let add xx yy id = dx := xx :: !dx; dy := yy :: !dy; ids := id :: !ids; incr count in
+                for j = 0 to np - 1 do
+                  let x = g.(j) in
+                  cover j (fun c -> glyph.(c) <- !count);
+                  add (rel x) (dy_of x) x.tagged.code
+                done;
+                let x = ref x_mid and last = ref None in
+                for i = kp to mid_end - 1 do
+                  let ch = chars.(i) in
+                  if ch.space then begin x := !x + (if ch.cadvance > 0 then space else 0); last := None end
+                  else begin
+                    Option.iter (fun l -> x := !x + kern l ch.ccode) !last;
+                    glyph.(i) <- !count; add !x 0 ch.ccode; x := !x + ch.cadvance; last := Some ch.ccode
+                  end
+                done;
+                x := !x + kern_after !last;
+                let delta = !x - x_suffix in
+                for j = n - ns to n - 1 do
+                  let x = g.(j) in
+                  cover j (fun c -> glyph.(c) <- !count);
+                  add (rel x + delta) (dy_of x) x.tagged.code
+                done;
+                p.glyph <- glyph;
+                p.delta <- delta;
+                let bytes = write_glyphs (extent_i + delta) (List.rev !dx) (List.rev !dy) (List.rev !ids) in
+                let rest = round (extent -. float (List.fold_left (fun w (op : Xdv.glyphs) -> w + op.width) 0 words)) in
+                let bytes = if rest <> 0. && not (Float.is_nan rest) then bytes @ (right4 :: s32 (- (int_of_float rest))) else bytes in
+                List.iteri (fun i (w : Xdv.glyphs) -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words
+              end else begin
+                (* the prefix and the suffix as they are (their bytes); the
+                   glyphs of the change cut, its characters where the first
+                   was, then a move undoing those kept among the glyphs cut *)
+                let mid = Array.sub g np (n - ns - np) in
+                let ins, x_ins =
+                  if Array.length mid > 0 then mid.(0).pos, rel mid.(0)
+                  else if ns > 0 then g.(n - ns).pos, x_suffix
+                  else let l = g.(n - 1) in l.dend, rel l + advance l in
+                let kept_moves = x_suffix - x_ins - Array.fold_left (fun w x -> w + advance x) 0 mid in
+                let kept = Array.make ln (-1) in
+                for j = 0 to np - 1 do cover j (fun c -> kept.(c) <- g.(j).pos) done;
+                for j = n - ns to n - 1 do cover j (fun c -> kept.(c) <- g.(j).pos) done;
+                let ops = ref [] and count = ref 0 in
+                let emit op = ops := List.rev_append op !ops; count := !count + List.length op in
+                if x_mid <> x_ins then emit (right4 :: s32 (x_mid - x_ins));
+                let starts = Array.make ln 0 and w = ref 0 and last = ref None in
+                for i = kp to mid_end - 1 do
+                  let ch = chars.(i) in
+                  if ch.space then begin
+                    starts.(i) <- !count;
+                    let a = if ch.cadvance > 0 then space else 0 in
+                    emit (right4 :: s32 a); w := !w + a; last := None
+                  end else begin
+                    (match !last with
+                     | Some l -> let k = kern l ch.ccode in if k <> 0 then begin emit (right4 :: s32 k); w := !w + k end
+                     | None -> ());
+                    starts.(i) <- !count;
+                    emit (set_char ch.ccode); w := !w + ch.cadvance; last := Some ch.ccode
+                  end
+                done;
+                let k = kern_after !last in
+                if k <> 0 then begin emit (right4 :: s32 k); w := !w + k end;
+                (* (after: the suffix where the change ends, past the moves
+                   kept among the glyphs cut) *)
+                let back = if Array.length mid > 0 then - kept_moves else 0 in
+                if back <> 0 then emit (right4 :: s32 back);
+                Array.iter (fun x -> cuts := (x.pos, x.dend, []) :: !cuts) mid;
+                cuts := (ins, ins, List.rev !ops) :: !cuts;
+                p.starts <- starts;
+                p.kept <- kept;
+                p.ins <- ins;
+                p.nops <- !count;
+                p.delta <- x_mid + !w - x_suffix
+              end
+            end;
+            edited := p :: !edited)
+            groups
         end)
       places;
     let edited = List.rev !edited in
