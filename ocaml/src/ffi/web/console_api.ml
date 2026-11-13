@@ -135,11 +135,12 @@ let preview_js p =
   o
 
 (* A question of the console: its fields as they are (kind, line, column
-   as integers) *)
+   as integers); Invalid_argument without a kind (of tex_query) or a path *)
 let question q : Engine_messages.Page.question =
   let get k = Jv.get q k in
   let opt k f = let x = get k in if Jv.is_undefined x then None else Some (f x) in
-  { kind = Jv.to_int (get "kind"); path = Jv.to_jstr (get "path"); line = Jv.to_int (get "line");
+  if not (Jv.is_some (get "kind") && Jv.is_some (get "path")) then invalid_arg "question";
+  { kind = Engine_messages.Page.kind_of_number (Jv.to_int (get "kind")); path = Jv.to_jstr (get "path"); line = Jv.to_int (get "line");
     column = Jv.to_int (get "column"); arg = opt "arg" Jv.to_jstr; flag = opt "flag" Jv.to_int }
 
 (* A problem as the problems pane had it in JavaScript *)
@@ -207,7 +208,9 @@ let register a =
           Jv.of_list Jv.of_int (if Js.truthy path then a.pages_showing (Jv.to_jstr path) (Jv.to_int l0) (Jv.to_int l1) else []));
       "showInPreview", thunk (fun () -> Jv.of_bool (a.show_in_preview ()));
       "askEngine", Jv.callback ~arity:1 (fun q ->
-          value_promise (Fut.map (Js.nullable (Jv.of_list Jv.of_jstr)) (a.ask_engine (question q))));
+          (* (a kind tex_query does not have: no answer, as from the engine) *)
+          let answer = match question q with q -> a.ask_engine q | exception Invalid_argument _ -> Fut.return None in
+          value_promise (Fut.map (Js.nullable (Jv.of_list Jv.of_jstr)) answer));
       "goToDefinition", Jv.callback ~arity:1 (fun pos ->
           undefined_promise (Fut.map Result.ok (a.go_to_definition (opt_int pos))));
       "goBack", thunk (fun () -> Jv.of_bool (a.go_back ()));

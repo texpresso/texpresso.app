@@ -111,7 +111,8 @@ let send_patches () =
           let edits = List.mapi (fun i (_, _, text) -> offsets.(2 * i), offsets.(2 * i + 1), text) ranges in
           let version = next_version () in
           Edits.patch sent_edits path version edits;
-          Engine_requests.patch (Option.get !worker) ~path ~version edits;
+          Engine_messages.Page.post (Option.get !worker)
+            (Patch { path = Jstr.to_string path; edits; version = Some version });
           sent_text.doc <- Cm.State.doc state;
           sent_text.changes <- None;
           Option.iter (fun o -> Overlay.sent o path (Cm.State.doc state) version) !the_overlay;
@@ -140,7 +141,7 @@ let send_cursor () =
        after *)
     let ascii = match sent_text_find path with Some s -> s.ascii | None -> false in
     let offset = List.hd (byte_offsets (Cm.State.doc state) [ head ] ascii) in
-    Engine_requests.cursor worker ~path ~offset
+    Engine_messages.Page.post worker (Cursor { path = Jstr.to_string path; offset })
   | _ -> ()
 
 (* The frames and the slide shown follow the cursor and the edits *)
