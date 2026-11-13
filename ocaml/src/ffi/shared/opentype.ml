@@ -17,6 +17,11 @@ let parse buffer =
     (opentype_module ())
 
 let num_glyphs font = Jv.to_int (Jv.get font "numGlyphs")
+let kerning font l r =
+  match Jv.to_float (Jv.call font "getKerningValue" [| Jv.of_int l; Jv.of_int r |]) with
+  | k when Float.is_nan k -> 0.
+  | k -> k
+  | exception Jv.Error _ -> 0.
 let units_per_em font = Jv.to_float (Jv.get font "unitsPerEm")
 let glyph font id = Jv.call (Jv.get font "glyphs") "get" [| Jv.of_int id |]
 let advance_width g = Jv.to_float (Jv.get g "advanceWidth")

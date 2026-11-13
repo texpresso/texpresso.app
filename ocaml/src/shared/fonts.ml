@@ -183,6 +183,7 @@ type cmap = {
   glyph : int -> int;          (* of a code point, or 0 *)
   char : int -> int;           (* of a glyph id, or -1 *)
   advance : int -> float;      (* in font units *)
+  kern : int -> int -> float;  (* of a pair of glyphs, in font units *)
 }
 
 (* A file parsed once, by the parser of its kind *)
@@ -352,7 +353,8 @@ let cmap t name =
           advance = (fun id ->
               if id < num_glyphs font then
                 let g = glyph_of font id in if Opentype.has_advance_width g then Opentype.advance_width g else 0.
-              else 0.) } in
+              else 0.);
+          kern = (fun l r -> if l > 0 && r > 0 then Opentype.kerning font l r else 0.) } in
       Js.Strings.replace t.cmaps name c;
       c
 

@@ -61,6 +61,7 @@ type cmap = {
   glyph : int -> int;          (** of a code point, or 0 *)
   char : int -> int;           (** of a glyph id, or -1 *)
   advance : int -> float;      (** in font units *)
+  kern : int -> int -> float;  (** of a pair of glyphs, in font units *)
 }
 
 (** The characters and glyphs of a native font already loaded (by a page
