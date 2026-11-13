@@ -14,7 +14,7 @@ let item' ?action ?checked ?(radio = false) label =
   Menubar.Item { label; action; shortcut = None; checked; radio; disabled = false; hidden = false; submenu = None }
 
 let flag = Option.value ~default:false
-let ai_enabled () = match (settings ()).ai with Some ai -> flag ai.enabled | None -> false
+let ai_enabled () = match Settings.ai (settings ()) with Some ai -> flag ai.enabled | None -> false
 let change_setting = App_settings.change_setting
 let change_bool name b = change_setting name (App_settings.Checked b)
 
@@ -73,9 +73,9 @@ let menus () =
   let view_menu () =
     let wide = !App_layout.mode = "wide" in
     let panes p = String.equal (App_layout.panes ()) p in
-    let cursor () = Option.value ~default:true (settings ()).cursor in
-    let swap () = flag (settings ()).swap and dark_pages () = flag (settings ()).dark_pages in
-    let theme = Option.value ~default:(v "auto") (settings ()).theme in
+    let cursor () = Settings.get (settings ()) Settings.cursor in
+    let swap () = Settings.get (settings ()) Settings.swap and dark_pages () = Settings.get (settings ()) Settings.dark_pages in
+    let theme = Settings.get (settings ()) Settings.theme in
     let set_zoom z () =
       Preview.set_zoom (preview ()) (zoom_mode (Zoom_name (v z)));
       Project.set_meta (project ()) [ Zoom (Zoom_name (v z)) ] in

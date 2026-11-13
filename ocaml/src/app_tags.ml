@@ -184,7 +184,7 @@ let show_in_preview () =
 (* Shown unless turned off, with the tags (the engines without them have
    no place of the cursor) *)
 let show_cursor () =
-  Option.value ~default:true (settings ()).cursor && Option.is_some (tag_index ())
+  Settings.get (settings ()) Settings.cursor && Option.is_some (tag_index ())
 
 let cursor_moved () = Option.iter Page_select.cursor_moved !pages
 

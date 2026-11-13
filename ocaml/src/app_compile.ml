@@ -70,8 +70,8 @@ let send_view () =
     if !shown_at >= 0 && !last_sent > float !shown_at then going_on ()
   end
 let send_power () =
-  post_message (M.Power (Option.value ~default:false (settings ()).low_power));
-  if not (Option.value ~default:false (settings ()).low_power) && !shown_at >= 0 then going_on ()
+  post_message (M.Power (Settings.get (settings ()) Settings.low_power));
+  if not (Settings.get (settings ()) Settings.low_power) && !shown_at >= 0 then going_on ()
 let want_whole () =
   post_message M.Whole;
   if !shown_at >= 0 then going_on ()
@@ -352,7 +352,7 @@ let export_pdf ?(download = true) () : export option Fut.t =
   else begin
     let button = el "export-pdf" in
     set_disabled button true;
-    let low_power () = Option.value ~default:false (settings ()).low_power in
+    let low_power () = Settings.get (settings ()) Settings.low_power in
     let made : exported option Fut.t =
       Fut.map (function Ok x -> x | Error _ -> None) (Fut_result.guard (fun () ->
           if !busy || !dirty || Timer.pending debounce || low_power () then notify (v "The PDF, once compiled…");

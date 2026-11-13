@@ -7,10 +7,10 @@ let ok = Fut_result.ok
 
 let s () = settings ()
 let flag = function Some true -> true | _ -> false
-let vim_on () = flag (s ()).vim
+let vim_on () = Settings.get (s ()) Settings.vim
 let ai_settings () = Settings.ai_or_new (s ())
-let ai_json () = Json_value.to_json (Settings.ai_json (s ()).ai)
-let ai_enabled () = match (s ()).ai with Some a -> flag a.enabled | None -> false
+let ai_json () = Json_value.to_json (Settings.ai_json (Settings.ai (s ())))
+let ai_enabled () = match Settings.ai (s ()) with Some a -> flag a.enabled | None -> false
 let form () = Option.get (Dom.query (el "settings-dialog") "form")
 let field name = Form_field.get (form ()) name
 let control name = match field name with Form_field.Control e -> e | Radios _ -> invalid_arg name
@@ -22,6 +22,12 @@ let value e = El.prop El.Prop.value e
 let set_value e x = El.set_prop El.Prop.value x e
 let checked name = El.prop El.Prop.checked (control name)
 let set_checked name b = El.set_prop El.Prop.checked b (control name)
+(* The checkbox of a flag (named as it is in the settings): checked, set
+   from the settings, taken into them *)
+let control_of k = control (Settings.name k)
+let box k = checked (Settings.name k)
+let show k = set_checked (Settings.name k) (Settings.get (settings ()) k)
+let take k = Settings.set (settings ()) k (box k)
 let trimmed name = Jstr.trim (value (control name))
 
 (* The value of a field of radio buttons (RadioNodeList.value) *)
@@ -105,7 +111,7 @@ let spell_langs_enabled () =
   let custom = not (String.equal (spell_mode ()) "custom") in
   List.iter (El.set_prop disabled custom) (Dom.query_all (el "spell-langs") "input")
 
-let spell_langs () = Option.value ~default:[] (s ()).spell_langs
+let spell_langs () = Settings.get (s ()) Settings.spell_langs
 let includes l x = List.exists (Js.Str.equal x) l
 
 let ai_status ?(error = false) text =
@@ -125,7 +131,7 @@ let url_host url = v (Option.value (Ai.url_host url) ~default:"")
 let fill_ai_provider () =
   let provider = Jstr.to_string (value (control "aiProvider")) in
   let preset = (Ai.settings_config (ai_json ())).preset in
-  let models = match (s ()).ai with Some a -> a.models | None -> None in
+  let models = match Settings.ai (s ()) with Some a -> a.models | None -> None in
   El.set_prop El.Prop.hidden (not (String.equal provider Ai.custom)) (el "ai-custom");
   set_value (control "aiKey") (v (Ai.load_key provider));
   El.set_prop (prop "placeholder") (v (match preset with
@@ -209,16 +215,15 @@ let render_bundles () =
 
 let fill_form () =
   let st = s () in
-  let or_true = function None -> true | Some b -> b in
-  set_checked "cursor" (or_true st.cursor);
-  set_checked "predict" (or_true st.predict);
-  set_checked "justify" (or_true st.justify);
-  El.set_prop disabled (not (checked "cursor")) (control "predict");
-  El.set_prop disabled (not (checked "cursor" && checked "predict")) (control "justify");
-  set_checked "swap" (flag st.swap);
-  set_checked "vim" (flag st.vim);
+  show Settings.cursor;
+  show Settings.predict;
+  show Settings.justify;
+  El.set_prop disabled (not (box Settings.cursor)) (control_of Settings.predict);
+  El.set_prop disabled (not (box Settings.cursor && box Settings.predict)) (control_of Settings.justify);
+  show Settings.swap;
+  show Settings.vim;
   set_radio_value "spell" (v (spell_mode ()));
-  set_checked "spellAuto" (or_true st.spell_auto);
+  show Settings.spell_auto;
   Fut.await (hooks.dictionary_list ()) (fun dicts ->
       let get = Json_value.get and text = Json_value.text and truthy = Json_value.truthy in
       let in_langs d = List.exists (Json_value.equal_jstr (get d "file")) (spell_langs ()) in
@@ -247,15 +252,15 @@ let fill_form () =
             El.append_children small [ El.txt' " · "; link (v "sources") (text (get d "source")) (v "The sources of the dictionary") ];
           row) dicts);
       spell_langs_enabled ());
-  set_checked "crashes" (flag st.crashes);
-  set_checked "lowPower" (flag st.low_power);
+  show Settings.crashes;
+  show Settings.low_power;
   let no_crashes = Option.is_none (Config.crash_url ()) in
   El.set_prop El.Prop.hidden no_crashes (el "crashes-hint");
-  El.set_prop El.Prop.hidden no_crashes (Option.get (Dom.closest (control "crashes") "label"));
-  set_radio_value "theme" (match st.theme with Some t -> t | None -> v "undefined");
-  set_checked "darkPages" (flag st.dark_pages);
+  El.set_prop El.Prop.hidden no_crashes (Option.get (Dom.closest (control_of Settings.crashes) "label"));
+  set_radio_value "theme" (match Settings.find st Settings.theme with Some t -> t | None -> v "undefined");
+  show Settings.dark_pages;
   fill_ai ();
-  let topics = Option.value ~default:[] (s ()).open_ in
+  let topics = Settings.get (s ()) Settings.open_ in
   List.iter (fun topic ->
       El.set_prop open_ (match Dom.data topic "topic" with Some t -> includes topics t | None -> false) topic)
     (Dom.query_all (form ()) "details")
@@ -343,30 +348,30 @@ let changed e =
     let st = s () in
     if Jstr.starts_with ~prefix:(v "ai") (El.prop El.Prop.name target) then change_ai target
     else begin
-      if target == control "cursor" then Settings.set_cursor st (checked "cursor");
+      if target == control_of Settings.cursor then take Settings.cursor;
       (* (typing is shown at the cursor) *)
-      El.set_prop disabled (not (checked "cursor")) (control "predict");
-      El.set_prop disabled (not (checked "cursor" && checked "predict")) (control "justify");
-      if target == control "predict" then Settings.set_predict st (checked "predict");
-      if target == control "justify" then Settings.set_justify st (checked "justify");
-      Settings.set_swap st (checked "swap");
-      let vim_changed = differs st.vim (checked "vim") in
-      Settings.set_vim st (checked "vim");
-      let spell_auto = st.spell_auto and spell_langs = st.spell_langs and mode = spell_mode () in
+      El.set_prop disabled (not (box Settings.cursor)) (control_of Settings.predict);
+      El.set_prop disabled (not (box Settings.cursor && box Settings.predict)) (control_of Settings.justify);
+      if target == control_of Settings.predict then take Settings.predict;
+      if target == control_of Settings.justify then take Settings.justify;
+      take Settings.swap;
+      let vim_changed = differs (Settings.find st Settings.vim) (box Settings.vim) in
+      take Settings.vim;
+      let spell_auto = Settings.find st Settings.spell_auto and spell_langs = Settings.find st Settings.spell_langs and mode = spell_mode () in
       Settings.set_spell st (radio_value "spell");
-      Settings.set_spell_auto st (checked "spellAuto");
-      Settings.set_spell_langs st (List.map value (Dom.query_all (form ()) "[name=spellLang]:checked"));
+      take Settings.spell_auto;
+      Settings.set st Settings.spell_langs (List.map value (Dom.query_all (form ()) "[name=spellLang]:checked"));
       spell_langs_enabled ();
       let spell_changed =
-        not (String.equal mode (spell_mode ()) && Option.equal Bool.equal spell_auto st.spell_auto
-             && Option.equal (List.equal Js.Str.equal) spell_langs st.spell_langs) in
-      Settings.set_crashes st (checked "crashes");
-      let power_changed = differs st.low_power (checked "lowPower") in
-      Settings.set_low_power st (checked "lowPower");
-      Settings.set_theme st (radio_value "theme");
-      Settings.set_dark_pages st (checked "darkPages");
+        not (String.equal mode (spell_mode ()) && Option.equal Bool.equal spell_auto (Settings.find st Settings.spell_auto)
+             && Option.equal (List.equal Js.Str.equal) spell_langs (Settings.find st Settings.spell_langs)) in
+      take Settings.crashes;
+      let power_changed = differs (Settings.find st Settings.low_power) (box Settings.low_power) in
+      take Settings.low_power;
+      Settings.set st Settings.theme (radio_value "theme");
+      take Settings.dark_pages;
       save_settings ();
-      El.set_class (v "swap") (Option.value ~default:false st.swap) (Document.body G.document);
+      El.set_class (v "swap") (Settings.get st Settings.swap) (Document.body G.document);
       App_layout.apply_layout ();
       set_theme ();
       if vim_changed then ignore (set_keys ());
@@ -382,11 +387,11 @@ let setup () =
   Dom.on' (el "project-bundle") Ev.change (fun _ -> ignore (change_bundle (value (el "project-bundle"))));
   Dom.on' (el "project-engine") Ev.change (fun _ -> ignore (change_engine (value (el "project-engine"))));
   Dom_more.Media_query.on_change (Lazy.force system_dark) (fun () ->
-      match (s ()).theme with Some t when Js.Str.equal t (v "auto") -> set_theme () | _ -> ());
+      match Settings.find (s ()) Settings.theme with Some t when Js.Str.equal t (v "auto") -> set_theme () | _ -> ());
   if vim_on () then ignore (set_keys ());
   (* The topics open stay open *)
   List.iter (fun topic -> Dom.on' topic (Ev.Type.create (v "toggle")) (fun _ ->
-      Settings.set_open (s ()) (List.filter_map (fun d -> Dom.data d "topic") (Dom.query_all (form ()) "details[open]"));
+      Settings.set (s ()) Settings.open_ (List.filter_map (fun d -> Dom.data d "topic") (Dom.query_all (form ()) "details[open]"));
       save_settings ()))
     (Dom.query_all (form ()) "details");
   (* (Enter in a field would close the dialog) *)

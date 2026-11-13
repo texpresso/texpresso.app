@@ -138,7 +138,7 @@ let settings () = Lazy.force the_settings
 let save_settings () = Settings.save (settings ())
 let system_dark = lazy (Dom_more.Media_query.v "(prefers-color-scheme: dark)")
 let is_dark () =
-  match (settings ()).theme with
+  match Settings.find (settings ()) Settings.theme with
   | Some t when Js.Str.equal t (v "dark") -> true
   | Some t when Js.Str.equal t (v "auto") -> Dom_more.Media_query.matches (Lazy.force system_dark)
   | _ -> false

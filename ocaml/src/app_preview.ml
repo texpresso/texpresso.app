@@ -173,7 +173,7 @@ let page_colors () =
   | None -> () (* (not set up yet: set_colors comes with it) *)
   | Some preview ->
     let body = Document.body G.document in
-    let dark = is_dark () && Option.value ~default:false (settings ()).dark_pages in
+    let dark = is_dark () && Settings.get (settings ()) Settings.dark_pages in
     ignore (Preview.set_colors preview
               (if dark then Color.dark_palette (El.computed_style El.Style.background_color body) (El.computed_style El.Style.color body)
                else None))
@@ -228,8 +228,8 @@ let setup () =
       ~head:(fun () -> Cm.Selection.head (Cm.Selection.main (Cm.State.selection (editor_state ()))))
       ~version_of:(fun bytes ->
           Weak_map.find_opt text_version_of bytes)
-      ~enabled:(fun () -> Option.value ~default:true (settings ()).predict)
-      ~justify:(fun () -> Option.value ~default:true (settings ()).justify) in
+      ~enabled:(fun () -> Settings.get (settings ()) Settings.predict)
+      ~justify:(fun () -> Settings.get (settings ()) Settings.justify) in
   the_overlay := Some overlay;
   (match (Project.meta (project ())).zoom with
    | Some (Zoom_name s) when not (Jstr.is_empty s) -> Preview.set_mode preview (zoom_mode (Zoom_name s))
