@@ -115,6 +115,16 @@ module Detach = struct
 
   let focus () = if is_open () then Option.iter Dom_views.focus_window !win
 
+  (* Back to the editor (#focus-editor): a click on the pages brings the
+     window of the editor forward (input methods and dead keys need its
+     focus); this browser keeps the choice *)
+  let back_key = "texpresso.previewBackToEditor"
+  let back () = match Local_storage.get_item back_key with Some s -> not (Js.Str.equal s (v "off")) | None -> true
+  let show_back () = El.set_at (v "aria-pressed") (Some (v (if back () then "true" else "false"))) (el "focus-editor")
+  let to_editor () =
+    Dom_views.focus_window G.window;
+    Cm.View.focus (editor ())
+
   let detach () =
     let pane = el "preview" in
     let size k d = let x = int_of_float (k pane) in if x < 300 then d else x in
@@ -156,6 +166,7 @@ module Detach = struct
             (* typed in the editor, as there (the browser keeps this window
                focused); the other keys, to the page *)
             if App_tags.type_key (Ev.as_type e) || Dom_views.redispatch_key e here then Ev.prevent_default e);
+      show_back ();
       Page_dom.focus ~prevent_scroll:true (el "pages")
 
   let toggle () = if !preview_detached then attach () else detach ()
@@ -190,6 +201,14 @@ let setup () =
   let viewer = Render.create load in
   the_viewer := Some viewer;
   Dom.on' (el "detach") Ev.click (fun _ -> Detach.toggle ());
+  (* (in the window, after the click is handled: the caret placed) *)
+  Dom.on' (el "pages") Ev.pointerup (fun _ ->
+      if !preview_detached && Detach.back () then ignore (G.set_timeout ~ms:0 Detach.to_editor));
+  Dom.on' (el "focus-editor") Ev.click (fun _ ->
+      let on = not (Detach.back ()) in
+      Local_storage.set_item Detach.back_key (v (if on then "on" else "off"));
+      Detach.show_back ();
+      if on then Detach.to_editor ());
   focus_preview_window := Detach.focus;
   detach_preview := (fun on -> if on then Detach.detach () else Detach.attach ());
   ignore (Ev.listen (Ev.Type.void (v "pagehide"))
