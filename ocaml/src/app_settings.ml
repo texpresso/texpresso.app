@@ -190,8 +190,8 @@ let render_bundles () =
   El.set_prop disabled (size < 2) select;
   let everyone = if shared then v " Changed for everyone editing the project." else Jstr.empty in
   Dom.set_text (el "bundle-hint")
-    (if not (Js.Str.equal (v bundle.name) project.bundle) then
-       Jstr.concat [ v "This project used "; project.bundle; v ", which this version of the app does not have." ]
+    (if not (Js.Str.equal (v bundle.name) (Project.bundle project)) then
+       Jstr.concat [ v "This project used "; Project.bundle project; v ", which this version of the app does not have." ]
      else if size < 2 then v "The only version of TeX Live of this version of the app."
      else Jstr.append (v "Another version of TeX Live may typeset the document differently.") everyone);
   let engines = engines () and engine = engine () in
@@ -202,8 +202,8 @@ let render_bundles () =
   El.set_prop disabled (n < 2) select;
   let title = v bundle.title in
   Dom.set_text (el "engine-hint")
-    (if not (Js.Str.equal engine project.engine) then
-       Jstr.concat [ v "This project used "; engine_title project.engine; v ", which "; title; v " does not have here." ]
+    (if not (Js.Str.equal engine (Project.engine project)) then
+       Jstr.concat [ v "This project used "; engine_title (Project.engine project); v ", which "; title; v " does not have here." ]
      else if n < 2 then Jstr.concat [ title; v " has only "; engine_title engine; v " here." ]
      else Jstr.append (v "LuaLaTeX and XeLaTeX may typeset the document differently.") everyone)
 
@@ -311,7 +311,7 @@ let change_setting name x =
    | _, Value x -> set_value input x);
   ignore (Ev.dispatch (change_event ()) (El.as_target input))
 
-let project_name () = (project ()).name
+let project_name () = Project.name (project ())
 
 let change_engine name : unit Fut.or_error =
   if not (Dom_more.confirm (Jstr.concat [ v "Compile \""; project_name (); v "\" with "; engine_title name;

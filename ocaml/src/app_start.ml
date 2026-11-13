@@ -51,17 +51,17 @@ let open_project () : unit Fut.or_error =
   El.set_prop hidden true (el "lock");
   El.set_prop hidden false (el "lock-claim");
   (* Files written by TeX kept for the next visit (see the outputs pane) *)
-  let* kept = Project.kept t.id in
+  let* kept = Project.kept (Project.id t) in
   let params = hash_params () in
-  if not (Option.equal Js.Str.equal (Uri.Params.find (v "project") params) (Some t.id))
+  if not (Option.equal Js.Str.equal (Uri.Params.find (v "project") params) (Some (Project.id t)))
   || Uri.Params.mem (v "join") params then begin
     Address.params_delete params "join";
-    Address.params_set params "project" t.id;
+    Address.params_set params "project" (Project.id t);
     Address.replace (Jstr.append (v "#") (Uri.Params.to_jstr params))
   end;
   (* The bundle of TeX Live files of the project (see config.js), or the
      default one when this version of the app does not have it *)
-  let bundle = match Config.bundle t.bundle with Some b -> Some b | None -> Config.bundle (Config.default_bundle ()) in
+  let bundle = match Config.bundle (Project.bundle t) with Some b -> Some b | None -> Config.bundle (Config.default_bundle ()) in
   (* Its engine: LuaLaTeX with a bundle that has its format, XeLaTeX
      otherwise *)
   let has_luatex = match bundle with
@@ -69,7 +69,7 @@ let open_project () : unit Fut.or_error =
     | Some _ -> false
     | None -> Js_error.throw (v "no bundle") in
   let engines = List.filter (fun name -> not (Js.Str.equal name (v "luatex")) || has_luatex) (engine_names ()) in
-  let engine = if List.exists (Js.Str.equal t.engine) engines then t.engine else v "xetex" in
+  let engine = if List.exists (Js.Str.equal (Project.engine t)) engines then Project.engine t else v "xetex" in
   the_kept := Some kept;
   the_bundle := bundle;
   the_engines := engines;
@@ -122,7 +122,7 @@ let start () : unit Fut.or_error =
       App_files.replace_example := true;
       El.click (el "upload-input"));
   on "upload-input" "cancel" (fun _ -> App_files.replace_example := false);
-  let shared = match (project ()).share with Some s -> V.truthy s | None -> false in
+  let shared = match Project.share (project ()) with Some s -> V.truthy s | None -> false in
   let* () =
     if shared && App_lock.held () then App_sharing.start_shared ()
     else if not shared then App_sharing.seed ()
@@ -145,8 +145,8 @@ let start () : unit Fut.or_error =
      match why with Some why when not (Jstr.is_empty why) -> notify why | _ -> ()
    with Js_error.Error _ -> ());
   let bundle = (bundle ()) in
-  if not (Js.Str.equal (v bundle.name) t.bundle) then
-    notify ~is_error:true (Jstr.concat [ v "This project used "; t.bundle;
+  if not (Js.Str.equal (v bundle.name) (Project.bundle t)) then
+    notify ~is_error:true (Jstr.concat [ v "This project used "; Project.bundle t;
                                          v ", which this version of the app does not have: it is compiled with ";
                                          v bundle.title; v "." ]);
   (* An installable app (manifest.webmanifest) that works offline (sw.js) *)
@@ -168,7 +168,7 @@ let warn what err = Console.warn [ v what; err ]
 (* The links of the project, to a GitHub repository and to a folder (on
    disk, or of Dropbox), restored; the main file, the run button *)
 let links () : unit Fut.or_error =
-  let id = (project ()).id in
+  let id = Project.id (project ()) in
   let* () =
     if is_hidden "lock" && Option.is_some (Config.github ()) then begin
       El.set_prop hidden false (el "link-github");

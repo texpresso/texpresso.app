@@ -19,7 +19,7 @@ let share_dialog () = el "share-dialog"
 let refresh_authors () = Authors.refresh_authors (App.editor ())
 let hidden = El.Prop.hidden
 let set_hidden id b = El.set_prop hidden b (el id)
-let share_of_project (p : Project.t) = Option.get (Collab_protocol.share_of_value p.share)
+let share_of_project (p : Project.t) = Option.get (Collab_protocol.share_of_value (Project.share p))
 
 (* The shared project, if its changes can be kept on the server *)
 let keepable () = match shared () with Some sh when Collab.can_keep sh -> Some sh | _ -> None
@@ -96,7 +96,7 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
   peers_before := 0;
   keep_declined := false;
   let project = project () in
-  let why what = Jstr.concat [ v "\""; project.name; v "\" is now compiled with "; what;
+  let why what = Jstr.concat [ v "\""; Project.name project; v "\" is now compiled with "; what;
                                v ", chosen by another person editing it." ] in
   let run f = ignore (Fut_result.guard f) in
   let sh = Collab.create project (share_of_project project)
@@ -283,8 +283,8 @@ let setup () =
   if Dom_more.can_share () then begin
     set_hidden "share-send" false;
     Dom.on' (el "share-send") Ev.click (fun _ ->
-        Dom_more.share ~title:(project ()).name
-          ~text:(Jstr.concat [ v "Edit “"; (project ()).name; v "” with me in TeXpresso:" ])
+        Dom_more.share ~title:(Project.name (project ()))
+          ~text:(Jstr.concat [ v "Edit “"; Project.name (project ()); v "” with me in TeXpresso:" ])
           ~url:(El.prop El.Prop.value (el "share-link")))
   end;
   let share_name = el "share-name" in

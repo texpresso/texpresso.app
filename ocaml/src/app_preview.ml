@@ -74,7 +74,7 @@ let load name =
   | Some path -> Fut.return (file path)
   | None -> Prefetch.get bundle_files name
 
-let project_name () = (project ()).name
+let project_name () = Project.name (project ())
 
 (* The preview detached: its pane (#preview, its bar and pages) moved to a
    window of its own (another screen, a projector), the editor alone here.
@@ -212,7 +212,7 @@ let setup () =
           Page_bar.show_zoom bar m scale;
           let zoom = mode_zoom m in
           if not !App_slides.slides
-          && not (match (project ()).meta.zoom with Some z -> same_zoom z zoom | None -> false) then
+          && not (match (Project.meta (project ())).zoom with Some z -> same_zoom z zoom | None -> false) then
             Project.set_meta (project ()) [ Zoom zoom ])
       ~on_link:(fun a -> ignore (Fut_result.guard (fun () -> follow_link a))) in
   the_preview := Some preview;
@@ -231,7 +231,7 @@ let setup () =
       ~enabled:(fun () -> Option.value ~default:true (settings ()).predict)
       ~justify:(fun () -> Option.value ~default:true (settings ()).justify) in
   the_overlay := Some overlay;
-  (match (project ()).meta.zoom with
+  (match (Project.meta (project ())).zoom with
    | Some (Zoom_name s) when not (Jstr.is_empty s) -> Preview.set_mode preview (zoom_mode (Zoom_name s))
    | Some (Zoom_scale x) when x <> 0. && not (Float.is_nan x) -> Preview.set_mode preview (Scale x)
    | _ -> ())

@@ -268,7 +268,7 @@ let tools_app : Assist_tools.app = {
 (* The conversation of AI assistance about the project, kept in this
    browser *)
 let conversation_store : Assist.store =
-  let key () = Jstr.to_string (ai_conversation_key (project ()).id) in
+  let key () = Jstr.to_string (ai_conversation_key (Project.id (project ()))) in
   { load = (fun () ->
         match Local_storage.get_item (key ()) with
         | Some s -> Option.value (J.parse s) ~default:J.null
@@ -362,7 +362,7 @@ let setup () =
       ~tools:(Assist_tools.tools tools_app)
       ~where:(fun () -> Assist_tools.where_text (where_now ()))
       ~about:(fun () ->
-          Jstr.concat [ v "The project \""; (project ()).name; v "\" is compiled with ";
+          Jstr.concat [ v "The project \""; Project.name (project ()); v "\" is compiled with ";
                         engine_title (engine ()); v " and "; v bundle.title; v "." ])
       ~settings:(fun () -> App_settings.show_settings (Some "ai"))
       ~changed:panel.refresh

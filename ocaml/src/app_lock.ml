@@ -6,7 +6,7 @@ open App
 let ( let* ) = Fut_result.( let* )
 let ok = Fut_result.ok
 
-let lock_name () = Jstr.append (v "texpresso-project-") (project ()).id
+let lock_name () = Jstr.append (v "texpresso-project-") (Project.id (project ()))
 let channel = lazy (Broadcast_channel.create "texpresso-locks")
 
 (* Set while this tab holds the lock *)
@@ -23,7 +23,7 @@ let hidden = El.Prop.hidden
 (* Rather than taking this project from the other tab, another one *)
 let lock_others () : unit Fut.or_error =
   let* list = Project.listed () in
-  let id = (project ()).id in
+  let id = Project.id (project ()) in
   let list = List.filter (fun (p : Project.Listed.t) -> not (Js.Str.equal p.id id)) list in
   (* (new Option(name, id)) *)
   El.set_children (el "lock-project")
