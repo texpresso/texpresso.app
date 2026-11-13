@@ -43,7 +43,9 @@ let line_chars data line : Jstr.t array =
   Js.chars (Js.decode (Brr.Tarray.sub ~start ~stop:!end_ data))
 
 let u32 b i = get b i lor (get b (i + 1) lsl 8) lor (get b (i + 2) lsl 16) lor (get b (i + 3) lsl 24)
-let i32 = u32
+(* signed (file -1: none): already so with the 32-bit ints of js_of_ocaml,
+   not with native ones *)
+let i32 b i = let shift = Sys.int_size - 32 in (u32 b i lsl shift) asr shift
 
 (* Columns are code points, offsets bytes (UTF-8): the code points of data
    in [from, to_), and the byte column code points after from *)
