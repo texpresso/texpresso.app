@@ -19,7 +19,8 @@ let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8) =
   | None -> false
   | Some a -> Uint8.equal a b
 
-type drawn = { bytes : Tarray.uint8; drawn_pixels : pixels; missing : Pdfobj.ref_key list; colors : string option }
+type drawn = { bytes : Tarray.uint8; drawn_pixels : pixels; missing : Pdfobj.ref_key list; colors : string option;
+               layout : Xdv.result option }
 
 type page = {
   el : El.t;
@@ -280,7 +281,14 @@ and draw_visible t : unit Fut.or_error =
             same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes
             && Option.equal String.equal d.colors (key t.recolor) && not (List.exists defined d.missing)
           | None -> false in
-        if up_to_date then go rest
+        if up_to_date then begin
+          (* (an override of the bytes drawn, e.g. a space that takes no
+             room: its caret is placed on the layout drawn) *)
+          (match o, page.drawn with
+           | Some { on_drawn = Some f; _ }, Some { layout = Some l; _ } -> f l
+           | _ -> ());
+          go rest
+        end
         else begin
           let canvas = match page.canvas with
             | Some c -> c
@@ -301,7 +309,7 @@ and draw_visible t : unit Fut.or_error =
                       page.links <- [||];
                       Console.error [ Jstr.v (Printf.sprintf "renderer: page %d:" (i + 1)); Render.error_value e ];
                       None, [] in
-                  page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels; missing; colors = key t.recolor };
+                  page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels; missing; colors = key t.recolor; layout };
                   if (match t.pending with Some p -> p = i | None -> false) then show_page t i;
                   match o with
                   | Some o ->
