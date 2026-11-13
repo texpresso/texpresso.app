@@ -217,13 +217,33 @@ let rec exists_outward t c p =
 
 (* The place of a glyph: of its tag, or of the innermost macro call made in
    the project (the text made by macros of the distribution) *)
+(* Whether the place [p] was read before [c] (or is [c]: a character of
+   the call itself, \chardef, an active character), in the file of [c]: [p]
+   taken there by the places that read its file (\input, the parents of
+   the log), where the clock follows the bytes. Across files the clock is
+   not the order of reading: a line enters it as a whole, and the line
+   after \documentclass{...} or \usepackage{...} enters before the file
+   is read (LaTeX looks for a [date] after it). Without a file in common,
+   the clock. *)
+let read_before t p c =
+  let file i = t.log.(i).file in
+  let ci = entry_of t c in
+  let rec lift p depth =
+    let i = entry_of t p in
+    if i < 0 || ci < 0 || file ci < 0 || depth > 64 then None
+    else if file i = file ci then Some p
+    else
+      let parent = t.log.(i).parent in
+      if parent <= 0 || parent >= p then None else lift parent (depth + 1) in
+  Option.value (lift p 0) ~default:p <= c
+
 (* Text read before the call it was made in comes from a definition (a
-   macro of a style file, a shorthand set at \begin{document}): the glyph
-   is placed at that call instead, and so on outwards (the tags are the
-   clock: the text of an argument, or of a file read in a call, is read
-   after it) *)
+   macro of a style file, a shorthand set at \begin{document}), or from
+   the call itself: the glyph
+   is placed at that call instead, and so on outwards (the text of an
+   argument, or of a file read in a call, is read after it) *)
 let rec out_of_definitions t tag c =
-  if c > 0 && c < Array.length t.calls && tag < t.calls.(c).tag
+  if c > 0 && c < Array.length t.calls && read_before t tag t.calls.(c).tag
   then out_of_definitions t t.calls.(c).tag t.calls.(c).parent
   else tag, c
 
