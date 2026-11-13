@@ -426,7 +426,16 @@ and edit t index record base_doc changes now =
               (* the change starts where its first character was, kerned
                  with the glyph before rather than the one it replaces *)
               let x_mid = if np < n && ci.(np) = kp then rel g.(np)
-                else if np > 0 then rel g.(np - 1) + advance g.(np - 1) else 0 in
+                else if np > 0 then
+                  (* and the spaces it covers before the change: TeX set none
+                     after it when they ended the text (typed last) *)
+                  let spaces = ref 0 in
+                  if ci.(np - 1) >= 0 then
+                    for c = ci.(np - 1) + 1 to kp - 1 do
+                      if chars.(c).space && chars.(c).cadvance > 0 then spaces := !spaces + space
+                    done;
+                  rel g.(np - 1) + advance g.(np - 1) + !spaces
+                else 0 in
               let x_mid = match first_new with
                 | Some c when np > 0 ->
                   let prev = g.(np - 1) in
