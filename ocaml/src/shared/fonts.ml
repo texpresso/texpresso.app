@@ -189,6 +189,16 @@ type cmap = {
 (* A file parsed once, by the parser of its kind *)
 type 'a files = 'a option Fut.t Js.Strings.t
 
+(* What setting text needs of a font, in DVI units (see fonts.mli) *)
+type text_font = {
+  code : int -> int;
+  char : int -> int;
+  advance : int -> float;
+  space : float;
+  glue : float * float * float * float;
+  kern : int -> int -> float;
+}
+
 type t = {
   load_file : string -> bytes option Fut.t;
   tfms : Tfm.t files; type1s : Type1.t files; encodings : string array files;
@@ -199,13 +209,14 @@ type t = {
   mutable font_map : entry Js.Strings.t Fut.t option;
   open_types : Opentype.font Js.Strings.t;  (* native font name → OpenType font, once loaded *)
   cmaps : cmap option Js.Strings.t;
+  text_fonts : text_font Defs.t;  (* (those known: not those not loaded yet) *)
 }
 
 let create load_file =
   { load_file; tfms = Js.Strings.create 64; type1s = Js.Strings.create 64; encodings = Js.Strings.create 16;
     maps = Js.Strings.create 1; open_type_files = Js.Strings.create 16;
     metrics_by_name = Js.Strings.create 64; faces = Defs.create 64; last_face = None; font_map = None;
-    open_types = Js.Strings.create 16; cmaps = Js.Strings.create 16 }
+    open_types = Js.Strings.create 16; cmaps = Js.Strings.create 16; text_fonts = Defs.create 16 }
 
 let warn parts = Brr.Console.warn parts
 
@@ -398,3 +409,35 @@ let glyph_box t def g =
         | _ -> None in
       Js.Ints.replace face.boxes g box;
       Some box
+
+let text_font t (def : def) =
+  match Defs.find_opt t.text_fonts def with
+  | Some f -> Some f
+  | None ->
+    let info = match def with
+      | Tfm d when not d.opentype ->
+        (match metrics t def with
+         | None -> None
+         | Some m ->
+           let scale = float d.scale in
+           let width ch = if ch < 256 then m.width ch scale else 0. in
+           let (space, _, _, _) as glue = m.glue scale in
+           let glue, space = if space > 0. then glue, space else (0.3 *. scale, 0., 0., 0.), 0.3 *. scale in
+           Some { code = (fun ch -> if ch >= 32 && ch < 127 && width ch > 0. then ch else 0); char = Fun.id;
+                  advance = width; space; glue; kern = (fun l r -> m.kern l r scale) })
+      | _ ->
+        match cmap t (def_name def) with
+        | None -> None
+        | Some cmap ->
+          let units = cmap.cmap_units_per_em in
+          let extend, size = match def with
+            | Tfm d -> 65536., float d.scale
+            | Native n -> float n.extend, float n.size in
+          let size = size *. extend /. 65536. /. units in
+          let advance id = cmap.advance id *. size in
+          let space = let s = advance (cmap.glyph 32) in if s <> 0. && not (Float.is_nan s) then s else 0.25 *. size *. units in
+          (* (XeTeX's: half the space, a third, a third) *)
+          Some { code = cmap.glyph; char = cmap.char; advance; space; glue = space, space /. 2., space /. 3., space /. 3.;
+                 kern = (fun l r -> cmap.kern l r *. size) } in
+    Option.iter (Defs.replace t.text_fonts def) info;
+    info

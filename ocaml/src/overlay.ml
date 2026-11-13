@@ -30,14 +30,10 @@ let checkable code = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) ||
 (* [c.codePointAt(0)] *)
 let code_point c = Utf.code_point_at c 0
 
-(* What the overlay needs of a font, in DVI units *)
-type font = {
-  code : int -> int; (* the code of the glyph of a code point, or 0 *)
-  char : int -> int; (* the code point of a code, or -1 *)
-  advance : int -> float;
-  space : float;
-  glue : float * float * float * float; (* interword: space, stretch, shrink, extra space *)
-  kern : int -> int -> float; (* of a pair of codes *)
+(* (its fields in scope) *)
+type font = Fonts.text_font = {
+  code : int -> int; char : int -> int; advance : int -> float; space : float;
+  glue : float * float * float * float; kern : int -> int -> float;
 }
 
 (* A glyph of a page drawn, with its place in the text of the file (off: a
@@ -83,14 +79,13 @@ type t = {
   files : file Js.Tbl.t;
   records : record Js.Ints.t; (* page index → *)
   texts : (Cm.Text.t, text) Weak_map.t; (* Text → text *)
-  fonts : font option Fonts.Defs.t;
   mutable shown : shown option; (* the override shown, as drawn *)
   last : Xdv.result Js.Ints.t; (* page index → its layout drawn last, of the output *)
 }
 
 let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled ~justify =
   { preview; viewer; tags; path; doc; head; version_of; enabled; justify; files = Js.Tbl.create 16; records = Js.Ints.create 16;
-    texts = Weak_map.create (); fonts = Fonts.Defs.create 16; shown = None; last = Js.Ints.create 4 }
+    texts = Weak_map.create (); shown = None; last = Js.Ints.create 4 }
 
 let file t path doc =
   match Js.Tbl.find_opt t.files path with
@@ -143,41 +138,7 @@ let changes_since t path doc =
 
 (* What the overlay needs of a font: None if not known (a native font not
    loaded yet) *)
-let font t (def : Fonts.def option) : font option =
-  match def with
-  | None -> None
-  | Some def ->
-    match Fonts.Defs.find_opt t.fonts def with
-    | Some (Some f) -> Some f
-    | _ ->
-      let fonts = t.viewer.fonts in
-      let info = match def with
-        | Tfm d when not d.opentype ->
-          (match Fonts.metrics fonts def with
-           | None -> None
-           | Some m ->
-             let scale = float d.scale in
-             let width ch = if ch < 256 then m.width ch scale else 0. in
-             let (space, _, _, _) as glue = m.glue scale in
-             let glue, space = if space > 0. then glue, space else (0.3 *. scale, 0., 0., 0.), 0.3 *. scale in
-             Some { code = (fun ch -> if ch >= 32 && ch < 127 && width ch > 0. then ch else 0); char = Fun.id;
-                    advance = width; space; glue; kern = (fun l r -> m.kern l r scale) })
-        | _ ->
-          match Fonts.cmap fonts (Fonts.def_name def) with
-          | None -> None
-          | Some cmap ->
-            let units = cmap.cmap_units_per_em in
-            let extend, size = match def with
-              | Tfm d -> 65536., float d.scale
-              | Native n -> float n.extend, float n.size in
-            let size = size *. extend /. 65536. /. units in
-            let advance id = cmap.advance id *. size in
-            let space = let s = advance (cmap.glyph 32) in if s <> 0. && not (Float.is_nan s) then s else 0.25 *. size *. units in
-            (* (XeTeX's: half the space, a third, a third) *)
-            Some { code = cmap.glyph; char = cmap.char; advance; space; glue = space, space /. 2., space /. 3., space /. 3.;
-                   kern = (fun l r -> cmap.kern l r *. size) } in
-      if Option.is_some info then Fonts.Defs.replace t.fonts def info;
-      info
+let font t (def : Fonts.def option) : font option = Option.bind def (Fonts.text_font t.viewer.fonts)
 
 let text t doc : text =
   Weak_map.find_or_add t.texts doc (fun doc ->
