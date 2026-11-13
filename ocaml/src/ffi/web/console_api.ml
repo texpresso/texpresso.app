@@ -18,6 +18,7 @@ type preview = {
   scale : unit -> float;
   mode : unit -> Brr.Json.t;
   set_mode : Brr.Json.t -> unit;
+  glyphs : int -> (int * (int * float * float) array) option;
 }
 
 type layout = { mode : string; orient : string; view : string option }
@@ -124,6 +125,12 @@ let preview_js p =
   Js.getter o "last" (fun () -> Jv.of_float (p.last ()));
   Js.property o "mode" ~get:p.mode ~set:(fun m -> p.set_mode m; Jv.undefined);
   Js.getter o "scale" (fun () -> Jv.of_float (p.scale ()));
+  Jv.set o "glyphs" (Jv.callback ~arity:1 (fun i ->
+      match p.glyphs (if Jv.is_undefined i then -1 else Jv.to_int i) with
+      | Some (index, gs) ->
+        Jv.obj [| "index", Jv.of_int index;
+                  "glyphs", Jv.of_array (fun (c, x, y) -> Jv.of_array Jv.of_float [| float c; x; y |]) gs |]
+      | None -> Jv.null));
   o
 
 (* A question of the console: its fields as they are (kind, line, column

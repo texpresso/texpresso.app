@@ -47,3 +47,8 @@ val update : t -> unit
 
 (** Place the caret in the overlay shown (true), or none is shown (false). *)
 val move_caret : t -> bool
+
+val layout : t -> int -> (int * Xdv.result) option
+(** [layout t index]: the layout of page index drawn last, its index: of
+    the overlay shown, else of the output; index -1: of the overlay shown
+    (for the tests) *)

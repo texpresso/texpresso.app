@@ -21,6 +21,10 @@ let preview : Console_api.preview = {
   scale = (fun () -> (App.preview ()).scale);
   mode = (fun () -> Preview.mode_js (App.preview ()).mode);
   set_mode = (fun m -> Preview.set_mode (App.preview ()) (Preview.mode_of m));
+  glyphs = (fun i ->
+      Option.map (fun (index, (l : Xdv.result)) ->
+          index, Array.map (fun (g : Xdv.tagged) -> g.code, g.tx0, g.baseline) l.ptagged)
+        (Option.bind !App.the_overlay (fun o -> Overlay.layout o i)));
 }
 
 (* window.texpresso: the app for the tests and the console *)
