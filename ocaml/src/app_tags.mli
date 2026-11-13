@@ -34,6 +34,10 @@ val cursor_moved : unit -> unit
 (** The cursor moved or the text changed: the preview keeps the place of
     the cursor on screen, scrolled to it at the next mark *)
 
+val opening_from_preview : unit -> bool
+(** A file being opened for a click or a drag on the preview: the preview
+    does not follow its cursor (the place clicked is on screen) *)
+
 val show_cursor : unit -> bool
 (** Whether the place of the cursor is shown in the preview: unless turned
     off, with the tags *)

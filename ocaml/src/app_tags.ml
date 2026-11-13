@@ -103,6 +103,10 @@ module E = Page_editor
 let cm_pos doc (p : E.pos) = pos_of doc p.line p.column
 let e_pos doc pos = let line, column = place_of doc pos in { E.line; column }
 
+(* (a file opened for the preview: see opening_from_preview) *)
+let from_preview = ref false
+let opening_from_preview () = !from_preview
+
 let cm_editor : E.t = {
   selection = (fun () ->
       match open_path () with
@@ -112,7 +116,9 @@ let cm_editor : E.t = {
         Some { E.path; anchor = e_pos doc (Cm.Selection.anchor main); head = e_pos doc (Cm.Selection.head main) }
       | _ -> None);
   is_open;
-  open_file = (fun path -> open_file path);
+  open_file = (fun path ->
+      from_preview := true;
+      Fun.protect ~finally:(fun () -> from_preview := false) (fun () -> open_file path));
   go_to = (fun path p ->
       open_file ~line:p.line path;
       if is_open path then begin
