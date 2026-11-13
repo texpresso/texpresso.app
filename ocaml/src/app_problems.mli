@@ -4,4 +4,12 @@
     engine), and a fix asked of AI assistance. *)
 
 val update : unit -> unit
-(** The problems of the outputs shown ({!App.problems}), in the pane *)
+(** The problems of the outputs ({!App.problems}), in the pane: with those
+    of a run before that the engine has not passed yet (problem_track.ml) *)
+
+val has_stale : unit -> bool
+(** Whether problems of a run before are shown (they go as the engine
+    progresses) *)
+
+val finish : unit -> unit
+(** The end of a run: the problems of before not emitted again go *)

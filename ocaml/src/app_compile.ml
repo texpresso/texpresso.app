@@ -470,7 +470,8 @@ let on_worker_message data (event : P.event) =
        if output == clock_out && Tarray.byte_length chunk = 0 then changes_untaken := false;
        if output == dvi then Option.iter (fun v -> dvi_version := v) version;
        if output == dvi && !busy then ignore (schedule_render ());
-       if List.exists (( == ) output) [ log; diag; terminal; calls_out ] then App_runs.schedule_outputs ())
+       if List.exists (( == ) output) [ log; diag; terminal; calls_out ] then App_runs.schedule_outputs ();
+       if output == progress_out && App_problems.has_stale () then App_runs.schedule_outputs ())
   | Page page ->
     (* The page shown is complete: draw it now. If it did not change,
        nothing is drawn: answer once drawing is over. *)

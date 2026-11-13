@@ -12,8 +12,10 @@ let shown_versions = ref ""
 
 let render_outputs () =
   Timer.cancel output_timer;
-  let versions = Printf.sprintf "%d %d %s" log.version diag.version
-      (Jstr.to_string (match !fatal_message with Some m -> m | None -> v "null")) in
+  (* (problems of a run before go as the engine progresses) *)
+  let versions = Printf.sprintf "%d %d %s %d" log.version diag.version
+      (Jstr.to_string (match !fatal_message with Some m -> m | None -> v "null"))
+      (if App_problems.has_stale () then progress_out.version else 0) in
   if versions <> !shown_versions then begin
     shown_versions := versions;
     App_problems.update ()
@@ -35,4 +37,5 @@ let schedule_outputs () =
 (* The engine reached the end: forget what it did not write again *)
 let finish_outputs () =
   List.iter Output.finish [ log; terminal; diag ];
+  App_problems.finish ();
   render_outputs ()

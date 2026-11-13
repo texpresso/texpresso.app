@@ -149,8 +149,9 @@ let field_text of_log = function
   | None -> if of_log then "undefined" else "null"
 
 (* Errors first, then warnings and bad boxes, in order of position *)
-let collect_problems diag log fatal =
-  let problems = parse_diagnostics diag @ parse_log log in
+let rec collect_problems diag log fatal = order (parse_diagnostics diag @ parse_log log) fatal
+
+and order problems fatal =
   let problems =
     match fatal with
     | Some fatal when not (List.exists (fun p -> p.severity = Error) problems) ->

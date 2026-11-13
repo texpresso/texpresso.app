@@ -213,18 +213,28 @@ let suggest_packages li (p : Diagnostics.problem) =
 
 let icon = function Diagnostics.Error -> "✕" | Warning -> "⚠" | Info -> "ⓘ"
 
-(* The key of a row: the fields of the problem as JavaScript prints them *)
+(* The key of a row: the fields of the problem as JavaScript prints them,
+   but its severity (a row stays when it changes) *)
 let key (p : Diagnostics.problem) =
   String.concat "\n" [
-    severity_name p.severity;
     (match p.file with Some f -> Jstr.to_string f | None -> "null");
     (match p.line with Some l -> num l | None -> "null");
     Diagnostics.field_text p.of_log p.column;
     Jstr.to_string p.message;
     Diagnostics.field_text p.of_log p.error ]
 
+(* The problems as the engine emits them, through its backtracks
+   (problem_track.ml) *)
+let track = Problem_track.create ()
+let has_stale () = Problem_track.has_stale track
+let finish () = Problem_track.finish track
+
 let update () =
-  let collected = Diagnostics.collect_problems (diag_shown ()) (decode (log_shown ())) (match !fatal_message with Some m when not (Jstr.is_empty m) -> Some m | _ -> None) in
+  let progress = progress () in
+  Problem_track.update track ~progress ~diag:(Diagnostics.parse_diagnostics (Output.data diag))
+    ~log:(Diagnostics.parse_log (decode (Output.data log)));
+  let collected = Diagnostics.order (Problem_track.shown track ~progress)
+      (match !fatal_message with Some m when not (Jstr.is_empty m) -> Some m | _ -> None) in
   problems := List.map (fun (i, (p : Diagnostics.problem)) ->
       i, { p with file = Option.map App_engine.project_file p.file }) collected;
   let all = List.map snd !problems in
@@ -243,6 +253,10 @@ let update () =
       match List.find_opt (fun (k, _) -> Js.Str.equal k key) !rows with
       | Some (_, row) ->
         rows := List.filter (fun (k, _) -> not (Js.Str.equal k key)) !rows;
+        (* (its severity, which may have changed) *)
+        List.iter (fun sev -> El.set_class (v (severity_name sev)) (sev = p.severity) row)
+          Diagnostics.[ Error; Warning; Info ];
+        Option.iter (fun s -> Dom.set_text s (v (icon p.severity))) (Dom.query row ".sev");
         row
       | None ->
         let li = Dom.el "li" in
