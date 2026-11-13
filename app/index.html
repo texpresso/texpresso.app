@@ -46,7 +46,7 @@
   /* The preview detached (app_preview.ml): its pane alone in a window of
      its own; here, the editor alone */
   body.preview-window #preview { flex: 1; }
-  body:not(.preview-window) #detach { display: none; }
+  body:not(.preview-window) #detach, body:not(.preview-window) #focus-editor { display: none; }
   button, select, input { font: inherit; }
   button { border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: 4px; padding: .15rem .5rem; cursor: pointer; }
   button:hover:not(:disabled) { background: var(--hover); }
@@ -798,6 +798,8 @@
       <span class="title"></span>
       <button class="icon" id="slides" aria-pressed="false" title="Slides: one slide at a time, following the frame being edited (for beamer)">▭</button>
       <button class="icon" id="present" title="Present: slides in full screen (arrows to move, Esc to leave)" hidden>⛶</button>
+      <button class="icon" id="focus-editor" aria-pressed="true"
+        title="Back to the editor: a click on the pages brings the window of the editor forward, for the input methods and accents (off: this window stays in front, the keys typed here go to the editor)">⌨</button>
       <button class="icon" id="detach" title="Put the preview back in the main window" aria-pressed="false">⧉</button>
       <button class="icon" id="zoom-out" title="Zoom out">−</button>
       <select id="zoom" aria-label="Zoom">
