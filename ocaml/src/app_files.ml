@@ -580,7 +580,7 @@ let () = render_files_ref := render_files_now
 
 let read_file file = Fut.map (Result.map (Tarray.of_buffer Tarray.Uint8)) (Blob.array_buffer (File.as_blob file))
 
-(* Files of a dropped entry (a file that cannot be read: never) *)
+(* Files of a dropped entry (a file that cannot be read: left out, said) *)
 let rec read_entry ?(prefix = Jstr.empty) entry : (Jstr.t * Tarray.uint8) list Fut.t =
   let module Entry = Data_transfer.Entry in
   if Entry.is_file entry then
@@ -589,7 +589,10 @@ let rec read_entry ?(prefix = Jstr.empty) entry : (Jstr.t * Tarray.uint8) list F
         | Some f ->
           Fut.bind (read_file f) (function
               | Ok d -> Fut.return [ Jstr.append prefix (File.name f), d ]
-              | Error _ -> fst (Fut.create ())))
+              | Error err ->
+                let name = Jstr.append prefix (File.name f) in
+                notify_error (Jstr.concat [ v "Could not read "; name; v ": "; message err ]);
+                Fut.return []))
   else if not (Entry.is_directory entry) then Fut.return []
   else
     Fut.bind (Entry.children entry) (function
