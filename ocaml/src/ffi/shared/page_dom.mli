@@ -17,6 +17,7 @@ val on : ?passive:bool -> ?capture:bool -> target -> string -> (event -> unit) -
 (** A listener of the events of this name *)
 
 val prevent_default : event -> unit
+val stop_propagation : event -> unit
 val default_prevented : event -> bool
 
 val client : event -> float * float

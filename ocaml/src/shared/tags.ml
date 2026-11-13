@@ -651,3 +651,39 @@ let range_rects t (glyphs : glyph array) file line0 column0 line1 column1 text_o
 
 (* The JavaScript class of ui/tags.js: new Tags(resolve, edits), its OCaml
    value in _ml *)
+
+(* The stack of a glyph (Ctrl-click in the pages): its tag, the macro calls
+   it was made in, innermost first, then the places that read the file of
+   the outermost (\input) *)
+type frame_kind = Glyph | Call | Input
+type frame = { kind : frame_kind; tag : int; file : Jstr.t option; offset : int; at : place option }
+
+let frame t kind tag text_of =
+  let i = if tag > 0 then entry_of t tag else -1 in
+  let file, offset = if i < 0 then None, -1 else file_of t t.log.(i), offset_of t i tag in
+  { kind; tag; file; offset; at = place t tag text_of }
+
+let stack t (g : glyph) text_of =
+  let calls =
+    let rec go c depth acc =
+      if depth > 256 || c <= 0 || c >= Array.length t.calls then List.rev acc
+      else go t.calls.(c).parent (depth + 1) (frame t Call t.calls.(c).tag text_of :: acc) in
+    go g.context 0 [] in
+  let own = frame t Glyph g.tag text_of in
+  let last = List.fold_left (fun last (f : frame) -> if f.tag > 0 then f.tag else last) g.tag calls in
+  let rec inputs tag depth acc =
+    if depth > 64 || tag <= 0 then List.rev acc
+    else
+      let i = entry_of t tag in
+      if i < 0 then List.rev acc
+      else
+        let parent = t.log.(i).parent in
+        if parent <= 0 || parent >= tag then List.rev acc
+        else inputs parent (depth + 1) (frame t Input parent text_of :: acc) in
+  (own :: calls) @ inputs last 0 []
+
+let nearest (glyphs : glyph array) x y =
+  Array.fold_left (fun best g ->
+      let d = box_distance g x y in
+      match best with Some (_, bd) when bd <= d -> best | _ -> Some (g, d)) None glyphs
+  |> Option.map fst

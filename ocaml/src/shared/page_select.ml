@@ -34,6 +34,7 @@ type t = {
   preview : Preview.t; index : Page_index.t; editor : E.t; pages : El.t;
   resolve : Jstr.t -> Jstr.t; shown : Jstr.t -> bool; stale : unit -> bool; pending : unit -> bool;
   on_mark : (int * string) option -> unit;
+  on_stack : (Tags.frame list -> float -> float -> unit) option;
   (* where the caret was drawn, or where the pages were clicked last: of
      the places of a text written several times, the caret takes the one
      nearest it *)
@@ -60,6 +61,16 @@ let go_to_source t (index_, x, y) =
         | None -> ()
         | Some found -> t.editor.go_to (t.resolve found.file) (pos found))
         (Page_index.page_glyphs t.index index_))
+
+(* Ctrl-click: the stack of the glyph nearest the point (see Tags.stack) *)
+let show_stack t x y =
+  match t.on_stack, index t, point_at t x y with
+  | Some on_stack, Some tags, Some (index_, bx, by) ->
+    ignore (Fut.map (fun glyphs ->
+        Option.iter (fun g -> on_stack (Tags.stack tags g (text_of t)) x y) (Tags.nearest glyphs bx by))
+        (Page_index.page_glyphs t.index index_));
+    true
+  | _ -> false
 
 let to_source t x y =
   match point_at t x y with
@@ -352,7 +363,11 @@ let listen t =
   D.on pages "pointerdown" (fun e ->
       t.drag <- None;
       let m = D.modifiers e in
-      if D.button e = 0 && D.kind e <> D.Touch && not (m.ctrl || m.meta || m.alt) && Option.is_some (index t) then begin
+      if D.button e = 0 && (m.ctrl || m.meta) && not m.alt && Option.is_some t.on_stack then begin
+        let x, y = D.client e in
+        (* (not to the document, which would close the menu) *)
+        if show_stack t x y then (D.prevent_default e; D.stop_propagation e)
+      end else if D.button e = 0 && D.kind e <> D.Touch && not (m.ctrl || m.meta || m.alt) && Option.is_some (index t) then begin
         let x, y = D.client e in
         match point_at t x y with
         | None -> ()
@@ -424,7 +439,10 @@ let listen t =
       | None, _ -> ());
   D.on pages "touchend" (fun _ -> end_press ());
   D.on pages "touchcancel" (fun _ -> end_press ());
-  D.on pages "contextmenu" (fun e -> if D.coarse_pointer () then D.prevent_default e else open_menu t e);
+  D.on pages "contextmenu" (fun e ->
+      (* (on a Mac, Ctrl-click is a right click: the stack, above) *)
+      if D.coarse_pointer () || ((D.modifiers e).ctrl && D.button e = 0 && Option.is_some t.on_stack) then D.prevent_default e
+      else open_menu t e);
   (* The keys, when the pages have the focus *)
   List.iter (fun (name, cut) -> D.on pages name (fun e ->
       let text = if editable () then t.editor.selected_text () else Jstr.empty in
@@ -453,8 +471,8 @@ let listen t =
   List.iter (fun (target, name) -> D.on ~passive:true target name (fun _ -> close_menu t))
     [ D.window, "blur"; D.window, "resize"; pages, "scroll" ]
 
-let create ~preview ~index ~editor ~pages ~resolve ?(shown = fun _ -> true) ~stale ~pending ~menu ?(on_mark = ignore) () =
-  let t = { preview; index; editor; pages; resolve; shown; stale; pending; on_mark; hint = None; drag = None; moved = false;
+let create ~preview ~index ~editor ~pages ~resolve ?(shown = fun _ -> true) ~stale ~pending ~menu ?(on_mark = ignore) ?on_stack () =
+  let t = { preview; index; editor; pages; resolve; shown; stale; pending; on_mark; on_stack; hint = None; drag = None; moved = false;
             request = 0; hover = (0., 0.); hover_frame = D.no_frame;
             menu = El.div []; menu_items = []; menu_page = 0 } in
   build_menu t menu;

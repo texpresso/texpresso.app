@@ -10,6 +10,7 @@ let on ?(passive = false) ?(capture = false) target name f =
   ignore (Jv.call target "addEventListener" [| Jv.of_string name; Jv.callback ~arity:1 (fun e -> f e; Jv.undefined); options |])
 
 let prevent_default e = ignore (Jv.call e "preventDefault" [||])
+let stop_propagation e = ignore (Jv.call e "stopPropagation" [||])
 let default_prevented e = Jv.to_bool (Jv.get e "defaultPrevented")
 let client e = Jv.to_float (Jv.get e "clientX"), Jv.to_float (Jv.get e "clientY")
 let button e = Jv.to_int (Jv.get e "button")
