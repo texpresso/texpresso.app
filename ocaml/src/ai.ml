@@ -70,7 +70,9 @@ let no_answer url =
     Printf.sprintf "No answer from %s: offline, a wrong URL, or an endpoint that does not accept requests from a \
                     browser (CORS)." host
 
-type config = { url : string; format : string; needs_key : bool; preset : provider option }
+type dialect = Anthropic | Openai
+let dialect = function "anthropic" -> Anthropic | _ -> Openai
+type config = { url : string; format : dialect; needs_key : bool; preset : provider option }
 
 let trailing_slashes_re = Js.re {|\/+$|}
 
@@ -78,15 +80,15 @@ let trailing_slashes_re = Js.re {|\/+$|}
    for a custom endpoint its url and format *)
 let provider_config ?provider ?(url = "") ?(format = "openai") () =
   match List.find_opt (fun (p : provider) -> Option.equal String.equal (Some p.id) provider) providers with
-  | Some p -> { url = p.url; format = p.format; needs_key = not p.local; preset = Some p }
+  | Some p -> { url = p.url; format = dialect p.format; needs_key = not p.local; preset = Some p }
   | None ->
     (* (a custom endpoint may need no key: a server of one's own) *)
     { url = Jstr.to_string (Js.replace trailing_slashes_re ~by:"" (Jstr.trim (Jstr.v url)));
-      format; needs_key = false; preset = None }
+      format = dialect format; needs_key = false; preset = None }
 
 (* The headers of a request to the endpoint *)
 let auth_headers config key =
-  if config.format = "anthropic" then
+  if (match config.format with Anthropic -> true | Openai -> false) then
     (if key <> "" then [ "x-api-key", key ] else [])
     @ [ "anthropic-version", "2023-06-01";
         (* (the API accepts calls from a browser only with this) *)
@@ -95,14 +97,7 @@ let auth_headers config key =
 
 let http_re = Js.re {|^https?:\/\/|}
 
-(* Strings in the order of Array.prototype.sort (UTF-16 code units) *)
-let js_compare a b =
-  let la = Js.Str.length a and lb = Js.Str.length b in
-  let rec go i =
-    if i = la || i = lb then Int.compare la lb
-    else let c = Int.compare (Js.Str.code_at a i) (Js.Str.code_at b i) in if c <> 0 then c else go (i + 1) in
-  go 0
-let sort_strings l = List.map Jstr.to_string (List.stable_sort js_compare (List.map Jstr.v l))
+let sort_strings l = List.map Jstr.to_string (List.stable_sort Js.Str.compare (List.map Jstr.v l))
 
 
 let list_models config key : (string list, string) result Fut.t =

@@ -105,5 +105,3 @@ val commit : t -> Jstr.t -> (Jstr.t option * int * pulled option) Fut.or_error
 
 (** {1 For the other modules} *)
 
-val js_compare : Jstr.t -> Jstr.t -> int
-(** The order of [<] on strings of JavaScript (UTF-16 units). *)

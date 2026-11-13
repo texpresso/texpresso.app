@@ -32,8 +32,12 @@ val custom : string
 (** The id of the custom endpoint, as a provider (of the settings and of
     the keys). *)
 
+(** The format of the requests to an endpoint: Anthropic's Messages, or
+    OpenAI's chat completions (any other id) *)
+type dialect = Anthropic | Openai
+
 (** The endpoint of the settings, preset or custom *)
-type config = { url : string; format : string; needs_key : bool; preset : provider option }
+type config = { url : string; format : dialect; needs_key : bool; preset : provider option }
 
 val settings_config : Brr.Json.t -> config
 (** The config of the settings of AI assistance (JSON: provider, url,
