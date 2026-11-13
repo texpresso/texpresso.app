@@ -34,11 +34,12 @@ type t = {
   preview : Preview.t; index : Page_index.t; editor : E.t; pages : El.t;
   resolve : Jstr.t -> Jstr.t; shown : Jstr.t -> bool; stale : unit -> bool; pending : unit -> bool;
   on_mark : (int * string) option -> unit;
-  on_stack : (Tags.frame list -> float -> float -> unit) option;
+  on_stack : (Tags.frame list -> Tags.place option -> float -> float -> unit) option;
   (* where the caret was drawn, or where the pages were clicked last: of
      the places of a text written several times, the caret takes the one
      nearest it *)
   mutable hint : Tags.hint option;
+  mutable caret_glyph : Tags.glyph option; (* the glyph of the caret drawn *)
   mutable drag : drag option;
   mutable moved : bool; (* since the pages last scrolled to the mark *)
   mutable request : int;
@@ -67,7 +68,9 @@ let show_stack t x y =
   match t.on_stack, index t, point_at t x y with
   | Some on_stack, Some tags, Some (index_, bx, by) ->
     ignore (Fut.map (fun glyphs ->
-        Option.iter (fun g -> on_stack (Tags.stack tags g (text_of t)) x y) (Tags.nearest glyphs bx by))
+        Option.iter (fun g ->
+            on_stack (Tags.stack tags g (text_of t)) (Tags.place_of_glyph ~shown:t.shown tags g (text_of t)) x y)
+          (Tags.nearest glyphs bx by))
         (Page_index.page_glyphs t.index index_));
     true
   | _ -> false
@@ -155,6 +158,7 @@ let cursor_moved t = t.moved <- true
 
 (* The mark with the pages laid out, or the pages it needs *)
 let mark_now t scroll =
+  t.caret_glyph <- None;
   if t.stale () then None
   else match index t, t.editor.selection () with
     | None, _ | _, None -> None
@@ -204,13 +208,14 @@ let mark_now t scroll =
               Preview.mark ~scroll:(scroll || t.moved) ~kind:!kind ~focus:(List.map xdv_rect caret.rects)
                 preview (Some caret.page) (List.map xdv_rect !rects);
               t.on_mark (Some (caret.page, !kind));
+              t.caret_glyph <- caret.g;
               (match caret.rects with
                | c :: _ -> t.hint <- Some { page = caret.page; x = c.x0; y = (c.y0 +. c.y1) /. 2. }
                | [] -> ());
               t.moved <- false;
               None
 
-let mark ?(scroll = false) t =
+let mark_fut ?(scroll = false) t =
   t.request <- t.request + 1;
   let request = t.request in
   (* pages laid out each time: a bound in case the output changes *)
@@ -221,7 +226,16 @@ let mark ?(scroll = false) t =
       | Some missing ->
         Fut.bind (Fut.of_list (List.map (Page_index.page_glyphs t.index) missing)) (fun _ ->
             if request <> t.request then Fut.return () else try_ (tries + 1)) in
-  ignore (try_ 0)
+  try_ 0
+
+let mark ?scroll t = ignore (mark_fut ?scroll t)
+
+(* The stack of the glyph of the caret of the editor (Ctrl-click in it) *)
+let caret_stack t =
+  Fut.map (fun () ->
+      match t.caret_glyph, index t with
+      | Some g, Some tags -> Some (Tags.stack tags g (text_of t), Tags.place_of_glyph ~shown:t.shown tags g (text_of t))
+      | _ -> None) (mark_fut t)
 
 (* Why the caret is or is not marked, in words (as mark_now decides,
    nothing drawn) *)
@@ -472,7 +486,7 @@ let listen t =
     [ D.window, "blur"; D.window, "resize"; pages, "scroll" ]
 
 let create ~preview ~index ~editor ~pages ~resolve ?(shown = fun _ -> true) ~stale ~pending ~menu ?(on_mark = ignore) ?on_stack () =
-  let t = { preview; index; editor; pages; resolve; shown; stale; pending; on_mark; on_stack; hint = None; drag = None; moved = false;
+  let t = { preview; index; editor; pages; resolve; shown; stale; pending; on_mark; on_stack; caret_glyph = None; hint = None; drag = None; moved = false;
             request = 0; hover = (0., 0.); hover_frame = D.no_frame;
             menu = El.div []; menu_items = []; menu_page = 0 } in
   build_menu t menu;

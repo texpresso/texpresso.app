@@ -162,7 +162,11 @@ let cm_editor : E.t = {
 
 (* Ctrl-click in the pages: the stack of the glyph there, a line by frame
    (its place, else the file of the clock and the offset), to go to *)
-let show_stack (frames : Tags.frame list) x y =
+let show_stack (frames : Tags.frame list) (target : Tags.place option) x y =
+  let is_target (p : Tags.place) = match target with
+    | Some q -> Js.Str.equal p.file q.file && p.line = q.line && p.column = q.column
+    | None -> false in
+  let marked = ref false in
   let kind = function Tags.Glyph -> "text" | Call -> "macro" | Input -> "input" in
   Context_menu.open_ (List.map (fun (f : Tags.frame) ->
       let where, go = match f.at, f.file with
@@ -172,7 +176,11 @@ let show_stack (frames : Tags.frame list) x y =
           (fun () -> cm_editor.go_to path { E.line = p.line; column = p.column })
         | None, Some file -> Printf.sprintf "%s @%d" (Jstr.to_string file) f.offset, ignore
         | None, None -> "?", ignore in
-      Some (Printf.sprintf "%s  %s  (tag %d)" (kind f.kind) where f.tag, go)) frames) x y
+      (* (→ the frame a click goes to) *)
+      let arrow = match f.at with
+        | Some p when not !marked && is_target p -> marked := true; "→ "
+        | _ -> "   " in
+      Some (Printf.sprintf "%s%s  %s  (tag %d)" arrow (kind f.kind) where f.tag, go)) frames) x y
 
 let pages : Page_select.t option ref = ref None
 let page_select () = Option.get !pages
@@ -261,6 +269,31 @@ let setup () =
                        changes_pending ())
                    ~pending:(fun () -> !busy || !dirty || Timer.pending debounce)
                    ~menu ~on_stack:show_stack ());
-  Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); Cm.View.focus (editor ()))
+  Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); Cm.View.focus (editor ()));
+  (* Ctrl-click (or ⌘-click) in the editor: the caret there, and the stack
+     of its glyph in the pages (instead of another cursor; on a Mac,
+     instead of the menu of a right click) *)
+  let ed = editor () in
+  let stack_click m =
+    Ev.Mouse.button m = 0 && (Ev.Mouse.ctrl_key m || Ev.Mouse.meta_key m) && not (Ev.Mouse.alt_key m)
+    && Option.is_some (tag_index ()) in
+  let capture = Ev.listen_opts ~capture:true () in
+  Dom.on' ~opts:capture (Cm.View.dom ed) App.contextmenu (fun e ->
+      if stack_click (Ev.as_type e) then Ev.prevent_default e);
+  Dom.on' ~opts:capture (Cm.View.dom ed) Ev.pointerdown (fun e ->
+      let m = Ev.Pointer.as_mouse (Ev.as_type e) in
+      if stack_click m then begin
+        let x = Ev.Mouse.client_x m and y = Ev.Mouse.client_y m in
+        match Cm.View.pos_at_coords ed ~x ~y with
+        | None -> ()
+        | Some pos ->
+          Ev.prevent_default e; Ev.stop_propagation e;
+          Cm.View.dispatch ~anchor:pos ~user_event:"select.pointer" ed;
+          Cm.View.focus ed;
+          ignore (Fut.map (function
+              | Some (frames, target) -> show_stack frames target x y
+              | None -> notify (v "This place is not in the preview"))
+              (Page_select.caret_stack (page_select ())))
+      end)
 
 let () = hooks.show_in_preview <- show_in_preview

@@ -28,7 +28,7 @@ val create :
   preview:Preview.t -> index:Page_index.t -> editor:Page_editor.t -> pages:Brr.El.t ->
   resolve:(Jstr.t -> Jstr.t) -> ?shown:(Jstr.t -> bool) -> stale:(unit -> bool) -> pending:(unit -> bool) ->
   menu:item list -> ?on_mark:((int * string) option -> unit) ->
-  ?on_stack:(Tags.frame list -> float -> float -> unit) -> unit -> t
+  ?on_stack:(Tags.frame list -> Tags.place option -> float -> float -> unit) -> unit -> t
 (** pages: the element of the pages (of the preview); resolve: the file of
     the project of a name of the tags; shown: whether a file of the
     project is shown (a click in a file hidden goes further out, see
@@ -37,7 +37,8 @@ val create :
     pending: the engine works, a place not exact yet stays; on_mark: the
     page and the kind (caret, selection) of the mark placed, or None;
     on_stack: Ctrl-click (or ⌘-click), the stack of the glyph nearest
-    (Tags.stack), at the point of the viewport. *)
+    (Tags.stack) and the place a click goes to, at the point of the
+    viewport. *)
 
 val go_to_source : t -> int * float * float -> unit
 (** The source of a point of the pages (page, x, y in bp), in the editor *)
@@ -49,6 +50,11 @@ val mark : ?scroll:bool -> t -> unit
     at once with the pages laid out, in particular when a page is drawn. *)
 
 val unmark : t -> unit
+
+val caret_stack : t -> (Tags.frame list * Tags.place option) option Fut.t
+(** The caret of the editor marked, the stack of its glyph (Tags.stack)
+    and the place a click on it goes to:
+    None, not marked (not in the pages, the engine at work) *)
 
 val explain : t -> string list
 (** Why the caret is or is not marked, in words (nothing drawn) *)
