@@ -106,11 +106,10 @@ let welcome () =
   Local_storage.set_item welcomed (v "1");
   if !first_visit then begin
     let dialog = el "welcome-dialog" in
-    Dom.on' ~opts:(Ev.listen_opts ~once:true ()) dialog Ev.close (fun _ ->
-        if Js.Str.equal (Dom_more.return_value dialog) (v "blank") then
+    Fut.await (Dialog.run dialog) (fun r ->
+        if Js.Str.equal r (v "blank") then
           ignore (Fut.map (function Ok id -> App_projects.open_project id | Error _ -> ())
-                    (Project.create (v "Untitled") [ v "main.tex", V.of_bytes (Js.encode (v blank)) ])));
-    Dom_more.show_modal dialog
+                    (Project.create (v "Untitled") [ v "main.tex", V.of_bytes (Js.encode (v blank)) ])))
   end
 
 let on el_id typ f = Dom.on' (el el_id) (Ev.Type.void (v typ)) f

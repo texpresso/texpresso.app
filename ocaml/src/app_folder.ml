@@ -148,8 +148,8 @@ let ask_folder ?(kind = "folder") name there here has_document : string option F
       Dom.set_text e (match List.find_map (fun (k', t) -> if String.equal k' k then Some t else None) texts with
           | Some t -> v t | None -> Jstr.empty))
     (Dom.query_all dialog "[data-text]");
-  Dom.set_text (Option.get (Dom.query dialog ".dlg-title")) (Jstr.append (v title) name);
-  Dom.set_text (Option.get (Dom.query dialog ".dlg-note"))
+  Dialog.set_title dialog (Jstr.append (v title) name);
+  Dialog.set_note dialog
     (Jstr.concat [ v (snd (List.find (fun (k, _) -> String.equal k "has") texts)); v (Printf.sprintf " %d file(s)" there);
                    (if has_document then v ", with a document" else Jstr.empty); v (Printf.sprintf "; the project, %d." here) ]);
   (* (none checked: "", taken as cancelled) *)
@@ -157,12 +157,7 @@ let ask_folder ?(kind = "folder") name there here has_document : string option F
     let c = Dom_more.form_value form "choice" in
     if Jstr.is_empty c then None else Some (Jstr.to_string c) in
   Dom_more.set_form_value form "choice" (v (if has_document then "replace" else "project"));
-  Dom_more.set_return_value dialog Jstr.empty;
-  Dom_more.show_modal dialog;
-  let fut, set = Fut.create () in
-  Dom.on' ~opts:(Ev.listen_opts ~once:true ()) dialog Ev.close (fun _ ->
-      set (if Js.Str.equal (Dom_more.return_value dialog) (v "ok") then choice () else None));
-  fut
+  Fut.map (fun r -> if Js.Str.equal r (v "ok") then choice () else None) (Dialog.run dialog)
 
 let size () = Project.size (project ())
 
@@ -248,13 +243,9 @@ let choose_dropbox_folder () : Jstr.t option Fut.or_error =
       | Ok name ->
         Dom.set_text (el "dropbox-account") (match name with Some name -> Jstr.append (v "Dropbox of ") name | None -> v "Dropbox")
       | Error _ -> ());
-  Dom_more.set_return_value dialog Jstr.empty;
-  Dom_more.show_modal dialog;
+  let closed = Dialog.run dialog in
   ignore (show Jstr.empty);
-  let fut, set = Fut.create () in
-  Dom.on' ~opts:(Ev.listen_opts ~once:true ()) dialog Ev.close (fun _ ->
-      set (Ok (if Js.Str.equal (Dom_more.return_value dialog) (v "ok") then Some !path else None)));
-  fut
+  Fut.map (fun r -> Ok (if Js.Str.equal r (v "ok") then Some !path else None)) closed
 
 let setup () =
   Dom.on' (el "link-folder") Ev.click (fun _ ->

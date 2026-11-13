@@ -97,14 +97,8 @@ let ask_dialog dialog (check : unit -> 'a Fut.or_error) init : 'a option Fut.t =
               (Fut_result.guard check))
         end
       | _ -> ()) in
-  Dom_more.set_return_value dialog Jstr.empty;
   init ();
-  Dom_more.show_modal dialog;
-  let fut, set = Fut.create () in
-  Dom.on' ~opts:(Ev.listen_opts ~once:true ()) dialog Ev.close (fun _ ->
-      Ev.unlisten submit;
-      set (if Jstr.equal (Dom_more.return_value dialog) (v "ok") then !result else None));
-  fut
+  Fut.map (fun r -> Ev.unlisten submit; if Jstr.equal r (v "ok") then !result else None) (Dialog.run dialog)
 
 let value id = Jstr.trim (El.prop El.Prop.value (el id))
 
@@ -254,7 +248,7 @@ let commit () =
               let text = value "github-message" in
               if Jstr.is_empty text then Fut.return (Error (error "")) else ok text)
               (fun () ->
-                 Dom.set_text (Option.get (Dom.query dialog ".dlg-title")) (Jstr.append (v "Commit to ") (where repo));
+                 Dialog.set_title dialog (Jstr.append (v "Commit to ") (where repo));
                  El.set_children (el "github-changes") (List.map (fun (c : Github.change) ->
                      let li = Dom.el ~cls:c.kind ~text:c.path "li" in
                      El.set_prop El.Prop.title (Jstr.concat [ c.path; v ": "; v c.kind ]) li;
