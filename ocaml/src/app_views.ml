@@ -147,9 +147,11 @@ let open_file path line column =
    | _ -> show_binary path data);
   App_files.render_files ();
   App_slides.update_frames ();
-  App_slides.follow ();
-  App_tags.cursor_moved ();
-  ignore (App_tags.mark_cursor ())
+  if not (App_tags.opening_from_preview ()) then begin
+    App_slides.follow ();
+    App_tags.cursor_moved ();
+    App_tags.mark_cursor ()
+  end
 
 let setup () =
   let ed = editor () in
