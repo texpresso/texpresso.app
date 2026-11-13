@@ -52,6 +52,10 @@ val live : t -> Json_value.t
 (** As an object read and written by the console (texpresso.settings):
     its fields set as [o.k = x] would. *)
 
+val ai_or_new : t -> ai
+(** The settings of AI assistance; new ones, empty, if those kept are not
+    an object (as a field set). *)
+
 val ai_json : ai option -> Json_value.t
 (** The settings of AI assistance as JSON (undefined for None), for
     {!Ai.settings_config} *)

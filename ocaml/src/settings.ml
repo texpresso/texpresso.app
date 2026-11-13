@@ -187,6 +187,10 @@ let set_ai_models a l = set_ai a "models" (fun a -> a.models <- Some l)
 let set_ai_url a u = set_ai a "url" (fun a -> a.url <- Some u)
 let set_ai_format a f = set_ai a "format" (fun a -> a.format <- Some f)
 
+let ai_or_new t = match t.ai with
+  | Some a -> a
+  | None -> let a = new_ai () in set t "ai" (fun t -> t.ai <- Some a); a
+
 let ai_json = function Some a -> encode_ai a | None -> J.undefined
 
 let live t = J.live ~keys:(fun () -> t.fields.keys) ~get:(field t) ~set:(set_field t)
