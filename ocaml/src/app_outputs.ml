@@ -120,6 +120,15 @@ let add_output path =
     | None -> ()
   end
 
+(* The auxiliary files (those kept by default: .aux, .toc...) forgotten,
+   written and kept: the next run starts without them *)
+let forget_auxiliary () =
+  let aux path = List.exists (String.equal (Jstr.to_string (Path.extension path))) kept_by_default in
+  List.iter (fun path -> if aux path then ignore (Js_map.remove (outputs ()) path)) (output_paths ());
+  List.iter (fun path -> if aux path then ignore (Js_map.remove (kept ()).files path)) (Js_map.keys (kept ()).files);
+  save_kept ();
+  render_written ()
+
 (* The run starts again without them *)
 let clean_outputs paths =
   List.iter (fun path ->

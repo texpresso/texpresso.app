@@ -25,4 +25,8 @@ val got_outputs : all:bool -> put:(Jstr.t * Brr.Tarray.uint8) list -> remove:Jst
 val update_from_tex : Jstr.t -> unit
 (** TeX's version of a file taken into the project *)
 
+val forget_auxiliary : unit -> unit
+(** The auxiliary files (.aux, .toc... those kept by default) forgotten:
+    the next run starts without them. *)
+
 val setup : unit -> unit
