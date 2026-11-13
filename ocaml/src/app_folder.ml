@@ -11,11 +11,7 @@ module V = Idb.Value
 let hidden = El.Prop.hidden
 let source_hidden () = El.prop hidden (el "source")
 
-let same_text text (data : Tarray.uint8) =
-  let bytes = Js.encode text in
-  let n = Tarray.length bytes in
-  n = Tarray.length data
-  && (let rec from i = i >= n || (Js.byte bytes i = Js.byte data i && from (i + 1)) in from 0)
+let same_text text (data : Tarray.uint8) = Uint8.equal (Js.encode text) data
 
 (* ⇄ (a folder on disk) or ☁ (Dropbox) stays pressed while the project is
    linked (synced or waiting for Reconnect); pressed again, it unlinks *)

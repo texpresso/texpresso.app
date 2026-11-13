@@ -32,30 +32,12 @@ let error status message =
   Js_error.v ~status (Jstr.append (v "GitHub: ") m)
 let fail status message = Fut.return (Error (error status message))
 
-let hex (bytes : Tarray.uint8) =
-  Jstr.concat (List.init (Tarray.length bytes) (fun i -> v (Printf.sprintf "%02x" (Js.byte bytes i))))
-
 let enc_path path =
   Jstr.concat ~sep:(v "/")
     (List.map (fun p -> match Uri.encode_component p with Ok e -> e | Error e -> Js_error.raise e)
        (Jstr.cuts ~sep:(v "/") path))
 
-(* The git blob SHA-1 of bytes (what the repository names them by) *)
-let shas : (Tarray.uint8, Jstr.t) Weak_map.t Lazy.t = lazy (Weak_map.create ())
-let blob_sha (bytes : Tarray.uint8) : Jstr.t Fut.or_error =
-  let shas = Lazy.force shas in
-  match Weak_map.find_opt shas bytes with
-  | Some sha when not (Jstr.is_empty sha) -> ok sha
-  | _ ->
-    let head = Js.encode (Jstr.concat [ v "blob "; v (string_of_int (Tarray.length bytes)); v "\000" ]) in
-    let all = Tarray.create Tarray.Uint8 (Tarray.length head + Tarray.length bytes) in
-    Tarray.set_tarray all ~dst:0 head;
-    Tarray.set_tarray all ~dst:(Tarray.length head) bytes;
-    let* digest = guard (fun () ->
-        Brr_webcrypto.(Subtle_crypto.digest (Crypto.subtle Crypto.crypto) (Crypto_algo.v (v "SHA-1")) all)) in
-    let sha = hex (Tarray.of_buffer Tarray.Uint8 digest) in
-    Weak_map.replace shas bytes sha;
-    ok sha
+let blob_sha = Digest.git_blob_sha1
 
 (* The account of this browser (None: none; not loaded yet: None in the
    ref) *)

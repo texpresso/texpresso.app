@@ -17,9 +17,7 @@ let same_pixels a b = match a with Some a -> a.pw = b.pw && a.ph = b.ph | None -
 let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8) =
   match a with
   | None -> false
-  | Some a ->
-    let n = Tarray.length a in
-    n = Tarray.length b && (let rec go i = i = n || (Js.byte a i = Js.byte b i && go (i + 1)) in go 0)
+  | Some a -> Uint8.equal a b
 
 type drawn = { bytes : Tarray.uint8; drawn_pixels : pixels; missing : Pdfobj.ref_key list; colors : string option }
 

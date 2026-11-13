@@ -47,27 +47,12 @@ let guard = Fut_result.guard
 let ( let* ) = Fut_result.( let* )
 let ok = Fut_result.ok
 
-let hashes : (Tarray.uint8, Jstr.t) Weak_map.t Lazy.t = lazy (Weak_map.create ()) (* bytes → hex SHA-256 *)
-let hash_of (bytes : Tarray.uint8) : Jstr.t Fut.or_error =
-  let hashes = Lazy.force hashes in
-  match Weak_map.find_opt hashes bytes with
-  | Some hash when not (Jstr.is_empty hash) -> ok hash
-  | _ ->
-    let open Brr_webcrypto in
-    let subtle = Crypto.subtle Crypto.crypto in
-    let* digest = Subtle_crypto.digest subtle (Crypto_algo.v Crypto_algo.sha_256) bytes in
-    let digest = Tarray.of_buffer Tarray.Uint8 digest in
-    let hex = Jstr.concat (List.init (Tarray.length digest) (fun i -> v (Printf.sprintf "%02x" (Js.byte digest i)))) in
-    Weak_map.replace hashes bytes hex;
-    ok hex
+let hash_of = Digest.sha256
 
 let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8 option) =
   match a, b with
   | None, None -> true (* (both absent too) *)
-  | Some a, Some b ->
-    a == b
-    || (let n = Tarray.length a in
-        n = Tarray.length b && (let rec go i = i = n || (Js.byte a i = Js.byte b i && go (i + 1)) in go 0))
+  | Some a, Some b -> Uint8.equal a b
   | _ -> false
 
 let conflict_name path =
