@@ -116,7 +116,7 @@ let ai_status ?(error = false) text =
    buttons of the panel, see app_assistance.ml) *)
 let enable_ai () =
   let enabled = ai_enabled () in
-  Option.iter (fun (p : Feedback.panel) -> p.enable "ai" enabled) !the_panel;
+  Option.iter (fun (p : Panel.t) -> p.enable "ai" enabled) !the_panel;
   El.set_class (v "ai") enabled (Document.body G.document);
   Option.iter (fun (a : Assist.t) -> a.configured ()) !the_assist
 

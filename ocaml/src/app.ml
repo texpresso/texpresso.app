@@ -245,9 +245,9 @@ let change_engine name = hooks.change_engine name
 
 (* The panel in a corner and AI assistance in it (app_assistance.ml), once
    set up *)
-let the_panel : Feedback.panel option ref = ref None
+let the_panel : Panel.t option ref = ref None
 let the_assist : Assist.t option ref = ref None
-let open_panel tab = Option.iter (fun (p : Feedback.panel) -> p.open_ (Some tab)) !the_panel
+let open_panel tab = Option.iter (fun (p : Panel.t) -> p.open_ (Some tab)) !the_panel
 (* A question in the AI tab (the quick actions) *)
 let ask_ai text =
   open_panel "ai";

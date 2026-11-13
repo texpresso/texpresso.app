@@ -387,7 +387,7 @@ val same_zoom : Project.zoom -> Project.zoom -> bool
 
 (** {1 Assistance} (app_assistance.ml) *)
 
-val the_panel : Feedback.panel option ref
+val the_panel : Panel.t option ref
 (** The panel in a corner, once set up *)
 
 val the_assist : Assist.t option ref

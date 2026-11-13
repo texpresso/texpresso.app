@@ -285,7 +285,7 @@ let conversation_store : Assist.store =
    of smaller screens): what it has, the messages of the chat not read *)
 let chat_unread = ref (fun () -> 0)
 let blink_buttons = ref (fun () -> ())
-let render_buttons (panel : Feedback.panel) =
+let render_buttons (panel : Panel.t) =
   let tabs = panel.tabs () and unread = !chat_unread () in
   let name = function
     | "chat" -> if unread > 0 then Printf.sprintf "Chat (%d)" unread else "Chat"
@@ -338,7 +338,7 @@ let setup () =
             El.set_class (v "blink") true b
           end) buttons);
   (* Closed: the buttons that open it again blink *)
-  let panel = Feedback.setup_panel (el "feedback-dialog") ~closed:(Some (fun () -> !blink_buttons ())) in
+  let panel = Panel.setup (el "feedback-dialog") ~closed:(Some (fun () -> !blink_buttons ())) in
   (* (its tabs enabled or not: the buttons say which) *)
   let panel = { panel with enable = (fun name on -> panel.enable name on; render_buttons panel) } in
   render_buttons_ref := (fun () -> render_buttons panel);

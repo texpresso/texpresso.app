@@ -266,7 +266,7 @@ let changed () =
   if Option.is_none !current then begin attached := None; show_attached () end;
   show_unread ();
   render ();
-  Option.iter (fun (p : Feedback.panel) -> p.enable "chat" (Option.is_some !current)) !the_panel
+  Option.iter (fun (p : Panel.t) -> p.enable "chat" (Option.is_some !current)) !the_panel
 
 (* The place of the editor attached to a new message, the chat open *)
 let send_place () =
