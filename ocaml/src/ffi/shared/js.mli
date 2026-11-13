@@ -100,6 +100,9 @@ module Str : sig
   external lower : Jstr.t -> Jstr.t = "texpresso_str_lower"
   external upper : Jstr.t -> Jstr.t = "texpresso_str_upper"
   external append : Jstr.t -> Jstr.t -> Jstr.t = "texpresso_str_append"
+
+  val compare : Jstr.t -> Jstr.t -> int
+  (** The order of [<] on strings (UTF-16 units: [Array.prototype.sort]) *)
 end
 
 (** Tables keyed by strings of JavaScript: Maps (whose strings keep their

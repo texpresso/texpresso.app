@@ -124,6 +124,8 @@ module Str = struct
   external lower : Jstr.t -> Jstr.t = "texpresso_str_lower"
   external upper : Jstr.t -> Jstr.t = "texpresso_str_upper"
   external append : Jstr.t -> Jstr.t -> Jstr.t = "texpresso_str_append"
+  external less : Jstr.t -> Jstr.t -> bool = "texpresso_less"
+  let compare a b = if less a b then -1 else if less b a then 1 else 0
 end
 
 module Tbl = struct

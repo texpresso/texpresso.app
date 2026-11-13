@@ -45,7 +45,7 @@ let size_text size = if size < 1024 then v (string_of_int size ^ " B") else kib 
 let render_written () =
   (* (a file of the project with the same contents: nothing to show) *)
   let paths = List.filter (fun path -> not (has_file path) || rewritten path) (output_paths ()) in
-  let paths = List.sort Github.js_compare paths in
+  let paths = List.sort Js.Str.compare paths in
   El.set_prop (bool_prop "hidden") (List.is_empty paths) (el "outputs-box");
   El.set_children (el "outputs") (List.map (fun path ->
       let li = Dom.el "li" in

@@ -215,7 +215,7 @@ let parse s = match J.parse s with Some j -> j | None -> Js_error.throw (v "Inva
 let request t (config : Ai.config) model no_tools =
   let history = recent_images t.history (if t.no_images then 0 else max_images) in
   let tools = t.tools in
-  if config.format = "anthropic" then begin
+  if (match config.format with Ai.Anthropic -> true | Openai -> false) then begin
     (* (cached: the system prompt and the tools, and the conversation up to
        its last message) *)
     let ephemeral () = J.obj [ "type", ostr "ephemeral" ] in
@@ -402,7 +402,7 @@ module Fetch = Brr_io.Fetch
 
 (* A request, its answer streamed into blocks *)
 let stream (config : Ai.config) key body signal blocks on : unit Fut.or_error =
-  let path = if config.format = "anthropic" then "/messages" else "/chat/completions" in
+  let path = match config.format with Ai.Anthropic -> "/messages" | Openai -> "/chat/completions" in
   let fetched =
     Http.fetch ~meth:"POST" ?signal ~body:(J.stringify body)
       ~headers:(("Content-Type", "application/json") :: Ai.auth_headers config key) (v (config.url ^ path)) in
@@ -427,7 +427,7 @@ let stream (config : Ai.config) key body signal blocks on : unit Fut.or_error =
           (if J.truthy message then
              Jstr.append (v ": ") (match J.string message with Some m -> m | None -> J.stringify message)
            else v ".") ]))) in
-  let handle = if config.format = "anthropic" then anthropic_events blocks on else openai_events blocks on in
+  let handle = match config.format with Ai.Anthropic -> anthropic_events blocks on | Openai -> openai_events blocks on in
   let* () = events response signal handle in
   (* (OpenAI: the arguments of the calls are whole at the end) *)
   List.iter (fun c -> if not c.done_ then finish_call c) (calls blocks);

@@ -240,14 +240,6 @@ let local t =
   t.hooks.before ();
   List.map (fun p -> p, Option.get (Project.file t.project p)) (Sync.synced_paths (Project.keys t.project))
 
-(* The order of < on strings of JavaScript (UTF-16 units) *)
-let js_compare a b =
-  let la = Js.Str.length a and lb = Js.Str.length b in
-  let rec go i =
-    if i = la || i = lb then compare la lb
-    else let c = compare (Js.Str.code_at a i) (Js.Str.code_at b i) in if c <> 0 then c else go (i + 1) in
-  go 0
-
 type change = { path : Jstr.t; kind : string; data : Tarray.uint8 option }
 
 (* The base: path → { sha, mode? } *)
@@ -271,7 +263,7 @@ let changes t =
   let deleted = List.filter_map (fun path ->
       if Js.Tbl.mem here path then None else Some { path; kind = "deleted"; data = None })
       (J.keys base) in
-  ok (List.stable_sort (fun a b -> js_compare a.path b.path) (out @ deleted))
+  ok (List.stable_sort (fun a b -> Js.Str.compare a.path b.path) (out @ deleted))
 
 type pulled = { applied : int; removed : int; conflicts : int }
 

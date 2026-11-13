@@ -419,7 +419,7 @@ let tex_completion ~ask ~path ~labels ~files =
             let ranked = List.stable_sort (fun a b ->
                 let d = share table kind b -. share table kind a in
                 if d <> 0. && not (Float.is_nan d) then (if d < 0. then -1 else 1)
-                else Github.js_compare a b) (List.rev !order) in
+                else Js.Str.compare a b) (List.rev !order) in
             ok (result (List.filteri (fun i _ -> i < max_options) ranked |> List.map (fun name ->
                 option name "namespace" (v arg.kind) ~boost:(boost table kind name)
                   ?info:(hint_info (fun () -> Fut.map (fun h -> Ok (Some h)) (Hints.package_hint ~kind:arg.kind name))))))
