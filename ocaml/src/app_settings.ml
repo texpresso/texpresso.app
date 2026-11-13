@@ -15,7 +15,6 @@ let form () = Option.get (Dom.query (el "settings-dialog") "form")
 let field name = Form_field.get (form ()) name
 let control name = match field name with Form_field.Control e -> e | Radios _ -> invalid_arg name
 
-let disabled = El.Prop.bool (v "disabled")
 let open_ = El.Prop.bool (v "open")
 let prop name = El.Prop.jstr (v name)
 let set_props e = List.iter (fun (k, x) -> El.set_prop (prop k) x e)

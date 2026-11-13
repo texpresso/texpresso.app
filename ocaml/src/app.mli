@@ -152,7 +152,7 @@ val busy : bool ref
 val dirty : bool ref
 (** Whether a change waits to be sent *)
 
-val debounce : Brr.G.timer_id option ref
+val debounce : Timer.t
 (** The timer of the change waiting *)
 
 val need_restart : bool ref
@@ -203,6 +203,27 @@ val set_status : string -> Jstr.t -> unit
 
 val notify : ?is_error:bool -> Jstr.t -> unit
 (** A message about what the user did: shown for a while, then faded out *)
+
+val notify_error : Jstr.t -> unit
+(** [notify ~is_error:true] *)
+
+val error_text : Js_error.t -> Jstr.t
+(** What an error says ({!Js_error.describe}), for a notice *)
+
+val disabled : bool Brr.El.Prop.t
+(** The disabled property (of buttons, inputs, fieldsets) *)
+
+val set_hidden : Brr.El.t -> bool -> unit
+
+val contextmenu : Brr.Ev.Mouse.t Brr.Ev.type'
+(** The event of a right click (a context menu) *)
+
+val download_url : Jstr.t -> Jstr.t -> unit
+(** [download_url url name]: the browser saves url (a blob URL: revoked a
+    minute later) as name *)
+
+val download : ?type':Jstr.t -> Jstr.t -> Brr.Tarray.uint8 list -> unit
+(** [download name parts]: the browser saves the bytes as name *)
 
 val settings : unit -> Settings.t
 (** The settings of this browser (the ⚙ dialog, settings.ml) *)

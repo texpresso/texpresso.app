@@ -17,7 +17,6 @@ let set_folders l = Project.set_folders (p ()) l
 let open_ path = open_file path
 let confirm = Dom_more.confirm
 let alert = Dom_more.alert
-let notify_error text = notify ~is_error:true text
 let set_text e t = Dom.set_text e t
 let starts_with ~prefix s = Jstr.starts_with ~prefix s
 let split = Path.split
@@ -30,7 +29,7 @@ let inner_html = El.Prop.jstr (v "innerHTML")
 let draggable = El.Prop.bool (v "draggable")
 let set_data e k x = El.set_at (Jstr.append (v "data-") (v k)) (Some x) e
 (* The message of an error ([String(err.message)]) *)
-let message err = Option.value (Js_error.message_opt err) ~default:(v "undefined")
+let message = error_text
 
 let render_main_select () =
   let select = el "main" in
@@ -263,13 +262,7 @@ let delete_file path =
   end
 
 let revoke_later url = ignore (G.set_timeout ~ms:60000 (fun () -> Blob_url.revoke url))
-let href = El.Prop.jstr (v "href")
-let download url name =
-  let a = Dom.el "a" in
-  El.set_prop href url a;
-  El.set_prop (El.Prop.jstr (v "download")) name a;
-  El.click a;
-  revoke_later (El.prop href a)
+let download = download_url
 
 let download_file path =
   flush_edits ();
@@ -652,7 +645,6 @@ let show_drop_target dir =
 
 let window () = Window.as_target G.window
 let listen typ f target = ignore (Ev.listen typ f target)
-let contextmenu : Ev.Mouse.t Ev.type' = Ev.Type.create (v "contextmenu")
 let client e = let m = Ev.as_type e in Ev.Mouse.client_x m, Ev.Mouse.client_y m
 
 type dragged = Path of Jstr.t | Dir of Jstr.t
@@ -744,8 +736,8 @@ let setup () =
      below the files: to the top) moves it there. A file dragged out of the
      window is saved there (Chrome and Edge: DownloadURL). *)
   let dragged = ref None in
-  let drag_over_dir = ref None and drag_over_timer = ref None in
-  let clear_timer () = Option.iter G.stop_timer !drag_over_timer in
+  let drag_over_dir = ref None and drag_over_timer = Timer.create () in
+  let clear_timer () = Timer.cancel drag_over_timer in
   let stop_drag_over () = clear_timer (); drag_over_dir := None in
   Dom.on' files_el Ev.dragstart (fun e ->
       match closest e "#files li" with
@@ -780,8 +772,8 @@ let setup () =
           clear_timer ();
           drag_over_dir := over;
           Option.iter (fun over ->
-              drag_over_timer := Some (G.set_timeout ~ms:700 (fun () ->
-                  drag_over_dir := None; set_closed over false; show_drop_target over))) over
+              Timer.after drag_over_timer ~ms:700 (fun () ->
+                  drag_over_dir := None; set_closed over false; show_drop_target over)) over
         end
       end);
   Dom.on' files_el Ev.dragleave (fun e ->

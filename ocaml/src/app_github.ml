@@ -11,22 +11,18 @@ let ok = Fut_result.ok
 let github : Github.t option ref = ref None (* if linked *)
 let behind = ref false
 let busy = ref false
-let timer = ref None
-let local_timer = ref None
+let timer = Timer.create ()
+let local_timer = Timer.create ()
 let poll_ms = 60000 (* how often the branch is checked (free when unchanged) *)
 let title = "Commit the project to a GitHub repository, and pull from it"
 
 let hooks = { App_folder.hooks with before = save_edits }
 
 let where = Github.where
-let message = Js_error.message
+let message = error_text
 let refused err code = match Js_error.status err with Some s -> s = code | None -> false
 let error text = Js_error.v (v text)
-let notify_error text = notify ~is_error:true text
-let set_timeout f ms = Some (G.set_timeout ~ms f)
-let clear_timeout t = Option.iter G.stop_timer t
 let set_text id text = Dom.set_text (el id) text
-let disabled = El.Prop.bool (v "disabled")
 
 let show state text =
   let box = el "github-box" in
@@ -71,12 +67,12 @@ let refresh ?(remote = false) () : unit Fut.t =
            ok (List.length changes)))
 
 let rec poll () =
-  clear_timeout !timer;
+  Timer.cancel timer;
   if Option.is_some !github then
-    timer := set_timeout (fun () ->
+    Timer.after timer ~ms:poll_ms (fun () ->
         if Jstr.equal (Document.visibility_state G.document) Document.Visibility_state.visible
         then ignore (Fut.map poll (refresh ~remote:true ()))
-        else poll ()) poll_ms
+        else poll ())
 
 (* A dialog whose OK runs check (async: its value closes the dialog; an
    error is shown in it, the dialog stays): the value, or None if
@@ -291,7 +287,7 @@ let state_key () = "github:" ^ Jstr.to_string (project ()).id
 
 let unlink () : unit Fut.or_error =
   let w = where (Option.get !github) in
-  clear_timeout !timer;
+  Timer.cancel timer;
   let* () = Project.set_state (state_key ()) None in
   github := None;
   show "idle" Jstr.empty;
@@ -352,8 +348,8 @@ let link_clicked () : unit Fut.or_error =
 
 let setup () =
   Project.on_change (project ()) (fun _ ->
-      clear_timeout !local_timer;
-      if Option.is_some !github then local_timer := set_timeout (fun () -> ignore (refresh ())) 1000);
+      Timer.cancel local_timer;
+      if Option.is_some !github then Timer.after local_timer ~ms:1000 (fun () -> ignore (refresh ())));
   ignore (Ev.listen Ev.focus (fun _ -> if Option.is_some !github then ignore (refresh ~remote:true ()))
             (Window.as_target G.window));
   Dom.on' (el "link-github") Ev.click (fun _ -> ignore (link_clicked ()));

@@ -6,7 +6,7 @@ open App
 let typing_idle_ms = 300. (* as in worker.ml *)
 let engine_held = ref false
 
-type task = { mutable timer : G.timer_id option; mutable wait : unit -> unit }
+type task = { timer : Timer.t; mutable wait : unit -> unit }
 (* key → task, in the order of a Map *)
 let idle_tasks : (string * task) list ref = ref []
 let has_task key = List.exists (fun (k, _) -> String.equal k key) !idle_tasks
@@ -17,19 +17,16 @@ let delete_task key =
   let rec remove = function [] -> [] | (k, _) :: l when String.equal k key -> l | x :: l -> x :: remove l in
   idle_tasks := remove !idle_tasks
 
-(* (setTimeout takes whole milliseconds) *)
-let set_timeout ms f = Some (G.set_timeout ~ms:(int_of_float ms) f)
-let clear_timeout t = Option.iter G.stop_timer t
 
 let when_idle key fn =
   if not (has_task key) then begin
-    let task = { timer = None; wait = ignore } in
+    let task = { timer = Timer.create (); wait = ignore } in
     task.wait <- (fun () ->
-        clear_timeout task.timer;
+        Timer.cancel task.timer;
         let left = if !engine_held then Float.infinity else !last_edit +. typing_idle_ms -. performance_now () in
         set_task key task;
         if left > 0. then begin
-          if left < Float.infinity then task.timer <- set_timeout left task.wait
+          if left < Float.infinity then Timer.after_f task.timer left task.wait
         end else begin
           delete_task key;
           fn ()
@@ -158,7 +155,7 @@ let rec update ?(done_ = false) () =
          yet: the entries stay, moved by the edits) *)
       let busy = !busy in
       if not busy then changes_untaken := false;
-      let pending = Option.is_some !debounce || !dirty
+      let pending = Timer.pending debounce || !dirty
                     || Js_set.length edited > 0 || !changes_untaken in
       if not done_ && pending then render ()
       else begin

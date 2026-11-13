@@ -18,10 +18,9 @@ let keeps path =
       | None -> List.exists (String.equal (Jstr.to_string (Path.extension path))) kept_by_default
       | Some k -> k)
 
-let kept_timer = ref 0
+let kept_timer = Timer.create ()
 let save_kept () =
-  G.stop_timer !kept_timer;
-  kept_timer := G.set_timeout ~ms:500 (fun () ->
+  Timer.after kept_timer ~ms:500 (fun () ->
       ignore (Project.set_kept (project ()).id (kept ())))
 
 let same_bytes a b =
@@ -131,13 +130,7 @@ let clean_outputs paths =
   need_restart := true;
   compile ()
 
-let download_output path =
-  let a = Dom.el "a" in
-  let href = jstr_prop "href" in
-  El.set_prop href (Blob_url.create (Uint8.to_blob (Option.to_list (output path)))) a;
-  El.set_prop (jstr_prop "download") (Path.basename path) a;
-  El.click a;
-  ignore (G.set_timeout ~ms:60000 (fun () -> Blob_url.revoke (El.prop href a)))
+let download_output path = download (Path.basename path) (Option.to_list (output path))
 
 let show_output path =
   match output path with
@@ -227,7 +220,7 @@ let setup () =
         | Some keep ->
           if not (El.prop (bool_prop "disabled") keep) then keep_output (path_of li) (not (keeps (path_of li)))
         | None -> show_output (path_of li));
-  Dom.on' outputs_el (Ev.Type.create (v "contextmenu") : Ev.Mouse.t Ev.type') (fun e ->
+  Dom.on' outputs_el contextmenu (fun e ->
       match row e with
       | None -> ()
       | Some li ->

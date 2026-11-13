@@ -201,7 +201,6 @@ let first a b =
   f
 
 let cs_re = Js.re ~flags:"gu" {|\\(?:[\p{L}@_:]+|[^\p{L}\s])|}
-let contextmenu : Ev.Mouse.t Ev.type' = Ev.Type.create (v "contextmenu")
 let close : Ev.Type.void Ev.type' = Ev.Type.void (v "close")
 
 let setup () =
