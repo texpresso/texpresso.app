@@ -1,0 +1,43 @@
+(* The types the parts of the overlay share (see overlay.ml) *)
+
+(* (its fields in scope) *)
+type font = Fonts.text_font = {
+  code : int -> int; char : int -> int; advance : int -> float; space : float;
+  glue : float * float * float * float; kern : int -> int -> float;
+}
+
+(* A glyph of a page drawn, with its place in the text of the file (off: a
+   byte offset, or -1), the character of its code (ch) and its rank (n) *)
+type glyph = {
+  tagged : Xdv.tagged;
+  dfont : Fonts.def option;
+  pos : int;
+  dend : int;
+  x0 : float; x1 : float; y0 : float; y1 : float; baseline : float;
+  n : int;
+  off : int;
+  ch : int;
+}
+
+type record = { bytes : Brr.Tarray.uint8; rdoc : Xdv.doc; glyphs : glyph array; rpath : Jstr.t; version : int }
+
+(* A text (CodeMirror's Text) as a string and its UTF-8 bytes *)
+type text = { string : Jstr.t; tbytes : Brr.Tarray.uint8; ascii : bool }
+
+type char_ = { space : bool; ccode : int; mutable cadvance : int; units : int }
+
+(* A place changed: its range in the text before (a, b) and now (na, nb),
+   its glyphs and the characters replacing them *)
+type place = {
+  a : int; mutable b : int;
+  mutable na : int; mutable nb : int;
+  mutable glyphs : glyph array;
+  mutable chars : char_ array;
+  mutable word : bool;
+  mutable starts : int array; (* (not word) where the operations of each character start *)
+  mutable nops : int;
+  mutable glyph : int array; (* (word) the glyph of each character, or -1 *)
+  mutable kept : int array; (* (not word) the glyph kept of each character (its pos), or -1 *)
+  mutable ins : int; (* (not word) where the operations of the characters go *)
+  mutable delta : int; (* how much wider the place is now, in DVI units *)
+}
