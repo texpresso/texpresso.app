@@ -72,7 +72,7 @@ let trace_link li (p : Diagnostics.problem) error =
             if not (match !last with Some l -> Js.Str.equal l place | None -> false) then begin
               last := Some place;
               let bundle = Jstr.starts_with ~prefix:(v bundle_prefix) path in
-              let at = Complete.from_bytes text (column - 1) in
+              let at = Utf.units_of_bytes text (column - 1) in
               let name = match Js.exec (Lazy.force command_re) (Jstr.slice ~start:at text) with
                 | Some m -> Option.get (Js.group m 0) | None -> Jstr.empty in
               let item = Dom.el "li" in
@@ -153,7 +153,7 @@ let suggest_packages li (p : Diagnostics.problem) =
       | None -> Jstr.empty in
     let seen = ref [] in
     (* (the command at the column of the error, else those of its line) *)
-    let at = match p.column with Some c when c <> 0 -> Some (Complete.from_bytes text (c - 1)) | _ -> None in
+    let at = match p.column with Some c when c <> 0 -> Some (Utf.units_of_bytes text (c - 1)) | _ -> None in
     let rec each = function
       | [] -> ok ()
       | m :: rest ->

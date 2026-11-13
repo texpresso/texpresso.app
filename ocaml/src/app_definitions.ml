@@ -102,7 +102,7 @@ let scroll_to view at =
 let line_of doc n = Cm.Text.line doc (Int.max 1 (Int.min n (Cm.Text.lines doc)))
 (* The position of a column in bytes of a line *)
 let at_column doc (line : Cm.Text.line) column =
-  line.from + Int.min (Complete.from_bytes (Cm.Text.slice_string doc line.from line.to_) column) (line.to_ - line.from)
+  line.from + Int.min (Utf.units_of_bytes (Cm.Text.slice_string doc line.from line.to_) column) (line.to_ - line.from)
 
 (* A definition in a file of the distribution: shown read only *)
 let definition_view : Cm.View.t option ref = ref None

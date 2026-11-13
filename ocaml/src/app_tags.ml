@@ -7,25 +7,14 @@ open App
 open App_index
 
 (* Lines from 1, columns in code points *)
-let high c = c >= 0xD800 && c <= 0xDBFF
-let low c = c >= 0xDC00 && c <= 0xDFFF
-let code_points s =
-  let n = Jstr.length s in
-  let rec count i acc = if i >= n then acc
-    else if low (Js.Str.code_at s i) && i > 0 && high (Js.Str.code_at s (i - 1)) then count (i + 1) acc
-    else count (i + 1) (acc + 1) in
-  count 0 0
+let high = Utf.high and low = Utf.low
+let code_points s = Utf.code_points s
 let place_of doc pos =
   let line = Cm.Text.line_at doc pos in
   line.number, code_points (Cm.Text.slice_string doc line.from pos)
 let pos_of doc line column =
   let l = Cm.Text.line doc (Int.max 1 (Int.min line (Cm.Text.lines doc))) in
-  let text = Cm.Text.slice_string doc l.from l.to_ in
-  let n = Jstr.length text in
-  let rec go i column =
-    if i >= n || column <= 0 then i
-    else go (if high (Js.Str.code_at text i) && i + 1 < n && low (Js.Str.code_at text (i + 1)) then i + 2 else i + 1) (column - 1) in
-  l.from + go 0 column
+  l.from + Utf.units_of_code_points (Cm.Text.slice_string doc l.from l.to_) ~from:0 column
 let editor_state () = Cm.View.state (editor ())
 let editor_doc () = Cm.State.doc (editor_state ())
 

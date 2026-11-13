@@ -25,10 +25,6 @@ val tex_completion :
     files of the bundle. Their options show the hint of the command or
     package (hints). *)
 
-val from_bytes : Jstr.t -> int -> int
-(** [from_bytes text b]: the UTF-16 index of the byte offset b of text
-    (UTF-8). *)
-
 (** The definition of a control sequence, as the engine has it *)
 type definition = {
   name : Jstr.t;  (** (empty: no control sequence there) *)
