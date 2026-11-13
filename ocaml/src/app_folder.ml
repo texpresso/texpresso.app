@@ -247,47 +247,54 @@ let choose_dropbox_folder () : Jstr.t option Fut.or_error =
   ignore (show Jstr.empty);
   Fut.map (fun r -> Ok (if Js.Str.equal r (v "ok") then Some !path else None)) closed
 
-let setup () =
-  Dom.on' (el "link-folder") Ev.click (fun _ ->
-      if not (Folder.folder_supported ()) then Dom_more.show_modal (el "folder-unavailable-dialog")
-      else ignore (
-          let* switching = switching_from "folder" in
-          if not switching then ok ()
-          else
-            let picked = Fs_access.show_directory_picker ~id:"texpresso-project" ~mode:"readwrite" in
-            Fut.bind picked (function
-                | Error err ->
-                  let abort = match Js_error.name err with Some n -> Js.Str.equal n (v "AbortError") | None -> false in
-                  if not abort then notify_error (Jstr.append (v "Cannot open the folder: ") (message err));
-                  ok ()
-                | Ok handle ->
-                  save_edits ();
-                  let* paths = Folder.folder_paths handle in
-                  link_to (V.obj [| "handle", Fs_access.dir_to_value handle |]) (Fs_access.name handle) paths)));
-  Dom.on' (el "link-dropbox") Ev.click (fun _ -> ignore (
-      let* switching = switching_from "dropbox" in
+(* Sync with a folder of this device, chosen (the button and the menu) *)
+let link_folder () =
+  if not (Folder.folder_supported ()) then Dom_more.show_modal (el "folder-unavailable-dialog")
+  else ignore (
+      let* switching = switching_from "folder" in
       if not switching then ok ()
       else
-        let connected = Fut_result.guard (fun () ->
-            let* c = Dropbox.connected () in
-            if c then ok () else Fut.map (Result.map ignore) (Dropbox.connect ())) in
-        Fut.bind connected (function
-            | Error err -> notify_error (Jstr.append (v "Not connected to Dropbox: ") (message err)); ok ()
-            | Ok () ->
-              let* path = choose_dropbox_folder () in
-              match path with
-              | None -> ok ()
-              | Some path when Jstr.is_empty path
-                            && not (Dom_more.confirm (v "Sync with the whole of what TeXpresso sees of your Dropbox?")) ->
-                ok ()
-              | Some path ->
-                save_edits ();
-                Fut.bind (Fut_result.guard (fun () -> Dropbox.dropbox_paths path)) (function
-                    | Error err -> notify_error (Jstr.append (v "Cannot read the folder: ") (message err)); ok ()
-                    | Ok there ->
-                      link_to (V.obj [| "kind", V.of_jstr (v "dropbox"); "path", V.of_jstr path |])
-                        (Jstr.append (v "Dropbox: ") (if not (Jstr.is_empty path) then path else v "/"))
-                        there))));
+        let picked = Fs_access.show_directory_picker ~id:"texpresso-project" ~mode:"readwrite" in
+        Fut.bind picked (function
+            | Error err ->
+              let abort = match Js_error.name err with Some n -> Js.Str.equal n (v "AbortError") | None -> false in
+              if not abort then notify_error (Jstr.append (v "Cannot open the folder: ") (message err));
+              ok ()
+            | Ok handle ->
+              save_edits ();
+              let* paths = Folder.folder_paths handle in
+              link_to (V.obj [| "handle", Fs_access.dir_to_value handle |]) (Fs_access.name handle) paths))
+
+(* Sync with a folder of Dropbox, chosen (the button and the menu) *)
+let link_dropbox () =
+  ignore (
+  let* switching = switching_from "dropbox" in
+  if not switching then ok ()
+  else
+    let connected = Fut_result.guard (fun () ->
+        let* c = Dropbox.connected () in
+        if c then ok () else Fut.map (Result.map ignore) (Dropbox.connect ())) in
+    Fut.bind connected (function
+        | Error err -> notify_error (Jstr.append (v "Not connected to Dropbox: ") (message err)); ok ()
+        | Ok () ->
+          let* path = choose_dropbox_folder () in
+          match path with
+          | None -> ok ()
+          | Some path when Jstr.is_empty path
+                        && not (Dom_more.confirm (v "Sync with the whole of what TeXpresso sees of your Dropbox?")) ->
+            ok ()
+          | Some path ->
+            save_edits ();
+            Fut.bind (Fut_result.guard (fun () -> Dropbox.dropbox_paths path)) (function
+                | Error err -> notify_error (Jstr.append (v "Cannot read the folder: ") (message err)); ok ()
+                | Ok there ->
+                  link_to (V.obj [| "kind", V.of_jstr (v "dropbox"); "path", V.of_jstr path |])
+                    (Jstr.append (v "Dropbox: ") (if not (Jstr.is_empty path) then path else v "/"))
+                    there)))
+
+let setup () =
+  Dom.on' (el "link-folder") Ev.click (fun _ -> link_folder ());
+  Dom.on' (el "link-dropbox") Ev.click (fun _ -> link_dropbox ());
   Dom.on' (el "folder-reconnect") Ev.click (fun _ -> ignore (
       Fut.map (function
           | Ok () -> Ok ()

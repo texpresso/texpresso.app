@@ -627,6 +627,10 @@ let client e = let m = Ev.as_type e in Ev.Mouse.client_x m, Ev.Mouse.client_y m
 
 type dragged = Path of Jstr.t | Dir of Jstr.t
 
+(* The pickers of files, of a folder, of this device *)
+let upload () = El.click (el "upload-input")
+let upload_folder () = El.click (el "upload-folder-input")
+
 let setup () =
   Dom.on' (el "hide-aux") Ev.change (fun e ->
       (* (the choices made for auxiliary files are for the other setting) *)
@@ -748,8 +752,8 @@ let setup () =
         dragged := None
       | _ -> ());
   Dom.on' (el "new-file") Ev.click (fun _ -> new_file ());
-  Dom.on' (el "upload") Ev.click (fun _ -> El.click (el "upload-input"));
-  Dom.on' (el "upload-folder") Ev.click (fun _ -> El.click (el "upload-folder-input"));
+  Dom.on' (el "upload") Ev.click (fun _ -> upload ());
+  Dom.on' (el "upload-folder") Ev.click (fun _ -> upload_folder ());
   (* Files of a folder have a relative path starting with its name *)
   let uploaded e =
     match Dom.target e with

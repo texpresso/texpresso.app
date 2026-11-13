@@ -27,6 +27,18 @@ val extract_zip : Jstr.t -> unit Fut.t
 val project_zip : unit -> Brr.Blob.t Fut.or_error
 (** The project as a zip, with the latest edits *)
 
+val new_file : unit -> unit
+(** A new file, its name asked. *)
+
+val download_project : unit -> unit Fut.or_error
+(** The files of the project, as a .zip. *)
+
+val upload : unit -> unit
+(** Files of this device added, chosen. *)
+
+val upload_folder : unit -> unit
+(** A folder of this device added, chosen. *)
+
 val setup : unit -> unit
 
 val new_folder : unit -> unit

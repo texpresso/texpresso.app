@@ -297,24 +297,7 @@ let change_ai target =
     if not (target == control "aiModel") then fill_ai_provider ()
   end
 
-type value = Checked of bool | Value of Jstr.t
-
 let change_event () = Ev.create ~init:(Ev.init ~bubbles:true ()) Ev.change
-
-(* A setting changed elsewhere (the main menu): as from the form *)
-let change_setting name x =
-  fill_form ();
-  let input = match field name, x with
-    | Radios rs, Value x -> Option.get (List.find_opt (fun r -> Js.Str.equal (value r) x) rs)
-    | Radios _, Checked _ -> raise Not_found
-    | Control e, _ -> e in
-  (match Jstr.to_string (El.prop (prop "type") input), x with
-   | "checkbox", Checked b -> El.set_prop El.Prop.checked b input
-   | "checkbox", Value x -> El.set_prop El.Prop.checked (not (Jstr.is_empty x)) input
-   | "radio", _ -> El.set_prop El.Prop.checked true input
-   | _, Checked b -> set_value input (v (string_of_bool b))
-   | _, Value x -> set_value input x);
-  ignore (Ev.dispatch (change_event ()) (El.as_target input))
 
 let project_name () = Project.name (project ())
 
@@ -339,6 +322,18 @@ let change_bundle name : unit Fut.or_error =
 
 (* Whether a setting is not this boolean (=== of JavaScript) *)
 let differs x b = match x with Some x -> not (Bool.equal x b) | None -> true
+
+(* The settings applied: the layout, the theme, the preview; the keys of
+   the editor, the spelling, the power of the engine if they changed *)
+let apply ?(vim_changed = false) ?(spell_changed = false) ?(power_changed = false) () =
+  El.set_class (v "swap") (Settings.get (s ()) Settings.swap) (Document.body G.document);
+  App_layout.apply_layout ();
+  set_theme ();
+  if vim_changed then ignore (set_keys ());
+  if spell_changed then hooks.set_spell ();
+  if power_changed then App_compile.send_power ();
+  Option.iter Overlay.update !the_overlay;
+  App_tags.mark_cursor ~scroll:true ()
 
 (* Changes apply at once *)
 let changed e =
@@ -371,15 +366,16 @@ let changed e =
       Settings.set st Settings.theme (radio_value "theme");
       take Settings.dark_pages;
       save_settings ();
-      El.set_class (v "swap") (Settings.get st Settings.swap) (Document.body G.document);
-      App_layout.apply_layout ();
-      set_theme ();
-      if vim_changed then ignore (set_keys ());
-      if spell_changed then hooks.set_spell ();
-      if power_changed then App_compile.send_power ();
-      Option.iter Overlay.update !the_overlay;
-      App_tags.mark_cursor ~scroll:true ()
+      apply ~vim_changed ~spell_changed ~power_changed ()
     end
+
+(* A setting changed elsewhere (the main menu): kept, shown in the
+   dialog, applied *)
+let set key x =
+  Settings.set (s ()) key x;
+  save_settings ();
+  fill_form ();
+  apply ()
 
 let setup () =
   (* The settings of this project: in the dialog of the projects *)

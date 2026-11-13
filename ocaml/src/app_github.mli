@@ -12,4 +12,7 @@ val refresh : ?remote:bool -> unit -> unit Fut.t
 val start : Brr.Json.t -> unit
 (** The repository of a link (as stored: see {!Github.make}) *)
 
+val link_clicked : unit -> unit Fut.or_error
+(** Sync with a repository of GitHub (the button, the menu). *)
+
 val setup : unit -> unit

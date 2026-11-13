@@ -151,10 +151,13 @@ let slide_key e =
 
 let scroll_into_view pos = Cm.View.scroll_into_view ~y:"center" pos
 
+(* Slides (one page at a time) or all the pages (the button and the menu) *)
+let toggle () =
+  Project.set_meta (project ()) [ Slides (not !slides) ];
+  update_slides ()
+
 let setup () =
-  Dom.on' (el "slides") Ev.click (fun _ ->
-      Project.set_meta (project ()) [ Slides (not !slides) ];
-      update_slides ());
+  Dom.on' (el "slides") Ev.click (fun _ -> toggle ());
   Dom.on' (el "present") Ev.click (fun _ ->
       let pages = el "pages" in
       Dom_views.request_fullscreen pages (fun () -> El.set_has_focus true pages));

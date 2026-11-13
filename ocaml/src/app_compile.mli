@@ -49,3 +49,7 @@ val setup : unit -> unit
 val ask : Engine_messages.Page.question -> Jstr.t list option Fut.t
 (** A question to the engine (see complete.ml): its fields, None without an
     engine (or after 3 s) *)
+
+val rebuild : unit -> unit
+(** The document compiled again from scratch (the auxiliary files of the
+    run forgotten). *)

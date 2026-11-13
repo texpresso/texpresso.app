@@ -20,4 +20,10 @@ val ask_folder : ?kind:string -> Jstr.t -> int -> int -> bool -> string option F
     a document among them or not, the project [here] files: the choice
     ("replace", "folder" or "project"), None if cancelled *)
 
+val link_folder : unit -> unit
+(** Sync with a folder of this device, chosen (the button, the menu). *)
+
+val link_dropbox : unit -> unit
+(** Sync with a folder of Dropbox, chosen. *)
+
 val setup : unit -> unit

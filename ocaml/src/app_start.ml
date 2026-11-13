@@ -213,8 +213,5 @@ let links () : unit Fut.or_error =
   on "main" "change" (fun _ ->
       let value = El.prop El.Prop.value main in
       Project.set_main (project ()) (if Jstr.is_empty value then None else Some value));
-  (* Start again: the auxiliary files of the run are forgotten *)
-  on "run" "click" (fun _ ->
-      need_restart := true;
-      compile ());
+  on "run" "click" (fun _ -> App_compile.rebuild ());
   ok ()

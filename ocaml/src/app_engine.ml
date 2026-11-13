@@ -114,6 +114,13 @@ let first_error () =
       | _ -> Jstr.empty in
     Some (Jstr.append p.message where)
 
+(* The problems and outputs below, shown or collapsed (the button and the menu) *)
+let toggle_bottom () =
+  let bottom = el "bottom" in
+  let collapsed = not (El.class' (v "collapsed") bottom) in
+  El.set_class (v "collapsed") collapsed bottom;
+  Dom.set_text (el "toggle-bottom") (v (if collapsed then "▴" else "▾"))
+
 let setup () =
   let engine = App.engine () in
   ignore (Menubar.create ~f10:false (el "engine-menu")
@@ -131,8 +138,4 @@ let setup () =
           El.set_class (v "collapsed") false (el "bottom");
           Dom.set_text (el "toggle-bottom") (v "▾")))
     tabs;
-  Dom.on' (el "toggle-bottom") Ev.click (fun _ ->
-      let bottom = el "bottom" in
-      let collapsed = not (El.class' (v "collapsed") bottom) in
-      El.set_class (v "collapsed") collapsed bottom;
-      Dom.set_text (el "toggle-bottom") (v (if collapsed then "▴" else "▾")))
+  Dom.on' (el "toggle-bottom") Ev.click (fun _ -> toggle_bottom ())
