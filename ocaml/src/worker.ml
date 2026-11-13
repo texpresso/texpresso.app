@@ -76,19 +76,7 @@ type edit = Msg.edit
 let patch_file path (edits : edit list) =
   match Ordered.find user_files path with
   | None -> Js_error.throw (Jstr.v ("patch of an unknown file: " ^ path))
-  | Some old ->
-    let len = List.fold_left (fun n (from, to_, text) -> n + Brr.Tarray.length text - (to_ - from)) (Brr.Tarray.length old) edits in
-    let data = Brr.Tarray.create Brr.Tarray.Uint8 len in
-    let src = ref 0 and dst = ref 0 in
-    List.iter (fun (from, to_, text) ->
-        Brr.Tarray.set_tarray data ~dst:!dst (Brr.Tarray.sub ~start:!src ~stop:from old);
-        dst := !dst + (from - !src);
-        Brr.Tarray.set_tarray data ~dst:!dst text;
-        dst := !dst + Brr.Tarray.length text;
-        src := to_)
-      edits;
-    Brr.Tarray.set_tarray data ~dst:!dst (Brr.Tarray.sub ~start:!src old);
-    Ordered.set user_files path data
+  | Some old -> Ordered.set user_files path (Uint8.splice old edits)
 
 let page_only name = Filename.check_suffix name ".pfb" || Filename.check_suffix name ".enc" || name = "pdftex.map"
 let font name =
