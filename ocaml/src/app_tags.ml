@@ -236,11 +236,8 @@ let setup () =
   pages := Some (Page_select.create ~preview:(preview ()) ~index:App_index.index ~editor:cm_editor ~pages:(el "pages")
                    ~resolve:project_file
                    ~stale:(fun () ->
-                       (* Until the engine has the changes of the text (rolled
-                          back for them), the tags are those of the text
-                          before: the mark stays *)
-                       if not !busy then changes_untaken := false;
-                       Timer.pending debounce || !dirty || Js_set.length edited > 0 || !changes_untaken)
+                       (* (the tags of the text before: the mark stays) *)
+                       changes_pending ())
                    ~pending:(fun () -> !busy || !dirty || Timer.pending debounce)
                    ~menu ());
   Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); Cm.View.focus (editor ()))

@@ -154,9 +154,7 @@ let rec update ?(done_ = false) () =
       (* (the tags of the text before the changes the engine has not taken
          yet: the entries stay, moved by the edits) *)
       let busy = !busy in
-      if not busy then changes_untaken := false;
-      let pending = Timer.pending debounce || !dirty
-                    || Js_set.length edited > 0 || !changes_untaken in
+      let pending = changes_pending () in
       if not done_ && pending then render ()
       else begin
         let t = App_index.tag_index () in

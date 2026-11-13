@@ -259,6 +259,11 @@ val state_texts : Yjs.text Js_map.t
 val edited : Js_set.t
 (** The paths edited, not yet saved in the project *)
 
+val changes_pending : unit -> bool
+(** Changes of the texts the engine has not taken yet (its tags are those
+    of the texts before them): to be compiled, or sent and not rolled back
+    for (forgotten once no run goes on) *)
+
 (** The text of an edited file that the worker has: changes are sent as
     patches of it (see app_editor.ml): the text, whether it is ASCII
     (offsets in bytes are those in UTF-16 units), the changes since. *)
