@@ -155,11 +155,7 @@ let open_menu menu path x y =
   El.set_prop (bool_prop "disabled") (has_file path) keep;
   Dom.set_text (Option.get (Dom.query menu "[data-act=add]"))
     (v (if has_file path then "Update the project's file" else "Add to the project"));
-  El.set_prop (bool_prop "hidden") false menu;
-  let r = Dom.rect menu in
-  Dom.style menu "left" (Dom.px (Float.max 0. (Float.min x (Dom.inner_width () -. r.width))));
-  Dom.style menu "top" (Dom.px (Float.max 0. (Float.min y (Dom.inner_height () -. r.height))));
-  El.set_has_focus true (Option.get (Dom.query menu "button"))
+  Context_menu.place menu x y
 
 let output_type = "application/x-texpresso-output"
 let drags_output e =
@@ -184,26 +180,7 @@ let setup () =
       | Some "clean" -> clean_outputs [ path () ]
       | Some "clean-all" -> clean_outputs (output_paths ())
       | _ -> ());
-  Dom.on' menu Ev.keydown (fun e ->
-      let items = Dom.query_all menu "button" in
-      let active = Document.active_el G.document in
-      let n = List.length items in
-      let rec index i = function [] -> -1 | x :: r -> if (match active with Some a -> a == x | None -> false) then i else index (i + 1) r in
-      let i = index 0 items in
-      let key = Jstr.to_string (Ev.Keyboard.key (Ev.as_type e)) in
-      let focus j = El.set_has_focus true (List.nth items j) in
-      let handled = match key with
-        | "Escape" -> close_menu (); true
-        | "ArrowDown" -> focus ((i + 1) mod n); true
-        | "ArrowUp" -> focus ((i - 1 + n) mod n); true
-        | _ -> false in
-      if handled then Ev.prevent_default e);
-  let inside_menu e = match Option.bind (Dom.target e) (fun t -> Dom.closest t "#output-menu") with
-    | Some m -> m == menu | None -> false in
-  ignore (Ev.listen (Ev.Type.void (v "pointerdown")) (fun e ->
-      if not (El.prop (bool_prop "hidden") menu) && not (inside_menu e) then close_menu ())
-      (Document.as_target G.document));
-  ignore (Ev.listen Ev.blur (fun _ -> close_menu ()) (Window.as_target G.window));
+  Context_menu.attach menu ~close:close_menu;
   let outputs_el = el "outputs" in
   let row e = Option.bind (Dom.target e) (fun t -> Dom.closest t "#outputs li") in
   let path_of li = Option.value ~default:Jstr.empty (Dom.data li "path") in

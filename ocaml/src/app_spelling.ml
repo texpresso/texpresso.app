@@ -115,7 +115,7 @@ let setup () =
                 if Js.Str.equal (Cm.State.slice_doc (Cm.View.state ed) hit.from hit.to_) hit.word then
                   Cm.View.dispatch ed ~changes:[ { Cm.from = hit.from; to_ = Some hit.to_; insert = word } ]
                     ~user_event:"input.spell" in
-              App_files.open_file_menu
+              Context_menu.open_
                 ((if List.is_empty words then [ Some ("(no suggestions)", fun () -> ()) ]
                   else List.map (fun w -> Some (Jstr.to_string w, replace w)) words)
                  @ [ None;

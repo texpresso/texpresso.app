@@ -269,27 +269,7 @@ let download_file path =
   Option.iter (fun data -> download (Blob_url.create (Uint8.to_blob [ data ])) (base_name path)) (file path)
 
 (* Right-click in the files pane: on a file, a folder, or below them *)
-let file_menu () = el "file-menu"
-let file_menu_actions = ref [||]
-let open_file_menu (items : (string * (unit -> unit)) option list) x y =
-  let menu = file_menu () in
-  let actions = ref [] in
-  El.set_children menu (List.map (function
-      | None -> Dom.el "hr"
-      | Some (label, f) ->
-        let b = Dom.el "button" in
-        El.set_at (v "role") (Some (v "menuitem")) b;
-        Dom.set_text b (v label);
-        set_data b "i" (Jstr.of_int (List.length !actions));
-        actions := f :: !actions;
-        b) items);
-  file_menu_actions := Array.of_list (List.rev !actions);
-  El.set_prop hidden false menu;
-  let r = Dom.rect menu in
-  Dom.style menu "left" (Dom.px (Float.max 0. (Float.min x (Dom.inner_width () -. r.width))));
-  Dom.style menu "top" (Dom.px (Float.max 0. (Float.min y (Dom.inner_height () -. r.height))));
-  El.set_has_focus true (Option.get (Dom.query menu "button"))
-let close_file_menu () = El.set_prop hidden true (file_menu ())
+let open_file_menu = Context_menu.open_
 
 let open_in_editor path = open_ path; App_layout.reveal "edit"
 let archive_kind path data = Option.is_some (Zip.archive_kind path data)
@@ -672,33 +652,7 @@ let setup () =
           Some ("Download", fun () -> download_file path);
           Some ("Delete…", fun () -> delete_file path) ]
           x y);
-  let menu = file_menu () in
-  Dom.on' menu Ev.click (fun e ->
-      let f = match Option.bind (closest e "button") (fun b -> dataset b "i") with
-        | Some i -> (match int_of_string_opt (Jstr.to_string i) with
-            | Some i when i >= 0 && i < Array.length !file_menu_actions -> Some !file_menu_actions.(i) | _ -> None)
-        | None -> None in
-      close_file_menu ();
-      Option.iter (fun f -> f ()) f);
-  Dom.on' menu Ev.keydown (fun e ->
-      let items = Dom.query_all (file_menu ()) "button" in
-      let n = List.length items in
-      let active = Document.active_el G.document in
-      let rec index i = function
-        | [] -> -1
-        | x :: r -> if (match active with Some a -> x == a | None -> false) then i else index (i + 1) r in
-      let i = index 0 items in
-      let focus k = El.set_has_focus true (List.nth items k) in
-      let handled = match Jstr.to_string (Ev.Keyboard.key (Ev.as_type e)) with
-        | "Escape" -> close_file_menu (); true
-        | "ArrowDown" -> focus ((i + 1) mod n); true
-        | "ArrowUp" -> focus ((i - 1 + n) mod n); true
-        | _ -> false in
-      if handled then Ev.prevent_default e);
-  listen Ev.pointerdown (fun e ->
-      if not (El.prop hidden menu) && not (Dom_more.contains_target menu (Some (Ev.target e))) then close_file_menu ())
-    (Document.as_target G.document);
-  listen Ev.blur (fun _ -> close_file_menu ()) (window ());
+  Context_menu.setup ();
   let files_el = el "files" in
   Dom.on' files_el contextmenu (fun e ->
       if (match Document.find_el_by_id G.document (v "lock") with None -> true | Some lock -> El.prop hidden lock) then begin
