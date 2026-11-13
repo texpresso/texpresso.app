@@ -73,7 +73,7 @@ type file = {
 
 (* The override shown, the layout drawn of it, and the caret placed in a
    layout of it *)
-type shown = { override : Preview.override; mutable layout : Xdv.result option; place_caret : Xdv.result -> unit }
+type shown = { override : Preview.override; mutable layout : Xdv.result option; place_caret : Xdv.result -> bool }
 
 type t = {
   preview : Preview.t;
@@ -883,20 +883,21 @@ and edit t index record base_doc changes now =
             [ at h, false; at (h - 1), true; at (h + 1), false ] in
       let override = { Preview.index; obytes = bytes; odoc = doc; page_bytes;
                        base = Some (Brr.Tarray.sub ~start ~stop:end_ record.bytes); on_drawn = None; rebase = None } in
+      (* (whether it is: its glyph found in the layout) *)
       let place_caret (layout : Xdv.result) =
         match caret_of (t.head ()) with
-        | None -> ()
+        | None -> false
         | Some (pos, index_, after) ->
-          let found = Array.find_opt (fun (x : Xdv.tagged) ->
-              x.pos = pos && x.index = index_) layout.ptagged in
-          Option.iter (fun (g : Xdv.tagged) ->
-              let x = if after then g.tx1 else g.tx0 in
-              Preview.mark ~kind:"caret" t.preview (Some index) [ { Xdv.x0 = x; x1 = x; y0 = g.ty0; y1 = g.ty1 } ])
-            found in
+          match Array.find_opt (fun (x : Xdv.tagged) -> x.pos = pos && x.index = index_) layout.ptagged with
+          | None -> false
+          | Some g ->
+            let x = if after then g.tx1 else g.tx0 in
+            Preview.mark ~kind:"caret" t.preview (Some index) [ { Xdv.x0 = x; x1 = x; y0 = g.ty0; y1 = g.ty1 } ];
+            true in
       let shown = { override; layout = None; place_caret } in
       override.on_drawn <- Some (fun layout ->
           (match t.shown with Some s when s.override == override -> s.layout <- Some layout | _ -> ());
-          place_caret layout);
+          ignore (place_caret layout));
       override.rebase <- Some (fun i layout source ->
           drawn ~source t i layout;
           let next = make ~only:i t in
@@ -911,13 +912,25 @@ let update t =
   t.shown <- shown;
   ignore (Preview.set_override t.preview (Option.map (fun s -> s.override) shown))
 
-(* The caret placed in the overlay shown (true), or none is shown *)
+(* The caret placed in the overlay shown (true); false if none is shown,
+   or not drawn yet, or the caret is not in it: the caret of the output
+   then (else it was never drawn again while the overlay stayed) *)
 let move_caret t =
   match t.shown, t.preview.override with
   | Some shown, Some o when o == shown.override ->
-    Option.iter shown.place_caret shown.layout;
-    true
+    (match shown.layout with Some l -> shown.place_caret l | None -> false)
   | _ -> false
+
+let state t =
+  match t.shown, t.preview.override with
+  | Some shown, Some o when o == shown.override ->
+    (match shown.layout with
+     | None -> Printf.sprintf "shown on page %d, not drawn" (o.index + 1)
+     | Some l -> Printf.sprintf "shown on page %d, caret %s" (o.index + 1)
+                   (if shown.place_caret l then "placed" else "not found in it"))
+  | Some _, _ -> "made, not the preview's"
+  | None, Some _ -> "none, the preview has another"
+  | None, None -> "none"
 
 let layout t index =
   match t.shown, t.preview.override with

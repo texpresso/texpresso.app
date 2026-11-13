@@ -52,6 +52,7 @@ type t = {
   compile : unit -> unit Fut.t;
   idle : unit -> unit Fut.t;
   get_text : unit -> Jstr.t;
+  caret_state : unit -> Jstr.t;
   set_text : Jstr.t -> unit;
   editor : Cm.View.t;
   preview : preview;
@@ -165,6 +166,7 @@ let register a =
       "compile", thunk (fun () -> undefined_promise (Fut.map Result.ok (a.compile ())));
       "idle", thunk (fun () -> undefined_promise (Fut.map Result.ok (a.idle ())));
       "getText", thunk (fun () -> Jv.of_jstr (a.get_text ()));
+      "caretState", thunk (fun () -> Jv.of_jstr (a.caret_state ()));
       "setText", Jv.callback ~arity:1 (fun text -> a.set_text (Jv.to_jstr text); Jv.undefined);
       "editor", Cm.view_jv a.editor; "preview", preview_js a.preview;
       "renderPages", thunk (fun () -> Fut.to_promise ~ok:Jv.of_int (Fut.map Result.ok (a.render_pages ())));

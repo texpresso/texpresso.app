@@ -47,4 +47,7 @@ val show_cursor : unit -> bool
 val mark_cursor : ?scroll:bool -> unit -> unit
 (** The place of the cursor in the preview, scrolled to if asked *)
 
+val caret_state : unit -> Jstr.t
+(** Why the caret is or is not in the preview, in words *)
+
 val setup : unit -> unit

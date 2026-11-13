@@ -46,8 +46,12 @@ val drawn : ?source:Brr.Tarray.uint8 * Xdv.doc -> t -> int -> Xdv.result -> unit
 (** Show the overlay, after an edit or a page drawn. *)
 val update : t -> unit
 
-(** Place the caret in the overlay shown (true), or none is shown (false). *)
+(** Place the caret in the overlay shown (true), or none is shown, or not
+    drawn yet, or the caret is not in it (false). *)
 val move_caret : t -> bool
+
+val state : t -> string
+(** The overlay and its caret, in words (texpresso.caretState()) *)
 
 val layout : t -> int -> (int * Xdv.result) option
 (** [layout t index]: the layout of page index drawn last, its index: of

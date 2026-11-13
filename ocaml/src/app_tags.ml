@@ -209,6 +209,19 @@ let mark_cursor ?(scroll = false) () =
       | Some overlay when Overlay.move_caret overlay -> ()
       | _ -> Page_select.mark ~scroll t
 
+(* Why the caret is or is not in the preview, in words (the console:
+   texpresso.caretState()) *)
+let caret_state () =
+  let p = Printf.sprintf in
+  let lines = [
+    p "show the cursor: %b, a file open: %b, the editor shown: %b"
+      (show_cursor ()) (Option.is_some (open_path ())) (source_shown ());
+    p "overlay: %s" (match !the_overlay with Some o -> Overlay.state o | None -> "none");
+    p "busy: %b, dirty: %b, debounce: %b, edited (not saved): %d, changes untaken: %b"
+      !busy !dirty (Option.is_some !debounce) (Js_set.length edited) !changes_untaken ] in
+  let lines = match !pages with Some t -> lines @ Page_select.explain t | None -> lines @ [ "no page select" ] in
+  Jstr.v (String.concat "\n" lines)
+
 let setup () =
   let dots = Js.re {|^(?:\.\/+)+|} in
   Page_index.set_tags App_index.index

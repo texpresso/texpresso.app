@@ -102,6 +102,10 @@ val create :
 (** The pages. *)
 val count : t -> int
 
+val laid_out : t -> int -> bool option
+(** Whether page i is laid out (its size known: marks go on it), None if
+    there is no such page *)
+
 (** {1 Zoom} *)
 
 (** "fit-width", "fit-page" or the scale, as the settings keep it. *)
