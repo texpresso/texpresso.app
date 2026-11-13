@@ -810,3 +810,11 @@ let open_ id : t Fut.or_error =
                       if size project <> 0 && not (match main project with Some m -> has project m | None -> false) then
                         set_main ~silent:true project (guess_main project);
                       ok (loaded project)))))
+
+let id t = t.id
+let name t = t.name
+let share t = t.share
+let bundle t = t.bundle
+let engine t = t.engine
+let meta t = t.meta
+let files (t : t) = t.files

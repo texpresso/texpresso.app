@@ -277,7 +277,7 @@ let start link =
   show "idle" (where repo);
   poll ()
 
-let state_key () = "github:" ^ Jstr.to_string (project ()).id
+let state_key () = "github:" ^ Jstr.to_string (Project.id (project ()))
 
 let unlink () : unit Fut.or_error =
   let w = where (Option.get !github) in

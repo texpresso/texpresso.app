@@ -70,21 +70,24 @@ val encode_meta : meta -> Idb.value
 
 (** An open project (read only outside: changed through the functions
     below). *)
-type t = private {
-  mutable db : Idb.db option;        (** None: nothing is saved *)
-  id : Jstr.t;
-  mutable name : Jstr.t;
-  mutable share : Idb.value option;  (** [{ room, key }] if shared (see collab.ml) *)
-  mutable bundle : Jstr.t;           (** the name of its bundle (BUNDLES of config.js) *)
-  mutable engine : Jstr.t;           (** its engine (ENGINES of config.js) *)
-  mutable record : Idb.value;
-  files : Brr.Tarray.uint8 Js_map.t; (** path → bytes, in the order they came *)
-  mutable meta : meta;
-  listeners : (change -> unit) Dynarray.t;
-  unsaved : Brr.Tarray.uint8 option Js.Tbl.t;
-  mutable meta_unsaved : bool;
-  mutable save_timer : int;
-}
+type t
+
+val id : t -> Jstr.t
+val name : t -> Jstr.t
+
+(** [{ room, key }] if shared (see collab.ml). *)
+val share : t -> Idb.value option
+
+(** The name of its bundle (BUNDLES of config.js). *)
+val bundle : t -> Jstr.t
+
+(** Its engine (ENGINES of config.js). *)
+val engine : t -> Jstr.t
+
+val meta : t -> meta
+
+(** Its files: path → bytes, in the order they came. *)
+val files : t -> Brr.Tarray.uint8 Js_map.t
 
 val open_ : Jstr.t option -> t Fut.or_error
 (** The project with this id, else the one used last, else a new one: it

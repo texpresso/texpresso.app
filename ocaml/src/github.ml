@@ -184,7 +184,7 @@ let dir t = let d = t.link.dir in if J.truthy d then Some (J.text d) else None
 let name t = Jstr.append t.link.repo (match dir t with Some d -> Jstr.append (v "/") d | None -> Jstr.empty)
 let where t = Jstr.concat [ name t; v " ("; t.link.branch; v ")" ]
 
-let save t = Project.set_state ("github:" ^ Jstr.to_string t.project.Project.id) (Some (Idb.Value.of_json (link_to_json t.link)))
+let save t = Project.set_state ("github:" ^ Jstr.to_string (Project.id t.project)) (Some (Idb.Value.of_json (link_to_json t.link)))
 
 let to_repo t path = match dir t with Some d -> Jstr.concat [ d; v "/"; path ] | None -> path
 

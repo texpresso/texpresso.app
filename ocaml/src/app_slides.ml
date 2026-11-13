@@ -115,14 +115,14 @@ let update_frames () =
   end
 
 let update_slides () =
-  let on = match (project ()).meta.slides with None -> Beamer.is_beamer (main_text ()) | Some s -> s in
+  let on = match (Project.meta (project ())).slides with None -> Beamer.is_beamer (main_text ()) | Some s -> s in
   if on <> !slides then begin
     slides := on;
     El.set_at (v "aria-pressed") (Some (v (if on then "true" else "false"))) (el "slides");
     El.set_prop El.Prop.hidden (not on) (el "present");
     let preview = preview () in
     Preview.set_single preview on;
-    Preview.set_zoom preview (if on then Fit_page else match (project ()).meta.zoom with
+    Preview.set_zoom preview (if on then Fit_page else match (Project.meta (project ())).zoom with
       | None -> Fit_width | Some z -> zoom_mode z);
     update_frames ();
     if on then follow ()

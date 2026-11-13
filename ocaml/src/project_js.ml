@@ -12,13 +12,13 @@ let to_js t =
   | Some (_, o) -> o
   | None ->
     let o = Project_api.project {
-        id = (fun () -> t.id);
-        name = (fun () -> t.name);
-        share = (fun () -> t.share);
-        bundle = (fun () -> t.bundle);
-        engine = (fun () -> t.engine);
-        files = (fun () -> t.files);
-        meta = (fun () -> encode_meta t.meta);
+        id = (fun () -> Project.id t);
+        name = (fun () -> Project.name t);
+        share = (fun () -> Project.share t);
+        bundle = (fun () -> Project.bundle t);
+        engine = (fun () -> Project.engine t);
+        files = (fun () -> Project.files t);
+        meta = (fun () -> encode_meta (Project.meta t));
         main = (fun () -> main t);
         put = (fun ~silent path data -> put_file ~silent t path data);
         put_all = put_all t;

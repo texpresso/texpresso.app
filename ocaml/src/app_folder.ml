@@ -121,7 +121,7 @@ let unlink ?(quiet = false) () : unit Fut.or_error =
     Sync.stop s;
     folder_sync := None;
     linked None;
-    let* () = Project.set_folder (project ()).id None in
+    let* () = Project.set_folder (Project.id (project ())) None in
     if not quiet then notify (Jstr.concat [ v "No longer synced: the files stay in "; where; v " and in the project." ]);
     ok ()
 
@@ -178,7 +178,7 @@ let link_to link name there : unit Fut.or_error =
         ok "folder"
       else ok prefer in
     let link = V.merge link (V.obj [| "base", V.obj [||]; "prefer", V.of_jstr (v prefer) |]) in
-    let* () = Project.set_folder (project ()).id (Some link) in
+    let* () = Project.set_folder (Project.id (project ())) (Some link) in
     ignore (start_folder link);
     ok ()
 
@@ -226,7 +226,7 @@ let choose_dropbox_folder () : Jstr.t option Fut.or_error =
       let p = !path in
       ignore (show (Jstr.slice ~stop:(Js.last_index_of p (v "/")) p)));
   set_onclick "dropbox-new" (fun () ->
-      match Dom_more.prompt (v "Name of the new folder:") (project ()).name with
+      match Dom_more.prompt (v "Name of the new folder:") (Project.name (project ())) with
       | None -> ()
       | Some name ->
         let name = Js.replace (Js.re ~flags:"g" "/") ~by:"-" (Jstr.trim name) in

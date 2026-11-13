@@ -537,15 +537,15 @@ let on_remote_meta t =
            Project.set_main project main);
       let name = match Yjs.Map.string t.meta "name" with String s when not (Jstr.is_empty s) -> Some s | _ -> None in
       let named = Option.is_some name in
-      (match name with Some name when not (Js.Str.equal name project.name) -> t.on_name name | _ -> ());
+      (match name with Some name when not (Js.Str.equal name (Project.name project)) -> t.on_name name | _ -> ());
       (* Once the document has come (with a name): shared before bundles
          had names, it has none *)
       let bundle = Project.bundle_name (match Yjs.Map.string t.meta "bundle" with Yjs.Map.String s -> Some s | _ -> None) in
-      let same_bundle = Js.Str.equal bundle project.bundle in
+      let same_bundle = Js.Str.equal bundle (Project.bundle project) in
       if named && not same_bundle then t.on_bundle bundle;
       (* (none: shared before there was a choice, XeLaTeX) *)
       let engine = Project.engine_name (match Yjs.Map.string t.meta "engine" with Yjs.Map.String s -> Some s | _ -> None) in
-      if named && same_bundle && not (Js.Str.equal engine project.engine) then t.on_engine engine)
+      if named && same_bundle && not (Js.Str.equal engine (Project.engine project)) then t.on_engine engine)
 
 let apply t paths =
   if not (List.is_empty paths) then begin
@@ -608,7 +608,7 @@ let start t ~seed : unit Fut.or_error =
             List.iter (put_file t) (Project.keys t.project);
             let p = t.project in
             meta_set t "main" (Project.main p);
-            List.iter (fun (k, x) -> meta_set t k (Some x)) [ "name", p.name; "bundle", p.bundle; "engine", p.engine ]))
+            List.iter (fun (k, x) -> meta_set t k (Some x)) [ "name", (Project.name p); "bundle", (Project.bundle p); "engine", (Project.engine p) ]))
   else pull t;
   Yjs.Map.observe_deep t.files (fun events ~local -> if not local then on_remote t events);
   Yjs.Map.observe t.meta (fun ~local -> if not local then on_remote_meta t);

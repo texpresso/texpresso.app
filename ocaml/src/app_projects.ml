@@ -23,7 +23,7 @@ let confirm = Dom_more.confirm
 module V = Idb.Value
 let id_of (p : Project.Listed.t) = p.id
 let name_of (p : Project.Listed.t) = p.name
-let is_current (p : Project.Listed.t) = Js.Str.equal p.id (project ()).id
+let is_current (p : Project.Listed.t) = Js.Str.equal p.id (Project.id (project ()))
 (* (Collab_protocol.Share of a record: { room, key }, if truthy) *)
 let share_of x : Collab_protocol.Share.t option =
   if V.truthy x then Some { room = V.text (V.get x "room"); key = V.text (V.get x "key") } else None
@@ -54,8 +54,8 @@ let ask_join () =
 
 let rec render_projects () =
   let p = project () in
-  Dom.set_text (el "project-name") p.name;
-  Document.set_title G.document (Jstr.append p.name (v " — TeXpresso"));
+  Dom.set_text (el "project-name") (Project.name p);
+  Document.set_title G.document (Jstr.append (Project.name p) (v " — TeXpresso"));
   if Dom_more.is_open (el "projects-dialog") then ignore (render_list ())
 
 and render_list () : unit Fut.or_error =
@@ -64,7 +64,7 @@ and render_list () : unit Fut.or_error =
   (* the one open first, then the latest modified *)
   let current, others = List.partition is_current list in
   let current = match current with
-    | [] -> [ { Project.Listed.id = t.id; name = t.name; engine = Some t.engine; modified = now (); share = V.undefined } ]
+    | [] -> [ { Project.Listed.id = Project.id t; name = Project.name t; engine = Some (Project.engine t); modified = now (); share = V.undefined } ]
     | l -> l in
   let list = current @ others in
   let type_ = El.Prop.jstr (v "type") and class_name = El.Prop.jstr (v "className") in
@@ -144,8 +144,8 @@ and delete p : unit Fut.or_error =
       Project.discard t;
       let* () = match shared () with Some sh -> Fut_result.guard (fun () -> Collab.clear sh) | None -> ok () in
       set_shared None;
-      let* () = forget (Option.value t.share ~default:V.null) in
-      let* () = Project.delete_project t.id in
+      let* () = forget (Option.value (Project.share t) ~default:V.null) in
+      let* () = Project.delete_project (Project.id t) in
       let* others = Project.listed () in
       let* id = match others with
         | first :: _ when not (Jstr.is_empty first.id) -> ok first.id
@@ -194,7 +194,7 @@ let use_engine name why = reopen_with (fun t -> Project.set_engine t name) why
 
 let current_project () : Project.Listed.t =
   let t = project () in
-  { id = t.id; name = t.name; engine = Some t.engine; modified = now (); share = Option.value t.share ~default:V.null }
+  { id = Project.id t; name = Project.name t; engine = Some (Project.engine t); modified = now (); share = Option.value (Project.share t) ~default:V.null }
 
 let setup () =
   Dom.on' (el "project") Ev.click (fun _ -> show ());
@@ -216,7 +216,7 @@ let setup () =
       let id = Uri.Params.find (v "project") params in
       let join = Uri.Params.mem (v "join") params in
       let same = match id with
-        | Some id -> Jstr.is_empty id || Js.Str.equal id (project ()).id
+        | Some id -> Jstr.is_empty id || Js.Str.equal id (Project.id (project ()))
         | None -> true in
       (* A link to a shared project: see the start *)
       if not (!leaving || (not join && same))

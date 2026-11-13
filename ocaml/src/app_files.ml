@@ -7,7 +7,7 @@ let ( let* ) = Fut_result.( let* )
 let ok = Fut_result.ok
 
 let p () = project ()
-let meta () = (p ()).meta
+let meta () = Project.meta (p ())
 let paths () = Project.paths (p ())
 let is_main path = match main () with Some m -> Js.Str.equal m path | None -> false
 let has path = has_file path
@@ -51,7 +51,7 @@ let render_main_select () =
 let closed_key = v "texpresso.closed:"
 let closed_dirs = ref (Js_set.create ())
 let closed_of = ref None
-let id () = (p ()).id
+let id () = Project.id (p ())
 let closed_key_of id = Jstr.to_string (Jstr.append closed_key id)
 (* (the JSON of an array of folders) *)
 let closed () =
@@ -590,7 +590,7 @@ let download_project () : unit Fut.or_error =
   else
     let* blob = project_zip () in
     let main = Option.map (fun m -> Path.stem m) (main ()) in
-    let name = Jstr.trim (Js.replace file_name_chars ~by:"-" (p ()).name) in
+    let name = Jstr.trim (Js.replace file_name_chars ~by:"-" (Project.name (p ()))) in
     let name = if not (Jstr.is_empty name) then name
       else match main with Some m when not (Jstr.is_empty m) -> m | _ -> v "project" in
     download (Blob_url.create blob) (Jstr.append name (v ".zip"));

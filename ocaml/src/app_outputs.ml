@@ -21,7 +21,7 @@ let keeps path =
 let kept_timer = Timer.create ()
 let save_kept () =
   Timer.after kept_timer ~ms:500 (fun () ->
-      ignore (Project.set_kept (project ()).id (kept ())))
+      ignore (Project.set_kept (Project.id (project ())) (kept ())))
 
 let same_bytes a b =
   match a, b with

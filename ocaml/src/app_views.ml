@@ -16,7 +16,7 @@ let scrolls : scroll Js.Tbl.t = Js.Tbl.create 16
 let view_timer = Timer.create ()
 let source_hidden () = El.prop El.Prop.hidden (el "source")
 let clear_timer () = Timer.cancel view_timer
-let views () = Option.value ~default:[] (project ()).meta.views
+let views () = Option.value ~default:[] (Project.meta (project ())).views
 let view_of path = List.find_map (fun (p, w) -> if Js.Str.equal p path then Some w else None) (views ())
 let line_of doc n = Cm.Text.line doc (Int.max 1 (Int.min n (Cm.Text.lines doc)))
 
