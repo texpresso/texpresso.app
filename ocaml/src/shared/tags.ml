@@ -217,16 +217,40 @@ let rec exists_outward t c p =
 
 (* The place of a glyph: of its tag, or of the innermost macro call made in
    the project (the text made by macros of the distribution) *)
-let place_of_glyph t (g : glyph) text_of =
-  match place t g.tag text_of with
-  | Some _ as found -> found
-  | None -> outward t g.context (fun call -> place t call.tag text_of)
+let place_of_glyph ?shown t (g : glyph) text_of =
+  let first () =
+    match place t g.tag text_of with
+    | Some _ as found -> found
+    | None -> outward t g.context (fun call -> place t call.tag text_of) in
+  match shown with
+  | None -> first ()
+  | Some shown ->
+    (* Files not shown (hidden in the files of the project): further out,
+       the macro calls the glyph was made in, innermost first, then the
+       places that read its file (\input), to the first place in a file
+       shown; else as without *)
+    let shown_at tag = match place t tag text_of with Some p when shown p.file -> Some p | _ -> None in
+    let rec read_from tag depth =
+      if depth > 64 || tag <= 0 then None
+      else
+        let i = entry_of t tag in
+        if i < 0 then None
+        else
+          let parent = t.log.(i).parent in
+          if parent <= 0 || parent >= tag then None
+          else match shown_at parent with Some _ as found -> found | None -> read_from parent (depth + 1) in
+    match shown_at g.tag with
+    | Some _ as found -> found
+    | None ->
+      match outward t g.context (fun call -> shown_at call.tag) with
+      | Some _ as found -> found
+      | None -> match read_from g.tag 0 with Some _ as found -> found | None -> first ()
 
 (* The source of the glyph nearest to a point of a page (in bp). With caret,
    the place of a caret there: after the character of the glyph when the
    point is on its right half (a glyph of the text itself, not made by a
    macro) *)
-let source_at ?(caret = false) t (glyphs : glyph array) x y text_of =
+let source_at ?(caret = false) ?shown t (glyphs : glyph array) x y text_of =
   let order = Array.mapi (fun i g -> (box_distance g x y, i)) glyphs in
   Array.stable_sort (fun (a, _) (b, _) -> compare a b) order;
   let n = Int.min 64 (Array.length order) in
@@ -234,10 +258,11 @@ let source_at ?(caret = false) t (glyphs : glyph array) x y text_of =
     if k >= n then None
     else
       let g = glyphs.(snd order.(k)) in
-      match place_of_glyph t g text_of with
+      match place_of_glyph ?shown t g text_of with
       | None -> go (k + 1)
       | Some found ->
-        if caret && x > (g.x0 +. g.x1) /. 2. && Option.is_some (place t g.tag text_of) then
+        let own = match place t g.tag text_of with Some p -> Js.Str.equal p.file found.file && p.line = found.line | None -> false in
+        if caret && x > (g.x0 +. g.x1) /. 2. && own then
           found.column <- found.column + 1;
         Some found
   in

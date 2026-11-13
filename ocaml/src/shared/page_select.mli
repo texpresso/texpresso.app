@@ -26,10 +26,12 @@ type t
 
 val create :
   preview:Preview.t -> index:Page_index.t -> editor:Page_editor.t -> pages:Brr.El.t ->
-  resolve:(Jstr.t -> Jstr.t) -> stale:(unit -> bool) -> pending:(unit -> bool) ->
+  resolve:(Jstr.t -> Jstr.t) -> ?shown:(Jstr.t -> bool) -> stale:(unit -> bool) -> pending:(unit -> bool) ->
   menu:item list -> ?on_mark:((int * string) option -> unit) -> unit -> t
 (** pages: the element of the pages (of the preview); resolve: the file of
-    the project of a name of the tags; stale: the tags are those of a text
+    the project of a name of the tags; shown: whether a file of the
+    project is shown (a click in a file hidden goes further out, see
+    Tags.place_of_glyph); stale: the tags are those of a text
     before its edits (the engine has not taken them yet), the mark stays;
     pending: the engine works, a place not exact yet stays; on_mark: the
     page and the kind (caret, selection) of the mark placed, or None. *)

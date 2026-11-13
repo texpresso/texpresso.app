@@ -32,7 +32,7 @@ type drag = {
 
 type t = {
   preview : Preview.t; index : Page_index.t; editor : E.t; pages : El.t;
-  resolve : Jstr.t -> Jstr.t; stale : unit -> bool; pending : unit -> bool;
+  resolve : Jstr.t -> Jstr.t; shown : Jstr.t -> bool; stale : unit -> bool; pending : unit -> bool;
   on_mark : (int * string) option -> unit;
   (* where the caret was drawn, or where the pages were clicked last: of
      the places of a text written several times, the caret takes the one
@@ -56,7 +56,7 @@ let go_to_source t (index_, x, y) =
   | None -> ()
   | Some tags ->
     ignore (Fut.map (fun glyphs ->
-        match Tags.source_at tags glyphs x y (text_of t) with
+        match Tags.source_at ~shown:t.shown tags glyphs x y (text_of t) with
         | None -> ()
         | Some found -> t.editor.go_to (t.resolve found.file) (pos found))
         (Page_index.page_glyphs t.index index_))
@@ -73,7 +73,7 @@ let caret_at ?(caret = true) t point : (Tags.place * Jstr.t) option Fut.t =
   match point, index t with
   | Some (page, x, y), Some tags ->
     Fut.map (fun glyphs ->
-        match Tags.source_at ~caret tags glyphs x y (text_of t) with
+        match Tags.source_at ~caret ~shown:t.shown tags glyphs x y (text_of t) with
         | Some found ->
           t.hint <- Some { page; x; y };
           Some (found, t.resolve found.file)
@@ -453,8 +453,8 @@ let listen t =
   List.iter (fun (target, name) -> D.on ~passive:true target name (fun _ -> close_menu t))
     [ D.window, "blur"; D.window, "resize"; pages, "scroll" ]
 
-let create ~preview ~index ~editor ~pages ~resolve ~stale ~pending ~menu ?(on_mark = ignore) () =
-  let t = { preview; index; editor; pages; resolve; stale; pending; on_mark; hint = None; drag = None; moved = false;
+let create ~preview ~index ~editor ~pages ~resolve ?(shown = fun _ -> true) ~stale ~pending ~menu ?(on_mark = ignore) () =
+  let t = { preview; index; editor; pages; resolve; shown; stale; pending; on_mark; hint = None; drag = None; moved = false;
             request = 0; hover = (0., 0.); hover_frame = D.no_frame;
             menu = El.div []; menu_items = []; menu_page = 0 } in
   build_menu t menu;
