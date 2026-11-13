@@ -47,7 +47,7 @@ let wait_idle () =
 (* A file created by AI assistance: made empty (as New file), then its text
    typed in the editor, marked for review as a whole; → its path *)
 let ai_create path text : Jstr.t Fut.or_error =
-  let made = Project.normalize_path (Jstr.trim (if J.is_none path then Jstr.empty else J.text path)) in
+  let made = Path.normalize (Jstr.trim (if J.is_none path then Jstr.empty else J.text path)) in
   match made with
   | None -> Fut.return (Error (error (Jstr.append (J.text path) (v ": not a path in the project (relative, without ..)."))))
   | Some made ->

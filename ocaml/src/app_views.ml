@@ -71,7 +71,7 @@ let show_binary path data =
       | _ -> v "No file selected.");
   match path, data with
   | Some p, Some data when is_set path ->
-    let ext = Jstr.to_string (Project.extension p) in
+    let ext = Jstr.to_string (Path.extension p) in
     (match List.find_map (fun (e, t) -> if String.equal e ext then Some t else None) image_types with
      | Some type_ ->
        let img = Dom.el "img" in

@@ -131,7 +131,6 @@ let option value = let o = Dom.el "option" in El.set_prop El.Prop.value value o;
 let github_url = Js.re "^https:\\/\\/github\\.com\\/"
 let git_suffix = Js.re ~flags:"g" "\\.git$|\\/+$"
 let repo_name = Js.re "^[\\w.-]+\\/[\\w.-]+$"
-let slashes = Js.re ~flags:"g" "^\\/+|\\/+$"
 
 (* The repository, branch and folder chosen, and the head of the branch *)
 type chosen = { repo : Jstr.t; branch : Jstr.t; dir : Jstr.t; head : Jstr.t option }
@@ -183,7 +182,7 @@ let choose_repo () : chosen option Fut.or_error =
                                   else err))
             (Fut_result.guard (fun () -> Github.repo_info name)) in
         let branch = let b = value "github-branch" in if Jstr.is_empty b then repo.default_branch else b in
-        let dir = Js.replace slashes ~by:"" (value "github-dir") in
+        let dir = Path.trim_slashes (value "github-dir") in
         let rname = repo.full_name in
         let* head = Github.head rname branch in
         (* No such branch: made from the default one (none there: the
@@ -334,7 +333,7 @@ let link_clicked () : unit Fut.or_error =
                     | Ok there ->
                       let* go =
                         if not (List.is_empty there) && size () > 0 then
-                          let has_document = List.exists (fun p -> Js.Str.equal (Project.extension p) (v "tex")) there in
+                          let has_document = List.exists (fun p -> Js.Str.equal (Path.extension p) (v "tex")) there in
                           let name = Jstr.concat [ chosen.repo; (if Jstr.is_empty chosen.dir then Jstr.empty else Jstr.append (v "/") chosen.dir);
                                                    v " ("; chosen.branch; v ")" ] in
                           let* prefer = Fut.map (fun p -> Ok p)

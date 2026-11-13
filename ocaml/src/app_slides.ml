@@ -93,7 +93,7 @@ let frame_list : Beamer.frame list ref = ref []
 let update_frames () =
   let select = el "frames" in
   let show = !slides && (match open_path () with
-      | Some p -> not (source_hidden ()) && Js.Str.equal (Project.extension p) (v "tex") | None -> false) in
+      | Some p -> not (source_hidden ()) && Js.Str.equal (Path.extension p) (v "tex") | None -> false) in
   frame_list := (if show then Beamer.frames (doc_text ()) else []);
   El.set_prop El.Prop.hidden (not show || List.is_empty !frame_list) select;
   El.set_prop El.Prop.hidden (not show) (el "new-frame");

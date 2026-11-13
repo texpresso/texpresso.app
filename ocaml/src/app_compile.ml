@@ -409,8 +409,7 @@ let export_pdf ?(download = true) () : export option Fut.t =
           | Some pdf ->
             if download then begin
               let path = Option.value (main ()) ~default:(v "document") in
-              let parts = Jstr.cuts ~sep:(v "/") path in
-              let stem = Js.replace (Js.re {|\.tex$|}) ~by:"" (List.nth parts (List.length parts - 1)) in
+              let stem = Path.stem path in
               let a = Dom.el "a" in
               let href = El.Prop.jstr (v "href") in
               El.set_prop href (Blob_url.create (Uint8.to_blob ~type':(v "application/pdf") [ pdf ])) a;

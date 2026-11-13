@@ -171,7 +171,7 @@ let size () = Project.size (project ())
 let link_to link name there : unit Fut.or_error =
   let* prefer =
     if not (List.is_empty there) && size () > 0 then
-      let has_document = List.exists (fun p -> Js.Str.equal (Project.extension p) (v "tex")) there in
+      let has_document = List.exists (fun p -> Js.Str.equal (Path.extension p) (v "tex")) there in
       Fut.map (fun p -> Ok p) (ask_folder name (List.length there) (size ()) has_document)
     else ok (Some "folder") in
   match prefer with

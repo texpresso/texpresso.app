@@ -298,9 +298,7 @@ let list s : (Jstr.t * Sync.file) list Fut.or_error =
       go r in
   let* () = go r in
   ok (List.filter_map (fun { path; rev; size } ->
-      let parts = Jstr.cuts ~sep:(v "/") path in
-      let dirs = List.filteri (fun i _ -> i < List.length parts - 1) parts in
-      if List.exists Sync.ignored_dir dirs || Jstr.starts_with ~prefix:(v ".") (List.nth parts (List.length parts - 1)) then None
+      if List.exists Sync.ignored_dir (Path.dirs path) || Jstr.starts_with ~prefix:(v ".") (Path.basename path) then None
       else
         let read () =
           call ~arg:(Api.path (Jstr.append (v "rev:") rev)) (content ()) "files/download" Api.bytes in
@@ -314,8 +312,7 @@ let watch_count = ref 0
 
 let remote_of s : Sync.remote =
   { name = (fun () ->
-        let parts = Jstr.cuts ~sep:(v "/") s.root in
-        let last = List.nth parts (List.length parts - 1) in
+        let last = Path.basename s.root in
         if Jstr.is_empty last then v "Dropbox" else last);
     where = (fun () -> Jstr.append (v "the Dropbox folder ") (if Jstr.is_empty s.root then v "/" else s.root));
     poll_ms = (fun () -> poll_ms);

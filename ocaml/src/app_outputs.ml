@@ -15,7 +15,7 @@ let set_title e t = El.set_prop (jstr_prop "title") t e
 let keeps path =
   has_file path
   || (match Js_map.find_opt (kept ()).keep path with
-      | None -> List.exists (String.equal (Jstr.to_string (Project.extension path))) kept_by_default
+      | None -> List.exists (String.equal (Jstr.to_string (Path.extension path))) kept_by_default
       | Some k -> k)
 
 let kept_timer = ref 0
@@ -135,8 +135,7 @@ let download_output path =
   let a = Dom.el "a" in
   let href = jstr_prop "href" in
   El.set_prop href (Blob_url.create (Uint8.to_blob (Option.to_list (output path)))) a;
-  let parts = Jstr.cuts ~sep:(v "/") path in
-  El.set_prop (jstr_prop "download") (List.nth parts (List.length parts - 1)) a;
+  El.set_prop (jstr_prop "download") (Path.basename path) a;
   El.click a;
   ignore (G.set_timeout ~ms:60000 (fun () -> Blob_url.revoke (El.prop href a)))
 
