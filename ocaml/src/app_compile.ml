@@ -62,7 +62,7 @@ let going_on () =
   set_status "busy" (v "Compiling…")
 let send_view () =
   let p = preview () in
-  let current = p.current and last = p.last in
+  let current = Preview.current p and last = Preview.last p in
   if Option.is_some !worker && not (current = !view_sent && last = !last_sent) then begin
     view_sent := current;
     last_sent := last;
@@ -119,7 +119,7 @@ let schedule_render ?(delay = 16.) () =
         let changed_from = if Float.is_integer changed then Some (int_of_float changed) else Some max_int in
         Fut.await (Preview.update ?changed_from p bytes) (fun _ ->
             (* ... and not when a later update overtook this one *)
-            if p.bytes == bytes then drawn_version := version;
+            if Preview.bytes p == bytes then drawn_version := version;
             if version = !finished then trim_when_quiet ();
             if !App_slides.follow_pending then App_slides.follow ();
             if App_tags.show_cursor () then ignore (App_tags.mark_cursor ());
@@ -128,9 +128,7 @@ let schedule_render ?(delay = 16.) () =
     r
 let rendered () =
   Fut.bind (match !render_request with Some r -> r | None -> Fut.return ()) (fun () ->
-      match (preview ()).rendering with
-      | Some f -> Fut.map ignore f
-      | None -> Fut.return ())
+      Preview.rendered (preview ()))
 
 (* The output drawn is that of a finished run (the pages after the last one
    are not those of a run going on) *)

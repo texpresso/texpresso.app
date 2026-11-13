@@ -14,7 +14,7 @@ let doc_text () = Cm.Text.to_string (doc ())
 let cursor_line () =
   let s = Cm.View.state (editor ()) in
   (Cm.Text.line_at (Cm.State.doc s) (Cm.Selection.head (Cm.Selection.main (Cm.State.selection s)))).number
-let current () = (preview ()).current
+let current () = Preview.current (preview ())
 let count () = Preview.count (preview ())
 let goto page = Preview.goto (preview ()) page
 let source_hidden () = El.prop El.Prop.hidden (el "source")

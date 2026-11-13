@@ -26,4 +26,4 @@ let tag_index () = Page_index.index index
 let page_glyphs i = Page_index.page_glyphs index i
 let drawn_glyphs i page = Page_index.drawn_glyphs index i page
 let pages_showing path line0 line1 = Page_index.pages_showing index path line0 line1
-let preview_at path line = Page_index.page_at index ~current:(preview ()).current path line
+let preview_at path line = Page_index.page_at index ~current:(Preview.current (preview ())) path line

@@ -151,8 +151,8 @@ let mark_now t scroll =
       Page_index.current_glyphs t.index;
       let preview = t.preview in
       let count = Preview.count preview in
-      let near = match Page_index.page_at t.index ~current:preview.current path head.line with
-        | Some p -> p | None -> preview.current in
+      let near = match Page_index.page_at t.index ~current:(Preview.current preview) path head.line with
+        | Some p -> p | None -> Preview.current preview in
       (* (the page of the hint first: the text may be there too) *)
       let hint = match t.hint with None -> [] | Some h -> [ h.page ] in
       let order = List.fold_left (fun acc i -> if List.exists (Int.equal i) acc then acc else acc @ [ i ]) [] (hint @ [ near; near - 1; near + 1 ]) in
@@ -220,8 +220,8 @@ let explain t =
   let common = [
     p "stale (the engine has not the edits): %b" (t.stale ());
     p "pending (a run): %b" (t.pending ());
-    p "mark: %s, %d boxes" (match preview.mark_index with Some i -> p "page %d" (i + 1) | None -> "none")
-      (List.length (Dom.query_all preview.container ".cursor-mark")) ] in
+    p "mark: %s, %d boxes" (match Preview.mark_index preview with Some i -> p "page %d" (i + 1) | None -> "none")
+      (List.length (Dom.query_all (Preview.container preview) ".cursor-mark")) ] in
   common @
   match index t, t.editor.selection () with
   | None, _ -> [ "no tags (index)" ]
@@ -229,7 +229,7 @@ let explain t =
   | Some tags, Some { path; head; _ } ->
     Page_index.current_glyphs t.index;
     let count = Preview.count preview in
-    let near = Page_index.page_at t.index ~current:preview.current path head.line in
+    let near = Page_index.page_at t.index ~current:(Preview.current preview) path head.line in
     let all = List.init count Fun.id in
     let missing = List.filter (fun i -> not (Page_index.has_glyphs t.index i)) all in
     let have = List.filter (fun i -> Page_index.has_glyphs t.index i) all in
@@ -249,14 +249,14 @@ let explain t =
                          | Some true -> "" | Some false -> " (page not laid out)" | None -> " (no such page)")) ]
 
 let show_line t path line =
-  match Page_index.page_at t.index ~current:t.preview.current path line with
+  match Page_index.page_at t.index ~current:(Preview.current t.preview) path line with
   | None -> false
   | Some page ->
     ignore (Fut.map (fun glyphs ->
         let rects = match index t with
           | Some tags -> Tags.range_rects tags glyphs path line 0 (line + 1) 0 (text_of t)
           | None -> [] in
-        let pages = t.preview.viewer.doc.pages in
+        let pages = (Preview.viewer t.preview).doc.pages in
         let w, h = if page < Array.length pages then pages.(page).size.width, pages.(page).size.height else 0., 0. in
         Preview.highlight t.preview page
           (match rects with
@@ -282,7 +282,7 @@ let open_menu t e =
          | Some ((place : Tags.place), path) when t.editor.is_open path -> t.editor.place_caret path (pos place)
          | _ -> ());
         let text = not (Jstr.is_empty (t.editor.selected_text ())) and read_only = t.editor.read_only () in
-        t.menu_page <- (match point_at t x y with Some (page, _, _) -> page | None -> t.preview.current);
+        t.menu_page <- (match point_at t x y with Some (page, _, _) -> page | None -> Preview.current t.preview);
         List.iter (fun (el, item) ->
             match item with
             | Item i ->

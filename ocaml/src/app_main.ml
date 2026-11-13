@@ -16,10 +16,10 @@ let preview : Console_api.preview = {
           Option.map (function Xdv.Uri u -> Console_api.Uri u | Dest d -> Dest d) action)
         (Preview.link_at (App.preview ()) x y));
   count = (fun () -> Preview.count (App.preview ()));
-  current = (fun () -> (App.preview ()).current);
-  last = (fun () -> (App.preview ()).last);
-  scale = (fun () -> (App.preview ()).scale);
-  mode = (fun () -> Preview.mode_js (App.preview ()).mode);
+  current = (fun () -> Preview.current (App.preview ()));
+  last = (fun () -> Preview.last (App.preview ()));
+  scale = (fun () -> Preview.scale (App.preview ()));
+  mode = (fun () -> Preview.mode_js (Preview.mode (App.preview ())));
   set_mode = (fun m -> Preview.set_mode (App.preview ()) (Preview.mode_of m));
   glyphs = (fun i ->
       Option.map (fun (index, (l : Xdv.result)) ->
