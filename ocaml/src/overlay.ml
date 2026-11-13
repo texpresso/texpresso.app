@@ -22,7 +22,15 @@ let special_codes = List.map Char.code [ '\\'; '{'; '}'; '$'; '%'; '&'; '#'; '^'
 let rec mem_int (x : int) = function [] -> false | y :: rest -> x = y || mem_int x rest
 let special ch = mem_int ch special_codes
 let has_special s = let n = Js.Str.length s in let rec go i = i < n && (special (Js.Str.code_at s i) || go (i + 1)) in go 0
-let word_char ch = ch >= 0 && ch <> 32 && not (special ch)
+(* The characters of the words an edit is widened to (the words of the
+   engine: punctuation in them); narrow: letters, digits, apostrophes and
+   hyphens, tried when the words do not do, as with the delimiters of
+   verbatim text (\verb|...|, minted's \mintinline{coq}|...|: the word
+   would start at the delimiter, or reach the command) *)
+let word_char ?(narrow = false) ch =
+  if narrow then ch >= 128 || (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)
+                 || ch = Char.code '\'' || ch = Char.code '-'
+  else ch >= 0 && ch <> 32 && not (special ch)
 let checkable code = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
 
 (* [c.codePointAt(0)] *)
@@ -58,12 +66,13 @@ type t = {
   records : record Js.Ints.t; (* page index → *)
   texts : (Cm.Text.t, text) Weak_map.t; (* Text → text *)
   mutable shown : shown option; (* the override shown, as drawn *)
+  mutable why : string; (* why the last edit is not shown (state) *)
   last : Xdv.result Js.Ints.t; (* page index → its layout drawn last, of the output *)
 }
 
 let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled ~justify =
   { preview; viewer; tags; path; doc; head; version_of; enabled; justify; files = Js.Tbl.create 16; records = Js.Ints.create 16;
-    texts = Weak_map.create (); shown = None; last = Js.Ints.create 4 }
+    texts = Weak_map.create (); shown = None; why = ""; last = Js.Ints.create 4 }
 
 let file t path doc =
   match Js.Tbl.find_opt t.files path with
@@ -177,16 +186,17 @@ let agreement glyphs bytes =
 type edit = Not_here | Cannot | Override of shown
 
 
-exception Cannot_edit
+exception Cannot_edit of string
 
 let rec make ?only t : shown option =
   let now = t.doc () in
   match t.path (), now with
   | Some path, Some now when t.enabled () ->
+    t.why <- "";
     let mark = match Preview.mark_index t.preview with Some m -> m | None -> Preview.current t.preview in
     let pages = match only with Some i -> [ i ] | None -> [ mark; mark - 1; mark + 1 ] in
     let rec go = function
-      | [] -> None
+      | [] -> t.why <- "the edits are on no page near the caret (of their version)"; None
       | index :: rest ->
         match Js.Ints.find_opt t.records index with
         | Some r when Js.Str.equal r.rpath path ->
@@ -200,8 +210,13 @@ let rec make ?only t : shown option =
                                 && agreement r.glyphs (text t base).tbytes >= min_agreement ->
               (match edit t index r base changes now with
                | Not_here -> go rest
-               | Cannot -> None
-               | Override o -> Some o)
+               | Override o -> Some o
+               | Cannot ->
+                 (* (the narrow words; the reason of the words otherwise) *)
+                 let why = t.why in
+                 match edit ~narrow:true t index r base changes now with
+                 | Override o -> t.why <- ""; Some o
+                 | _ -> t.why <- why; None)
             | _ -> go rest)
         | _ -> go rest in
     go pages
@@ -209,7 +224,7 @@ let rec make ?only t : shown option =
 
 (* The page rec (of the text base) with changes (to the text now): the
    override, Cannot if it cannot be shown, Not_here if they are not on it *)
-and edit t index record base_doc changes now =
+and edit ?narrow t index record base_doc changes now =
   let base = text t base_doc in
   let str = base.string in
   let len = Js.Str.length str in
@@ -222,13 +237,13 @@ and edit t index record base_doc changes now =
     let places = ref [] in
     Cm.Changes.iter_changed_ranges changes (fun from_a to_a _ _ ->
         let a = ref from_a and b = ref to_a in
-        while !a > 0 && word_char (at (!a - 1)) do decr a done;
-        while !b < len && word_char (at !b) do incr b done;
+        while !a > 0 && word_char ?narrow (at (!a - 1)) do decr a done;
+        while !b < len && word_char ?narrow (at !b) do incr b done;
         (* no word there (typed after a space): the word before too *)
         let blank = let rec go i = i >= !b || (at i = 32 && go (i + 1)) in go !a in
         if blank then begin
           while !a > 0 && at (!a - 1) = 32 do decr a done;
-          while !a > 0 && word_char (at (!a - 1)) do decr a done
+          while !a > 0 && word_char ?narrow (at (!a - 1)) do decr a done
         end;
         match !places with
         | last :: _ when !a <= last.b -> last.b <- Int.max last.b !b
@@ -246,8 +261,8 @@ and edit t index record base_doc changes now =
           p.nb <- Cm.Changes.map_pos changes p.b 1;
           let old = Js.Str.slice str p.a p.b in
           let text = Cm.Text.slice_string now p.na p.nb in
-          if Js.Str.length old > max_words || Js.Str.length text > max_words || has_special old || has_special text then raise Cannot_edit;
-          if at (p.a - 1) = Char.code '\\' then raise Cannot_edit;
+          if Js.Str.length old > max_words || Js.Str.length text > max_words || has_special old || has_special text then raise (Cannot_edit "too long, or a special character (\\ { } $ ...)");
+          if at (p.a - 1) = Char.code '\\' then raise (Cannot_edit "after a backslash");
           (* its glyphs: consecutive, on a line, from the first character;
              with the ligatures among and next to them (their tags are not
              those of their characters) *)
@@ -256,7 +271,7 @@ and edit t index record base_doc changes now =
           let ligature = function Some g -> not (in_place g) && (g.ch < 33 || g.ch > 126) | None -> false in
           let abut u w = Float.abs (w.x0 -. u.x1) < 0.5 && Float.abs (w.baseline -. u.baseline) < 0.5 in
           let tagged = List.filter in_place (Array.to_list all) in
-          if List.is_empty tagged then raise Cannot_edit;
+          if List.is_empty tagged then raise (Cannot_edit "no glyph of the words edited");
           (* A macro may set the text more than once (#1#1): a copy starts
              again where the offsets go back; each is edited (the caret in
              the first) *)
@@ -289,20 +304,20 @@ and edit t index record base_doc changes now =
             while ligature (get (!last + 1)) && abut all.(!last) all.(!last + 1) do incr last done;
             let g = Array.sub all !first (!last - !first + 1) in
             let g0 = g.(0) in
-            if g0.off <> ba && not (ligature (Some g0)) then raise Cannot_edit;
+            if g0.off <> ba && not (ligature (Some g0)) then raise (Cannot_edit "the first glyph is not at the start of the word");
             if Array.exists (fun x -> (not (in_place x) && not (ligature (Some x))) || Float.abs (x.baseline -. g0.baseline) > 0.5) g then
-              raise Cannot_edit;
+              raise (Cannot_edit "glyphs of other text among them, or not on one line");
             let word = g0.tagged.word in
-            let font = match font t g0.dfont with Some f -> f | None -> raise Cannot_edit in
+            let font = match font t g0.dfont with Some f -> f | None -> raise (Cannot_edit "a font not known") in
             if Array.exists (fun x -> not (Option.equal Fonts.equal_def x.dfont g0.dfont) || x.tagged.word <> word) g then
-              raise Cannot_edit;
+              raise (Cannot_edit "glyphs in other fonts, or not all native or TFM");
             (* the characters: their codes and advances, spaces as advances *)
             let chars = Array.of_list (List.map (fun c ->
                 let cp = code_point c in
                 if cp = 32 then { space = true; ccode = 0; cadvance = int_of_float (round font.space); units = 1 }
                 else begin
                   let code = font.code cp in
-                  if code = 0 then raise Cannot_edit;
+                  if code = 0 then raise (Cannot_edit "a character not in the font");
                   { space = false; ccode = code; cadvance = int_of_float (round (font.advance code)); units = Js.Str.length c }
                 end)
                 (Array.to_list (Js.chars text))) in
@@ -389,9 +404,9 @@ and edit t index record base_doc changes now =
                 (* the operations of the words: all their glyphs replaced *)
                 let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
                 let words = List.map (Xdv.read_glyphs record.bytes) positions in
-                if List.exists Option.is_none words then raise Cannot_edit;
+                if List.exists Option.is_none words then raise (Cannot_edit "a word not shaped");
                 let words = List.map Option.get words in
-                if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
+                if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise (Cannot_edit "not as many glyphs as shaped");
                 let rest = round (extent -. float (List.fold_left (fun w (op : Xdv.glyphs) -> w + op.width) 0 words)) in
                 let dx = ref [] and ids = ref [] and x = ref 0 and count = ref 0 and last = ref None in
                 p.glyph <- Array.map (fun ch ->
@@ -457,9 +472,9 @@ and edit t index record base_doc changes now =
                    places (and heights), the suffix's moved by the change *)
                 let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
                 let words = List.map (Xdv.read_glyphs record.bytes) positions in
-                if List.exists Option.is_none words then raise Cannot_edit;
+                if List.exists Option.is_none words then raise (Cannot_edit "a word not shaped");
                 let words = List.map Option.get words in
-                if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
+                if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise (Cannot_edit "not as many glyphs as shaped");
                 let dy_of x = match List.find_opt (fun (w : Xdv.glyphs) -> w.gpos = x.pos) words with
                   | Some w when x.tagged.index < Array.length w.dy -> w.dy.(x.tagged.index)
                   | _ -> 0 in
@@ -549,7 +564,7 @@ and edit t index record base_doc changes now =
     else begin
       (* The page edited *)
       let pages = record.rdoc.pages in
-      if index >= Array.length pages then raise Cannot_edit;
+      if index >= Array.length pages then raise (Cannot_edit "no such page");
       let page = pages.(index) in
       let start = page.start and end_ = page.end_ in
       (* (in the order applied; the cuts as JavaScript keeps them: in place) *)
@@ -558,10 +573,10 @@ and edit t index record base_doc changes now =
          pass from the start, the same) *)
       let of_list l = let a = Brr.Tarray.create Brr.Tarray.Uint8 (List.length l) in List.iteri (Uint8.set a) l; a in
       let edits = List.rev_map (fun (from, to_, add) ->
-          if from < start || to_ > end_ then raise Cannot_edit;
+          if from < start || to_ > end_ then raise (Cannot_edit "the edit is out of the page");
           from - start, to_ - start, of_list add) cuts in
       let page_bytes =
-        try Uint8.splice (Brr.Tarray.sub ~start ~stop:end_ record.bytes) edits with Invalid_argument _ -> raise Cannot_edit in
+        try Uint8.splice (Brr.Tarray.sub ~start ~stop:end_ record.bytes) edits with Invalid_argument _ -> raise (Cannot_edit "the edit of the page failed") in
       let bytes = Uint8.concat [ Brr.Tarray.sub ~stop:start record.bytes; page_bytes ] in
       let doc = { record.rdoc with pages = Array.init (index + 1) (fun i ->
           if i = index then { page with end_ = start + Brr.Tarray.length page_bytes } else pages.(i)) } in
@@ -623,7 +638,7 @@ and edit t index record base_doc changes now =
           Option.map (fun (s : shown) -> s.override) next);
       Override shown
     end
-  with Cannot_edit -> Cannot
+  with Cannot_edit why -> t.why <- why; Cannot
 
 let update t =
   let shown = make t in
@@ -648,7 +663,7 @@ let state t =
                    (if shown.place_caret l then "placed" else "not found in it"))
   | Some _, _ -> "made, not the preview's"
   | None, Some _ -> "none, the preview has another"
-  | None, None -> "none"
+  | None, None -> if t.why = "" then "none" else "none: " ^ t.why
 
 let layout t index =
   match t.shown, Preview.override t.preview with
