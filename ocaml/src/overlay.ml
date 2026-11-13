@@ -10,7 +10,7 @@
 
 let v = Jstr.v
 
-let set1 = 128 and right4 = 146 and xdv_glyphs = 253 and xdv_text_glyphs = 254
+let set1 = Xdv.set1 and right4 = Xdv.right4 and xdv_glyphs = Xdv.xdv_glyphs
 let versions_kept = 32 (* the versions of a text kept *)
 let max_words = 400 (* characters of the words of an edit *)
 let min_agreement = 0.85
@@ -242,27 +242,7 @@ let set_char code = if code < set1 then [ code ] else if code < 256 then [ set1;
 
 let s32 x = [ (x lsr 24) land 255; (x lsr 16) land 255; (x lsr 8) land 255; x land 255 ]
 
-(* An operation of glyphs at pos: its glyphs' ids and places *)
-type glyphs_op = { gpos : int; gend : int; gwidth : int; ids : int list; gdx : int array; gdy : int array }
-
-let read_glyphs b pos =
-  let r = ref pos in
-  let byte i = Js.byte b i in
-  let u16 () = let x = (byte !r lsl 8) lor byte (!r + 1) in r := !r + 2; x in
-  (* (signed: the ints of js_of_ocaml are of 32 bits) *)
-  let i32 () = let x = (byte !r lsl 24) lor (byte (!r + 1) lsl 16) lor (byte (!r + 2) lsl 8) lor byte (!r + 3) in r := !r + 4; x in
-  let op = byte !r in
-  incr r;
-  let ok = if op = xdv_text_glyphs then (r := !r + 2 * u16 (); true) else op = xdv_glyphs in
-  if not ok then None
-  else begin
-    let width = i32 () in
-    let n = u16 () in
-    let gdx = Array.make n 0 and gdy = Array.make n 0 in
-    for i = 0 to n - 1 do gdx.(i) <- i32 (); gdy.(i) <- i32 () done;
-    let ids = List.init n (fun _ -> u16 ()) in
-    Some { gpos = pos; gend = !r; gwidth = width; ids; gdx; gdy }
-  end
+let read_glyphs = Xdv.read_glyphs
 
 let write_glyphs width dx dy ids =
   let n = List.length ids in
@@ -676,8 +656,8 @@ and edit t index record base_doc changes now =
               let words = List.map (read_glyphs record.bytes) positions in
               if List.exists Option.is_none words then raise Cannot_edit;
               let words = List.map Option.get words in
-              if List.fold_left (fun n w -> n + List.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
-              let rest = round (extent -. float (List.fold_left (fun w op -> w + op.gwidth) 0 words)) in
+              if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
+              let rest = round (extent -. float (List.fold_left (fun w (op : Xdv.glyphs) -> w + op.width) 0 words)) in
               let dx = ref [] and ids = ref [] and x = ref 0 and count = ref 0 and last = ref None in
               p.glyph <- Array.map (fun ch ->
                   let i = if ch.space then -1 else !count in
@@ -692,7 +672,7 @@ and edit t index record base_doc changes now =
               let dx = List.rev !dx in
               let bytes = write_glyphs !x dx (List.map (fun _ -> 0) dx) (List.rev !ids) in
               let bytes = if rest <> 0. && not (Float.is_nan rest) then bytes @ (right4 :: s32 (- (int_of_float rest))) else bytes in
-              List.iteri (fun i w -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words;
+              List.iteri (fun i (w : Xdv.glyphs) -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words;
               p.delta <- !x - int_of_float (round extent)
             end;
           end else begin
@@ -735,9 +715,9 @@ and edit t index record base_doc changes now =
               let words = List.map (read_glyphs record.bytes) positions in
               if List.exists Option.is_none words then raise Cannot_edit;
               let words = List.map Option.get words in
-              if List.fold_left (fun n w -> n + List.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
-              let dy_of x = match List.find_opt (fun w -> w.gpos = x.pos) words with
-                | Some w when x.tagged.index < Array.length w.gdy -> w.gdy.(x.tagged.index)
+              if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise Cannot_edit;
+              let dy_of x = match List.find_opt (fun (w : Xdv.glyphs) -> w.gpos = x.pos) words with
+                | Some w when x.tagged.index < Array.length w.dy -> w.dy.(x.tagged.index)
                 | _ -> 0 in
               let dx = ref [] and dy = ref [] and ids = ref [] and count = ref 0 in
               let glyph = Array.make ln (-1) in
@@ -766,9 +746,9 @@ and edit t index record base_doc changes now =
               p.glyph <- glyph;
               p.delta <- delta;
               let bytes = write_glyphs (extent_i + delta) (List.rev !dx) (List.rev !dy) (List.rev !ids) in
-              let rest = round (extent -. float (List.fold_left (fun w op -> w + op.gwidth) 0 words)) in
+              let rest = round (extent -. float (List.fold_left (fun w (op : Xdv.glyphs) -> w + op.width) 0 words)) in
               let bytes = if rest <> 0. && not (Float.is_nan rest) then bytes @ (right4 :: s32 (- (int_of_float rest))) else bytes in
-              List.iteri (fun i w -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words
+              List.iteri (fun i (w : Xdv.glyphs) -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words
             end else begin
               (* the prefix and the suffix as they are (their bytes); the
                  glyphs of the change cut, its characters where the first

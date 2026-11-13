@@ -2,7 +2,7 @@
 
 open Pdfcode
 
-let set_char_0 = 0 and set1 = 128 and set_rule = 132 and put1 = 133 and put_rule = 137 and nop = 138
+let set_char_0 = 0 and set1 = 128 and right4 = 146 and set_rule = 132 and put1 = 133 and put_rule = 137 and nop = 138
 and bop = 139 and eop = 140 and push = 141 and pop = 142 and right1 = 143 and w0 = 147
 and x0 = 152 and down1 = 157 and y0 = 161 and z0 = 166 and fnt_num_0 = 171 and fnt1 = 235
 and xxx1 = 239 and fnt_def1 = 243 and pre = 247 and post = 248 and post_post = 249
@@ -64,6 +64,25 @@ let sN r n =
   if n = 4 then s32 r
   else let v = uN r n and limit = 1 lsl (8 * n - 1) in if v >= limit then v - 2 * limit else v
 let skip r n = need r n; r.pos <- r.pos + n
+
+(* An operation of glyphs (253, 254), its opcode read: its width, the
+   places of its glyphs, their ids *)
+type glyphs = { gpos : int; gend : int; width : int; dx : int array; dy : int array; ids : int array }
+let glyphs_at r ~pos op =
+  if op = xdv_text_glyphs then skip r (2 * u16 r);
+  let width = s32 r in
+  let n = u16 r in
+  let dx = Array.make n 0 and dy = Array.make n 0 in
+  for i = 0 to n - 1 do dx.(i) <- s32 r; dy.(i) <- s32 r done;
+  let ids = Array.init n (fun _ -> u16 r) in
+  { gpos = pos; gend = r.pos; width; dx; dy; ids }
+
+let read_glyphs bytes pos =
+  let r = reader ~pos bytes in
+  match u8 r with
+  | op when op = xdv_glyphs || op = xdv_text_glyphs -> (try Some (glyphs_at r ~pos op) with Truncated -> None)
+  | _ -> None
+  | exception Truncated -> None
 (* Bytes as a latin1 string (specials can contain binary PDF data) *)
 let latin1 r n =
   need r n;
@@ -1106,18 +1125,10 @@ let rec run it st start end_ =
     end
     else if op = xdv_native_font_def then ignore (read_native_font_def r it.doc.version)
     else if op = xdv_glyphs || op = xdv_text_glyphs then begin
-      if op = xdv_text_glyphs then skip r (2 * u16 r);
-      let width = s32 r in
-      let n = u16 r in
-      let dx = Array.make n 0 and dy = Array.make n 0 in
-      for i = 0 to n - 1 do dx.(i) <- s32 r; dy.(i) <- s32 r done;
-      let ids = Array.make n 0 in
-      for i = 0 to n - 1 do
-        ids.(i) <- u16 r;
-        glyph it st ids.(i) (float dx.(i)) (float dy.(i))
-      done;
+      let { width; dx; dy; ids; _ } = glyphs_at r ~pos op in
+      Array.iteri (fun i id -> glyph it st id (float dx.(i)) (float dy.(i))) ids;
       tag_glyphs it st width dx dy ids pos r.pos;
-      if Option.is_some it.link && n > 0 then extend_link_text it st 0. 0. (float width);
+      if Option.is_some it.link && Array.length ids > 0 then extend_link_text it st 0. 0. (float width);
       g.h <- g.h +. float width
     end
     else if op = begin_reflect then (if has_tags it.doc.version then read_tags it r)
