@@ -100,10 +100,17 @@ let http_re = Js.re {|^https?:\/\/|}
 let sort_strings l = List.map Jstr.to_string (List.stable_sort Js.Str.compare (List.map Jstr.v l))
 
 
+let lacks config key =
+  if not (Js.test http_re (Jstr.v config.url)) then Some `Url
+  else if config.needs_key && key = "" then Some `Key
+  else None
+
 let list_models config key : (string list, string) result Fut.t =
-  if not (Js.test http_re (Jstr.v config.url)) then Fut.return (Error "The URL of the endpoint is missing.")
-  else if config.needs_key && key = "" then Fut.return (Error "The API key is missing.")
-  else begin
+  match lacks config key with
+  | Some `Url -> Fut.return (Error "The URL of the endpoint is missing.")
+  | Some `Key -> Fut.return (Error "The API key is missing.")
+  | None ->
+  begin
     let request = Http.fetch ~headers:(auth_headers config key) (Jstr.v (config.url ^ "/models")) in
     Fut.bind request (function
         | Error _ -> Fut.return (Error (no_answer config.url))
