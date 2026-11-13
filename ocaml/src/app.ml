@@ -160,6 +160,12 @@ let states : Cm.State.t Js_map.t = Js_map.create ()
 let state_texts : Yjs.text Js_map.t = Js_map.create ()
 (* The paths edited, not yet saved in the project (a Set) *)
 let edited = Js_set.create ()
+
+(* Until the engine has the changes of the texts (rolled back for them),
+   the tags are those of the texts before; a run over: taken *)
+let changes_pending () =
+  if not !busy then changes_untaken := false;
+  Timer.pending debounce || !dirty || Js_set.length edited > 0 || !changes_untaken
 (* The texts of the edited files that the worker has, so that changes can
    be sent as patches (see app_editor.ml) *)
 type sent_text = { mutable doc : Cm.Text.t; mutable ascii : bool; mutable changes : Cm.Changes.t option }
