@@ -190,7 +190,7 @@ let byte_offset x index = if x.ascii then index else Utf.utf8_length x.string in
 (* The page index of the output drawn: its glyphs, with their places in the
    file of the editor (byte offsets in the text of its version) *)
 let drawn ?source t index (page : Xdv.result) =
-  if source = None then Js.Ints.replace t.last index page;
+  if Option.is_none source then Js.Ints.replace t.last index page;
   let source_bytes, source_doc = match source with
     | Some s -> s
     | None -> t.viewer.bytes, t.viewer.doc in
@@ -426,7 +426,7 @@ let justify t (record : record) base s (edited : place list) cuts =
         end
       done;
       let gaps = List.rev !gaps in
-      if d <> 0. && others >= 2 && gaps <> [] then begin
+      if d <> 0. && others >= 2 && not (List.is_empty gaps) then begin
         let total = List.fold_left (fun a (_, g, _) -> a +. g) 0. gaps in
         (* a model of the spaces: their widths now, set again *)
         let set pick target =
