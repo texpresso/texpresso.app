@@ -106,3 +106,17 @@ val interpret_page : ?draw:bool -> bytes -> doc -> int -> (Fonts.def -> Fonts.me
 (** The message of an error of the scan or the interpretation, if it is
     one. *)
 val error_message : exn -> string option
+
+(** {1 Operations} (overlay.ml patches pages) *)
+
+val set1 : int
+val right4 : int
+val xdv_glyphs : int
+val xdv_text_glyphs : int
+
+(** An operation of glyphs at [gpos, gend): its width, the places of its
+    glyphs (DVI units, from where it starts), their ids *)
+type glyphs = { gpos : int; gend : int; width : int; dx : int array; dy : int array; ids : int array }
+
+val read_glyphs : bytes -> int -> glyphs option
+(** That at an offset of the bytes; None if there is none, or truncated *)
