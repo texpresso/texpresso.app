@@ -34,17 +34,12 @@ let idle_waiters = ref []
 type run_end = Success of bool | Fatal of Jstr.t
 type run_failure = { message : Jstr.t; from_worker : bool; worker_stack : Jstr.t option }
 
-let next_id = ref 1
-let pending : ((run_end, run_failure) result -> unit) Js.Ints.t = Js.Ints.create 4 (* id → its end *)
-let pending_ids () = List.sort Int.compare (Js.Ints.fold (fun id _ acc -> id :: acc) pending [])
+let runs : (run_end, run_failure) result Pending.t = Pending.create () (* id → its end *)
 
 let run name =
-  let id = !next_id in
-  incr next_id;
+  let id, ended = Pending.add runs in
   App_outline.set_engine_held false;
   List.iter (fun (_, output) -> Output.truncate output 0) channels;
-  let ended, set = Fut.create () in
-  Js.Ints.replace pending id set;
   post_message (M.Start { id = P.id id; name = Jstr.to_string name;
                           seeds = List.map (fun (p, d) -> Jstr.to_string p, d) (App_outputs.output_seeds ()) });
   ended
@@ -380,7 +375,7 @@ let export_pdf ?(download = true) () : export option Fut.t =
             let xdv = Tarray.slice (if clock_out.length > 0 then Xdv.strip_tags data else data) in
             let result, set = Fut.create () in
             exported := Some set;
-            P.post w (M.Export { id = P.id !next_id; xdv });
+            P.post w (M.Export { id = P.id (Pending.last runs + 1); xdv });
             Fut.map (fun r -> Ok (Some r)) result
           | _ ->
             notify_error (v "Nothing to download yet: no page");
@@ -433,30 +428,19 @@ let retry_load () =
   Timer.after_f load_retry load_retry_ms again;
   listener := Some (Ev.listen ~opts:(Ev.listen_opts ~once:true ()) online (fun _ -> again ()) (Window.as_target G.window))
 
-let current_run id = match id with Some id -> id = !next_id - 1 | None -> false
+let current_run id = match id with Some id -> id = Pending.last runs | None -> false
 
 (* Questions to the engine (see QUERY in complete.ml): the fields of the
    answer, None without an engine (or after 3 s) *)
-let questions : (Jstr.t list option -> unit) Js.Ints.t = Js.Ints.create 8
-let question_id = ref 0
+let questions : Jstr.t list option Pending.t = Pending.create ()
 let ask question =
   match !worker with
   | None -> Fut.return None
   | Some w ->
-    incr question_id;
-    let qid = !question_id in
-    let answer, set = Fut.create () in
-    Js.Ints.replace questions qid set;
+    let qid, answer = Pending.add ~timeout:(3000, None) questions in
     P.ask w ~qid question;
-    ignore (G.set_timeout ~ms:3000 (fun () ->
-        if Js.Ints.mem questions qid then begin
-          Js.Ints.remove questions qid;
-          set None
-        end));
     answer
-let answered qid fields =
-  (match Js.Ints.find_opt questions qid with Some f -> f fields | None -> ());
-  Js.Ints.remove questions qid
+let answered qid fields = Pending.resolve questions qid fields
 
 (* Incoming messages from the worker *)
 let on_worker_message data (event : P.event) =
@@ -520,13 +504,7 @@ let on_worker_message data (event : P.event) =
       set_status (fst !last_status) (snd !last_status);
       notify_idle ()
     | Result { id; success; fatal } ->
-      Option.iter (fun id ->
-          match Js.Ints.find_opt pending id with
-          | Some set ->
-            set (Ok (match fatal with Some f -> Fatal f | None -> Success success));
-            Js.Ints.remove pending id
-          | None -> ())
-        id
+      Option.iter (fun id -> Pending.resolve runs id (Ok (match fatal with Some f -> Fatal f | None -> Success success))) id
     | Error { id; loading; message; stack } ->
       Console.error [ v "🚨 Worker reported error:"; message ];
       if loading then begin
@@ -540,12 +518,9 @@ let on_worker_message data (event : P.event) =
         retry_load ()
       end;
       List.iter (fun pid ->
-          if loading || (match id with Some id -> id = pid | None -> false) then begin
-            let set = Js.Ints.find pending pid in
-            set (Error { message; from_worker = true; worker_stack = stack });
-            Js.Ints.remove pending pid
-          end)
-        (pending_ids ())
+          if loading || (match id with Some id -> id = pid | None -> false) then
+            Pending.resolve runs pid (Error { message; from_worker = true; worker_stack = stack }))
+        (Pending.ids runs)
     | Answer _ | Output _ | Page _ -> ()
     | Unknown -> Console.warn [ v "Main: unknown command"; data ]
 
@@ -597,15 +572,9 @@ let start_worker () =
 let restart_worker reason =
   Console.warn [ Jstr.concat [ v "Main: restarting worker ("; v reason; v ")" ] ];
   Option.iter Brr_webworkers.Worker.terminate !worker;
-  List.iter (fun id ->
-      let set = Js.Ints.find pending id in
-      set (Error { message = v reason; from_worker = false; worker_stack = None }))
-    (pending_ids ());
-  Js.Ints.reset pending;
+  Pending.settle_all runs (fun _ -> Error { message = v reason; from_worker = false; worker_stack = None });
   (* (the questions too: no answer from the worker terminated) *)
-  let asked = Js.Ints.fold (fun _ set acc -> set :: acc) questions [] in
-  Js.Ints.reset questions;
-  List.iter (fun set -> set None) asked;
+  Pending.settle_all questions (fun _ -> None);
   start_worker ()
 let () = restart_worker_ref := restart_worker
 
