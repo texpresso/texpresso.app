@@ -26,25 +26,36 @@ let words id words = post [| "id", id; "words", Jv.of_list Jv.of_jstr words |]
 
 (* B2 group 3: the page's side *)
 
-type client = { worker : Jv.t; pending : (Jv.t -> unit) Js.Ints.t; mutable last : int }
+type client = { worker : Jv.t; pending : (Jv.t -> unit) Js.Ints.t; mutable last : int; mutable failed : bool }
 
 let client url =
   let worker = Jv.new' (Jv.get Jv.global "Worker") [| Jv.of_string url; Jv.obj [| "type", Jv.of_string "module" |] |] in
-  let c = { worker; pending = Js.Ints.create 16; last = 0 } in
+  let c = { worker; pending = Js.Ints.create 16; last = 0; failed = false } in
   Jv.set worker "onmessage" (Jv.callback ~arity:1 (fun e ->
       let data = Jv.get e "data" in
       let id = Jv.to_int (Jv.get data "id") in
       Option.iter (fun resolve -> Js.Ints.remove c.pending id; resolve data) (Js.Ints.find_opt c.pending id);
       Jv.undefined));
+  (* A worker that failed (to load, or crashed) answers nothing: the
+     requests waiting, and those after, get empty answers (no checking) *)
+  Jv.set worker "onerror" (Jv.callback ~arity:1 (fun e ->
+      Brr.Console.warn [ Jstr.v "Spell checker: the worker failed"; e ];
+      c.failed <- true;
+      let waiting = Js.Ints.fold (fun _ resolve acc -> resolve :: acc) c.pending [] in
+      Js.Ints.reset c.pending;
+      List.iter (fun resolve -> resolve (Jv.obj [||])) waiting;
+      Jv.undefined));
   c
 
 let request c fields key =
+  if c.failed then Fut.return [] else begin
   c.last <- c.last + 1;
   let id = c.last in
   let fut, set = Fut.create () in
   Js.Ints.replace c.pending id set;
   ignore (Jv.call c.worker "postMessage" [| Jv.obj (Array.append fields [| "id", Jv.of_int id |]) |]);
-  Fut.map (fun answer -> Jv.to_list Jv.to_jstr (Jv.get answer key)) fut
+  Fut.map (fun answer -> match Jv.find answer key with Some l -> Jv.to_list Jv.to_jstr l | None -> []) fut
+  end
 
 let use c files = request c [| "type", Jv.of_string "use"; "files", Jv.of_list Jv.of_jstr files |] "missing"
 let check c words = request c [| "type", Jv.of_string "check"; "words", Jv.of_list Jv.of_jstr words |] "bad"
