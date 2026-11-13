@@ -614,6 +614,10 @@ let restart_worker reason =
       set (Error { message = v reason; from_worker = false; worker_stack = None }))
     (pending_ids ());
   Js.Ints.reset pending;
+  (* (the questions too: no answer from the worker terminated) *)
+  let asked = Js.Ints.fold (fun _ set acc -> set :: acc) questions [] in
+  Js.Ints.reset questions;
+  List.iter (fun set -> set None) asked;
   start_worker ()
 let () = restart_worker_ref := restart_worker
 
