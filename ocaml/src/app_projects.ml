@@ -19,12 +19,11 @@ let edited_ago time =
 let prompt message default = Option.map Jstr.trim (Dom_more.prompt (v message) default)
 let confirm = Dom_more.confirm
 
-(* The records of the projects (Project.list) *)
+(* The projects listed (Project.listed) *)
 module V = Idb.Value
-let id_of p = V.text (V.get p "id")
-let name_of p = V.text (V.get p "name")
-let is_current p = V.equal (V.get p "id") (V.of_jstr (project ()).id)
-let modified p = V.to_float (V.get p "modified")
+let id_of (p : Project.Listed.t) = p.id
+let name_of (p : Project.Listed.t) = p.name
+let is_current (p : Project.Listed.t) = Js.Str.equal p.id (project ()).id
 (* (Collab_protocol.Share of a record: { room, key }, if truthy) *)
 let share_of x : Collab_protocol.Share.t option =
   if V.truthy x then Some { room = V.text (V.get x "room"); key = V.text (V.get x "key") } else None
@@ -60,18 +59,14 @@ let rec render_projects () =
   if Dom_more.is_open (el "projects-dialog") then ignore (render_list ())
 
 and render_list () : unit Fut.or_error =
-  let* list = Project.list () in
+  let* list = Project.listed () in
   let t = project () in
-  let current p = if V.equal (V.get p "id") (V.of_jstr t.id) then 1. else 0. in
-  let cmp a b =
-    let d = current b -. current a in
-    let d = if d <> 0. then d else modified b -. modified a in
-    if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1 in
-  let list = List.stable_sort cmp list in
-  let list =
-    if List.exists is_current list then list
-    else V.obj [| "id", V.of_jstr t.id; "name", V.of_jstr t.name; "engine", V.of_jstr t.engine; "modified", V.of_float (now ()) |]
-         :: list in
+  (* the one open first, then the latest modified *)
+  let current, others = List.partition is_current list in
+  let current = match current with
+    | [] -> [ { Project.Listed.id = t.id; name = t.name; engine = Some t.engine; modified = now (); share = V.undefined } ]
+    | l -> l in
+  let list = current @ others in
   let type_ = El.Prop.jstr (v "type") and class_name = El.Prop.jstr (v "className") in
   El.set_children (el "projects-list") (List.map (fun p ->
       let li = Dom.el "li" and current = is_current p in
@@ -80,17 +75,17 @@ and render_list () : unit Fut.or_error =
       El.set_prop type_ (v "button") open_;
       El.set_prop class_name (v "open") open_;
       (* (textContent = name: null or undefined, nothing) *)
-      Dom.set_text open_ (let name = V.get p "name" in if V.is_none name then Jstr.empty else V.text name);
+      Dom.set_text open_ p.name;
       El.set_prop El.Prop.title (if current then v "The project open" else Jstr.append (v "Open ") (name_of p)) open_;
       let info = Dom.el "small" in
       let engine =
-        let title = Option.bind (V.string (V.get p "engine")) Config.engine_title in
+        let title = Option.bind p.engine Config.engine_title in
         match title with
         | Some t -> Some t
         | None -> Config.engine_title (v "xetex") in
       let parts = [ (if current then Some (v "open") else None); engine;
-                    Some (Jstr.append (v "edited ") (edited_ago (modified p)));
-                    (if V.truthy (V.get p "share") then Some (v "shared") else None) ] in
+                    Some (Jstr.append (v "edited ") (edited_ago p.modified));
+                    (if V.truthy p.share then Some (v "shared") else None) ] in
       (* (the parts there, not empty) *)
       Dom.set_text info (Jstr.concat ~sep:(v " · ")
                            (List.filter_map (function Some s when not (Jstr.is_empty s) -> Some s | _ -> None) parts));
@@ -141,7 +136,7 @@ and delete p : unit Fut.or_error =
     let forget share = match share_of share with
       | Some share -> Fut.map (fun () -> Ok ()) (Collab.forget_share share) | None -> ok () in
     if not (is_current p) then begin
-      let* () = forget (V.get p "share") in
+      let* () = forget p.share in
       let* () = Project.delete_project (id_of p) in
       render_list ()
     end else begin
@@ -151,12 +146,9 @@ and delete p : unit Fut.or_error =
       set_shared None;
       let* () = forget (Option.value t.share ~default:V.null) in
       let* () = Project.delete_project t.id in
-      let* others = Project.list () in
-      let others = List.stable_sort (fun a b ->
-          let d = modified b -. modified a in
-          if Float.is_nan d || d = 0. then 0 else if d < 0. then -1 else 1) others in
+      let* others = Project.listed () in
       let* id = match others with
-        | first :: _ when not (V.is_none (V.get first "id")) -> ok (id_of first)
+        | first :: _ when not (Jstr.is_empty first.id) -> ok first.id
         | _ -> Project.create (Jstr.v "My project") [] in
       open_project id;
       ok ()
@@ -200,9 +192,9 @@ let reopen_with set why : unit Fut.or_error =
 let use_bundle name why = reopen_with (fun t -> Project.set_bundle t name) why
 let use_engine name why = reopen_with (fun t -> Project.set_engine t name) why
 
-let current_project () =
+let current_project () : Project.Listed.t =
   let t = project () in
-  V.obj [| "id", V.of_jstr t.id; "name", V.of_jstr t.name; "share", Option.value t.share ~default:V.null |]
+  { id = t.id; name = t.name; engine = Some t.engine; modified = now (); share = Option.value t.share ~default:V.null }
 
 let setup () =
   Dom.on' (el "project") Ev.click (fun _ -> show ());
