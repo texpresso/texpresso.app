@@ -30,7 +30,6 @@ let error_block_re = lazy (Js.re ~flags:"gm" {|^! .*(?:\n.+){0,8}|})
 
 let fix_dismissed = ref false
 let set_jstr k x e = El.set_prop (El.Prop.jstr (v k)) x e
-let set_hidden e b = El.set_prop (El.Prop.bool (v "hidden")) b e
 
 type suggestion = { engine : Jstr.t; why : Jstr.t }
 

@@ -72,12 +72,11 @@ let selected_text () =
 let replace_selection text user_event =
   if editable () && not (Cm.Editing.read_only (editor_state ())) then
     Cm.Editing.replace_selection (editor ()) text ~user_event
-let notify_error text = notify ~is_error:true ((v text))
 let clipboard () = Brr_io.Clipboard.of_navigator G.navigator
 let write_clipboard text : bool Fut.t =
   Fut.map (function
       | Ok _ -> true
-      | Error _ -> notify_error "The browser refused to copy: use the keyboard (Ctrl+C) instead"; false)
+      | Error _ -> notify_error (v "The browser refused to copy: use the keyboard (Ctrl+C) instead"); false)
     (Fut_result.guard (fun () -> Brr_io.Clipboard.write_text (clipboard ()) text))
 let editing = [
   "cut", (fun () -> let t = selected_text () in
@@ -87,7 +86,7 @@ let editing = [
   "paste", (fun () ->
       ignore (Fut.map (function
           | Ok text -> replace_selection text "input.paste"
-          | Error _ -> notify_error "The browser refused to paste: use the keyboard (Ctrl+V) instead")
+          | Error _ -> notify_error (v "The browser refused to paste: use the keyboard (Ctrl+V) instead"))
           (Fut_result.guard (fun () -> Brr_io.Clipboard.read_text (clipboard ())))));
   "undo", (fun () -> ignore (run_key [ "Mod-z" ]));
   "redo", (fun () -> ignore (run_key [ "Mod-y"; "Mod-Shift-z"; "Ctrl-Shift-z" ]));
@@ -207,7 +206,7 @@ let caret_state () =
       (show_cursor ()) (Option.is_some (open_path ())) (source_shown ());
     p "overlay: %s" (match !the_overlay with Some o -> Overlay.state o | None -> "none");
     p "busy: %b, dirty: %b, debounce: %b, edited (not saved): %d, changes untaken: %b"
-      !busy !dirty (Option.is_some !debounce) (Js_set.length edited) !changes_untaken ] in
+      !busy !dirty (Timer.pending debounce) (Js_set.length edited) !changes_untaken ] in
   let lines = match !pages with Some t -> lines @ Page_select.explain t | None -> lines @ [ "no page select" ] in
   Jstr.v (String.concat "\n" lines)
 
@@ -241,8 +240,8 @@ let setup () =
                           back for them), the tags are those of the text
                           before: the mark stays *)
                        if not !busy then changes_untaken := false;
-                       Option.is_some !debounce || !dirty || Js_set.length edited > 0 || !changes_untaken)
-                   ~pending:(fun () -> !busy || !dirty || Option.is_some !debounce)
+                       Timer.pending debounce || !dirty || Js_set.length edited > 0 || !changes_untaken)
+                   ~pending:(fun () -> !busy || !dirty || Timer.pending debounce)
                    ~menu ());
   Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); Cm.View.focus (editor ()))
 

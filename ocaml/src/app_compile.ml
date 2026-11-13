@@ -12,8 +12,6 @@ let ok = Fut_result.ok
 let now () = performance_now ()
 (* setTimeout(f, ms) (ms: a delay as JavaScript has it, truncated) *)
 let set_timeout f ms = G.set_timeout ~ms:(Float.to_int ms) f
-let clear_timeout t = Option.iter G.stop_timer t
-let notify_error text = notify ~is_error:true text
 let prop_bool k = El.Prop.bool (v k)
 let set_disabled e b = El.set_prop (prop_bool "disabled") b e
 
@@ -99,15 +97,15 @@ let render_request = ref None and finished = ref (-1) and drawn_version = ref (-
    the bytes drawn *)
 let dvi_version = ref 0
 let trim_quiet = 1000.
-let trim_timer = ref None
+let trim_timer = Timer.create ()
 let dvi_version_now () = dvi.version
 
 let rec trim_when_quiet () =
-  clear_timeout !trim_timer;
+  Timer.cancel trim_timer;
   let wait = !last_edit +. trim_quiet -. now () in
-  if wait > 0. then trim_timer := Some (set_timeout trim_when_quiet wait)
+  if wait > 0. then Timer.after_f trim_timer wait trim_when_quiet
   (* A newer run trims when it finishes *)
-  else if not (!busy || !dirty || Option.is_some !debounce || !stopping || dvi_version_now () <> !finished || !drawn_version <> !finished) then
+  else if not (!busy || !dirty || Timer.pending debounce || !stopping || dvi_version_now () <> !finished || !drawn_version <> !finished) then
     Preview.trim (preview ())
 
 let schedule_render ?(delay = 16.) () =
@@ -142,7 +140,7 @@ let rendered () =
 (* The output drawn is that of a finished run (the pages after the last one
    are not those of a run going on) *)
 let output_complete () =
-  not !busy && not !dirty && not (Option.is_some !debounce) && not !stopping
+  not !busy && not !dirty && not (Timer.pending debounce) && not !stopping
   && dvi_version_now () = !finished && !drawn_version = !finished
 
 let render_pages () =
@@ -155,7 +153,7 @@ let report ?(error = false) text =
   set_status (fst !last_status) text
 
 let notify_idle () =
-  if not (!busy || !dirty || Option.is_some !debounce || !stopping) then
+  if not (!busy || !dirty || Timer.pending debounce || !stopping) then
     Fut.await (rendered ()) (fun () ->
         if !App_slides.follow_pending then App_slides.follow ();
         let waiters = !idle_waiters in
@@ -194,8 +192,7 @@ let restart_worker_ref = ref (fun (_ : string) -> ())
 
 (* Send the latest files; start a run if there is none. *)
 let rec compile () : unit Fut.t =
-  Option.iter G.stop_timer !debounce;
-  debounce := None;
+  Timer.cancel debounce;
   (* A running engine takes patches *)
   let patching = !ready && !live && not !need_restart in
   if not patching then flush_edits ();
@@ -279,9 +276,9 @@ let rec compile () : unit Fut.t =
 let send_interval = 50.
 let last_send = ref Float.neg_infinity
 let request_compile () =
-  if not (Option.is_some !debounce) then begin
+  if not (Timer.pending debounce) then begin
     let delay = Float.max 0. (!last_send +. send_interval -. now ()) in
-    debounce := Some (G.set_timeout ~ms:(Float.to_int delay) (fun () -> last_send := now (); ignore (compile ())))
+    Timer.after_f debounce delay (fun () -> last_send := now (); ignore (compile ()))
   end
 
 let tex_error_suffix prefix = match App_engine.first_error () with Some e -> Jstr.append (v prefix) e | None -> Jstr.empty
@@ -341,7 +338,7 @@ let on_failed message =
 
 (* Resolves once all changes have been compiled and rendered. *)
 let idle () =
-  if not (!busy || !dirty || Option.is_some !debounce || !stopping) then rendered ()
+  if not (!busy || !dirty || Timer.pending debounce || !stopping) then rendered ()
   else begin
     let f, set = Fut.create () in
     idle_waiters := set :: !idle_waiters;
@@ -365,7 +362,7 @@ let export_pdf ?(download = true) () : export option Fut.t =
     let low_power () = Option.value ~default:false (settings ()).low_power in
     let made : exported option Fut.t =
       Fut.map (function Ok x -> x | Error _ -> None) (Fut_result.guard (fun () ->
-          if !busy || !dirty || Option.is_some !debounce || low_power () then notify (v "The PDF, once compiled…");
+          if !busy || !dirty || Timer.pending debounce || low_power () then notify (v "The PDF, once compiled…");
           (* In low power mode, the whole document (a stop at the pages shown
              may have been said before the worker heard it: asked again) *)
           if low_power () then want_whole ();
@@ -409,14 +406,7 @@ let export_pdf ?(download = true) () : export option Fut.t =
           | Some pdf ->
             if download then begin
               let path = Option.value (main ()) ~default:(v "document") in
-              let stem = Path.stem path in
-              let a = Dom.el "a" in
-              let href = El.Prop.jstr (v "href") in
-              El.set_prop href (Blob_url.create (Uint8.to_blob ~type':(v "application/pdf") [ pdf ])) a;
-              El.set_prop (El.Prop.jstr (v "download")) (Jstr.append stem (v ".pdf")) a;
-              El.click a;
-              let url = El.prop href a in
-              ignore (set_timeout (fun () -> Blob_url.revoke url) 60000.)
+              App.download ~type':(v "application/pdf") (Jstr.append (Path.stem path) (v ".pdf")) [ pdf ]
             end;
             if not (List.is_empty left) then
               notify_error (Jstr.concat [ v "PDF without "; Jstr.concat ~sep:(v ", ") left; v ": ";
@@ -432,16 +422,15 @@ let export_pdf ?(download = true) () : export option Fut.t =
    attempts): a new worker in a while, or as soon as the browser is online
    again. What arrived is in the service worker's cache. *)
 let load_retry_ms = 15000.
-let load_retry = ref None
+let load_retry = Timer.create ()
 let online : Ev.void = Ev.Type.void (v "online")
 let retry_load () =
   let listener = ref None in
   let again () =
-    clear_timeout !load_retry;
+    Timer.cancel load_retry;
     Option.iter Ev.unlisten !listener;
     if not !ready then !restart_worker_ref "loading failed" in
-  clear_timeout !load_retry;
-  load_retry := Some (set_timeout again load_retry_ms);
+  Timer.after_f load_retry load_retry_ms again;
   listener := Some (Ev.listen ~opts:(Ev.listen_opts ~once:true ()) online (fun _ -> again ()) (Window.as_target G.window))
 
 let current_run id = match id with Some id -> id = !next_id - 1 | None -> false

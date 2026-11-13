@@ -6,13 +6,12 @@ open App
 (* The problems and the terminal follow the outputs, at most every
    output_delay ms during a run *)
 let output_delay = 250
-let output_timer = ref None
+let output_timer = Timer.create ()
 let shown_versions = ref ""
 
 
 let render_outputs () =
-  Option.iter G.stop_timer !output_timer;
-  output_timer := None;
+  Timer.cancel output_timer;
   let versions = Printf.sprintf "%d %d %s" log.version diag.version
       (Jstr.to_string (match !fatal_message with Some m -> m | None -> v "null")) in
   if versions <> !shown_versions then begin
@@ -31,7 +30,7 @@ let render_outputs () =
   end
 
 let schedule_outputs () =
-  if Option.is_none !output_timer then output_timer := Some (G.set_timeout ~ms:output_delay render_outputs)
+  if not (Timer.pending output_timer) then Timer.after output_timer ~ms:output_delay render_outputs
 
 (* The engine reached the end: forget what it did not write again *)
 let finish_outputs () =

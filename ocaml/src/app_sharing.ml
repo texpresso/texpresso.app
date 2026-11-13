@@ -14,7 +14,6 @@ let is_shared () = Option.is_some (shared ())
 let users () = match shared () with Some sh -> Collab.users sh | None -> []
 let name = Collab_protocol.User.name
 let self = Collab_protocol.user_self
-let notify_error text = notify ~is_error:true text
 let confirm text = Dom_more.confirm (v text)
 let share_dialog () = el "share-dialog"
 let refresh_authors () = Authors.refresh_authors (App.editor ())
@@ -208,9 +207,9 @@ let seed () : unit Fut.or_error =
       ok ()
     end
 
-let author_tip_timer = ref None
+let author_tip_timer = Timer.create ()
 let hide_author_tip () =
-  Option.iter G.stop_timer !author_tip_timer;
+  Timer.cancel author_tip_timer;
   set_hidden "author-tip" true
 
 let set_pressed () = El.set_at (v "aria-pressed") (Some (v (string_of_bool !show_authors))) (el "authors")
@@ -248,7 +247,7 @@ let setup () =
         Option.iter (fun (rect : Dom.rect) ->
             El.set_inline_style (v "top") (px (rect.top -. 4.)) tip;
             set_hidden "author-tip" false;
-            author_tip_timer := Some (G.set_timeout ~ms:2000 hide_author_tip)) rect);
+            Timer.after author_tip_timer ~ms:2000 hide_author_tip) rect);
   Dom.on' ~opts:(Ev.listen_opts ~capture:true ~passive:true ()) (el "source") Ev.scroll (fun _ -> hide_author_tip ());
   Dom.on' (el "share-keep-button") Ev.click (fun _ ->
       match shared () with

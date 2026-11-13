@@ -277,7 +277,6 @@ let send_place () =
     show_attached ();
     open_panel "chat"
 
-let contextmenu : Ev.Mouse.t Ev.type' = Ev.Type.create (v "contextmenu")
 
 let setup () =
   let form = q ".compose" in

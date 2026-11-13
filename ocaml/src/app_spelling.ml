@@ -97,7 +97,6 @@ let spell_for path =
 let set_spell () =
   Cm.View.dispatch_effects (editor ()) [ Cm.View.reconfigure (Lazy.force editor_spell) (spell_for (open_path ())) ]
 
-let contextmenu : Ev.Mouse.t Ev.type' = Ev.Type.create (v "contextmenu")
 
 let setup () =
   (* Suggestions for the word under the pointer *)

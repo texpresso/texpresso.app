@@ -61,7 +61,7 @@ let problems : (int * Diagnostics.problem) list ref = ref []
 let worker : Brr_webworkers.Worker.t option ref = ref None
 let busy = ref false
 let dirty = ref false
-let debounce : G.timer_id option ref = ref None
+let debounce = Timer.create ()
 let need_restart = ref false
 let fatal_message : Jstr.t option ref = ref None
 let last_edit = ref Float.neg_infinity
@@ -90,30 +90,42 @@ let diag_shown () = Output.shown diag
 let mark = function "busy" -> "⋯" | "ok" -> "✓" | _ -> "✕"
 let mark_delay = function "busy" -> 1000 | "error" -> 1500 | _ -> 0
 let mark_state = ref "busy"
-let mark_timer = ref 0
+let mark_timer = Timer.create ()
 let set_status state text =
   let status = el "status" in
   El.set_at (v "title") (Some text) status;
   El.set_at (v "aria-label") (Some text) status;
-  G.stop_timer !mark_timer;
+  Timer.cancel mark_timer;
   if state <> !mark_state then begin
     let show () =
       mark_state := state;
       Dom.set_text status (v (mark state));
       El.set_at (v "class") (Some (v state)) status in
-    if mark_delay state <> 0 then mark_timer := G.set_timeout ~ms:(mark_delay state) show
+    if mark_delay state <> 0 then Timer.after mark_timer ~ms:(mark_delay state) show
     else show ()
   end
 
 (* Messages about what the user did: shown for a while, then faded out *)
-let notice_timer = ref 0
+let notice_timer = Timer.create ()
 let notify ?(is_error = false) text =
   let notice = el "notice" in
   Dom.set_text notice text;
   El.set_class (v "error") is_error notice;
   El.set_class (v "shown") true notice;
-  G.stop_timer !notice_timer;
-  notice_timer := G.set_timeout ~ms:(if is_error then 8000 else 4000) (fun () -> El.set_class (v "shown") false notice)
+  Timer.after notice_timer ~ms:(if is_error then 8000 else 4000) (fun () -> El.set_class (v "shown") false notice)
+let notify_error text = notify ~is_error:true text
+let error_text = Js_error.describe
+let disabled = El.Prop.bool (v "disabled")
+let set_hidden e b = El.set_prop El.Prop.hidden b e
+let contextmenu : Ev.Mouse.t Ev.type' = Ev.Type.create (v "contextmenu")
+
+let download_url url name =
+  let a = Dom.el "a" in
+  El.set_prop (El.Prop.jstr (v "href")) url a;
+  El.set_prop (El.Prop.jstr (v "download")) name a;
+  El.click a;
+  ignore (G.set_timeout ~ms:60000 (fun () -> Blob_url.revoke url))
+let download ?type' name parts = download_url (Blob_url.create (Uint8.to_blob ?type' parts)) name
 
 (* Settings of this browser (the ⚙ dialog): the place of the cursor in the
    preview (null until set: shown with the tags, see showCursor), the

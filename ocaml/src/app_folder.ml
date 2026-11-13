@@ -95,7 +95,7 @@ let hooks : Sync.hooks = {
 }
 
 (* [String(err.message)] *)
-let message err = Option.value (Js_error.message_opt err) ~default:(v "undefined")
+let message = error_text
 
 let start_folder link : unit Fut.or_error =
   Option.iter Sync.stop !folder_sync;
@@ -200,9 +200,7 @@ let switching_from kind : bool Fut.or_error =
     then ok false
     else let* () = unlink ~quiet:true () in ok true
 
-let notify_error text = notify ~is_error:true text
 let li ~text = let l = Dom.el "li" in El.set_prop (El.Prop.jstr (v "className")) (v "muted") l; Dom.set_text l text; l
-let disabled = El.Prop.bool (v "disabled")
 
 (* The Dropbox folder to sync with, chosen in a dialog: its path, or None *)
 let choose_dropbox_folder () : Jstr.t option Fut.or_error =

@@ -16,7 +16,7 @@ let sent_whole path version =
     Option.iter (Edits.whole sent_edits path version) (App_index.text_of path)
 
 let unsaved = Js_set.create () (* paths sent as patches, not yet in the project *)
-let save_timer = ref 0
+let save_timer = Timer.create ()
 
 let is_ascii bytes =
   let n = Tarray.length bytes in
@@ -51,8 +51,7 @@ let union a b =
 (* Save the texts sent as patches in the project, and those not sent yet
    (they stay to be sent: edited is kept), as the page leaves *)
 let save_edits () =
-  G.stop_timer !save_timer;
-  save_timer := 0;
+  Timer.cancel save_timer;
   List.iter (fun path ->
       match editor_state path with
       | Some state when has_file path -> put_silent path (Cm.Text.to_string (Cm.State.doc state))
@@ -125,15 +124,14 @@ let send_patches () =
     (Js_set.elements edited);
   Js_set.clear edited;
   if !sent then begin
-    G.stop_timer !save_timer;
-    save_timer := G.set_timeout ~ms:1000 save_edits
+    Timer.after save_timer ~ms:1000 save_edits
   end;
   !sent
 
 (* The engine takes a snapshot just before the cursor line. *)
-let cursor_timer = ref 0
+let cursor_timer = Timer.create ()
 let send_cursor () =
-  G.stop_timer !cursor_timer;
+  Timer.cancel cursor_timer;
   match !worker, open_path () with
   | Some worker, Some path when not (El.prop El.Prop.hidden (el "source")) ->
     let state = Cm.View.state (editor ()) in
@@ -146,11 +144,10 @@ let send_cursor () =
   | _ -> ()
 
 (* The frames and the slide shown follow the cursor and the edits *)
-let slides_timer = ref 0
+let slides_timer = Timer.create ()
 let on_slides_edit ?(from_preview = false) () =
-  G.stop_timer !slides_timer;
   if not from_preview then App_tags.cursor_moved ();
-  slides_timer := G.set_timeout ~ms:300 (fun () ->
+  Timer.after slides_timer ~ms:300 (fun () ->
       if Option.equal Js.Str.equal (main ()) (open_path ()) then App_slides.update_slides ();
       App_slides.update_frames ();
       App_slides.follow ();
@@ -164,8 +161,7 @@ let on_cursor from_preview =
   (* The caret follows at once, kept on screen *)
   if not from_preview then App_tags.cursor_moved ();
   if App_tags.show_cursor () && Option.is_some (App_index.tag_index ()) then App_tags.mark_cursor ();
-  G.stop_timer !cursor_timer;
-  cursor_timer := G.set_timeout ~ms:300 (fun () -> send_cursor (); on_slides_edit ~from_preview ())
+  Timer.after cursor_timer ~ms:300 (fun () -> send_cursor (); on_slides_edit ~from_preview ())
 
 let non_ascii = Js.re {|[^\x00-\x7f]|}
 let on_edit changes =

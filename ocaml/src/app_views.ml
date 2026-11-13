@@ -13,9 +13,9 @@ let same_path a b = match a, b with
 (* path → the exact scroll position, while the text is the same *)
 type scroll = { snapshot : Cm.Effect.t; doc : Cm.Text.t }
 let scrolls : scroll Js.Tbl.t = Js.Tbl.create 16
-let view_timer = ref None
+let view_timer = Timer.create ()
 let source_hidden () = El.prop El.Prop.hidden (el "source")
-let clear_timer () = Option.iter G.stop_timer !view_timer; view_timer := None
+let clear_timer () = Timer.cancel view_timer
 let views () = Option.value ~default:[] (project ()).meta.views
 let view_of path = List.find_map (fun (p, w) -> if Js.Str.equal p path then Some w else None) (views ())
 let line_of doc n = Cm.Text.line doc (Int.max 1 (Int.min n (Cm.Text.lines doc)))
@@ -154,8 +154,7 @@ let open_file path line column =
 let setup () =
   let ed = editor () in
   ignore (Dom.on ~opts:(Ev.listen_opts ~passive:true ()) (Cm.View.scroll_dom ed) Ev.scroll (fun _ ->
-      clear_timer ();
-      view_timer := Some (G.set_timeout ~ms:500 save_view)));
+      Timer.after view_timer ~ms:500 save_view));
   ignore (Ev.listen (Ev.Type.void (v "pagehide")) (fun _ -> save_view ()) (Window.as_target G.window));
   ignore (Ev.listen Ev.visibilitychange (fun _ ->
       if Js.Str.equal (Document.visibility_state G.document) Document.Visibility_state.hidden then save_view ())
