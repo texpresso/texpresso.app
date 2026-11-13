@@ -6,6 +6,8 @@ type t = {
   checksum : int32;
   design_size : float;              (** in points *)
   width : int -> float -> float;    (** the width of a code at a scale (both in DVI units) *)
+  glue : float -> float * float * float * float;
+    (** the interword glue at a scale: space, stretch, shrink, extra space after a sentence (DVI units) *)
   space : float -> float;           (** the interword space at a scale (DVI units) *)
 }
 

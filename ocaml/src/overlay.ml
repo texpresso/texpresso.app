@@ -41,6 +41,7 @@ type font = {
   char : int -> int; (* the code point of a code, or -1 *)
   advance : int -> float;
   space : float;
+  glue : float * float * float * float; (* interword: space, stretch, shrink, extra space *)
 }
 
 (* A glyph of a page drawn, with its place in the text of the file (off: a
@@ -161,8 +162,10 @@ let font t (def : Fonts.def option) : font option =
            | Some m ->
              let scale = float d.scale in
              let width ch = if ch < 256 then m.width ch scale else 0. in
+             let (space, _, _, _) as glue = m.glue scale in
+             let glue, space = if space > 0. then glue, space else (0.3 *. scale, 0., 0., 0.), 0.3 *. scale in
              Some { code = (fun ch -> if ch >= 32 && ch < 127 && width ch > 0. then ch else 0); char = Fun.id;
-                    advance = width; space = 0.3 *. scale })
+                    advance = width; space; glue })
         | _ ->
           match Fonts.cmap fonts (Fonts.def_name def) with
           | None -> None
@@ -174,7 +177,8 @@ let font t (def : Fonts.def option) : font option =
             let size = size *. extend /. 65536. /. units in
             let advance id = cmap.advance id *. size in
             let space = let s = advance (cmap.glyph 32) in if s <> 0. && not (Float.is_nan s) then s else 0.25 *. size *. units in
-            Some { code = cmap.glyph; char = cmap.char; advance; space } in
+            (* (XeTeX's: half the space, a third, a third) *)
+            Some { code = cmap.glyph; char = cmap.char; advance; space; glue = space, space /. 2., space /. 3., space /. 3. } in
       if Option.is_some info then Fonts.Defs.replace t.fonts def info;
       info
 
@@ -361,14 +365,36 @@ type place = {
 
 type edit = Not_here | Cannot | Override of shown
 
+(* The space factor of TeX after the glyphs of a line up to i (LaTeX's
+   \nonfrenchspacing: 3000 after . ? !, 2000 after :, 1500 after ;, 1250
+   after ,; 999 after a capital, which keeps the next one at 1000; none
+   for ) ] ') *)
+let space_factor line i =
+  let sfcode ch =
+    if ch = 46 || ch = 63 || ch = 33 then 3000 else if ch = 58 then 2000 else if ch = 59 then 1500
+    else if ch = 44 then 1250 else if ch >= 65 && ch <= 90 then 999
+    else if ch = 41 || ch = 93 || ch = 39 then 0 else 1000 in
+  let rec last j = if j < 0 then -1 else if sfcode line.(j).ch = 0 then last (j - 1) else j in
+  let j = last i in
+  if j < 0 then 1000
+  else
+    let c = sfcode line.(j).ch in
+    if c > 1000 then (let k = last (j - 1) in if k >= 0 && sfcode line.(k).ch = 999 then 1000 else c) else c
+
 (* The lines of the places edited kept as wide as they were, as if TeX
    broke the lines at the same places: the spaces between the words of
-   the line (glyphs with a space before the second in the text, base)
-   stretched or shrunk by moves before the words after them (cuts). A
-   line is justified if others of the page end where it ends (not the
-   last of a paragraph, nor ragged). Stretched, spaces grow with their
-   width; shrunk, down to two thirds of the font's space at most (TeX's
-   shrink of a space): the line overflows beyond. *)
+   the line (glyphs with a space between them in the text, base) set
+   again, by moves before the words after them (cuts). A line is
+   justified if others of the page end where it ends (not the last of a
+   paragraph, nor ragged).
+
+   As TeX sets them: a space is the font's, more after a sentence
+   (extra), its stretch and shrink by the space factor; the line, the
+   spaces stretched or shrunk by one ratio, at most their shrink (then
+   the line overflows). The ratio of the line found from its spaces, as
+   \nonfrenchspacing or \frenchspacing sets them, whichever fits; if
+   none does (other glue: \hspace, math), the spaces change as much as
+   they are wide, and shrink to two thirds at most. *)
 let justify t (record : record) base s (edited : place list) cuts =
   let bytes = base.tbytes in
   let len = Brr.Tarray.length bytes in
@@ -379,49 +405,89 @@ let justify t (record : record) base s (edited : place list) cuts =
       let key = round (g.baseline *. 2.) in
       Floats.replace ends key (Float.max g.x1 (Option.value ~default:neg_infinity (Floats.find_opt ends key))))
     glyphs;
+  let blank c = c = 32 || c = 10 || c = 13 || c = 9 in
   let rec lines = function
     | [] -> ()
     | p :: _ as ps ->
       let y = p.glyphs.(0).baseline in
       let here, rest = List.partition (fun q -> on y q.glyphs.(0)) ps in
-      let d = List.fold_left (fun d q -> d + q.delta) 0 here in
-      let line = List.filter (on y) (Array.to_list glyphs) in
-      let line_end = List.fold_left (fun e g -> Float.max e g.x1) neg_infinity line in
+      let d = float (List.fold_left (fun d q -> d + q.delta) 0 here) in
+      let line = Array.of_list (List.filter (on y) (Array.to_list glyphs)) in
+      let line_end = Array.fold_left (fun e g -> Float.max e g.x1) neg_infinity line in
       let others = Floats.fold (fun key e n ->
           if Float.abs (key /. 2. -. y) >= 0.5 && Float.abs (e -. line_end) < 0.5 then n + 1 else n) ends 0 in
       let place_of g = List.find_opt (fun q -> Array.exists (fun x -> x == g) q.glyphs) here in
-      let gaps =
-        let rec go acc = function
-          | u :: (w :: _ as more) ->
-            let space = u.off >= 0 && w.off > u.off && w.off - 1 < len
-                        && (let c = Js.byte bytes (w.off - 1) in c = 32 || c = 10 || c = 13 || c = 9) in
-            let start = not w.tagged.word || w.tagged.index = 0 in
-            let free = match place_of w with
-              | None -> true
-              | Some q -> q.glyphs.(0) == w && not (match place_of u with Some q' -> q' == q | None -> false) in
-            let gap = (w.x0 -. u.x1) /. s in
-            go (if space && start && free && gap > 0. then (w, gap) :: acc else acc) more
-          | _ -> List.rev acc in
-        go [] line in
-      if d <> 0 && others >= 2 && gaps <> [] then begin
-        let room (w, gap) =
-          if d < 0 then gap
-          else match font t w.dfont with
-            | Some f -> Float.max 0. (gap -. f.space *. 2. /. 3.)
-            | None -> 0. in
-        let total = List.fold_left (fun a x -> a +. room x) 0. gaps in
-        if total > 0. then begin
-          let take = if d < 0 then float d else Float.min (float d) total in
-          let sum = ref 0. and emitted = ref 0 in
-          List.iter (fun ((w, _) as x) ->
-              sum := !sum -. take *. room x /. total;
-              let k = int_of_float (round !sum) - !emitted in
-              if k <> 0 then begin
-                cuts := (w.pos, w.pos, right4 :: s32 k) :: !cuts;
-                emitted := !emitted + k
-              end)
-            gaps
+      (* the spaces: (glyph after, width, natural, stretch, shrink) for
+         \nonfrenchspacing and \frenchspacing *)
+      let gaps = ref [] in
+      (* the font of a space: of the glyphs around it, that of the line
+         (of most of its glyphs) if they differ (a group: \verb, \emph) *)
+      let main =
+        let counts = Fonts.Defs.create 4 in
+        Array.iter (fun g -> Option.iter (fun d ->
+            Fonts.Defs.replace counts d (1 + Option.value ~default:0 (Fonts.Defs.find_opt counts d))) g.dfont) line;
+        Fonts.Defs.fold (fun d n (best, m) -> if n > m then Some d, n else best, m) counts (None, 0) |> fst in
+      let space_font u w =
+        let same a b = Option.equal Fonts.equal_def a b in
+        if same u.dfont w.dfont || not (same w.dfont main) then u.dfont else w.dfont in
+      for i = 0 to Array.length line - 2 do
+        let u = line.(i) and w = line.(i + 1) in
+        let space = u.off >= 0 && w.off > u.off && w.off <= len
+                    && (let rec go b = b > u.off && (blank (Js.byte bytes b) || go (b - 1)) in go (w.off - 1)) in
+        let start = not w.tagged.word || w.tagged.index = 0 in
+        let free = match place_of w with
+          | None -> true
+          | Some q -> q.glyphs.(0) == w && not (match place_of u with Some q' -> q' == q | None -> false) in
+        let gap = (w.x0 -. u.x1) /. s in
+        if space && start && free && gap > 0. then begin
+          let f = font t (space_font u w) in
+          let sf = float (space_factor line i) in
+          let model = Option.map (fun f ->
+              let sp, st, sh, ex = f.glue in
+              (sp +. (if sf >= 2000. then ex else 0.), st *. sf /. 1000., sh *. 1000. /. sf), (sp, st, sh)) f in
+          gaps := (w, gap, model) :: !gaps
         end
+      done;
+      let gaps = List.rev !gaps in
+      if d <> 0. && others >= 2 && gaps <> [] then begin
+        let total = List.fold_left (fun a (_, g, _) -> a +. g) 0. gaps in
+        (* a model of the spaces: their widths now, set again *)
+        let set pick target =
+          let n = List.fold_left (fun a (_, _, m) -> a +. let nat, _, _ = pick m in nat) 0. gaps
+          and st = List.fold_left (fun a (_, _, m) -> a +. let _, st, _ = pick m in st) 0. gaps
+          and sh = List.fold_left (fun a (_, _, m) -> a +. let _, _, sh = pick m in sh) 0. gaps in
+          List.map (fun (_, _, m) ->
+              let nat, st', sh' = pick m in
+              if target >= n then (if st > 0. then nat +. (target -. n) *. st' /. st else nat)
+              else nat -. Float.min 1. (if sh > 0. then (n -. target) /. sh else 0.) *. sh') gaps in
+        let models = if List.for_all (fun (_, _, m) -> Option.is_some m) gaps
+          then [ (fun m -> fst (Option.get m)); (fun m -> snd (Option.get m)) ] else [] in
+        let fits = List.filter_map (fun pick ->
+            let now = set pick total in
+            let err = List.fold_left2 (fun e (_, g, _) x -> Float.max e (Float.abs (g -. x))) 0. gaps now in
+            (* (half a point, a hundredth of the line) *)
+            if err *. s < 0.5 then Some (err, pick) else None) models in
+        let widths = match List.sort (fun (a, _) (b, _) -> compare a b) fits with
+          | (_, pick) :: _ ->
+            (* the old widths, plus the change of the model's *)
+            let now = set pick total and next = set pick (total -. d) in
+            List.map2 (fun (_, g, _) (a, b) -> g +. b -. a) gaps (List.combine now next)
+          | [] ->
+            let room (_, gap, m) =
+              if d < 0. then gap
+              else match m with Some (_, (sp, _, _)) -> Float.max 0. (gap -. sp *. 2. /. 3.) | None -> 0. in
+            let rooms = List.fold_left (fun a x -> a +. room x) 0. gaps in
+            let take = if d < 0. || rooms <= 0. then (if d < 0. then d else 0.) else Float.min d rooms in
+            List.map (fun ((_, g, _) as x) -> if rooms > 0. then g -. take *. room x /. rooms else g) gaps in
+        let sum = ref 0. and emitted = ref 0 in
+        List.iter2 (fun (w, g, _) g' ->
+            sum := !sum +. g' -. g;
+            let k = int_of_float (round !sum) - !emitted in
+            if k <> 0 then begin
+              cuts := (w.pos, w.pos, right4 :: s32 k) :: !cuts;
+              emitted := !emitted + k
+            end)
+          gaps widths
       end;
       lines rest in
   lines edited
