@@ -137,18 +137,13 @@ let show_output path =
   | None -> ()
   | Some data ->
     let dialog = el "output-dialog" in
-    Dom.set_text (Option.get (Dom.query dialog ".dlg-title")) path;
+    Dialog.set_title dialog path;
     Dom.set_text (Option.get (Dom.query dialog "button[value=add]"))
       (v (if has_file path then "Update the project's file" else "Add to the project"));
     Dom.set_text (el "output-text")
       (if Project.is_text path (Some data) then Project.decode_text data
        else Jstr.append (kib (Tarray.length data)) (v ", not text."));
-    let return_value = jstr_prop "returnValue" in
-    El.set_prop return_value Jstr.empty dialog;
-    Dom_more.show_modal dialog;
-    ignore (Ev.listen ~opts:(Ev.listen_opts ~once:true ()) Ev.close (fun _ ->
-        if Js.Str.equal (El.prop return_value dialog) (v "add") then add_output path)
-        (El.as_target dialog))
+    Fut.await (Dialog.run dialog) (fun r -> if Js.Str.equal r (v "add") then add_output path)
 
 let menu_path : Jstr.t option ref = ref None
 

@@ -325,8 +325,8 @@ let ask_zip ?folder_name name files choices : (string * Jstr.t) option Fut.t =
   let form = Option.get (Dom.query dialog "form") in
   let has_document = List.exists is_document (project_root files) in
   let choices = if has_document then choices else List.filter (fun c -> c <> "project") choices in
-  set_text (Option.get (Dom.query dialog ".dlg-title")) name;
-  set_text (Option.get (Dom.query dialog ".dlg-note"))
+  Dialog.set_title dialog name;
+  Dialog.set_note dialog
     (v (Printf.sprintf "An archive of %d file(s)%s." (List.length files) (if has_document then ", with a document" else "")));
   List.iter (fun label ->
       let c = Option.value ~default:Jstr.empty (Dom.data label "choice") in
@@ -337,14 +337,12 @@ let ask_zip ?folder_name name files choices : (string * Jstr.t) option Fut.t =
   let initial = if has_document && List.exists (String.equal "project") choices then "project" else "folder" in
   Dom_more.set_form_value form "choice" (v initial);
   Dom_more.set_handler folder "focus" (fun () -> Dom_more.set_form_value form "choice" (v "folder"));
-  Dom_more.set_return_value dialog Jstr.empty;
-  Dom_more.show_modal dialog;
+  let closed = Dialog.run dialog in
   if initial = "folder" then El.select_text folder;
-  let fut, set = Fut.create () in
-  Dom.on' ~opts:(Ev.listen_opts ~once:true ()) dialog Ev.close (fun _ ->
-      set (if not (Js.Str.equal (Dom_more.return_value dialog) (v "ok")) then None
-           else Some (Jstr.to_string (Dom_more.form_value form "choice"), El.prop El.Prop.value folder)));
-  fut
+  Fut.map (fun r ->
+      if not (Js.Str.equal r (v "ok")) then None
+      else Some (Jstr.to_string (Dom_more.form_value form "choice"), El.prop El.Prop.value folder))
+    closed
 
 (* The entries of an archive placed as chosen, or None if the destination
    is invalid *)
