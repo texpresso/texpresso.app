@@ -42,23 +42,16 @@ let blob_sha = Digest.git_blob_sha1
 (* The account of this browser (None: none; not loaded yet: None in the
    ref) *)
 type account = { token : Jstr.t; login : J.t }
-let account : account option option ref = ref None
-let load_account () =
-  match !account with
-  | Some a -> ok a
-  | None ->
-    let* a = Project.state "github" in
-    let a = match a with Some a -> Idb.Value.to_json a | None -> J.null in
-    let a = if J.truthy a then Some { token = J.text (J.get a "token" |? J.of_string ""); login = J.get a "login" }
-      else None in
-    account := Some a;
-    ok a
-let save_account value =
-  account := Some value;
-  Project.set_state "github"
-    (match value with
-     | Some a -> Some (Idb.Value.of_json (J.obj [ "token", J.of_jstr a.token; "login", a.login ]))
-     | None -> None)
+module Account = Stored_account.Make (struct
+    type t = account
+    let key = "github"
+    let decode a =
+      let a = Idb.Value.to_json a in
+      if J.truthy a then Some { token = J.text (J.get a "token" |? J.of_string ""); login = J.get a "login" } else None
+    let encode a = Idb.Value.of_json (J.obj [ "token", J.of_jstr a.token; "login", a.login ])
+  end)
+let load_account = Account.load
+let save_account = Account.save
 
 let not_accessible = Js.re ~flags:"i" "not accessible by (personal access|integration)"
 
@@ -108,7 +101,7 @@ let connect token =
   let* () = save_account (Some { token; login }) in
   ok (J.as_jstr login)
 
-let connected () = let* a = load_account () in ok (Option.is_some a)
+let connected = Account.connected
 let login () =
   let* a = load_account () in
   ok (match a with Some { login; _ } when not (J.is_none login) -> Some (J.as_jstr login) | _ -> None)
