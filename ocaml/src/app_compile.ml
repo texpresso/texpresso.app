@@ -19,19 +19,20 @@ let set_disabled e b = El.set_prop (prop_bool "disabled") b e
 let ready = ref false
 let post_message = post_engine
 
-(* The passes at the end of the document (the button ↻ after Rebuild):
+(* The passes at the end of the document (the button ↻ Passes, after ⏸):
    on when the project opens, until they settle (the worker says so, and
    the button is released); pushed again, they run at once if the engine
    is idle *)
-let passes = ref true
+let passes_on = ref true
 let show_passes () =
   let b = el "converge" in
-  El.set_at (v "aria-pressed") (Some (v (string_of_bool !passes))) b;
-  El.set_class (v "on") !passes b
+  El.set_at (v "aria-pressed") (Some (v (string_of_bool !passes_on))) b;
+  El.set_class (v "on") !passes_on b
 let set_passes on =
-  passes := on;
+  passes_on := on;
   show_passes ();
   post_message (M.Converge on)
+let passes () = !passes_on
 
 
 (* The state of the runs *)
@@ -55,7 +56,7 @@ let run name =
   let id, ended = Pending.add runs in
   App_outline.set_engine_held false;
   List.iter (fun (_, output) -> Output.truncate output 0) channels;
-  post_message (M.Converge !passes);
+  post_message (M.Converge !passes_on);
   post_message (M.Start { id = P.id id; name = Jstr.to_string name;
                           seeds = List.map (fun (p, d) -> Jstr.to_string p, d) (App_outputs.output_seeds ()) });
   ended
@@ -482,12 +483,12 @@ let on_worker_message data (event : P.event) =
     | Ready ->
       Console.log [ v "🟢 Main: worker ready" ];
       ready := true;
-      post_message (M.Converge !passes);
+      post_message (M.Converge !passes_on);
       set_disabled (el "run") false;
       set_status "ok" (v "Ready");
       if not !live then ignore (compile ())
     | Done -> on_done ()
-    | Converged -> passes := false; show_passes ()
+    | Converged -> passes_on := false; show_passes ()
     | Outputs { id; put; remove; all } -> if current_run id then App_outputs.got_outputs ~all ~put ~remove
     | Exported { pdf; log; message } -> Option.iter (fun f -> f { pdf; log; message }) !exported
     | Paused -> on_paused ()
@@ -596,7 +597,7 @@ let () = restart_worker_ref := restart_worker
 
 let setup () =
   Dom.on' (el "export-pdf") Ev.click (fun _ -> ignore (export_pdf ()));
-  Dom.on' (el "converge") Ev.click (fun _ -> set_passes (not !passes));
+  Dom.on' (el "converge") Ev.click (fun _ -> set_passes (not !passes_on));
   show_passes ()
 
 let () =
@@ -610,7 +611,7 @@ let () =
 let rebuild () =
   App_outputs.forget_auxiliary ();
   (* (sent with the start of the run: the run stopped would settle them) *)
-  passes := true;
+  passes_on := true;
   show_passes ();
   need_restart := true;
   ignore (compile ())

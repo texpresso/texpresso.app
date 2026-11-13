@@ -53,3 +53,8 @@ val ask : Engine_messages.Page.question -> Jstr.t list option Fut.t
 val rebuild : unit -> unit
 (** The document compiled again from scratch (the auxiliary files of the
     run forgotten). *)
+
+val passes : unit -> bool
+val set_passes : bool -> unit
+(** The passes at the end of the document (the button ↻ Passes): whether
+    they run; turned on, they run at once if the engine is idle *)

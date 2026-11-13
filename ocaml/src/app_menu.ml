@@ -126,6 +126,8 @@ let menus () =
           item' (v b.title) ~radio:true ~checked:same
             ~action:(fun () -> if not same then ignore (App_settings.change_bundle (v b.name)))) bundles);
       Menubar.Separator;
+      item "Passes until the auxiliary files settle" ~checked:(App_compile.passes ())
+        ~action:(fun () -> App_compile.set_passes (not (App_compile.passes ())));
       item "Rebuild from scratch" ~action:App_compile.rebuild ~disabled:(disabled "run") ] in
   [ { Menubar.label = v "File"; title = None; items = file_menu };
     { label = v "Edit"; title = None; items = edit_menu };
