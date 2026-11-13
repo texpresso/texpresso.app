@@ -51,6 +51,9 @@ val mark : ?scroll:bool -> t -> unit
 
 val unmark : t -> unit
 
+val explain : t -> string list
+(** Why the caret is or is not marked, in words (nothing drawn) *)
+
 val cursor_moved : t -> unit
 (** The cursor moved or the text changed: the mark kept on screen *)
 

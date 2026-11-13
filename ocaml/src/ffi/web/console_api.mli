@@ -74,6 +74,7 @@ type t = {
   compile : unit -> unit Fut.t;
   idle : unit -> unit Fut.t;
   get_text : unit -> Jstr.t;
+  caret_state : unit -> Jstr.t; (* why the caret is or is not in the preview *)
   set_text : Jstr.t -> unit;
   editor : Cm.View.t;
   preview : preview;
@@ -129,7 +130,7 @@ type t = {
 }
 
 val register : t -> unit
-(** [window.texpresso]: project, openFile, compile, idle, getText,
+(** [window.texpresso]: project, openFile, compile, idle, getText, caretState,
     setText, editor, preview, renderPages, run, setFile, removeFile,
     addFiles, projectZip, slides, Project, openProject, layout, setView,
     setKeyboard, settings, shared, startSharing, stopSharing, shareLink,

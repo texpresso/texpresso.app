@@ -106,6 +106,7 @@ let offset_top e = num e P.offset_top
 let offset_height e = num e P.offset_height
 let set_hidden e h = El.set_prop El.Prop.hidden h e
 let page t i = if i >= 0 && i < Dynarray.length t.pages then Some (Dynarray.get t.pages i) else None
+let laid_out t i = Option.map (fun p -> Option.is_some p.size) (page t i)
 let count t = Dynarray.length t.pages
 let add_visible t i = if not (List.exists (Int.equal i) t.visible) then t.visible <- t.visible @ [ i ]
 let remove_visible t i = t.visible <- List.filter (( <> ) i) t.visible

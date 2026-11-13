@@ -212,6 +212,42 @@ let mark ?(scroll = false) t =
             if request <> t.request then Fut.return () else try_ (tries + 1)) in
   ignore (try_ 0)
 
+(* Why the caret is or is not marked, in words (as mark_now decides,
+   nothing drawn) *)
+let explain t =
+  let p = Printf.sprintf in
+  let preview = t.preview in
+  let common = [
+    p "stale (the engine has not the edits): %b" (t.stale ());
+    p "pending (a run): %b" (t.pending ());
+    p "mark: %s, %d boxes" (match preview.mark_index with Some i -> p "page %d" (i + 1) | None -> "none")
+      (List.length (Dom.query_all preview.container ".cursor-mark")) ] in
+  common @
+  match index t, t.editor.selection () with
+  | None, _ -> [ "no tags (index)" ]
+  | _, None -> [ "no selection (editor)" ]
+  | Some tags, Some { path; head; _ } ->
+    Page_index.current_glyphs t.index;
+    let count = Preview.count preview in
+    let near = Page_index.page_at t.index ~current:preview.current path head.line in
+    let all = List.init count Fun.id in
+    let missing = List.filter (fun i -> not (Page_index.has_glyphs t.index i)) all in
+    let have = List.filter (fun i -> Page_index.has_glyphs t.index i) all in
+    let caret = Tags.caret ?hint:t.hint tags
+        (List.map (fun i -> { Tags.index = i; glyphs = Option.get (Page_index.glyphs_now t.index i) }) have)
+        path head.line head.column (text_of t) in
+    [ p "cursor: %s line %d column %d" (Jstr.to_string path) (head.line + 1) head.column;
+      p "pages: %d, near the cursor: %s, hint: %s" count
+        (match near with Some i -> p "%d" (i + 1) | None -> "none")
+        (match t.hint with Some h -> p "page %d" (h.page + 1) | None -> "none");
+      p "pages without glyphs yet: %s" (String.concat " " (List.map (fun i -> string_of_int (i + 1)) missing));
+      p "caret in the pages with glyphs: %s" (match caret with
+          | None -> "none"
+          | Some c -> p "page %d, %s, %d boxes%s" (c.page + 1) (if c.exact then "exact" else "not exact")
+                        (List.length c.rects)
+                        (match Preview.laid_out preview c.page with
+                         | Some true -> "" | Some false -> " (page not laid out)" | None -> " (no such page)")) ]
+
 let show_line t path line =
   match Page_index.page_at t.index ~current:t.preview.current path line with
   | None -> false

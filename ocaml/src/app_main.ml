@@ -37,6 +37,7 @@ let console_api () : Console_api.t =
   compile = App_compile.compile;
   idle = App_compile.idle;
   get_text = App_editor_view.get_text;
+  caret_state = App_tags.caret_state;
   set_text = App_editor_view.set_text;
   editor = App.editor (); preview;
   render_pages = App_compile.render_pages;
