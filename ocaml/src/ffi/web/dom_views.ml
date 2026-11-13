@@ -23,12 +23,13 @@ let disconnect o = if not (Jv.is_none o) then ignore (Jv.call o "disconnect" [||
 
 let redispatch_key e doc =
   let e = Brr.Ev.to_jv e in
+  (* (bubbles: given at the creation, read only after) *)
   let copy = Jv.new' (Jv.get Jv.global "KeyboardEvent")
       [| Jv.of_string "keydown";
-         Jv.obj (Array.map (fun k -> k, Jv.get e k)
-                   [| "key"; "code"; "ctrlKey"; "shiftKey"; "altKey"; "metaKey"; "repeat" |]);
+         Jv.obj (Array.append [| "bubbles", Jv.true'; "cancelable", Jv.true' |]
+                   (Array.map (fun k -> k, Jv.get e k)
+                      [| "key"; "code"; "ctrlKey"; "shiftKey"; "altKey"; "metaKey"; "repeat" |]));
       |] in
-  Jv.set copy "bubbles" Jv.true';
   ignore (Jv.call (Brr.Document.to_jv doc) "dispatchEvent" [| copy |]);
   Js.truthy (Jv.get copy "defaultPrevented")
 

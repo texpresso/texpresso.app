@@ -72,6 +72,46 @@ let selected_text () =
 let replace_selection text user_event =
   if editable () && not (Cm.Editing.read_only (editor_state ())) then
     Cm.Editing.replace_selection (editor ()) text ~user_event
+(* A key typed in the preview window (its own, which the browser keeps
+   focused): typed in the editor. The command the editor binds to it, as
+   CodeMirror's keymaps name keys ("Shift-Mod-z": modifiers, then the key;
+   a character matches without Shift), else a character inserted. Not the
+   keys that move in the preview (arrows, pages, Home, End), nor those
+   that compose a character (dead keys): false, for the page. *)
+let not_typed = [ "ArrowLeft"; "ArrowRight"; "ArrowUp"; "ArrowDown"; "PageUp"; "PageDown"; "Home"; "End";
+                  "Escape"; "Tab"; "Dead"; "Process"; "Unidentified"; "Shift"; "Control"; "Alt"; "AltGraph";
+                  "Meta"; "CapsLock"; "Compose" ]
+let type_key (e : Ev.Keyboard.t) =
+  let key = Jstr.to_string (Ev.Keyboard.key e) in
+  let ctrl = Ev.Keyboard.ctrl_key e and meta = Ev.Keyboard.meta_key e
+  and alt = Ev.Keyboard.alt_key e and shift = Ev.Keyboard.shift_key e in
+  let char = Js.Str.length (Ev.Keyboard.key e) <= 2 && (String.length key = 1 || Char.code key.[0] >= 0x80) in
+  if not (editable ()) || List.exists (String.equal key) not_typed || String.length key = 0 then false
+  else begin
+    let name = if key = " " then "Space" else key in
+    let mac = platform = "mac" in
+    let bound b =
+      let b = Jstr.to_string b in
+      let n = String.length b in
+      let k, mods =
+        if n >= 2 && b.[n - 1] = '-' && b.[n - 2] = '-' then "-", String.sub b 0 (n - 2)
+        else match String.rindex_opt b '-' with
+          | Some i when i < n - 1 -> String.sub b (i + 1) (n - i - 1), String.sub b 0 i
+          | _ -> b, "" in
+      let mods = if mods = "" then [] else String.split_on_char '-' mods in
+      let has names = List.exists (fun m -> List.exists (String.equal m) names) mods in
+      let mod_ = has [ "Mod" ] in
+      let b_ctrl = has [ "Ctrl"; "Control"; "c" ] || (mod_ && not mac)
+      and b_meta = has [ "Cmd"; "Meta"; "m" ] || (mod_ && mac)
+      and b_alt = has [ "Alt"; "a" ] and b_shift = has [ "Shift"; "s" ] in
+      let same_key = if String.length k = 1 && String.length name = 1
+        then String.equal (String.lowercase_ascii k) (String.lowercase_ascii name) else String.equal k name in
+      same_key && b_ctrl = ctrl && b_meta = meta && b_alt = alt && (b_shift = shift || (char && shift && not b_shift)) in
+    if Cm.Editing.run_bound (editor ()) ~platform (fun b -> bound b) then true
+    else if char && not ctrl && not meta then (replace_selection (Ev.Keyboard.key e) "input.type"; true)
+    else false
+  end
+
 let clipboard () = Brr_io.Clipboard.of_navigator G.navigator
 let write_clipboard text : bool Fut.t =
   Fut.map (function

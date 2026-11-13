@@ -21,6 +21,12 @@ val run_key : string list -> bool
 (** The commands the editor binds to these keys run, as if typed (whether
     one ran) *)
 
+val type_key : Brr.Ev.Keyboard.t -> bool
+(** A key typed in the preview window, typed in the editor: the command
+    the editor binds to it, or a character inserted. False for the keys
+    that move in the preview (arrows, pages, Home, End), and those not
+    typed. *)
+
 val selected_text : unit -> Jstr.t
 (** The text selected in the editor *)
 
