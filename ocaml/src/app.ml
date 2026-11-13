@@ -113,6 +113,22 @@ let notify ?(is_error = false) text =
   El.set_class (v "error") is_error notice;
   El.set_class (v "shown") true notice;
   Timer.after notice_timer ~ms:(if is_error then 8000 else 4000) (fun () -> El.set_class (v "shown") false notice)
+
+(* What is sent to the engine; held, in order (reversed here), while it is
+   paused (the console: texpresso.pauseEngine(true)), the overlay alone
+   showing the edits meanwhile *)
+let held = ref None
+let post_engine message =
+  match !held with
+  | Some l -> held := Some (message :: l)
+  | None -> Option.iter (fun w -> Engine_messages.Page.post w message) !worker
+
+let pause_engine on =
+  match on, !held with
+  | true, None -> held := Some []; notify (v "The engine is paused: texpresso.pauseEngine(false) resumes it.")
+  | false, Some l -> held := None; List.iter post_engine (List.rev l); notify (v "The engine resumed.")
+  | _ -> ()
+let engine_paused () = Option.is_some !held
 let notify_error text = notify ~is_error:true text
 let error_text = Js_error.describe
 let disabled = El.Prop.bool (v "disabled")

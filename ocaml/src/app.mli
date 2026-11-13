@@ -146,6 +146,15 @@ val kept : unit -> Project.kept
 val worker : Brr_webworkers.Worker.t option ref
 (** The worker of the engine, once started *)
 
+val post_engine : Engine_messages.message -> unit
+(** A message to the engine (held while it is paused). *)
+
+val pause_engine : bool -> unit
+(** The engine paused (true) or resumed: while paused, what is sent to it
+    is held, then sent in order; the overlay alone shows the edits. *)
+
+val engine_paused : unit -> bool
+
 val busy : bool ref
 (** Whether the engine works on the latest change *)
 

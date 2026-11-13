@@ -74,6 +74,8 @@ let console_api () : Console_api.t =
       { Console_api.i; severity = Diagnostics.severity_name p.severity; file = p.file; line = p.line;
         column = p.column; message = p.message; error = p.error; of_log = p.of_log }) !App.problems);
   worker = (fun () -> !App.worker);
+  pause_engine = App.pause_engine;
+  engine_paused = App.engine_paused;
   written = App.outputs; kept = (fun () -> Project.encode_kept (App.kept ()));
   (* whether a folder is synced; the GitHub repository linked *)
   folder_sync = (fun () -> Option.is_some !App.folder_sync);

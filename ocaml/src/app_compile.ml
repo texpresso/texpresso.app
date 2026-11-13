@@ -17,7 +17,7 @@ let set_disabled e b = El.set_prop (prop_bool "disabled") b e
 
 (* The worker *)
 let ready = ref false
-let post_message message = Option.iter (fun w -> P.post w message) !worker
+let post_message = post_engine
 
 (* The state of the runs *)
 let live = ref false        (* a run is in progress, possibly waiting for changes *)

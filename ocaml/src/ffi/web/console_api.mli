@@ -117,6 +117,8 @@ type t = {
   (** goToSource({ index, x, y }) *)
   problems : unit -> problem list;
   worker : unit -> Brr_webworkers.Worker.t option;
+  pause_engine : bool -> unit;  (** texpresso.pauseEngine(on) *)
+  engine_paused : unit -> bool;
   written : unit -> Brr.Tarray.uint8 Js_map.t;
   kept : unit -> Idb.value;
   folder_sync : unit -> bool;
