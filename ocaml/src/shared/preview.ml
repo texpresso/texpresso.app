@@ -760,3 +760,15 @@ let moved t =
   Dynarray.iter (fun page -> page.pixels <- None) t.pages;
   t.observe ();
   ignore (schedule ~resized:true t)
+
+let container t = t.container
+let viewer t = t.viewer
+let mode t = t.mode
+let scale t = t.scale
+let bytes t = t.bytes
+let visible t = t.visible
+let current t = t.current
+let last t = t.last
+let override t = t.override
+let mark_index t = t.mark_index
+let rendered t = match t.rendering with Some f -> Fut.map ignore f | None -> Fut.return ()

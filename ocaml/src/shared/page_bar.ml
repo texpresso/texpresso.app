@@ -36,8 +36,8 @@ let attach preview t =
       if not (Jstr.equal v (Jstr.v "custom")) then Preview.set_zoom (preview ()) (Preview.mode_of_string v));
   click t.zoom_in (fun () -> Preview.zoom_step (preview ()) 1.);
   click t.zoom_out (fun () -> Preview.zoom_step (preview ()) (-1.));
-  click t.prev (fun () -> let p = preview () in Preview.goto p (p.current - 1));
-  click t.next (fun () -> let p = preview () in Preview.goto p (p.current + 1));
+  click t.prev (fun () -> let p = preview () in Preview.goto p (Preview.current p - 1));
+  click t.next (fun () -> let p = preview () in Preview.goto p (Preview.current p + 1));
   D.on (D.of_el t.page_input) "keydown" (fun e ->
       if D.key e = "Enter" then begin
         let n = Js.number (value t.page_input) -. 1. in
@@ -70,7 +70,7 @@ let follow_link (preview : Preview.t) ~open_uri ~notify (action : Xdv.action opt
     else notify (Jstr.append (Jstr.v "Link to ") uri);
     Fut.return ()
   | Some (Dest dest) ->
-    let viewer = preview.viewer in
+    let viewer = Preview.viewer preview in
     let index = Render.dest_page viewer dest in
     if index < 0 then begin notify (Jstr.append (Jstr.v "Destination not found: ") dest); Fut.return () end
     else

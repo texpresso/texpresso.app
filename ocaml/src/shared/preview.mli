@@ -59,38 +59,38 @@ type override = {
 
 type mode = Fit_width | Fit_page | Scale of float
 
-(** A preview (its fields read outside, the mode set with {!set_mode}). *)
-type t = private {
-  container : Brr.El.t;
-  viewer : Render.viewer;
-  on_page : int -> int -> unit;
-  on_zoom : mode -> float -> unit;
-  on_link : Xdv.action option -> unit;
-  on_draw : int -> Xdv.result option -> unit;
-    (** after a page is drawn: on_draw index layout, the layout drawn if it
-        is still that of the output (else None), in the task that drew it *)
-  mutable mode : mode;
-  mutable scale : float;  (** the zoom resolved *)
-  pages : page Dynarray.t;
-  mutable bytes : Brr.Tarray.uint8;
-  mutable visible : int list;  (** the pages visible, in the order seen *)
-  mutable current : int;  (** the page at the top of the viewport *)
-  mutable last : float;  (** the last page in the viewport (infinity: the space after the pages too) *)
-  mutable rendering : unit Fut.or_error option;
-  mutable again : bool;
-  mutable single : bool;  (** only the current page is shown *)
-  mutable pending : int option;  (** (single) the page shown once drawn *)
-  mutable recolor : recolor option;  (** the colors of dark pages, None: as printed *)
-  mutable wheel_time : float;
-  mutable override : override option;
-  mutable mark_index : int option;  (** the page of the mark *)
-  mutable hidden : bool;
-  mutable scroll_place : (int * float) option;  (** the page at the top, how far down *)
-  mutable observer : Observers.t;
-  mutable pixel_observer : Observers.t;
-  mutable resize_observer : Observers.t;
-  mutable observe : unit -> unit;
-}
+(** A preview (the mode set with {!set_mode}). *)
+type t
+
+(** The element the pages are in. *)
+val container : t -> Brr.El.t
+
+val viewer : t -> Render.viewer
+
+val mode : t -> mode
+
+(** The zoom resolved. *)
+val scale : t -> float
+
+(** The bytes of the output shown. *)
+val bytes : t -> Brr.Tarray.uint8
+
+(** The pages visible, in the order seen. *)
+val visible : t -> int list
+
+(** The page at the top of the viewport. *)
+val current : t -> int
+
+(** The last page in the viewport (infinity: the space after the pages too). *)
+val last : t -> float
+
+val override : t -> override option
+
+(** The page of the mark. *)
+val mark_index : t -> int option
+
+(** Once the drawing going on, if any, is done. *)
+val rendered : t -> unit Fut.t
 
 (** [create container viewer ~on_page ~on_zoom ~on_link ~on_draw]: on_page
     current count, the page at the top changed; on_zoom mode scale, the

@@ -183,7 +183,7 @@ let rec make ?only t : shown option =
   let now = t.doc () in
   match t.path (), now with
   | Some path, Some now when t.enabled () ->
-    let mark = match t.preview.mark_index with Some m -> m | None -> t.preview.current in
+    let mark = match Preview.mark_index t.preview with Some m -> m | None -> Preview.current t.preview in
     let pages = match only with Some i -> [ i ] | None -> [ mark; mark - 1; mark + 1 ] in
     let rec go = function
       | [] -> None
@@ -597,13 +597,13 @@ let update t =
    or not drawn yet, or the caret is not in it: the caret of the output
    then (else it was never drawn again while the overlay stayed) *)
 let move_caret t =
-  match t.shown, t.preview.override with
+  match t.shown, Preview.override t.preview with
   | Some shown, Some o when o == shown.override ->
     (match shown.layout with Some l -> shown.place_caret l | None -> false)
   | _ -> false
 
 let state t =
-  match t.shown, t.preview.override with
+  match t.shown, Preview.override t.preview with
   | Some shown, Some o when o == shown.override ->
     (match shown.layout with
      | None -> Printf.sprintf "shown on page %d, not drawn" (o.index + 1)
@@ -614,7 +614,7 @@ let state t =
   | None, None -> "none"
 
 let layout t index =
-  match t.shown, t.preview.override with
+  match t.shown, Preview.override t.preview with
   | Some shown, Some o when o == shown.override && (index < 0 || index = o.index) ->
     Option.map (fun l -> o.index, l) shown.layout
   | _ -> if index < 0 then None else Option.map (fun l -> index, l) (Js.Ints.find_opt t.last index)
