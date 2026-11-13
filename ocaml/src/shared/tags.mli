@@ -95,14 +95,21 @@ val offset_of : ?target:int -> t -> int -> int -> int
 
 (** The place of a glyph: of its tag, or of the innermost macro call made
     in the project (the text made by macros of the distribution). *)
-val place_of_glyph : t -> glyph -> (Jstr.t -> Brr.Tarray.uint8 option) -> place option
+val place_of_glyph : ?shown:(Jstr.t -> bool) -> t -> glyph -> (Jstr.t -> Brr.Tarray.uint8 option) -> place option
+(** The place of a glyph: of its tag, or of the innermost macro call made in
+    the project (text made by the macros of the distribution). With shown,
+    a place in a file not shown is skipped for the next one out: the macro
+    calls the glyph was made in, innermost first, then the places that read
+    its file (\\input); none shown: as without. *)
 
 (** [source_at ?caret t glyphs x y text_of]: the source of the glyph of a
     page nearest to a point of it (in bp). With caret, the place of a caret
     there: after the character of the glyph when the point is on its right
     half (a glyph of the text itself, not made by a macro). *)
 val source_at :
-  ?caret:bool -> t -> glyph array -> float -> float -> (Jstr.t -> Brr.Tarray.uint8 option) -> place option
+  ?caret:bool -> ?shown:(Jstr.t -> bool) -> t -> glyph array -> float -> float -> (Jstr.t -> Brr.Tarray.uint8 option) ->
+  place option
+(** (shown: see {!place_of_glyph}) *)
 
 (** [caret ?hint t pages file line column text_of]: the caret at line,
     column of file, on pages (the page wanted first): before the glyph of

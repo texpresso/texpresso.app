@@ -241,6 +241,7 @@ let setup () =
         ai "Explain the selection with AI" ~selection:true (fun () -> "Explain the selected text.") ] in
   pages := Some (Page_select.create ~preview:(preview ()) ~index:App_index.index ~editor:cm_editor ~pages:(el "pages")
                    ~resolve:project_file
+                   ~shown:(fun path -> not (App_files.is_hidden path))
                    ~stale:(fun () ->
                        (* (the tags of the text before: the mark stays) *)
                        changes_pending ())
