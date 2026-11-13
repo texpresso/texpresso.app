@@ -7,7 +7,7 @@ let spell_kinds = [ "tex", "latex"; "ltx", "latex"; "txt", "prose"; "md", "prose
 
 (* (a boolean before: the browser's, or none) *)
 let spell_mode () =
-  match (settings ()).spell with
+  match Settings.spell (settings ()) with
   | Some (Spell_bool false) -> "off"
   | Some (Spell_mode s) ->
     (match Jstr.to_string s with
@@ -52,9 +52,9 @@ let spell_files () : Jstr.t list Fut.t =
         | Some d -> Some d
         | None -> List.find_opt (fun d -> Js.Str.equal (base (code d)) (base c)) dicts in
       let s = settings () in
-      let auto = Option.value ~default:true s.spell_auto in
+      let auto = Settings.get s Settings.spell_auto in
       let files = if auto then List.filter_map (fun l -> Option.map file (pick (v l))) (Spell.languages_of (main_source ())) else [] in
-      let langs = Option.value ~default:[] s.spell_langs in
+      let langs = Settings.get s Settings.spell_langs in
       let files = files @ List.filter (fun f -> List.exists (fun d -> Js.Str.equal (file d) f) dicts) langs in
       let files =
         if not (List.is_empty files) then files

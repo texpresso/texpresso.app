@@ -77,7 +77,7 @@ let open_project () : unit Fut.or_error =
   ok ()
 
 (* The settings of this browser, applied to the page *)
-let apply_settings () = El.set_class (v "swap") (Option.value ~default:false (settings ()).swap) (Document.body G.document)
+let apply_settings () = El.set_class (v "swap") (Settings.get (settings ()) Settings.swap) (Document.body G.document)
 
 (* Crash reports (see crashes.ml), unless turned off in the settings *)
 let setup_crashes () =
@@ -86,7 +86,7 @@ let setup_crashes () =
   | Some url ->
     let report = Crashes.setup ~url:(Jstr.to_string url) ~version:(Jstr.to_string (Config.version ()))
         ~bundle:(fun () -> v (bundle ()).name)
-        ~enabled:(fun () -> Option.value ~default:false (settings ()).crashes) in
+        ~enabled:(fun () -> Settings.get (settings ()) Settings.crashes) in
     App.report_crash := report
 
 (* The welcome of a first visit: what TeXpresso is, and how to start: the

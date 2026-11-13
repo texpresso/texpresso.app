@@ -23,23 +23,7 @@ and fields
     settings of former versions). *)
 type spell = Spell_bool of bool | Spell_mode of Jstr.t
 
-type t = private {
-  mutable cursor : bool option;     (** the cursor shown in the preview (None: null, not set) *)
-  mutable swap : bool option;       (** the preview on the left *)
-  mutable vim : bool option;
-  mutable theme : Jstr.t option;    (** "auto" (the system's), "light", "dark" *)
-  mutable dark_pages : bool option; (** the theme applies to the pages *)
-  mutable crashes : bool option;    (** crash reports sent *)
-  mutable low_power : bool option;
-  mutable open_ : Jstr.t list option;  (** the topics open in the dialog *)
-  mutable ai : ai option;
-  mutable predict : bool option;    (** typing shown at the cursor (None: not set) *)
-  mutable justify : bool option;    (** typing shown keeps the width of its line (None: not set) *)
-  mutable spell : spell option;
-  mutable spell_auto : bool option; (** the languages of the document *)
-  mutable spell_langs : Jstr.t list option;  (** the dictionaries chosen *)
-  fields : fields;
-}
+type t
 
 val load : provider:Jstr.t -> t
 (** The defaults (AI with this provider), and what localStorage keeps
@@ -60,21 +44,65 @@ val ai_json : ai option -> Json_value.t
 (** The settings of AI assistance as JSON (undefined for None), for
     {!Ai.settings_config} *)
 
-(** {1 Changes} (as [o.k = x]: a field set the first time comes last) *)
+(** {1 Fields} *)
 
-val set_cursor : t -> bool -> unit
-val set_predict : t -> bool -> unit
-val set_justify : t -> bool -> unit
-val set_swap : t -> bool -> unit
-val set_vim : t -> bool -> unit
+type 'a key
+(** A field: its name in the JSON (and that of its control in the dialog),
+    its type, its default. *)
+
+val cursor : bool key
+(** the cursor shown in the preview (null: not set) *)
+
+val predict : bool key
+(** typing shown at the cursor *)
+
+val justify : bool key
+(** typing shown keeps the width of its line *)
+
+val swap : bool key
+(** the preview on the left *)
+
+val vim : bool key
+
+val theme : Jstr.t key
+(** "auto" (the system's), "light", "dark" *)
+
+val dark_pages : bool key
+(** the theme applies to the pages *)
+
+val crashes : bool key
+(** crash reports sent *)
+
+val low_power : bool key
+
+val open_ : Jstr.t list key
+(** the topics open in the dialog *)
+
+val spell_auto : bool key
+(** the languages of the document *)
+
+val spell_langs : Jstr.t list key
+(** the dictionaries chosen *)
+
+val name : 'a key -> string
+
+val find : t -> 'a key -> 'a option
+(** The value, None if not set (or of another type). *)
+
+val get : t -> 'a key -> 'a
+(** The value, else the default: true for cursor, predict, justify and
+    spell_auto; false for the other flags; "auto"; no topics, no
+    dictionaries. *)
+
+val set : t -> 'a key -> 'a -> unit
+(** As [o.k = x]: a field set the first time comes last. *)
+
+val spell : t -> spell option
 val set_spell : t -> Jstr.t -> unit
-val set_spell_auto : t -> bool -> unit
-val set_spell_langs : t -> Jstr.t list -> unit
-val set_crashes : t -> bool -> unit
-val set_low_power : t -> bool -> unit
-val set_theme : t -> Jstr.t -> unit
-val set_dark_pages : t -> bool -> unit
-val set_open : t -> Jstr.t list -> unit
+(** A mode. *)
+
+val ai : t -> ai option
+(** None if not an object. *)
 
 val set_ai_enabled : ai -> bool -> unit
 val set_ai_provider : ai -> Jstr.t -> unit

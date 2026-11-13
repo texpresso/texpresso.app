@@ -24,7 +24,6 @@ let strings x = if J.is_array x then
   else None
 let obj l = J.obj' l
 let of_strings l = J.array (List.map J.of_jstr l)
-let nullable f = function Some x -> f x | None -> J.null
 
 type ai = {
   mutable enabled : bool option;
@@ -93,49 +92,65 @@ let decode_ai x =
     Some a
   end else None
 
-(* The settings *)
-let clear t k = match Jstr.to_string k with
-  | "cursor" -> t.cursor <- None | "swap" -> t.swap <- None | "vim" -> t.vim <- None | "theme" -> t.theme <- None
-  | "darkPages" -> t.dark_pages <- None | "crashes" -> t.crashes <- None | "lowPower" -> t.low_power <- None
-  | "open" -> t.open_ <- None | "ai" -> t.ai <- None | "predict" -> t.predict <- None | "justify" -> t.justify <- None | "spell" -> t.spell <- None
-  | "spellAuto" -> t.spell_auto <- None | "spellLangs" -> t.spell_langs <- None | _ -> ()
+(* The settings: a key per field, its name in the JSON (and that of its
+   control in the dialog), its default for those who read it, its JSON
+   (nullable: null is a value, None, written null) and its place *)
+type 'a key = {
+  name : string;
+  default : 'a option;
+  nullable : bool;
+  decode : J.t -> 'a option;
+  encode : 'a -> J.t;
+  get : t -> 'a option;
+  put : t -> 'a option -> unit;
+}
+type any = Any : 'a key -> any
 
+let key ?default ?(nullable = false) name decode encode get put = { name; default; nullable; decode; encode; get; put }
+let flag name default get put = key ~default name bool J.of_bool get put
+let string = function x when J.is_string x -> J.string x | _ -> None
+
+let cursor = flag "cursor" true (fun t -> t.cursor) (fun t x -> t.cursor <- x)
+let cursor = { cursor with nullable = true }
+let predict = flag "predict" true (fun t -> t.predict) (fun t x -> t.predict <- x)
+let justify = flag "justify" true (fun t -> t.justify) (fun t x -> t.justify <- x)
+let swap = flag "swap" false (fun t -> t.swap) (fun t x -> t.swap <- x)
+let vim = flag "vim" false (fun t -> t.vim) (fun t x -> t.vim <- x)
+let dark_pages = flag "darkPages" false (fun t -> t.dark_pages) (fun t x -> t.dark_pages <- x)
+let crashes = flag "crashes" false (fun t -> t.crashes) (fun t x -> t.crashes <- x)
+let low_power = flag "lowPower" false (fun t -> t.low_power) (fun t x -> t.low_power <- x)
+let spell_auto = flag "spellAuto" true (fun t -> t.spell_auto) (fun t x -> t.spell_auto <- x)
+let theme = key ~default:(v "auto") "theme" string J.of_jstr (fun t -> t.theme) (fun t x -> t.theme <- x)
+let open_ = key ~default:[] "open" strings of_strings (fun t -> t.open_) (fun t x -> t.open_ <- x)
+let spell_langs = key ~default:[] "spellLangs" strings of_strings (fun t -> t.spell_langs) (fun t x -> t.spell_langs <- x)
+let spell_key =
+  key "spell"
+    (fun x -> if J.is_string x then Option.map (fun s -> Spell_mode s) (J.string x)
+      else Option.map (fun b -> Spell_bool b) (bool x))
+    (function Spell_bool b -> J.of_bool b | Spell_mode m -> J.of_jstr m)
+    (fun t -> t.spell) (fun t x -> t.spell <- x)
+let ai_key = key "ai" decode_ai encode_ai (fun t -> t.ai) (fun t x -> t.ai <- x)
+
+let keys = [ Any cursor; Any swap; Any vim; Any theme; Any dark_pages; Any crashes; Any low_power; Any open_;
+             Any ai_key; Any predict; Any justify; Any spell_key; Any spell_auto; Any spell_langs ]
+let find_key k = List.find_opt (fun (Any key) -> String.equal key.name (Jstr.to_string k)) keys
+
+(* As o.k = x: a value of another type is kept as it is, the field None *)
 let set_field t k x =
-  let some_bool set = match bool x with Some b -> typed t.fields k; set (Some b); true | None -> false in
-  let known = match Jstr.to_string k with
-    | "cursor" when J.equal x J.null -> typed t.fields k; t.cursor <- None; true
-    | "cursor" -> some_bool (fun b -> t.cursor <- b)
-    | "swap" -> some_bool (fun b -> t.swap <- b)
-    | "vim" -> some_bool (fun b -> t.vim <- b)
-    | "darkPages" -> some_bool (fun b -> t.dark_pages <- b)
-    | "crashes" -> some_bool (fun b -> t.crashes <- b)
-    | "lowPower" -> some_bool (fun b -> t.low_power <- b)
-    | "predict" -> some_bool (fun b -> t.predict <- b)
-    | "justify" -> some_bool (fun b -> t.justify <- b)
-    | "spellAuto" -> some_bool (fun b -> t.spell_auto <- b)
-    | "theme" when J.is_string x -> typed t.fields k; t.theme <- J.string x; true
-    | "spell" when J.is_string x -> typed t.fields k; t.spell <- Option.map (fun s -> Spell_mode s) (J.string x); true
-    | "spell" -> (match bool x with Some b -> typed t.fields k; t.spell <- Some (Spell_bool b); true | None -> false)
-    | "open" -> (match strings x with Some l -> typed t.fields k; t.open_ <- Some l; true | None -> false)
-    | "spellLangs" -> (match strings x with Some l -> typed t.fields k; t.spell_langs <- Some l; true | None -> false)
-    | "ai" -> (match decode_ai x with Some a -> typed t.fields k; t.ai <- Some a; true | None -> false)
-    | _ -> false in
-  if not known then begin clear t k; set_other t.fields k x end
+  match find_key k with
+  | Some (Any key) when key.nullable && J.equal x J.null -> typed t.fields k; key.put t None
+  | Some (Any key) ->
+    (match key.decode x with
+     | Some a -> typed t.fields k; key.put t (Some a)
+     | None -> key.put t None; set_other t.fields k x)
+  | None -> set_other t.fields k x
 
 let field t k =
-  let b = J.of_bool in
-  match Jstr.to_string k, t with
-  | "cursor", { cursor; _ } when not (List.exists (fun (k', _) -> Js.Str.equal k k') t.fields.other) -> nullable b cursor
-  | "swap", { swap = Some x; _ } | "vim", { vim = Some x; _ } | "darkPages", { dark_pages = Some x; _ }
-  | "crashes", { crashes = Some x; _ } | "lowPower", { low_power = Some x; _ } | "predict", { predict = Some x; _ }
-  | "justify", { justify = Some x; _ }
-  | "spellAuto", { spell_auto = Some x; _ } -> b x
-  | "theme", { theme = Some x; _ } -> J.of_jstr x
-  | "spell", { spell = Some (Spell_bool x); _ } -> b x
-  | "spell", { spell = Some (Spell_mode x); _ } -> J.of_jstr x
-  | "open", { open_ = Some l; _ } | "spellLangs", { spell_langs = Some l; _ } -> of_strings l
-  | "ai", { ai = Some a; _ } -> encode_ai a
-  | _ -> other t.fields k
+  if List.exists (fun (k', _) -> Js.Str.equal k k') t.fields.other then other t.fields k
+  else match find_key k with
+    | Some (Any key) ->
+      (match key.get t with Some x -> key.encode x | None -> if key.nullable then J.null else J.undefined)
+    | None -> J.undefined
 
 let encode t = obj (List.map (fun k -> k, field t k) t.fields.keys)
 
@@ -164,21 +179,14 @@ let load ~provider =
 
 let save t = Local_storage.set_item key (J.stringify (encode t))
 
-(* Setters: as o.k = x *)
-let set t k f = typed t.fields (v k); f t
-let set_cursor t b = set t "cursor" (fun t -> t.cursor <- Some b)
-let set_predict t b = set t "predict" (fun t -> t.predict <- Some b)
-let set_justify t b = set t "justify" (fun t -> t.justify <- Some b)
-let set_swap t b = set t "swap" (fun t -> t.swap <- Some b)
-let set_vim t b = set t "vim" (fun t -> t.vim <- Some b)
-let set_spell t s = set t "spell" (fun t -> t.spell <- Some (Spell_mode s))
-let set_spell_auto t b = set t "spellAuto" (fun t -> t.spell_auto <- Some b)
-let set_spell_langs t l = set t "spellLangs" (fun t -> t.spell_langs <- Some l)
-let set_crashes t b = set t "crashes" (fun t -> t.crashes <- Some b)
-let set_low_power t b = set t "lowPower" (fun t -> t.low_power <- Some b)
-let set_theme t s = set t "theme" (fun t -> t.theme <- Some s)
-let set_dark_pages t b = set t "darkPages" (fun t -> t.dark_pages <- Some b)
-let set_open t l = set t "open" (fun t -> t.open_ <- Some l)
+(* As o.k = x *)
+let set t key x = typed t.fields (v key.name); key.put t (Some x)
+let find t key = key.get t
+let get t key = match key.get t, key.default with Some x, _ | None, Some x -> x | None, None -> invalid_arg key.name
+let name key = key.name
+let spell t = t.spell
+let set_spell t s = set t spell_key (Spell_mode s)
+let ai t = t.ai
 
 let set_ai a k f = typed a.ai_fields (v k); f a
 let set_ai_enabled a b = set_ai a "enabled" (fun a -> a.enabled <- Some b)
@@ -189,7 +197,7 @@ let set_ai_format a f = set_ai a "format" (fun a -> a.format <- Some f)
 
 let ai_or_new t = match t.ai with
   | Some a -> a
-  | None -> let a = new_ai () in set t "ai" (fun t -> t.ai <- Some a); a
+  | None -> let a = new_ai () in set t ai_key a; a
 
 let ai_json = function Some a -> encode_ai a | None -> J.undefined
 
