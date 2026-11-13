@@ -21,15 +21,11 @@ type rejected = { path : Jstr.t; line : int; deleted : Jstr.t; inserted : Jstr.t
 
 (** The changes under review (extension: the extension of CodeMirror for
     the editor's states, which shows them) *)
-type t = private {
-  hunks : (Jstr.t * hunk list) Dynarray.t;  (** path → hunks, in the order of the files *)
-  mutable rejected : rejected list;  (** (reversed) *)
-  path : unit -> Jstr.t;
-  restore : Jstr.t -> int -> int -> Jstr.t -> int * Jstr.t;
-  remove : Jstr.t -> unit;
-  changed : unit -> unit;
-  mutable extension : Cm.Extension.t;
-}
+type t
+
+val extension : t -> Cm.Extension.t
+(** Its marks in the editor *)
+
 
 val create :
   decoration:Cm.Decoration.api -> view_plugin:Cm.View_plugin.api ->

@@ -78,19 +78,13 @@ type hooks = {
 (** {1 Syncs} *)
 
 (** A sync (read only outside). *)
-type t = private {
-  project : Project.t;
-  link : Sync_link.t;  (** [{ base, prefer, ... }] *)
-  remote : remote;
-  hooks : hooks;
-  mutable timer : int option;
-  mutable due : float;
-  mutable running : bool;
-  mutable again : bool;
-  mutable stopped : bool;
-  mutable on_focus : Brr.Ev.listener option;
-  mutable subscribed : bool;
-}
+type t
+
+val where : t -> Jstr.t
+(** Where its remote is (for messages) *)
+
+val link : t -> Sync_link.t
+
 
 val create : Project.t -> Sync_link.t -> remote -> hooks -> t
 (** [create project link remote hooks] (link: see Project.folder), stopped. *)

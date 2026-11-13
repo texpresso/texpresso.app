@@ -11,20 +11,11 @@ type bytes = Brr.Tarray.uint8
 
 (** A prefetcher: its files are kept for its lifetime (later runs use them
     again). *)
-type t = {
-  download : string -> bool -> bytes option Fut.or_error;
-  jobs : int;
-  mutable active : int;                         (** background downloads running *)
-  queue : string Queue.t;
-  queued : unit Js.Strings.t;
-  files : bytes option Fut.t Js.Strings.t;      (** name → future of the contents *)
-  done_ : bytes Js.Strings.t;                   (** name → contents, once downloaded *)
-  mutable asked : string list;                  (** names asked for and downloading, in order *)
-  mutable on_change : (name:string option -> count:int -> unit) option;
-  (** Called as the downloads in progress change: their count, and the
-      latest name asked for now (None: none). *)
-  mutable idlers : (unit -> unit) list;
-}
+type t
+
+val on_change : t -> (name:string option -> count:int -> unit) -> unit
+(** Called as the downloads in progress change: their count, and the
+    latest name asked for now (None: none). *)
 
 val create : ?jobs:int -> (string -> bool -> bytes option Fut.or_error) -> t
 (** [create ~jobs download]: [download name background], a future of the
@@ -37,14 +28,8 @@ val want : t -> string list -> unit
 val get : t -> string -> bytes option Fut.t
 (** The contents (None: missing), now (in the foreground). *)
 
-val ready : t -> string -> bytes option
-(** The contents, if downloaded already. *)
-
 val put : t -> string -> bytes -> unit
 (** Contents obtained elsewhere (synchronous downloads). *)
-
-val idle : t -> unit Fut.t
-(** Determined once no background download is left. *)
 
 (** {1 Fetches} *)
 
@@ -56,16 +41,9 @@ val startup_delays : int list
 (** Longer ones, for what the engine cannot start without (its list, format
     and wasm), over an unstable connection. *)
 
-val retryable : int -> bool
-(** Whether a failure of this HTTP status is tried again. *)
-
 val retry_url : string -> int -> string
 (** The address of an attempt (after the first: another address, which no
     cache has). *)
-
-val forget : string -> unit
-(** A copy that failed its check: out of the service worker's cache (see
-    sw.js). *)
 
 (** A fetch: the contents (None when missing), and why it failed. *)
 type fetched = { data : bytes option; detail : string option }

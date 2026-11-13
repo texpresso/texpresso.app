@@ -14,27 +14,16 @@ type t = {
   done_ : bytes Js.Strings.t;                   (* name → contents, once downloaded *)
   mutable asked : string list;                  (* names asked for and downloading, in order *)
   mutable on_change : (name:string option -> count:int -> unit) option;
-  mutable idlers : (unit -> unit) list;
 }
 
 let create ?(jobs = 8) download =
   { download; jobs; active = 0; queue = Queue.create (); queued = Js.Strings.create 64;
-    files = Js.Strings.create 256; done_ = Js.Strings.create 256; asked = []; on_change = None; idlers = [] }
+    files = Js.Strings.create 256; done_ = Js.Strings.create 256; asked = []; on_change = None }
 
-let idle t =
-  if t.active = 0 && Queue.is_empty t.queue then Fut.return ()
-  else begin
-    let fut, resolve = Fut.create () in
-    t.idlers <- t.idlers @ [resolve];
-    fut
-  end
+
+let on_change t f = t.on_change <- Some f
 
 let changed t =
-  if t.active = 0 && Queue.is_empty t.queue then begin
-    let idlers = t.idlers in
-    t.idlers <- [];
-    List.iter (fun resolve -> resolve ()) idlers
-  end;
   match t.on_change with
   | None -> ()
   | Some f ->
@@ -109,8 +98,6 @@ let get t name : bytes option Fut.t =
             Js.Strings.remove t.files name;
             Fut.map finally (foreground ()))
     | None -> Fut.map finally (foreground ())
-
-let ready t name = Js.Strings.find_opt t.done_ name
 
 (* Contents obtained elsewhere (synchronous downloads) *)
 let put t name data =

@@ -37,8 +37,8 @@ type plugin = {
 }
 
 let authorship ytext (shared : Collab.shared) enabled =
-  let authors () = shared.authors in
-  let awareness = shared.sawareness in
+  let authors () = Collab.authors shared in
+  let awareness = (Collab.awareness shared) in
   let build p view =
     p.known <- Collab_protocol.Client_users.size (authors ());
     let decoration = Cm.Decoration.default () in

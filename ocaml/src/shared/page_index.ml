@@ -14,7 +14,6 @@ let create ~viewer ~text_of ~clock ~files ~calls () =
     cache = Js.Ints.create 64; now = Js.Ints.create 64 }
 
 let set_tags t tags = t.tags <- Some tags; t.version <- (-1, -1, -1)
-let tags t = t.tags
 let text_of t = t.text_of
 
 let index t =

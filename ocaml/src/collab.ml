@@ -721,3 +721,8 @@ let create project (share : Share.t) ~is_open ~signaling ~ice_servers ~on_peers 
        | _ -> ());
       others_kept := kept));
   t
+
+let doc sh = sh.sdoc
+let awareness sh = sh.sawareness
+let authors sh = sh.authors
+let share sh = sh.share

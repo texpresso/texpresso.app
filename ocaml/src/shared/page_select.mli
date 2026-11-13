@@ -22,9 +22,6 @@ type item =
 val edit_items : Page_editor.t -> item list
 (** Cut, copy, paste, undo, redo, select all *)
 
-val mod_ : string
-(** The modifier key shown in menus: "⌘" or "Ctrl+" *)
-
 type t
 
 val create :
@@ -36,9 +33,6 @@ val create :
     before its edits (the engine has not taken them yet), the mark stays;
     pending: the engine works, a place not exact yet stays; on_mark: the
     page and the kind (caret, selection) of the mark placed, or None. *)
-
-val point_at : t -> float -> float -> (int * float * float) option
-(** The page and the place there (bp) of a point of the viewport *)
 
 val go_to_source : t -> int * float * float -> unit
 (** The source of a point of the pages (page, x, y in bp), in the editor *)

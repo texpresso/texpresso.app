@@ -24,12 +24,6 @@ val run_key : string list -> bool
 val selected_text : unit -> Jstr.t
 (** The text selected in the editor *)
 
-val editing : (string * (unit -> unit)) list
-(** Editing from the preview, forwarded to the editor: cut, copy, paste,
-    undo, redo, selectAll. Undo, redo and select all run what the editor
-    binds to their keys: its history, or that of Yjs for a shared file
-    (which undoes only the local changes). *)
-
 val edit : string -> unit -> unit
 (** The action of {!editing} of this name (Not_found if none) *)
 

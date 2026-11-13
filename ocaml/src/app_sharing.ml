@@ -128,7 +128,7 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
       ~on_engine:(fun name ->
           run (fun () -> App_projects.use_engine name (why (engine_title name)))) in
   set_shared (Some sh);
-  ignore (Yjs.Awareness.on_change sh.sawareness render_share);
+  ignore (Yjs.Awareness.on_change (Collab.awareness sh) render_share);
   let* () = Fut_result.guard (fun () -> Collab.start sh ~seed) in
   Collab.connect sh;
   ok ()

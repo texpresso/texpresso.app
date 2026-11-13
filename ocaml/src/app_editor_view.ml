@@ -9,7 +9,7 @@ let key k run = Cm.Keymap.binding k (fun _ -> run ())
 let common = lazy (
   let review = Option.get !App_assistance.review in
   [ Cm.Compartment.of_ (Lazy.force editor_theme) (Cm.Extension.list []);
-    review.extension;
+    Review.extension review;
     (* (before the keys of vim, which move by pages too) *)
     Cm.Extension.highest (Cm.Keymap.of_ [ key "PageDown" (fun () -> App_slides.slide_page 1);
                                           key "PageUp" (fun () -> App_slides.slide_page (-1)) ]);
@@ -66,7 +66,7 @@ let state_of path =
       | Some sh, Some ytext ->
         Cm.State.create ~doc:(Yjs.Text.to_jstr ytext) (Cm.Extension.list (
             Cm.Extension.export "collabSetup"
-            :: Cm.Setup.y_collab ytext sh.sawareness ~undo_manager:(Collab.undo_manager sh path)
+            :: Cm.Setup.y_collab ytext (Collab.awareness sh) ~undo_manager:(Collab.undo_manager sh path)
             :: Authors.authorship ytext sh (fun () -> !App_sharing.show_authors)
             :: Lazy.force common))
       | _ ->

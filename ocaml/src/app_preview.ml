@@ -180,7 +180,7 @@ let page_colors () =
 
 let setup () =
   let page_report = ref None in
-  bundle_files.on_change <- Some (fun ~name ~count ->
+  Prefetch.on_change bundle_files (fun ~name ~count ->
       page_downloads.name <- name;
       page_downloads.count <- count;
       if Option.is_none !page_report then

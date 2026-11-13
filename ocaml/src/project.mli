@@ -228,12 +228,6 @@ val folder : Jstr.t -> Idb.value option Fut.or_error
 
 val set_folder : Jstr.t -> Idb.value option -> unit Fut.or_error
 
-val outputs : Jstr.t -> Idb.value option Fut.or_error
-(** Files written by TeX kept across sessions (the outputs pane):
-    [{ keep: { path: bool }, files: { path: bytes } }], if any. *)
-
-val set_outputs : Jstr.t -> Idb.value option -> unit Fut.or_error
-
 (** Those files: path → kept or not (as chosen; else by extension), path
     → bytes kept, path → the bytes of the project's file they were written
     over (TeX's version newer than it). *)

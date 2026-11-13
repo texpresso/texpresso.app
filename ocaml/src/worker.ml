@@ -576,7 +576,7 @@ let main bundles default_bundle =
       report_timer := Some (Brr.G.set_timeout ~ms:report_ms (fun () ->
           report_timer := None;
           post (downloads !reported))) in
-  prefetcher.on_change <- Some report_downloads;
+  Prefetch.on_change prefetcher report_downloads;
 
   let deps : string list Js.Strings.t ref = ref (Js.Strings.create 1) in
   let prefetch_list files =

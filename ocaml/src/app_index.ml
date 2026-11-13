@@ -23,7 +23,6 @@ let text_of (path : Jstr.t) : Tarray.uint8 option =
 (* The tags and the glyphs of the preview (page_index.ml) *)
 let index = Page_index.create ~viewer ~text_of ~clock:clock_out ~files:files_out ~calls:calls_out ()
 let tag_index () = Page_index.index index
-let current_glyphs () = Page_index.current_glyphs index
 let page_glyphs i = Page_index.page_glyphs index i
 let drawn_glyphs i page = Page_index.drawn_glyphs index i page
 let pages_showing path line0 line1 = Page_index.pages_showing index path line0 line1

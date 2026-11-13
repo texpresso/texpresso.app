@@ -37,13 +37,13 @@ let shown () =
 
 (* A message: { id, at, uid, user: { name, color }, text, place } *)
 let uid m = J.text (J.get m "uid")
-let me_in sh m = Js.Str.equal (uid m) (Collab.member_id sh.Collab.share)
+let me_in sh m = Js.Str.equal (uid m) (Collab.member_id (Collab.share sh))
 let messages c = Yjs.Json_array.to_list c.messages
 let at m = J.as_float (J.get m "at")
 
 (* Read up to: the time of the last message seen in this browser, per room
    (messages loaded again from the browser's copy are not new) *)
-let read_key c = "texpresso.chat.read." ^ Jstr.to_string c.sh.share.room
+let read_key c = "texpresso.chat.read." ^ Jstr.to_string (Collab.share c.sh).room
 let read_upto c = match Local_storage.get_item (read_key c) with Some s -> Js.number s | None -> 0.
 let is_new c m = not (me_in c.sh m) && at m > read_upto c
 let unread c = List.length (List.filter (is_new c) (messages c))
@@ -121,7 +121,7 @@ let place_here () =
 let resolve c place =
   let abs k =
     let json = J.get place k in
-    if J.is_none json then None else Yjs.Relative_position.index c.sh.sdoc json in
+    if J.is_none json then None else Yjs.Relative_position.index (Collab.doc c.sh) json in
   match abs "from", abs "to" with
   | Some from, Some to_ -> Some (from, Int.max from to_)
   | Some from, None -> Some (from, from)
@@ -217,11 +217,11 @@ let send text =
     let user = Collab.get_user () in
     let m = J.obj [
         "id", J.of_jstr (Collab_protocol.random_uuid ());
-        "at", J.of_float (now ()); "uid", J.of_jstr (Collab.member_id c.sh.share);
+        "at", J.of_float (now ()); "uid", J.of_jstr (Collab.member_id (Collab.share c.sh));
         "user", J.obj [ "name", J.of_jstr (Collab_protocol.User.name user); "color", J.of_jstr (Collab_protocol.User.color user) ];
         "text", J.of_jstr text;
         "place", (match !attached with Some p -> p | None -> J.null) ] in
-    Yjs.Doc.transact c.sh.sdoc (fun () ->
+    Yjs.Doc.transact (Collab.doc c.sh) (fun () ->
         Yjs.Json_array.push c.messages [ m ];
         let n = Yjs.Json_array.length c.messages in
         if n > max_messages then Yjs.Json_array.delete c.messages 0 (n - max_messages));
@@ -250,16 +250,16 @@ let changed () =
   (match !current with
    | Some c when (match sh with Some s -> s != c.sh | None -> true) ->
      Yjs.Json_array.unobserve c.messages c.observer;
-     Yjs.Awareness.off_change c.sh.sawareness c.on_users;
+     Yjs.Awareness.off_change (Collab.awareness c.sh) c.on_users;
      current := None
    | _ -> ());
   (match sh, !current with
    | Some sh, None ->
-     let messages = Yjs.Json_array.get sh.sdoc "chat" in
+     let messages = Yjs.Json_array.get (Collab.doc sh) "chat" in
      let observer = Yjs.Json_array.observe messages (fun ~local ~added ->
          Option.iter (fun c -> arrived c ~local ~added) !current; render (); show_unread ()) in
      (* (someone renamed: their messages too) *)
-     let on_users = Yjs.Awareness.on_change sh.sawareness (fun () ->
+     let on_users = Yjs.Awareness.on_change (Collab.awareness sh) (fun () ->
          Option.iter (fun c -> if names_of (people c) <> !names_shown then render ()) !current) in
      current := Some { sh; messages; observer; on_users }
    | _ -> ());
