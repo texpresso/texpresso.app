@@ -323,7 +323,7 @@ let setup () =
          | _ -> ());
         let text = not (Jstr.is_empty (App_tags.selected_text ())) and read_only = Cm.state_read_only (Cm.View.state ed) in
         let run action () = Cm.View.focus ed; App_tags.edit action () in
-        App_files.open_file_menu
+        Context_menu.open_
           ([ Some ((if text then "Send the selection to the chat" else "Send this place to the chat"), send_place); None ]
            @ (if text && not read_only then [ Some ("Cut", run "cut") ] else [])
            @ (if text then [ Some ("Copy", run "copy") ] else [])

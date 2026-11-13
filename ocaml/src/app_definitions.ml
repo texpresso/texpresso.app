@@ -239,7 +239,7 @@ let setup () =
             Fut.await (first (hint_at state (Hints.hint_target_at state at)) timeout) (function
               | Error _ -> ()
               | Ok hint ->
-                App_files.open_file_menu
+                Context_menu.open_
                   ([ Some ("Go to the definition of " ^ cs, fun () -> ignore (go_to_definition (Some at))) ]
                    @ (match hint with
                       | Some { Hints.package = Some pkg; _ } ->

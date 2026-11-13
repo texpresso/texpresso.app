@@ -13,10 +13,6 @@ val render_files : unit -> unit
 val open_dirs_of : Jstr.t -> unit
 (** The folders of a path opened (it is shown) *)
 
-val open_file_menu : (string * (unit -> unit)) option list -> float -> float -> unit
-(** A menu at a point of the page (client coordinates): its items, title
-    and action, None for a separator *)
-
 val replace_example : bool ref
 (** The upload replaces the example of a new project (see the welcome) *)
 
