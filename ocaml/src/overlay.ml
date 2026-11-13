@@ -82,6 +82,7 @@ type t = {
   head : unit -> int; (* the place of the caret *)
   version_of : Brr.Tarray.uint8 -> int option; (* the version of the texts of an output *)
   enabled : unit -> bool; (* whether to show the edits (the settings) *)
+  justify : unit -> bool; (* whether a line edited keeps its width *)
   files : file Js.Tbl.t;
   records : record Js.Ints.t; (* page index → *)
   texts : (Cm.Text.t, text) Weak_map.t; (* Text → text *)
@@ -90,8 +91,8 @@ type t = {
   last : Xdv.result Js.Ints.t; (* page index → its layout drawn last, of the output *)
 }
 
-let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled =
-  { preview; viewer; tags; path; doc; head; version_of; enabled; files = Js.Tbl.create 16; records = Js.Ints.create 16;
+let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled ~justify =
+  { preview; viewer; tags; path; doc; head; version_of; enabled; justify; files = Js.Tbl.create 16; records = Js.Ints.create 16;
     texts = Weak_map.create (); fonts = Fonts.Defs.create 16; shown = None; last = Js.Ints.create 4 }
 
 let file t path doc =
@@ -355,9 +356,75 @@ type place = {
   mutable glyph : int array; (* (word) the glyph of each character, or -1 *)
   mutable kept : int array; (* (not word) the glyph kept of each character (its pos), or -1 *)
   mutable ins : int; (* (not word) where the operations of the characters go *)
+  mutable delta : int; (* how much wider the place is now, in DVI units *)
 }
 
 type edit = Not_here | Cannot | Override of shown
+
+(* The lines of the places edited kept as wide as they were, as if TeX
+   broke the lines at the same places: the spaces between the words of
+   the line (glyphs with a space before the second in the text, base)
+   stretched or shrunk by moves before the words after them (cuts). A
+   line is justified if others of the page end where it ends (not the
+   last of a paragraph, nor ragged). Stretched, spaces grow with their
+   width; shrunk, down to two thirds of the font's space at most (TeX's
+   shrink of a space): the line overflows beyond. *)
+let justify t (record : record) base s (edited : place list) cuts =
+  let bytes = base.tbytes in
+  let len = Brr.Tarray.length bytes in
+  let glyphs = record.glyphs in
+  let on y g = Float.abs (g.baseline -. y) < 0.5 in
+  let ends = Floats.create 64 in
+  Array.iter (fun g ->
+      let key = round (g.baseline *. 2.) in
+      Floats.replace ends key (Float.max g.x1 (Option.value ~default:neg_infinity (Floats.find_opt ends key))))
+    glyphs;
+  let rec lines = function
+    | [] -> ()
+    | p :: _ as ps ->
+      let y = p.glyphs.(0).baseline in
+      let here, rest = List.partition (fun q -> on y q.glyphs.(0)) ps in
+      let d = List.fold_left (fun d q -> d + q.delta) 0 here in
+      let line = List.filter (on y) (Array.to_list glyphs) in
+      let line_end = List.fold_left (fun e g -> Float.max e g.x1) neg_infinity line in
+      let others = Floats.fold (fun key e n ->
+          if Float.abs (key /. 2. -. y) >= 0.5 && Float.abs (e -. line_end) < 0.5 then n + 1 else n) ends 0 in
+      let place_of g = List.find_opt (fun q -> Array.exists (fun x -> x == g) q.glyphs) here in
+      let gaps =
+        let rec go acc = function
+          | u :: (w :: _ as more) ->
+            let space = u.off >= 0 && w.off > u.off && w.off - 1 < len
+                        && (let c = Js.byte bytes (w.off - 1) in c = 32 || c = 10 || c = 13 || c = 9) in
+            let start = not w.tagged.word || w.tagged.index = 0 in
+            let free = match place_of w with
+              | None -> true
+              | Some q -> q.glyphs.(0) == w && not (match place_of u with Some q' -> q' == q | None -> false) in
+            let gap = (w.x0 -. u.x1) /. s in
+            go (if space && start && free && gap > 0. then (w, gap) :: acc else acc) more
+          | _ -> List.rev acc in
+        go [] line in
+      if d <> 0 && others >= 2 && gaps <> [] then begin
+        let room (w, gap) =
+          if d < 0 then gap
+          else match font t w.dfont with
+            | Some f -> Float.max 0. (gap -. f.space *. 2. /. 3.)
+            | None -> 0. in
+        let total = List.fold_left (fun a x -> a +. room x) 0. gaps in
+        if total > 0. then begin
+          let take = if d < 0 then float d else Float.min (float d) total in
+          let sum = ref 0. and emitted = ref 0 in
+          List.iter (fun ((w, _) as x) ->
+              sum := !sum -. take *. room x /. total;
+              let k = int_of_float (round !sum) - !emitted in
+              if k <> 0 then begin
+                cuts := (w.pos, w.pos, right4 :: s32 k) :: !cuts;
+                emitted := !emitted + k
+              end)
+            gaps
+        end
+      end;
+      lines rest in
+  lines edited
 
 exception Cannot_edit
 
@@ -415,7 +482,7 @@ and edit t index record base_doc changes now =
         match !places with
         | last :: _ when !a <= last.b -> last.b <- Int.max last.b !b
         | _ -> places := { a = !a; b = !b; na = 0; nb = 0; glyphs = [||]; chars = [||]; word = false;
-                           starts = [||]; nops = 0; glyph = [||]; kept = [||]; ins = 0 } :: !places);
+                           starts = [||]; nops = 0; glyph = [||]; kept = [||]; ins = 0; delta = 0 } :: !places);
     let places = List.rev !places in
     let s = Xdv.unit_in_bp record.rdoc in
     let cuts = ref [] and edited = ref [] in
@@ -529,7 +596,8 @@ and edit t index record base_doc changes now =
               Array.iter (fun x -> cuts := (x.pos, x.dend, []) :: !cuts) g;
               cuts := (g0.pos, g0.pos, List.rev !ops) :: !cuts;
               p.ins <- g0.pos;
-              p.nops <- !count
+              p.nops <- !count;
+              p.delta <- Array.fold_left (fun w ch -> w + ch.cadvance) 0 chars - int_of_float (round extent)
             end else begin
               (* the operations of the words: all their glyphs replaced *)
               let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
@@ -548,7 +616,8 @@ and edit t index record base_doc changes now =
               let dx = List.rev !dx in
               let bytes = write_glyphs !x dx (List.map (fun _ -> 0) dx) (List.rev !ids) in
               let bytes = if rest <> 0. && not (Float.is_nan rest) then bytes @ (right4 :: s32 (- (int_of_float rest))) else bytes in
-              List.iteri (fun i w -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words
+              List.iteri (fun i w -> cuts := (w.gpos, w.gend, if i > 0 then [] else bytes) :: !cuts) words;
+              p.delta <- !x - int_of_float (round extent)
             end;
           end else begin
             (* where things are, in DVI units from the first glyph *)
@@ -599,6 +668,7 @@ and edit t index record base_doc changes now =
                 add (rel x + delta) (dy_of x) x.tagged.code
               done;
               p.glyph <- glyph;
+              p.delta <- delta;
               let bytes = write_glyphs (extent_i + delta) (List.rev !dx) (List.rev !dy) (List.rev !ids) in
               let rest = round (extent -. float (List.fold_left (fun w op -> w + op.gwidth) 0 words)) in
               let bytes = if rest <> 0. && not (Float.is_nan rest) then bytes @ (right4 :: s32 (- (int_of_float rest))) else bytes in
@@ -628,21 +698,24 @@ and edit t index record base_doc changes now =
                   emit (right4 :: s32 a); w := !w + a
                 end else begin emit (set_char ch.ccode); w := !w + ch.cadvance end
               done;
-              (* (after: the suffix where the change ends) *)
-              let back = x_ins - x_mid - kept_moves in
+              (* (after: the suffix where the change ends, past the moves
+                 kept among the glyphs cut) *)
+              let back = if Array.length mid > 0 then - kept_moves else 0 in
               if back <> 0 then emit (right4 :: s32 back);
               Array.iter (fun x -> cuts := (x.pos, x.dend, []) :: !cuts) mid;
               cuts := (ins, ins, List.rev !ops) :: !cuts;
               p.starts <- starts;
               p.kept <- kept;
               p.ins <- ins;
-              p.nops <- !count
+              p.nops <- !count;
+              p.delta <- x_mid + !w - x_suffix
             end
           end;
           edited := p :: !edited
         end)
       places;
     let edited = List.rev !edited in
+    if t.justify () then justify t record base s edited cuts;
     if List.is_empty edited then Not_here
     else begin
       (* The page edited *)

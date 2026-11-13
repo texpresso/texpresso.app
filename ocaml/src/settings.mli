@@ -34,6 +34,7 @@ type t = private {
   mutable open_ : Jstr.t list option;  (** the topics open in the dialog *)
   mutable ai : ai option;
   mutable predict : bool option;    (** typing shown at the cursor (None: not set) *)
+  mutable justify : bool option;    (** typing shown keeps the width of its line (None: not set) *)
   mutable spell : spell option;
   mutable spell_auto : bool option; (** the languages of the document *)
   mutable spell_langs : Jstr.t list option;  (** the dictionaries chosen *)
@@ -62,6 +63,7 @@ val ai_json : ai option -> Json_value.t
 
 val set_cursor : t -> bool -> unit
 val set_predict : t -> bool -> unit
+val set_justify : t -> bool -> unit
 val set_swap : t -> bool -> unit
 val set_vim : t -> bool -> unit
 val set_spell : t -> Jstr.t -> unit

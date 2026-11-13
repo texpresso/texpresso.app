@@ -228,7 +228,8 @@ let setup () =
       ~head:(fun () -> Cm.Selection.head (Cm.Selection.main (Cm.State.selection (editor_state ()))))
       ~version_of:(fun bytes ->
           Weak_map.find_opt text_version_of bytes)
-      ~enabled:(fun () -> Option.value ~default:true (settings ()).predict) in
+      ~enabled:(fun () -> Option.value ~default:true (settings ()).predict)
+      ~justify:(fun () -> Option.value ~default:true (settings ()).justify) in
   the_overlay := Some overlay;
   (match (project ()).meta.zoom with
    | Some (Zoom_name s) when not (Jstr.is_empty s) -> Preview.set_mode preview (zoom_mode (Zoom_name s))

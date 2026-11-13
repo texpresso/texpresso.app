@@ -570,7 +570,12 @@ once; most are also in the <span class="ui">View</span> menu.</p>
   <tr><td>Show the cursor in the preview</td><td>Shows your cursor (or selection) in the pages,
     and scrolls to keep it on screen. On by default.</td></tr>
   <tr><td>Show typing immediately</td><td>What you type shows in the pages at once, before TeX
-    catches up (without kerning, until it does). On by default, with the cursor shown.</td></tr>
+    catches up (the letters around it keep their kerning, the new ones have none until it does).
+    On by default, with the cursor shown.</td></tr>
+  <tr><td>Keep the width of the line</td><td>With typing shown: the spaces of the line stretch or
+    shrink so that it keeps its width, as if TeX broke the lines at the same places (as far as
+    its spaces can shrink: beyond, the line overflows). Off: the rest of the line moves. On by
+    default.</td></tr>
   <tr><td>Preview on the left</td><td>Swaps the editor and the preview.</td></tr>
   <tr><td>Spelling</td><td>Not checked; by the browser (the default); or by TeXpresso, in the
     languages of the document and those ticked. The text of the LaTeX sources and the plain text
