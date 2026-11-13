@@ -14,12 +14,9 @@ val enable_ai : unit -> unit
 val show_settings : string option -> unit
 (** The dialog, a topic open (its name) *)
 
-(** The value of a setting: of a checkbox, or of a field or radio button *)
-type value = Checked of bool | Value of Jstr.t
-
-val change_setting : string -> value -> unit
-(** A setting (name, value) changed elsewhere (the main menu): as from the
-    form *)
+val set : 'a Settings.key -> 'a -> unit
+(** A setting changed elsewhere (the main menu): kept, shown in the dialog,
+    applied. *)
 
 val change_bundle : Jstr.t -> unit Fut.or_error
 (** The project on another bundle (its name), if the user confirms: the

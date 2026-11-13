@@ -3,7 +3,6 @@
 open Brr
 open App
 
-let click id () = El.click (el id)
 let shown id = not (El.prop El.Prop.hidden (el id))
 let disabled id = El.prop (El.Prop.bool (v "disabled")) (el id)
 let pressed id = match El.at (v "aria-pressed") (el id) with Some p -> Js.Str.equal p (v "true") | None -> false
@@ -15,8 +14,6 @@ let item' ?action ?checked ?(radio = false) label =
 
 let flag = Option.value ~default:false
 let ai_enabled () = match Settings.ai (settings ()) with Some ai -> flag ai.enabled | None -> false
-let change_setting = App_settings.change_setting
-let change_bool name b = change_setting name (App_settings.Checked b)
 
 let menus () =
   let platform = App_tags.platform and mod_ = App_tags.mod_ in
@@ -25,20 +22,21 @@ let menus () =
   (* (the projects, this one's sharing and settings: in the dialog of the
      projects, as from the project's name) *)
   let file_menu () = [
-    item "New file…" ~action:(click "new-file");
+    item "New file…" ~action:App_files.new_file;
     item "New folder…" ~action:App_files.new_folder;
-    item "Upload files…" ~action:(click "upload");
-    item "Upload a folder…" ~action:(click "upload-folder");
-    item "Export PDF" ~action:(click "export-pdf") ~disabled:(disabled "export-pdf");
-    item "Download as .zip" ~action:(click "download");
+    item "Upload files…" ~action:App_files.upload;
+    item "Upload a folder…" ~action:App_files.upload_folder;
+    item "Export PDF" ~action:(fun () -> ignore (App_compile.export_pdf ())) ~disabled:(disabled "export-pdf");
+    item "Download as .zip" ~action:(fun () -> ignore (App_files.download_project ()));
     Menubar.Separator;
     (* (as This project says them: Synced with) *)
     item "Sync with" ~hidden:(not (List.exists shown [ "link-folder"; "link-dropbox"; "link-github" ]))
-      ~submenu:(List.map (fun (id, label) -> item label ~action:(click id) ~hidden:(not (shown id)) ~checked:(pressed id))
-                  [ "link-folder", "A folder…"; "link-dropbox", "Dropbox…"; "link-github", "GitHub…" ]);
+      ~submenu:(List.map (fun (id, label, action) -> item label ~action ~hidden:(not (shown id)) ~checked:(pressed id))
+                  [ "link-folder", "A folder…", App_folder.link_folder; "link-dropbox", "Dropbox…", App_folder.link_dropbox;
+                    "link-github", "GitHub…", (fun () -> ignore (App_github.link_clicked ())) ]);
     Menubar.Separator;
     item "Projects…" ~action:App_projects.show;
-    item "Settings…" ~action:(click "settings");
+    item "Settings…" ~action:(fun () -> App_settings.show_settings None);
   ] in
   let edit_menu () =
     let off = not (App_tags.editable ()) in
@@ -92,23 +90,23 @@ let menus () =
           ~action:(fun () -> if wide then App_layout.set_panes "window" else App_layout.set_view "window");
         item "Preview only" ~radio:true ~checked:(panes "pdf" && not !preview_detached) ~hidden:(not wide)
           ~action:(fun () -> App_layout.set_panes "pdf") ];
-      item "Preview on the left" ~checked:(swap ()) ~action:(fun () -> change_bool "swap" (not (swap ())));
-      item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:(click "toggle-bottom");
+      item "Preview on the left" ~checked:(swap ()) ~action:(fun () -> App_settings.set Settings.swap (not (swap ())));
+      item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:App_engine.toggle_bottom;
       item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> open_panel "ai");
       Menubar.Separator;
       (* the preview *)
-      item "Zoom" ~submenu:[ item "Zoom in" ~action:(click "zoom-in");
-                             item "Zoom out" ~action:(click "zoom-out");
+      item "Zoom" ~submenu:[ item "Zoom in" ~action:(fun () -> Preview.zoom_step (preview ()) 1.);
+                             item "Zoom out" ~action:(fun () -> Preview.zoom_step (preview ()) (-1.));
                              item "Fit width" ~action:(set_zoom "fit-width");
                              item "Fit page" ~action:(set_zoom "fit-page") ];
-      item "Slides (one at a time)" ~checked:(pressed "slides") ~action:(click "slides");
-      item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> change_bool "cursor" (not (cursor ())));
+      item "Slides (one at a time)" ~checked:!App_slides.slides ~action:App_slides.toggle;
+      item "The cursor in the preview" ~checked:(cursor ()) ~action:(fun () -> App_settings.set Settings.cursor (not (cursor ())));
       Menubar.Separator;
       item "Theme" ~submenu:(List.map (fun (value, label) ->
-          item label ~radio:true ~checked:(Js.Str.equal theme (v value)) ~action:(fun () -> change_setting "theme" (App_settings.Value (v value))))
+          item label ~radio:true ~checked:(Js.Str.equal theme (v value)) ~action:(fun () -> App_settings.set Settings.theme (v value)))
           [ "auto", "Auto (as the system)"; "light", "Light"; "dark", "Dark" ]);
       item "Theme applies to the preview" ~checked:(dark_pages ())
-        ~action:(fun () -> change_bool "darkPages" (not (dark_pages ()))) ] in
+        ~action:(fun () -> App_settings.set Settings.dark_pages (not (dark_pages ()))) ] in
   let document_menu () =
     let main = el "main" in
     let options = Dom.query_all main "option" in
@@ -119,8 +117,8 @@ let menus () =
           item' (El.prop (El.Prop.jstr (v "textContent")) o) ~radio:true
             ~checked:(Js.Str.equal (value ()) (El.prop El.Prop.value main))
             ~action:(fun () ->
-                El.set_prop El.Prop.value (value ()) main;
-                ignore (Ev.dispatch (Ev.create ~init:(Ev.init ~bubbles:true ()) Ev.change) (El.as_target main))))
+                let path = value () in
+                Project.set_main (project ()) (if Jstr.is_empty path then None else Some path)))
           options);
       item "Engine" ~submenu:(App_engine.items ());
       item "TeX Live" ~submenu:(List.map (fun (b : Engine_messages.bundle) ->
@@ -128,7 +126,7 @@ let menus () =
           item' (v b.title) ~radio:true ~checked:same
             ~action:(fun () -> if not same then ignore (App_settings.change_bundle (v b.name)))) bundles);
       Menubar.Separator;
-      item "Rebuild from scratch" ~action:(click "run") ~disabled:(disabled "run") ] in
+      item "Rebuild from scratch" ~action:App_compile.rebuild ~disabled:(disabled "run") ] in
   [ { Menubar.label = v "File"; title = None; items = file_menu };
     { label = v "Edit"; title = None; items = edit_menu };
     { label = v "View"; title = None; items = view_menu };
@@ -138,10 +136,10 @@ let setup () =
   (* + in the bar of the files: what adds files *)
   ignore (Menubar.create ~f10:false (el "add-menu")
             [ { label = v "+"; title = Some (v "Add: a new file or folder, or files from this device");
-                items = (fun () -> [ item "New file…" ~action:(click "new-file");
+                items = (fun () -> [ item "New file…" ~action:App_files.new_file;
                                      item "New folder…" ~action:App_files.new_folder;
-                                     item "Upload files…" ~action:(click "upload");
-                                     item "Upload a folder…" ~action:(click "upload-folder") ]) } ]);
+                                     item "Upload files…" ~action:App_files.upload;
+                                     item "Upload a folder…" ~action:App_files.upload_folder ]) } ]);
   (* (the manual: the ? at the right, with the version) *)
   if Config.has_version () then
     El.set_prop El.Prop.title (Jstr.concat [ v "Manual (TeXpresso "; Config.version (); v ")" ]) (el "help");

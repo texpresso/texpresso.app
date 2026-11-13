@@ -23,4 +23,7 @@ val first_error : unit -> Jstr.t option
 (** The message of the first error of the problems, and where:
     "... (file, line n)" *)
 
+val toggle_bottom : unit -> unit
+(** The problems and outputs below, shown or collapsed. *)
+
 val setup : unit -> unit

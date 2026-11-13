@@ -28,4 +28,7 @@ val slide_page : int -> bool
 (** The slide so many before or after the one shown (whether slides are
     on) *)
 
+val toggle : unit -> unit
+(** Slides (one page at a time), or all the pages. *)
+
 val setup : unit -> unit

@@ -585,3 +585,8 @@ let () =
   hooks.send_view <- send_view;
   hooks.drawn_page <- drawn_page;
   hooks.ask_engine <- ask
+
+(* Start again: the auxiliary files of the run are forgotten *)
+let rebuild () =
+  need_restart := true;
+  ignore (compile ())
