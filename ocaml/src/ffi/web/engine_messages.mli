@@ -61,7 +61,8 @@ type message =
   | Files of { put : (string * contents) list; remove : string list; version : int option }
       (** [{ cmd: 'files', put: { path: string | Uint8Array }, remove: [path], version }] *)
   | Patch of { path : string; edits : edit list; version : int option }
-      (** [{ cmd: 'patch', path, edits, version }] (version: of the texts with it) *)
+      (** [{ cmd: 'patch', path, edits, version }] (version: of the texts with
+          it), the buffers of the bytes transferred *)
   | Cursor of { path : string; offset : int }
       (** [{ cmd: 'cursor', path, offset }] (offset in bytes) *)
   | Start of { id : id; name : string; seeds : (string * Brr.Tarray.uint8) list }
@@ -128,9 +129,15 @@ module Page : sig
       paths of Files, Start: as keys of objects, the files in this
       order.) *)
 
-  (** A question to the engine (see QUERY in complete.ml): its kind, the
-      place, an argument and a flag (left out when None). *)
-  type question = { kind : int; path : Jstr.t; line : int; column : int; arg : Jstr.t option; flag : int option }
+  (** The kinds of questions to the engine (tex_query in rmain.c) *)
+  type kind = Complete | Prefix | Environments | Definition | Trace
+
+  val kind_of_number : int -> kind
+  (** Its number for tex_query (Invalid_argument if none) *)
+
+  (** A question to the engine (see complete.ml): its kind, the place, an
+      argument and a flag ("" and 0 when None). *)
+  type question = { kind : kind; path : Jstr.t; line : int; column : int; arg : Jstr.t option; flag : int option }
 
   val ask : Brr_webworkers.Worker.t -> qid:int -> question -> unit
   (** [{ cmd: 'query', qid, kind, path, line, column, arg, flag }] posted. *)

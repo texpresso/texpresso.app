@@ -11,8 +11,6 @@ let text = Json_value.text
 let opt' o k = if Json_value.is_none o then Json_value.undefined else Json_value.get' o k
 let opt = Json_value.field
 
-let query = [ "complete", 0; "prefix", 1; "environments", 2; "definition", 3; "trace", 4 ]
-let q name = match List.find_opt (fun (k, _) -> String.equal k name) query with Some (_, n) -> n | None -> raise Not_found
 
 (* The commands whose arguments are completed, by kind *)
 let arguments = [
@@ -348,7 +346,7 @@ let tex_completion ~ask ~path ~labels ~files =
     | None -> ok None
     | Some path_text ->
       let question ?flag kind arg =
-        { Engine_messages.Page.kind = q kind; path = path_text; line = line.number; column = col; arg = Some arg; flag } in
+        { Engine_messages.Page.kind; path = path_text; line = line.number; column = col; arg = Some arg; flag } in
       let ask question = Fut.map Result.ok (ask question) in
       begin
       let arg = argument_context line_text col in
@@ -364,7 +362,7 @@ let tex_completion ~ask ~path ~labels ~files =
           else Some { C.from = line_from + arg.start; to_ = Some (line_from + !to_); options; valid_for = Some valid_argument_re } in
         begin match arg.kind with
           | "environment" ->
-            let* fields = ask (question "environments" prefix) in
+            let* fields = ask (question Environments prefix) in
             begin match fields with
             | None -> ok None
             | Some fields ->
@@ -383,7 +381,7 @@ let tex_completion ~ask ~path ~labels ~files =
           | "label" | "citation" ->
             let label = arg.kind = "label" in
             let pre = if label then "r@" else "b@" in
-            let* fields = ask (question "prefix" (Jstr.append (v pre) prefix) ~flag:1) in
+            let* fields = ask (question Prefix (Jstr.append (v pre) prefix) ~flag:1) in
             let seen = Js.Tbl.create 64 and options = ref [] in
             List.iter (fun it ->
                 let name = Jstr.slice ~start:2 it.name in
@@ -432,7 +430,7 @@ let tex_completion ~ask ~path ~labels ~files =
            catcodes there) *)
         if not (Js.test control_before_re before) && not (C.explicit context) then ok None
         else begin
-          let* fields = ask (question "complete" before) in
+          let* fields = ask (question Complete before) in
           match fields with
           | None | Some [] -> ok None
           | Some _ when C.aborted context -> ok None
@@ -488,4 +486,4 @@ let definition_at state pos ask path : definition option Fut.t =
         let number i = if i < Array.length fields then Float.to_int (Js.number fields.(i)) else 0 in
         Some { name = str 0;
                defined = (if not (Jstr.is_empty (str 1)) then `At (str 1, number 2, number 3) else `Not (str 2)) })
-    (ask { Engine_messages.Page.kind = q "definition"; path; line = line.number; column; arg = Some line_text; flag = None })
+    (ask { Engine_messages.Page.kind = Definition; path; line = line.number; column; arg = Some line_text; flag = None })

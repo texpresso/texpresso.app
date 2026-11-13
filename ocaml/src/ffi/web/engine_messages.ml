@@ -188,7 +188,8 @@ module Page = struct
       send w ([ cmd "files"; "put", Jv.obj (Array.of_list (List.map (fun (p, c) -> p, contents c) put));
                 "remove", Jv.of_list Jv.of_string remove ] @ version v)
     | Patch { path; edits; version = v } ->
-      send w ([ cmd "patch"; "path", Jv.of_string path;
+      send w ~transfer:(List.map (fun (_, _, d) -> Brr.Tarray.Buffer.to_jv (Brr.Tarray.buffer d)) edits)
+        ([ cmd "patch"; "path", Jv.of_string path;
                 "edits", Jv.of_list (fun (a, b, d) -> Jv.of_list Fun.id [ Jv.of_int a; Jv.of_int b; Brr.Tarray.to_jv d ]) edits ]
               @ version v)
     | Cursor { path; offset } -> send w [ cmd "cursor"; "path", Jv.of_string path; "offset", Jv.of_int offset ]
@@ -207,13 +208,19 @@ module Page = struct
     | Unknown raw ->
       ignore (Jv.call (Brr_webworkers.Worker.to_jv w) "postMessage" [| raw |])
 
-  type question = { kind : int; path : Jstr.t; line : int; column : int; arg : Jstr.t option; flag : int option }
+  type kind = Complete | Prefix | Environments | Definition | Trace
+  type question = { kind : kind; path : Jstr.t; line : int; column : int; arg : Jstr.t option; flag : int option }
+
+  (* (the numbers of tex_query) *)
+  let kind_number = function Complete -> 0 | Prefix -> 1 | Environments -> 2 | Definition -> 3 | Trace -> 4
+  let kind_of_number = function
+    | 0 -> Complete | 1 -> Prefix | 2 -> Environments | 3 -> Definition | 4 -> Trace
+    | n -> invalid_arg (Printf.sprintf "kind_of_number %d" n)
 
   let ask w ~qid q =
-    send w ([ cmd "query"; "qid", Jv.of_int qid; "kind", Jv.of_int q.kind; "path", Jv.of_jstr q.path;
-              "line", Jv.of_int q.line; "column", Jv.of_int q.column ]
-            @ (match q.arg with Some a -> [ "arg", Jv.of_jstr a ] | None -> [])
-            @ (match q.flag with Some f -> [ "flag", Jv.of_int f ] | None -> []))
+    post w (Query { qid = id qid; kind = kind_number q.kind; path = Jstr.to_string q.path; line = q.line; column = q.column;
+                    arg = (match q.arg with Some a -> Jstr.to_string a | None -> "");
+                    flag = Option.value ~default:0 q.flag })
 
   type event =
     | Output of { channel : int; offset : int; data : Brr.Tarray.uint8; version : int option }

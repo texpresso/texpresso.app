@@ -5,7 +5,6 @@ open App
 
 let ( let* ) = Fut_result.( let* )
 let ok = Fut_result.ok
-let query name = snd (List.find (fun (n, _) -> String.equal n name) Complete.query)
 let doc () = Cm.State.doc (Cm.View.state (editor ()))
 
 (* The fields of the answer, None without an engine (or after 3 s): asked
@@ -50,7 +49,7 @@ let package_loaded ?path name line =
   | None -> Fut.return false
   | Some path ->
     Fut.map (function Some (first :: _) -> Jstr.equal first arg | _ -> false)
-      (ask { Engine_messages.Page.kind = query "prefix"; path; line; column = 0; arg = Some arg; flag = Some 0 })
+      (ask { Engine_messages.Page.kind = Prefix; path; line; column = 0; arg = Some arg; flag = Some 0 })
 
 let primitive_re = Js.re "primitive" and format_re = Js.re "format"
 
@@ -65,7 +64,7 @@ let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_erro
       | None -> ok None
       | Some path ->
         Fut.map Result.ok
-          (ask { Engine_messages.Page.kind = query "environments"; path; line = line.number; column = from - line.from;
+          (ask { Engine_messages.Page.kind = Environments; path; line = line.number; column = from - line.from;
                  arg = Some env; flag = None }) in
     (* (groups of 5 fields: name, kind, path, line, text) *)
     let rec where found = function

@@ -16,7 +16,6 @@ let button ~cls ~text ~title =
   b
 let msg li = Option.get (Dom.query li ".msg")
 (* The number of a question to the engine *)
-let query name = snd (List.find (fun (n, _) -> String.equal n name) Complete.query)
 let stop e = Ev.stop_propagation e
 let num x = string_of_int x
 
@@ -54,7 +53,7 @@ let trace_link li (p : Diagnostics.problem) error =
       | Some next when El.class' (v "trace") next -> El.remove next
       | _ ->
         ignore (
-          let question = { Engine_messages.Page.kind = query "trace"; path = Option.value ~default:Jstr.empty p.file;
+          let question = { Engine_messages.Page.kind = Trace; path = Option.value ~default:Jstr.empty p.file;
                            line = 0; column = 0; arg = None; flag = Some error } in
           let* fields = ask_engine question in
           let fields = Array.of_list (Option.value ~default:[] fields) in
@@ -166,7 +165,7 @@ let suggest_packages li (p : Diagnostics.problem) =
           else begin
             seen := command :: !seen;
             let column = Array.length (Js.chars (Jstr.slice ~stop:(index + 1) text)) in
-            let* def = ask_engine { Engine_messages.Page.kind = query "definition"; path = file; line; column; arg = Some text; flag = None } in
+            let* def = ask_engine { Engine_messages.Page.kind = Definition; path = file; line; column; arg = Some text; flag = None } in
             let nth i = Option.bind def (fun d -> List.nth_opt d i) in
             if Option.is_none def || (match nth 1 with Some f -> not (Jstr.is_empty f) | None -> false)
                || not (match nth 2 with Some f -> Js.Str.equal f (v "undefined") | None -> false) then each rest

@@ -8,10 +8,6 @@
     (Cm.Completion), the questions to the engine those of its worker
     (Engine_messages.Page.question), its answers their fields. *)
 
-val query : (string * int) list
-(** The kinds of questions to the engine, by name: complete, prefix,
-    environments, definition, trace. *)
-
 (** A \label{NAME} of a source (line from 1) *)
 type label = { label : Jstr.t; file : Jstr.t; line : int }
 
