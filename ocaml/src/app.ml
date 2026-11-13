@@ -44,7 +44,14 @@ let log = Output.create ~separator:newline ()
 let terminal = Output.create ~separator:newline ()
 let diag = Output.create ~separator:record_end ()
 let clock_out = Output.create () and files_out = Output.create () and calls_out = Output.create ()
-let channels = [ 0, dvi; 1, log; 3, terminal; 4, diag; 5, clock_out; 6, files_out; 7, calls_out ]
+(* How far the engine read (CHAN_PROGRESS in rmain.c): the clock, None
+   after a backtrack until it says *)
+let progress_out = Output.create ()
+let progress () =
+  let d = Output.data progress_out in
+  if Brr.Tarray.length d < 4 then None
+  else Some (Js.byte d 0 lor (Js.byte d 1 lsl 8) lor (Js.byte d 2 lsl 16) lor (Js.byte d 3 lsl 24))
+let channels = [ 0, dvi; 1, log; 3, terminal; 4, diag; 5, clock_out; 6, files_out; 7, calls_out; 8, progress_out ]
 let log_shown () = Output.shown log
 
 (* The problems of the run shown, with their index in the order of the

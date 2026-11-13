@@ -114,6 +114,10 @@ val diag : Output.t
 val clock_out : Output.t
 val files_out : Output.t
 val calls_out : Output.t
+val progress_out : Output.t
+val progress : unit -> int option
+(** How far the engine read (CHAN_PROGRESS in rmain.c): the clock of the
+    next byte; None after a backtrack until it says *)
 
 val channels : (int * Output.t) list
 (** The outputs by channel number *)

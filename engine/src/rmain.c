@@ -111,6 +111,11 @@ enum output_channel
   CHAN_CLOCK = CHAN_COUNT,
   CHAN_FILES,
   CHAN_CALLS,
+  // How far the engine read: the clock of the next byte (4 bytes, at
+  // offset 0), posted with the clock; empty after a backtrack, until the
+  // next post (the problems of a run before, not emitted again yet, stay
+  // while the engine has not passed them: app_problems.ml)
+  CHAN_PROGRESS,
 };
 
 // All state of the frontend
@@ -792,7 +797,7 @@ void fs_fetch(const char *path, const char *cexts, int ext_index, void *data, si
 }
 
 // Outputs of the run, assembled from offset-tagged chunks
-static struct xbuffer native_output[CHAN_CALLS + 1];
+static struct xbuffer native_output[CHAN_PROGRESS + 1];
 
 void post_output(enum output_channel channel, size_t offset,
                  const uint8_t *ptrA, size_t lenA, const uint8_t *ptrB,
@@ -2926,6 +2931,8 @@ static void post_clock(void)
     post_output(CHAN_CALLS, 8 * clock_posted.calls, buf, 8 * n, NULL, 0);
     clock_posted.calls += n;
   }
+  put_u32(buf, input_clock);
+  post_output(CHAN_PROGRESS, 0, buf, 4, NULL, 0);
 }
 
 // After a backtrack: the host drops what the clock no longer has. The
@@ -2950,6 +2957,7 @@ static void truncate_clock(void)
   post_output(CHAN_CLOCK, 20 * clock_posted.log, NULL, 0, NULL, 0);
   post_output(CHAN_FILES, clock_posted.names, NULL, 0, NULL, 0);
   post_output(CHAN_CALLS, 8 * clock_posted.calls, NULL, 0, NULL, 0);
+  post_output(CHAN_PROGRESS, 0, NULL, 0, NULL, 0);
 }
 
 /*********************/
@@ -4227,7 +4235,7 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
   }
 
   // Outputs start empty (the host may have outputs of a previous run)
-  for (int chan = CHAN_DVI; chan <= CHAN_CALLS; chan++)
+  for (int chan = CHAN_DVI; chan <= CHAN_PROGRESS; chan++)
     if (chan != CHAN_UNUSED)
       post_output(chan, 0, NULL, 0, NULL, 0);
 

@@ -29,6 +29,9 @@ type problem = {
 (** The warnings of the text of a log. *)
 val parse_log : Jstr.t -> problem list
 
+(** The problems of the bytes of the diagnostics channel. *)
+val parse_diagnostics : Brr.Tarray.uint8 -> problem list
+
 (** As JavaScript prints a field of a problem: null, undefined (of_log) or
     the number. *)
 val field_text : bool -> int option -> string
@@ -38,3 +41,6 @@ val field_text : bool -> int option -> string
     error, without duplicates, numbered, errors first, then warnings and
     bad boxes, in order of position. *)
 val collect_problems : Brr.Tarray.uint8 -> Jstr.t -> Jstr.t option -> (int * problem) list
+
+(** [order problems fatal]: as {!collect_problems}, of problems parsed. *)
+val order : problem list -> Jstr.t option -> (int * problem) list
