@@ -82,7 +82,7 @@ let project_name () = Project.name (project ())
    copied there and the theme follows. Its button, in the bar, puts it back,
    as closing the window does, or another choice of Edit · Both · PDF ·
    Window (app_layout.ml). Keys the pane does not take go to the page
-   (its shortcuts). *)
+   (its shortcuts); typing goes to the editor (App_tags.type_key). *)
 module Detach = struct
   let win : Window.t option ref = ref None
   let home = ref None (* where the pane was: its parent, its next sibling *)
@@ -153,7 +153,9 @@ module Detach = struct
       listen Ev.keydown (fun e ->
           let tag = match Dom.target e with Some t -> Jstr.to_string (El.tag_name t) | None -> "" in
           if not (Ev.default_prevented e) && not (List.exists (String.equal tag) [ "input"; "select"; "textarea" ]) then
-            if Dom_views.redispatch_key e here then Ev.prevent_default e);
+            (* typed in the editor, as there (the browser keeps this window
+               focused); the other keys, to the page *)
+            if App_tags.type_key (Ev.as_type e) || Dom_views.redispatch_key e here then Ev.prevent_default e);
       Page_dom.focus ~prevent_scroll:true (el "pages")
 
   let toggle () = if !preview_detached then attach () else detach ()
