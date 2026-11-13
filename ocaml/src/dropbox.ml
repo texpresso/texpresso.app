@@ -57,21 +57,15 @@ let account_value a =
   V.obj [| "access", V.of_jstr a.access; "expires", V.of_float a.expires; "refresh", V.of_jstr a.refresh;
            "name", (match a.name with Some n -> V.of_jstr n | None -> V.null) |]
 
-(* (None: not loaded yet) *)
-let account : account option option ref = ref None
+module Account = Stored_account.Make (struct
+    type t = account
+    let key = "dropbox"
+    let decode = account_of
+    let encode = account_value
+  end)
+let load_account = Account.load
+let save_account = Account.save
 let refreshing : unit Fut.or_error option ref = ref None
-
-let load_account () =
-  match !account with
-  | Some a -> ok a
-  | None ->
-    let* a = Project.state "dropbox" in
-    account := Some (Option.bind a account_of);
-    ok (Option.get !account)
-
-let save_account a =
-  account := Some a;
-  Project.set_state "dropbox" (Option.map account_value a)
 
 let token_request params =
   let* response = Api.post (Jstr.append (api ()) (v "/oauth2/token"))
@@ -112,7 +106,7 @@ let access_token ?(force = false) () : Jstr.t option Fut.or_error =
                   set (match r with Ok () -> Error err | Error e -> Error e)));
         fut in
     let* () = r in
-    ok (match !account with Some (Some a) -> usable a | _ -> None)
+    ok (match Account.cached () with Some (Some a) -> usable a | _ -> None)
 
 (* A call to the API: rpc (JSON in and out), or content (arg in a header,
    bytes in or out), its answer read by [read]. Token refused: refreshed
@@ -188,11 +182,11 @@ let connect () : unit Fut.or_error =
         (guard (fun () ->
              let* me = rpc "users/get_current_account" in
              let name = Api.account_name me in
-             save_account (match !account with Some (Some a) -> Some { a with name } | _ -> None))) in
+             save_account (match Account.cached () with Some (Some a) -> Some { a with name } | _ -> None))) in
     ok ()
   end
 
-let connected () = let* a = load_account () in ok (Option.is_some a)
+let connected = Account.connected
 
 let account_name () =
   let* a = load_account () in
@@ -341,7 +335,7 @@ let remote_of s : Sync.remote =
             | Error err -> Error err)
           (guard (fun () -> rpc ~arg "files/delete_v2")));
     failure = (fun err ->
-        let no_account = match !account with Some a -> Option.is_none a | None -> true in
+        let no_account = match Account.cached () with Some a -> Option.is_none a | None -> true in
         if is_status err [ 401 ] || (is_status err [ 400 ] && no_account) then Some "permission"
         else if is_status err [ 409 ] && summary_matches not_found_re err then Some "gone"
         else None);
