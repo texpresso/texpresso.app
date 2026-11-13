@@ -45,3 +45,7 @@ val export_pdf : ?download:bool -> unit -> export option Fut.t
     default; None if there is nothing yet or an export is going on *)
 
 val setup : unit -> unit
+
+val ask : Engine_messages.Page.question -> Jstr.t list option Fut.t
+(** A question to the engine (see complete.ml): its fields, None without an
+    engine (or after 3 s) *)

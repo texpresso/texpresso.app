@@ -199,7 +199,7 @@ let watch_project () =
           forget path;
           sent_whole path (next_version ());
           if is_open path then App_views.save_view ();
-          if Js_map.remove states path && is_open path then hooks.open_file (Some path) None None)
+          if Js_map.remove states path && is_open path then App_views.open_file (Some path) None None)
         put;
       List.iter (fun path ->
           Js_set.add pending_remove path;
@@ -214,7 +214,7 @@ let watch_project () =
       || (Option.is_none open_ && not (List.is_empty put)) then begin
         let p = project () in
         let target = match Project.main p with Some m -> Some m | None -> List.nth_opt (Project.paths p) 0 in
-        hooks.open_file target None None
+        App_views.open_file target None None
       end;
       App_files.render_files ();
       App_files.render_main_select ();

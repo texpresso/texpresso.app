@@ -9,7 +9,7 @@ let doc () = Cm.State.doc (Cm.View.state (editor ()))
 
 (* The fields of the answer, None without an engine (or after 3 s): asked
    by app_compile.ml *)
-let ask question = hooks.ask_engine question
+let ask = App_compile.ask
 
 let tex_file = Js.re ~flags:"i" {|\.(tex|sty|cls|ltx|dtx|bbx|cbx|def)$|}
 let is_tex_file path = Js.test tex_file (Option.value path ~default:Jstr.empty)
