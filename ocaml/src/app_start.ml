@@ -136,7 +136,7 @@ let start () : unit Fut.or_error =
   let t = project () in
   let meta_open = Project.meta_path t "open" in
   let first = List.find_opt Option.is_some [ meta_open; Project.main t; List.nth_opt (Project.paths t) 0 ] in
-  hooks.open_file (Option.join first) None None;
+  App_views.open_file (Option.join first) None None;
   App_compile.start_worker ();
   (try
      let session = Brr_io.Storage.session G.window in
