@@ -20,6 +20,8 @@ wrong or new, and its consequences. Known problems are in
   command the editor binds to the key runs, else the character is typed;
   arrows, pages, Home and End stay with the preview. Dead keys and input
   methods still need the editor.
+- **The production database is `texpresso`** (it was
+  `texpresso-waitlist`: D1 has no rename, its rows were copied over).
 - **Cleanups with tests of their own** (`make test` in `ocaml/`, native):
   one three-way merge table for the folder sync and GitHub pulls
   (`Merge3`), one scanner of groups and optional arguments for the spell
