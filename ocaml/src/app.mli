@@ -339,6 +339,9 @@ type hooks = {
       its fields (None without an engine, or after 3 s) *)
   mutable show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit;
   (** app_definitions.ml: a file of the bundle shown *)
+  mutable bundle_file : Jstr.t -> Brr.Tarray.uint8 option Fut.t;
+  (** app_definitions.ml: the contents of a file of the bundle (None:
+      missing) *)
   mutable package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t;
   (** app_definitions.ml: whether the document loads a package at a line of
       a file *)
@@ -370,6 +373,7 @@ val compile : unit -> unit
 val render_files : unit -> unit
 val ask_engine : Engine_messages.Page.question -> Jstr.t list option Fut.or_error
 val show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit
+val bundle_file : Jstr.t -> Brr.Tarray.uint8 option Fut.t
 val package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t
 val change_engine : Jstr.t -> unit
 

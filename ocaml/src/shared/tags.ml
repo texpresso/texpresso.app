@@ -181,6 +181,16 @@ let offset_in t i offset =
   | _ -> offset
 
 (* The place of tag in a file of the project, or None *)
+let place_at file data b =
+  if b < 0 then None
+  else begin
+    let start = ref (Int.min b (Brr.Tarray.length data)) in
+    while !start > 0 && get data (!start - 1) <> nl && get data (!start - 1) <> 13 do decr start done;
+    let line = ref 1 in
+    for k = 0 to !start - 1 do if get data k = nl then incr line done;
+    Some { file; line = !line; column = code_points data !start b }
+  end
+
 let place t tag text_of =
   if tag = 0 then None
   else
@@ -192,16 +202,7 @@ let place t tag text_of =
       | Some file ->
         match text_of file with
         | None -> None
-        | Some data ->
-          let b = offset_of t i tag in
-          if b < 0 then None
-          else begin
-            let start = ref (Int.min b (Brr.Tarray.length data)) in
-            while !start > 0 && get data (!start - 1) <> nl && get data (!start - 1) <> 13 do decr start done;
-            let line = ref 1 in
-            for k = 0 to !start - 1 do if get data k = nl then incr line done;
-            Some { file; line = !line; column = code_points data !start b }
-          end
+        | Some data -> place_at file data (offset_of t i tag)
 
 (* The contexts of the macro calls from c outwards, while f is None: the
    first Some *)

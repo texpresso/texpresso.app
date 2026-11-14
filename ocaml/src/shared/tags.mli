@@ -109,6 +109,10 @@ val place_of_glyph : ?shown:(Jstr.t -> bool) -> t -> glyph -> (Jstr.t -> Brr.Tar
     call it was made in, a place that read the file of the outermost call
     (\input). file and offset of the tag in the clock (None, -1: unknown);
     at, its place when the file is one of the project. *)
+val place_at : Jstr.t -> Brr.Tarray.uint8 -> int -> place option
+(** [place_at file data offset]: the place of a byte offset in the text
+    data of file (None: offset < 0) *)
+
 type frame_kind = Glyph | Call | Input
 type frame = { kind : frame_kind; tag : int; file : Jstr.t option; offset : int; at : place option }
 

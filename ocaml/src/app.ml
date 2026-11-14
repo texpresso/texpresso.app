@@ -244,6 +244,7 @@ type hooks = {
      line of a file *)
   mutable ask_engine : Engine_messages.Page.question -> Jstr.t list option Fut.t;
   mutable show_bundle_file : name:Jstr.t -> path:Jstr.t -> line:int -> column:int -> unit;
+  mutable bundle_file : Jstr.t -> Brr.Tarray.uint8 option Fut.t;
   mutable package_loaded : Jstr.t -> int -> Jstr.t -> bool Fut.t;
   (* app_tags.ml: the line of the cursor shown in the preview (whether it
      could be) *)
@@ -262,7 +263,7 @@ let hooks = {
   state_of = unset; open_file = (fun _ _ _ -> unset ()); save_edits = unset; flush_edits = unset;
   send_cursor = unset; sent_whole = (fun _ _ -> unset ()); send_patches = unset; compile = unset;
   output_complete = unset; send_view = unset; drawn_page = unset; render_files = unset; ask_engine = unset;
-  show_bundle_file = (fun ~name:_ ~path:_ ~line:_ ~column:_ -> unset ()); package_loaded = (fun _ _ _ -> unset ());
+  show_bundle_file = (fun ~name:_ ~path:_ ~line:_ ~column:_ -> unset ()); bundle_file = unset; package_loaded = (fun _ _ _ -> unset ());
   show_in_preview = unset; change_engine = unset; spell_mode = unset; dictionary_list = unset; set_spell = unset;
 }
 let state_of path = hooks.state_of path
@@ -274,6 +275,7 @@ let compile () = hooks.compile ()
 let render_files () = hooks.render_files ()
 let ask_engine question = Fut.map Result.ok (hooks.ask_engine question)
 let show_bundle_file ~name ~path ~line ~column = hooks.show_bundle_file ~name ~path ~line ~column
+let bundle_file name = hooks.bundle_file name
 let package_loaded name line path = hooks.package_loaded name line path
 let change_engine name = hooks.change_engine name
 
