@@ -57,31 +57,15 @@ let assoc_name name l = List.find_map (fun (k, x) -> if String.equal k name then
 
 let is_letter ch = (ch >= c 'a' && ch <= c 'z') || (ch >= c 'A' && ch <= c 'Z') || ch = c '@'
 
-(* The end of the group opened at text[i] (open), or -1 *)
-let group_end text i open_ close =
-  let n = Js.Str.length text in
-  let rec go j depth =
-    if j >= n then -1
-    else
-      let ch = code text j in
-      if ch = c '\\' then go (j + 2) depth
-      else if ch = open_ then go (j + 1) (depth + 1)
-      else if ch = close then (if depth - 1 = 0 then j + 1 else go (j + 1) (depth - 1))
-      else go (j + 1) depth in
-  go i 0
+(* (as in TeX, but for %: text in \url and the like, so no comments) *)
+let scan text = { Latex_scan.code = code text; length = Js.Str.length text }
 
-let spaces text i =
-  let n = Js.Str.length text in
-  let i = ref i in
-  while !i < n && (let ch = code text !i in ch = c ' ' || ch = c '\t' || ch = c '\n' || ch = c '\r') do incr i done;
-  !i
+(* The end of the {...} group at text[i], or -1 *)
+let brace_end text i =
+  Option.value ~default:(-1) (Latex_scan.group_end ~comments:false (scan text) i ~open_:'{' ~close:'}')
 
-(* The end of the optional arguments from i ([...], <...> for beamer) *)
-let rec options_end text i =
-  let j = spaces text i in
-  let ch = code text j in
-  let end_ = if ch = c '[' then group_end text j (c '[') (c ']') else if ch = c '<' then group_end text j (c '<') (c '>') else -1 in
-  if end_ < 0 then i else options_end text end_
+let spaces text i = Latex_scan.spaces (scan text) i
+let options_end text i = Latex_scan.options_end ~comments:false (scan text) i
 
 (* The end of n arguments from i, optional ones among them (a single token
    counts as one) *)
@@ -93,7 +77,7 @@ let args_end text i n =
       let j = spaces text i in
       let ch = code text j in
       if ch = c '{' then begin
-        let end_ = group_end text j (c '{') (c '}') in
+        let end_ = brace_end text j in
         if end_ < 0 then len else go (options_end text end_) (k + 1)
       end else if ch = c '\\' then begin
         let e = ref (j + 1) in
@@ -155,7 +139,7 @@ let skip_ranges text =
         if code text !j = c '*' then incr j;
         if name = "begin" || name = "end" then begin
           let k = spaces text !j in
-          let close = if code text k = c '{' then group_end text k (c '{') (c '}') else -1 in
+          let close = brace_end text k in
           if close < 0 then begin
             skip !i !j;
             i := !j
@@ -175,7 +159,7 @@ let skip_ranges text =
           let k = args_end text !j (if name = "mintinline" then 1 else 0) in
           let delim = Js.Str.char_at text k in
           let end_ =
-            if Js.Str.equal delim (v "{") then group_end text k (c '{') (c '}')
+            if Js.Str.equal delim (v "{") then brace_end text k
             else if not (Jstr.is_empty delim) then begin
               let e = index_of delim (k + 1) and nl = index_of (v "\n") (k + 1) in
               if e < 0 || (nl >= 0 && nl < e) then (if nl < 0 then n else nl) else e + 1

@@ -13,35 +13,23 @@ let code line = Js.replace comment_re ~by:"$1" line
 let ch = Js.char_at
 let is c s = Js.Str.equal c (Jstr.v s)
 
-(* The contents of the group starting at text[i] = open, and its end *)
+(* The contents of the group starting at text[i] = open, and its end (the
+   comments are out already) *)
 let group text i open_ close =
-  if not (is (ch text i) open_) then None
-  else begin
-    let n = Jstr.length text in
-    let depth = ref 0 and j = ref i and found = ref None in
-    while Option.is_none !found && !j < n do
-      let c = ch text !j in
-      if is c "\\" then incr j
-      else if is c open_ then incr depth
-      else if is c close then begin
-        decr depth;
-        if !depth = 0 then found := Some (Jstr.slice ~start:(i + 1) ~stop:!j text, !j + 1)
-      end;
-      incr j
-    done;
-    !found
-  end
+  let scan = { Latex_scan.code = Js.Str.code_at text; length = Jstr.length text } in
+  Option.map (fun e -> Jstr.slice ~start:(i + 1) ~stop:(e - 1) text, e)
+    (Latex_scan.group_end ~comments:false scan i ~open_ ~close)
 
 (* The title given after \begin{frame}: <overlays>[options]{title} *)
 let title_after_begin rest =
   let i = ref 0 and stop = ref false in
   while not !stop do
     while is (ch rest !i) " " || is (ch rest !i) "\t" do incr i done;
-    match (match group rest !i "<" ">" with None -> group rest !i "[" "]" | g -> g) with
+    match (match group rest !i '<' '>' with None -> group rest !i '[' ']' | g -> g) with
     | Some (_, end_) -> i := end_
     | None -> stop := true
   done;
-  Option.map fst (group rest !i "{" "}")
+  Option.map fst (group rest !i '{' '}')
 
 let clean title =
   title
@@ -70,7 +58,7 @@ let frames text =
        | Some ({ title = None; _ } as f) ->
          (match Js.exec frametitle_re line with
           | Some m ->
-            let g = group line (Brr.Regexp.Result.stop_index m - 1) "{" "}" in
+            let g = group line (Brr.Regexp.Result.stop_index m - 1) '{' '}' in
             f.title <- Some (clean (match g with Some (t, _) -> t | None -> Jstr.empty))
           | None -> ())
        | _ -> ());

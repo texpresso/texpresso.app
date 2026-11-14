@@ -119,17 +119,13 @@ let place it =
 (* The groups of a macro's text at the top level ({1.2}{3}{Title}...) *)
 let groups t =
   let n = Js.Str.length t and out = ref [] and i = ref 0 in
+  let scan = { Latex_scan.code = code t; length = n } in
   while !i < n do
     if code t !i = Char.code '{' then begin
-      let depth = ref 0 and j = ref !i and stop = ref false in
-      while not !stop && !j < n do
-        let c = code t !j in
-        if c = Char.code '{' then incr depth
-        else if c = Char.code '}' then begin decr depth; if !depth = 0 then stop := true end;
-        if not !stop then incr j
-      done;
-      out := Js.replace (Js.re ~flags:"g" "[{}]") ~by:"" (Js.Str.slice t (!i + 1) !j) :: !out;
-      i := !j
+      let j = match Latex_scan.group_end ~comments:false scan !i ~open_:'{' ~close:'}' with
+        | Some e -> e - 1 | None -> n in
+      out := Js.replace (Js.re ~flags:"g" "[{}]") ~by:"" (Js.Str.slice t (!i + 1) j) :: !out;
+      i := j
     end;
     incr i
   done;
