@@ -7,6 +7,19 @@ wrong or new, and its consequences. Known problems are in
 
 ## 2026-11-14: release-0.1
 
+- **LuaLaTeX stopped after a few edits of heavy Lua code** ("inconsistent
+  volatile blocks", luadraw): a Lua stack beyond 16 KB, grown again
+  after a checkpoint, gave its slabs back; cut again by smaller blocks,
+  a backtrack took one of them for the old stack (stopping, or copying
+  the stack only in part with the checkpoints). commode 627bfdf: the
+  trail keeps the length of a volatile block freed.
+- **After an engine crash, the page failed** ("attempting to access
+  detached ArrayBuffer"): the bytes of the patches it keeps were
+  transferred to the engine. They are copied.
+- **A page too large for a canvas** (a broken luadraw script) blanked the
+  preview for good (Firefox: "Canvas exceeds max size"): it is drawn at
+  a lower resolution, at its size, and a page that fails no longer stops
+  the drawing of the others.
 - **We answer in the feedback panel, and post the news there.** An
   answer to a message (`deploy/db.sh CONF reply ID TEXT`, table
   `replies`) shows in the panel of the browser that wrote it, among its
