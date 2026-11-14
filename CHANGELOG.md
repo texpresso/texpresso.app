@@ -7,6 +7,10 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **VS Code: a section added by an edit showed in the outline** only
+  after a reload: the view sent the files without a version, and the
+  call of a section read again is found changed by it alone (the call
+  table is hash-consed).
 - **The File menu in groups**: New ▸ (File…, Folder…) and Upload ▸
   (Files…, Folder…); Export PDF and Download as .zip; Sync with ▸;
   Projects… and Settings….
