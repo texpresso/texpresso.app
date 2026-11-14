@@ -192,35 +192,25 @@ let title_of text kind =
   let i = ref ((match Jstr.find_sub ~sub:(Jstr.v "\\") text with Some k -> k | None -> -1) + 1) in
   while !i < n && Js.test name_letter (ch text !i) do incr i done;
   let skip () = while !i < n && Js.test space (ch text !i) do incr i done in
+  let scan = { Latex_scan.code = Js.Str.code_at text; length = n } in
+  (* (unclosed: to the end) *)
   let group open_ close =
-    let depth = ref 0 and j = ref !i and stop = ref false in
-    while not !stop && !j < n do
-      let c = ch text !j in
-      if is c "\\" then j := !j + 2
-      else if is c "%" then begin
-        while !j < n && not (is (ch text !j) "\n") do incr j done;
-        incr j
-      end else begin
-        if is c open_ then incr depth
-        else if is c close then (decr depth; if !depth = 0 then stop := true);
-        if not !stop then incr j
-      end
-    done;
-    let inner = Jstr.slice ~start:(!i + 1) ~stop:!j text in
-    i := !j + 1;
+    let e = Option.value ~default:(n + 1) (Latex_scan.group_end scan !i ~open_ ~close) in
+    let inner = Jstr.slice ~start:(!i + 1) ~stop:(e - 1) text in
+    i := e;
     inner in
   skip ();
-  if kind = "frame" && is (ch text !i) "{" then ignore (group "{" "}"); (* {frame} *)
+  if kind = "frame" && is (ch text !i) "{" then ignore (group '{' '}'); (* {frame} *)
   skip ();
   if is (ch text !i) "*" then (incr i; skip ());
   let continue = ref true in
   while !continue do
-    if is (ch text !i) "<" then ignore (group "<" ">")
-    else if is (ch text !i) "[" then ignore (group "[" "]")
+    if is (ch text !i) "<" then ignore (group '<' '>')
+    else if is (ch text !i) "[" then ignore (group '[' ']')
     else continue := false;
     if !continue then skip ()
   done;
-  if is (ch text !i) "{" then plain (group "{" "}") else Jstr.empty
+  if is (ch text !i) "{" then plain (group '{' '}') else Jstr.empty
 
 let entries t tags text_of =
   scan t tags text_of;
