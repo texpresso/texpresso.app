@@ -28,6 +28,15 @@ module M = Engine_module
 module Msg = Engine_messages
 
 let console_log s = Brr.Console.log [ Jstr.v s ]
+
+(* For the reports of crashes: the last files the engine opened (those of
+   the project by their extension and size only: a report never holds the
+   documents), and its memory now and then *)
+let recent_files : string Queue.t = Queue.create ()
+let note_file what =
+  Queue.push what recent_files;
+  if Queue.length recent_files > 8 then ignore (Queue.pop recent_files)
+let memory_samples : string Queue.t = Queue.create ()
 let now () = Brr.Performance.now_ms Brr.G.performance
 let date_now = Js_date.now
 let post = Msg.post
@@ -541,7 +550,15 @@ let main bundles default_bundle =
 
   (* Called by the engine (host_poll): non-zero to stop it, or a promise of
      that. *)
+  let last_sample = ref 0. in
   let poll s reason cycle =
+    (* (the memory, every 2 s at most) *)
+    let t = now () in
+    if t -. !last_sample > 2000. then begin
+      last_sample := t;
+      Queue.push (Printf.sprintf "%d MB at step %d" (M.tex_memory s.m) cycle) memory_samples;
+      if Queue.length memory_samples > 6 then ignore (Queue.pop memory_samples)
+    end;
     if reason = poll_done then begin
       post_outputs engine_files s;
       let n = M.tex_converge_settled s.m in
@@ -614,7 +631,7 @@ let main bundles default_bundle =
         let i = !i in
         let on_data = function
           | None -> try_bundle candidates (i + 1)
-          | Some data -> found := Some data; Now (n + i) in
+          | Some data -> found := Some data; note_file candidates.(i); Now (n + i) in
         then_ (M.Promise.of_fut (fetch_bundle_file candidates.(i))) on_data
       end in
     let lookup path exts =
@@ -622,11 +639,15 @@ let main bundles default_bundle =
       let candidates = candidates path exts in
       let n = Array.length candidates in
       let rec user i = if i = n then None else match text_of candidates.(i) with
-          | Some data -> found := Some data; Some (Now i)
+          | Some data ->
+            found := Some data;
+            note_file (Printf.sprintf "(a file of the project, %s, %d KB)"
+                         (Jstr.to_string (Path.extension (Jstr.v candidates.(i)))) (Brr.Tarray.length data lsr 10));
+            Some (Now i)
           | _ -> user (i + 1) in
       (* (the engine's files, as files of the bundle) *)
       let rec engine i = if i = n then None else match Js.Strings.find_opt engine_files candidates.(i) with
-          | Some data -> found := Some data; Some (Now (n + i))
+          | Some data -> found := Some data; note_file candidates.(i); Some (Now (n + i))
           | None -> engine (i + 1) in
       match user 0 with
       | Some a -> a
@@ -795,7 +816,7 @@ let main bundles default_bundle =
         let print_err text =
           Brr.Console.error [ text ];
           Queue.push (Jstr.slice ~stop:200 text) stderr_tail;
-          if Queue.length stderr_tail > 4 then ignore (Queue.pop stderr_tail) in
+          if Queue.length stderr_tail > 12 then ignore (Queue.pop stderr_tail) in
         Fut.map (Result.map (fun m ->
             let s = new_session m in
             M.set_session m ~fatal:(fun () -> s.fatal) ~set_fatal:(fun f -> s.fatal <- f) ~given:(fun () -> s.given);
@@ -921,6 +942,8 @@ let main bundles default_bundle =
       Option.iter (fun (path, offset) -> set_cursor s path offset) !cursor;
       M.tex_set_memory_limit m memory_limit_mb;
       Queue.clear stderr_tail;
+      Queue.clear recent_files;
+      Queue.clear memory_samples;
       Fut.bind (guard (fun () -> run m s fmt name)) (function
           | Error err ->
             s.live <- false;
@@ -935,8 +958,11 @@ let main bundles default_bundle =
               end else begin
                 let failure = Js_error.v (if memory then Jstr.v "The engine ran out of memory" else Js_error.message err) in
                 let tail = Jstr.concat ~sep:(Jstr.v "\n") (List.of_seq (Queue.to_seq stderr_tail)) in
+                let lines q = String.concat "; " (List.of_seq (Queue.to_seq q)) in
                 Js_error.set_stack failure
-                  (Jstr.concat [ Js_error.stack err; Jstr.v (Printf.sprintf "\nmemory: %d MB\nstderr:\n" mb); tail ]);
+                  (Jstr.concat [ Js_error.stack err;
+                                 Jstr.v (Printf.sprintf "\nmemory: %d MB (before: %s)\nfiles: %s\nstderr:\n" mb
+                                           (lines memory_samples) (lines recent_files)); tail ]);
                 Fut.return (Error failure)
               end
             end
