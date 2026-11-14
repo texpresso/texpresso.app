@@ -201,7 +201,8 @@ let cm_editor : E.t = {
    The pages and the editor (page_select.ml) *)
 
 (* Ctrl-click in the pages: the stack of the glyph there, a line by frame
-   (its place, else the file of the clock and the offset), to go to *)
+   (its place, else the file of the clock), to go to; but in the release,
+   the tag and the offset in the file too *)
 let show_stack (frames : Tags.frame list) (target : Tags.place option) x y =
   let is_target (p : Tags.place) = match target with
     | Some q -> Js.Str.equal p.file q.file && p.line = q.line && p.column = q.column
@@ -214,13 +215,15 @@ let show_stack (frames : Tags.frame list) (target : Tags.place option) x y =
           let path = project_file p.file in
           Printf.sprintf "%s:%d:%d" (Jstr.to_string path) p.line (p.column + 1),
           (fun () -> cm_editor.go_to path { E.line = p.line; column = p.column })
+        | None, Some file when App_layout.is_release () -> Jstr.to_string (Path.basename file), ignore
         | None, Some file -> Printf.sprintf "%s @%d" (Jstr.to_string file) f.offset, ignore
         | None, None -> "?", ignore in
       (* (→ the frame a click goes to) *)
       let arrow = match f.at with
         | Some p when not !marked && is_target p -> marked := true; "→ "
         | _ -> "   " in
-      Some (Printf.sprintf "%s%s  %s  (tag %d)" arrow (kind f.kind) where f.tag, go)) frames) x y
+      let tag = if App_layout.is_release () then "" else Printf.sprintf "  (tag %d)" f.tag in
+      Some (Printf.sprintf "%s%s  %s%s" arrow (kind f.kind) where tag, go)) frames) x y
 
 let pages : Page_select.t option ref = ref None
 let page_select () = Option.get !pages
