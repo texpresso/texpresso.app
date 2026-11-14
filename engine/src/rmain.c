@@ -3100,10 +3100,26 @@ static size_t memory_limit;
 // dropped
 enum { SNAPSHOT_MIN = MARK_COUNT + 2 };
 
+// Between two snapshots, one long step (a Lua function, a font loaded)
+// can allocate past what the memory has: past the limit by an eighth, the
+// history is released as the program allocates (retcon_trail_set_pressure),
+// as at a snapshot over the limit; the snapshot taken next becomes the
+// first.
+static void memory_pressure(void)
+{
+  size_t before = retcon_trail_footprint();
+  retcon_trail_release(0);
+  state.rebased = true;
+  fprintf(stderr, "Memory: %zu MB over the limit of %zu MB during step %u, history released (%zu MB)\n",
+          before >> 20, memory_limit >> 20, state.cycle, retcon_trail_footprint() >> 20);
+}
+
 EMSCRIPTEN_KEEPALIVE
 void tex_set_memory_limit(size_t megabytes)
 {
   memory_limit = megabytes << 20;
+  retcon_trail_set_pressure(memory_limit ? memory_limit + memory_limit / 8 : 0,
+                            memory_limit ? memory_pressure : NULL);
 }
 
 // The memory in use, in MB (see retcon_trail_footprint)
@@ -3533,10 +3549,11 @@ static bool rollback(void)
   int i = state.snapshot_count - 1;
   while (i > 0 && state.snapshots[i]->cycle >= cycle)
     i--;
-  if (state.rebased && state.snapshots[0]->cycle >= cycle)
+  // (released during a step: no snapshot until the next one)
+  if (state.rebased && (state.snapshot_count == 0 || state.snapshots[0]->cycle >= cycle))
   {
     fprintf(stderr, "Rollback: step %d invalidated, before the history (step %d): restart\n",
-            (int)cycle, (int)state.snapshots[0]->cycle);
+            (int)cycle, state.snapshot_count ? (int)state.snapshots[0]->cycle : (int)state.cycle);
     return false;
   }
 

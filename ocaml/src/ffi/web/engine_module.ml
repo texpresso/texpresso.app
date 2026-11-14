@@ -131,6 +131,7 @@ let tex_query m kind path line column arg flag =
 let tex_set_version m version =
   if not (Jv.is_none (Jv.get m "_tex_set_version")) then ignore (Jv.call m "_tex_set_version" [| Jv.of_int version |])
 let tex_set_cursor m path offset = ignore (Jv.call m "_tex_set_cursor" [| Jv.of_int path; Jv.of_int offset |])
+let tex_memory m = if Jv.is_none (Jv.get m "_tex_memory") then 0 else Jv.to_int (Jv.call m "_tex_memory" [||])
 let tex_set_memory_limit m mb = ignore (Jv.call m "_tex_set_memory_limit" [| Jv.of_int mb |])
 let tex_set_converge m on =
   if not (Jv.is_none (Jv.get m "_tex_set_converge")) then ignore (Jv.call m "_tex_set_converge" [| Jv.of_bool on |])

@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The engine's memory checked as it allocates, not only at its
+  snapshots.** A LuaLaTeX run went from under its limit (1400 MB) to over
+  the 2 GB of the browser's engines between two snapshots, and aborted
+  ("The engine ran out of memory"), twice. Past the limit by an eighth,
+  the history is now released during the step (commode 5b80a95,
+  `retcon_trail_set_pressure`), as it was at a snapshot over the limit:
+  what was freed since is usable again; an edit before that point restarts
+  the run from scratch. Normal runs do not reach it: the check is a
+  comparison per allocation while under the limit. The reports of such
+  crashes now give the memory over the last seconds and the last files
+  opened (those of the project by extension and size only).
+
 - **Packs of bundle files: fewer downloads.** tt2026 revision 4 has the
   same files as revision 3, and packs (`bundles/make-packs.py`, made by
   `deploy.sh`): the files at least a quarter of the documents of
