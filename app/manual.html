@@ -146,7 +146,7 @@ the page on the right follow. The window has three parts:</p>
 the pause, see <a href="#editor">Writing</a>), the status (✓), and at the right
 <span class="ui">Edit</span> · <span class="ui">Both</span> · <span class="ui">PDF</span> and
 <span class="ui">?</span>.</p>
-<figure><a href="manual/menu.webp" target="_blank"><img src="manual/menu.webp" alt="The Document menu open: main file, engine (XeLaTeX checked), TeX Live, rebuild from scratch" width="760" height="330" loading="lazy"></a>
+<figure><a href="manual/menu.webp" target="_blank"><img src="manual/menu.webp" alt="The Document menu open: main file, engine (XeLaTeX checked), TeX Live, passes until the auxiliary files settle, rebuild from scratch" width="760" height="330" loading="lazy"></a>
   <figcaption>The <span class="ui">Document</span> menu, and its engines.</figcaption></figure>
 <p>To write your own document, create a project (the project's name ▸ <span class="ui">New project…</span>),
 or bring one you have: drop its folder or its <code>.zip</code> on the window.
@@ -309,7 +309,7 @@ text, each opening its place (in a package: read only). <span class="ui">Output<
 of TeX, as a terminal would. The ✓ at the top turns into ✕ when something goes wrong; hover over
 it for details. <span class="ui">▾</span> folds the panel away, to give the editor its height.</p>
 <figure><a href="manual/problems.webp" target="_blank"><img src="manual/problems.webp" alt="An unclosed \emph in the source; the Problems panel lists the error and the warnings it causes" width="1280" height="800" loading="lazy"></a>
-  <figcaption>An <code>\emph{</code> left open: the error, and the undefined reference it causes.</figcaption></figure>
+  <figcaption>An <code>\emph{</code> left open: the error, with its <span class="ui">trace</span>, and a warning of LaTeX: references may have changed (<span class="ui">↻</span> brings them up to date).</figcaption></figure>
 <p>While an edit is compiled, the problems of the part of the document TeX has not reached again
 stay listed, in their order: they go only if TeX passes their place without them.</p>
 <p><span class="ui">Document ▸ Rebuild from scratch</span> compiles the document again, with empty
@@ -555,7 +555,7 @@ opened elsewhere goes to the app.</p>
 </ul>
 <figure class="small"><a href="manual/share.webp" target="_blank"><img src="manual/share.webp" alt="The share dialog: the link, your name, who is there, and the changes kept until a date" width="568" height="384" loading="lazy"></a>
   <figcaption>The share dialog, with the changes kept on the server.</figcaption></figure>
-<figure><a href="manual/authors.webp" target="_blank"><img src="manual/authors.webp" alt="Text added by a coauthor, underlined in his color, and a notice that his changes are in" width="1280" height="800" loading="lazy"></a>
+<figure><a href="manual/authors.webp" target="_blank"><img src="manual/authors.webp" alt="Text added by a coauthor, underlined in their color, and a notice that their changes are in" width="1280" height="800" loading="lazy"></a>
   <figcaption>Kenji’s sentence, added while Alice was away, underlined in his color.</figcaption></figure>
 <p>The files go directly from browser to browser, encrypted, while the project is open in both. The
 server that puts them in touch sees neither the files nor the key of the link. Some company or
