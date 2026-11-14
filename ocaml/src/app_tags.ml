@@ -202,8 +202,18 @@ let cm_editor : E.t = {
 
 (* Ctrl-click in the pages: the stack of the glyph there, a line by frame
    (its place, else the file of the clock), to go to; but in the release,
-   the tag and the offset in the file too *)
-let show_stack (frames : Tags.frame list) (target : Tags.place option) x y =
+   the tag and the offset in the file too. The files of the distribution
+   are fetched first, their places then known, shown read only. *)
+let show_stack_now texts (frames : Tags.frame list) (target : Tags.place option) x y =
+  (* (the column in bytes of an offset, for the view of a file of the
+     distribution) *)
+  let byte_column file offset =
+    match List.find_opt (fun (n, _) -> Js.Str.equal n file) texts with
+    | None -> 0
+    | Some (_, data) ->
+      let start = ref (Int.min offset (Brr.Tarray.length data)) in
+      while !start > 0 && (let c = Uint8.get data (!start - 1) in c <> 10 && c <> 13) do decr start done;
+      offset - !start in
   let is_target (p : Tags.place) = match target with
     | Some q -> Js.Str.equal p.file q.file && p.line = q.line && p.column = q.column
     | None -> false in
@@ -211,6 +221,10 @@ let show_stack (frames : Tags.frame list) (target : Tags.place option) x y =
   let kind = function Tags.Glyph -> "text" | Call -> "macro" | Input -> "input" in
   Context_menu.open_ (List.map (fun (f : Tags.frame) ->
       let where, go = match f.at, f.file with
+        | Some p, _ when not (has_file p.file) ->
+          Printf.sprintf "%s:%d:%d" (Jstr.to_string p.file) p.line (p.column + 1),
+          (fun () -> App.show_bundle_file ~name:Jstr.empty ~path:(Jstr.append (v "bundle://") p.file)
+              ~line:p.line ~column:(byte_column p.file f.offset))
         | Some p, _ ->
           let path = project_file p.file in
           Printf.sprintf "%s:%d:%d" (Jstr.to_string path) p.line (p.column + 1),
@@ -224,6 +238,27 @@ let show_stack (frames : Tags.frame list) (target : Tags.place option) x y =
         | _ -> "   " in
       let tag = if App_layout.is_release () then "" else Printf.sprintf "  (tag %d)" f.tag in
       Some (Printf.sprintf "%s%s  %s%s" arrow (kind f.kind) where tag, go)) frames) x y
+
+let show_stack (frames : Tags.frame list) target x y =
+  (* (each file once) *)
+  let wanted = List.sort_uniq Js.Str.compare (List.filter_map (fun (f : Tags.frame) ->
+      match f.at, f.file with
+      | None, Some file when f.offset >= 0 && not (has_file file) -> Some file
+      | _ -> None) frames) in
+  let rec fetch acc = function
+    | [] -> Fut.return acc
+    | file :: rest ->
+      Fut.bind (App.bundle_file file) (fun data ->
+          fetch (match data with Some d -> (file, d) :: acc | None -> acc) rest) in
+  Fut.await (fetch [] wanted) (fun texts ->
+      let frames = List.map (fun (f : Tags.frame) ->
+          match f.at, f.file with
+          | None, Some file ->
+            (match List.find_opt (fun (n, _) -> Js.Str.equal n file) texts with
+             | Some (_, data) -> { f with at = Tags.place_at file data f.offset }
+             | None -> f)
+          | _ -> f) frames in
+      show_stack_now texts frames target x y)
 
 let pages : Page_select.t option ref = ref None
 let page_select () = Option.get !pages

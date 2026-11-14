@@ -255,4 +255,5 @@ let setup () =
 
 let () =
   hooks.show_bundle_file <- (fun ~name ~path ~line ~column -> ignore (show_bundle_file ~name ~path ~line ~column));
+  hooks.bundle_file <- (fun name -> Prefetch.get App_preview.bundle_files (Jstr.to_string name));
   hooks.package_loaded <- (fun name line path -> package_loaded ~path name line)
