@@ -142,7 +142,7 @@ the page on the right follow. The window has three parts:</p>
 <span class="ui">File</span>, <span class="ui">Edit</span>, <span class="ui">View</span> and
 <span class="ui">Document</span>, which hold every action with its keyboard shortcut
 (<kbd>F10</kbd> reaches them from the keyboard), <span class="ui">Share</span>, the engine
-(<span class="ui">XeLaTeX</span>), <span class="ui">↻</span> and <span class="ui">⏸</span> (the passes and
+(<span class="ui">XeLaTeX</span>), <span class="ui">↻ ▾</span> and <span class="ui">⏸</span> (the passes and
 the pause, see <a href="#editor">Writing</a>), the status (✓), and at the right
 <span class="ui">Edit</span> · <span class="ui">Both</span> · <span class="ui">PDF</span> and
 <span class="ui">?</span>.</p>
@@ -196,8 +196,22 @@ you pause. Long documents stay responsive.</p>
     settle. When a project opens, <span class="ui">↻</span>, next to the engine, is pushed: at the end
     of the document, TeX runs again while those files change, at most 4 times, then
     <span class="ui">↻</span> is released. Edits are then compiled once, the references and the
-    contents as they were: push <span class="ui">↻</span> (or <span class="ui">Document ▸ Passes until
-    the auxiliary files settle</span>) to bring them up to date.</li>
+    contents as they were: push <span class="ui">↻</span> to bring them up to date. The menu
+    <span class="ui">▾</span> next to it (or <span class="ui">Document ▸ Passes and pages</span>)
+    chooses when the passes run by themselves:
+    <ul>
+      <li><span class="ui">When the project opens</span>: then only when you push
+        <span class="ui">↻</span>.</li>
+      <li><span class="ui">Then when the bibliography changes</span> (the default): also when you cite
+        a new reference, change the style or the databases, or edit a <code>.bib</code> file, so that
+        the bibliography and the citations follow (<a href="#bibtex">BibTeX</a>).</li>
+      <li><span class="ui">Whenever typing pauses</span>: after each pause of a second and a half,
+        once the document is compiled. Everything stays up to date, at the cost of compiling the
+        whole document again after each pause: fine for an article, heavy for a thesis on
+        battery.</li>
+    </ul>
+    The same menu chooses the pages compiled: those on screen only (low power, also in the
+    settings), or those on screen first and all of them when typing pauses (the default).</li>
   <li><strong>Pause.</strong> <span class="ui">⏸</span> pauses the engine: what you type still shows
     in the pages at once, and is compiled when <span class="ui">▶</span> resumes.</li>
 </ul>
@@ -461,7 +475,9 @@ unfold it. A click on a file shows it; a right-click offers more.</p>
 <h3 id="bibtex">Bibliographies (BibTeX)</h3>
 <p>With <code>\bibliography{refs}</code> and <code>\bibliographystyle{plain}</code>, BibTeX runs by
 itself between the passes of LaTeX, as <code>latexmk</code> would: when a citation, the style or the
-list of databases changes, or when you edit a <code>.bib</code> file of the project. Other edits do
+list of databases changes, or when you edit a <code>.bib</code> file of the project; such a change
+starts the passes by itself unless <span class="ui">▾</span> next to <span class="ui">↻</span> says
+<span class="ui">When the project opens</span> (<a href="#editor">Passes</a>). Other edits do
 not run it. Its <code>.bbl</code> and <code>.blg</code> (its log, with its warnings) are under
 <span class="ui">Written by TeX</span>. Styles come from TeX Live (<code>plain</code>,
 <code>alpha</code>, <code>abbrvnat</code>...), or from a <code>.bst</code> file of the project.</p>
@@ -609,7 +625,8 @@ once; most are also in the <span class="ui">View</span> menu.</p>
     the mode shown below the text; <code>:w</code> saves at once.</td></tr>
   <tr><td>Low power</td><td>Only the pages on screen are compiled; the next ones when you scroll to
     them (<span class="ui">Export PDF</span> still makes the whole document). Saves battery on long
-    documents. Off by default.</td></tr>
+    documents. Off by default. Also in the menu <span class="ui">▾</span> next to
+    <span class="ui">↻</span>.</td></tr>
   <tr><td>Send crash reports</td><td>When the engine or the app fails, sends the error, the app's
     version and your browser's name, never your documents. On by default.</td></tr>
   <tr><td>Theme</td><td>Light, dark, or as your system. <em>Theme applies to the preview</em> (also in

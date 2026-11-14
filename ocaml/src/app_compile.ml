@@ -21,18 +21,29 @@ let post_message = post_engine
 
 (* The passes at the end of the document (the button ↻, before ⏸):
    on when the project opens, until they settle (the worker says so, and
-   the button is released); pushed again, they run at once if the engine
-   is idle *)
+   the button is released); pushed, they run at once if the engine is
+   idle. By themselves too, as the setting passes says (the menu ▾): when
+   the bibliography changes (the engine turns them on, and says so), or
+   whenever typing pauses (below, after a run) *)
 let passes_on = ref true
+(* Whenever typing pauses: the passes once a run is done, after an edit,
+   if no other edit came for idle_passes_ms *)
+let edited_since_passes = ref false
+let idle_passes = Timer.create ()
+let idle_passes_ms = 1500.
 let show_passes () =
   let b = el "converge" in
   El.set_at (v "aria-pressed") (Some (v (string_of_bool !passes_on))) b;
   El.set_class (v "on") !passes_on b
 let set_passes on =
+  if on then begin edited_since_passes := false; Timer.cancel idle_passes end;
   passes_on := on;
   show_passes ();
   post_message (M.Converge on)
 let passes () = !passes_on
+
+let passes_mode () = Jstr.to_string (Settings.get (settings ()) Settings.passes)
+let send_passes_mode () = post_message (M.Bibliography (String.equal (passes_mode ()) "bibliography"))
 
 
 (* The state of the runs *)
@@ -57,6 +68,7 @@ let run name =
   App_outline.set_engine_held false;
   List.iter (fun (_, output) -> Output.truncate output 0) channels;
   post_message (M.Converge !passes_on);
+  send_passes_mode ();
   post_message (M.Start { id = P.id id; name = Jstr.to_string name;
                           seeds = List.map (fun (p, d) -> Jstr.to_string p, d) (App_outputs.output_seeds ()) });
   ended
@@ -223,7 +235,11 @@ let rec compile () : unit Fut.t =
       send_cursor ();
       let patched = patching && hooks.send_patches () in
       let sent = send_files () || patched in
-      if sent then changes_untaken := true;
+      if sent then begin
+        changes_untaken := true;
+        edited_since_passes := true;
+        Timer.cancel idle_passes
+      end;
       match name with
       | None ->
         report ~error:true (v "No main file: create or upload a .tex file");
@@ -309,7 +325,12 @@ let on_done () =
       (match App_engine.first_error () with
        | Some e -> report ~error:true (Jstr.concat [ v (Printf.sprintf "%d page(s) in %d ms, with errors: " count (int_of_float ms)); e ])
        | None -> report (v (Printf.sprintf "%d page(s) in %d ms" count (int_of_float ms))));
-      notify_idle ())
+      notify_idle ());
+  if String.equal (passes_mode ()) "idle" && !edited_since_passes && not !passes_on then
+    Timer.after_f idle_passes idle_passes_ms (fun () ->
+        if String.equal (passes_mode ()) "idle" && !edited_since_passes && not !passes_on
+           && not (!busy || !dirty || Timer.pending debounce || !stopping) then
+          set_passes true)
 
 (* Low power mode: the pages up to page done, the engine waits for a later
    one to be shown *)
@@ -485,11 +506,13 @@ let on_worker_message data (event : P.event) =
       Console.log [ v "🟢 Main: worker ready" ];
       ready := true;
       post_message (M.Converge !passes_on);
+      send_passes_mode ();
       set_disabled (el "run") false;
       set_status "ok" (v "Ready");
       if not !live then ignore (compile ())
     | Done -> on_done ()
     | Converged -> passes_on := false; show_passes ()
+    | Passes -> passes_on := true; show_passes ()
     | Outputs { id; put; remove; all } -> if current_run id then App_outputs.got_outputs ~all ~put ~remove
     | Exported { pdf; log; message } -> Option.iter (fun f -> f { pdf; log; message }) !exported
     | Paused -> on_paused ()
@@ -598,7 +621,8 @@ let () = restart_worker_ref := restart_worker
 
 let setup () =
   Dom.on' (el "export-pdf") Ev.click (fun _ -> ignore (export_pdf ()));
-  Dom.on' (el "converge") Ev.click (fun _ -> set_passes (not !passes_on));
+  (* (pushed, they run: on already, they are running) *)
+  Dom.on' (el "converge") Ev.click (fun _ -> if not !passes_on then set_passes true);
   show_passes ()
 
 let () =

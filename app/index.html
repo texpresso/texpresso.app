@@ -173,6 +173,7 @@
 
   /* The engine of the project, a menu; suggest: the document seems to need
      the other one */
+  #passes-menu .menu-trigger { font-size: .7rem; color: var(--muted); padding: .05rem .2rem; margin-left: -.15rem; }
   #engine-menu .menu-trigger { font-size: .8rem; color: var(--muted); border: 1px solid var(--border); padding: .05rem .45rem; }
   #engine-menu.suggest .menu-trigger { color: var(--warning); border-color: var(--warning); }
   #problems li.engine-fix { align-items: center; background: var(--beta); border-bottom: 1px solid var(--beta-edge); }
@@ -709,7 +710,7 @@
   <button id="export-pdf" class="in-menu" title="Download the PDF of the document (made with xdvipdfmx)">Export PDF</button>
   <button id="share" title="Edit this project with others">Share</button>
   <span id="engine-menu" class="secondary"></span><button class="icon secondary" id="converge" aria-pressed="true" aria-label="Passes"
-    title="Passes: at the end of the document, compile again while the auxiliary files (.aux, .toc…) change, at most 4 times. Released once they settle; push it to run them again.">↻</button><button class="icon secondary" id="engine-pause" aria-pressed="false"
+    title="Passes: at the end of the document, compile again while the auxiliary files (.aux, .toc…) change, at most 4 times. Pressed while they run; push it to run them now. ▾: when they run by themselves.">↻</button><span id="passes-menu" class="secondary"></span><button class="icon secondary" id="engine-pause" aria-pressed="false"
     title="Pause the engine: edits are shown at once, not compiled">⏸</button>
   <span id="status" role="status" title="Loading…" aria-label="Loading…">⋯</span>
   <span id="downloads" hidden></span>

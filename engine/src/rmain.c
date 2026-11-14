@@ -3593,6 +3593,10 @@ static struct {
   struct xbuffer key;
   // A database it read changed since (tex_set_file)
   bool dirty;
+  // The key the passes last turned on for, and a database changed since
+  // then (see bib_changed)
+  struct xbuffer asked;
+  bool dirty_unasked;
   // The .bib files it read
   struct vfs_entry **reads;
   int read_count, read_cap;
@@ -3617,6 +3621,7 @@ static unsigned int bib_input_changed(struct vfs_entry *e)
   if (!bib_read_by(e))
     return NO_CYCLE;
   bib.dirty = true;
+  bib.dirty_unasked = true;
   // TeX does not read it: back to the end of the run (to its last
   // snapshot), where converge runs BibTeX
   return state.cycle;
@@ -4048,13 +4053,64 @@ int tex_converge_settled(void)
   return converge_settled_count;
 }
 
+// The passes off, they turn on by themselves when the bibliography
+// changes (tex_set_converge_bibliography)
+static bool converge_bibliography = false;
+
+EMSCRIPTEN_KEEPALIVE
+void tex_set_converge_bibliography(int on)
+{
+  converge_bibliography = on != 0;
+}
+
+// Whether the passes are on (turned on by the host, or by a change of the
+// bibliography)
+EMSCRIPTEN_KEEPALIVE
+int tex_converge_on(void)
+{
+  return converge_on;
+}
+
+static bool same_key(struct xbuffer *a, struct xbuffer *b)
+{
+  return a->len == b->len && memcmp(a->data, b->data, a->len) == 0;
+}
+
+// Whether the bibliography changed since BibTeX last ran (the citations,
+// the style or the databases in the .aux files, or a database it read),
+// once per change: a BibTeX that does not run (a database missing) does
+// not start the passes again at each end of the run
+static bool bib_changed(void)
+{
+  if (!bib.aux_name)
+    return false;
+  char aux[PATH_MAX];
+  snprintf(aux, sizeof(aux), "%s.aux", bib.aux_name);
+  struct xbuffer key = {0};
+  bibtex_key(aux, &key, 0);
+  bool has_data = key.len && memmem(key.data, key.len, "\\bibdata{", 9);
+  bool changed = has_data && ((!same_key(&key, &bib.key) && !same_key(&key, &bib.asked)) || bib.dirty_unasked);
+  if (changed)
+  {
+    xbuffer_release(&bib.asked);
+    bib.asked = key;
+    bib.dirty_unasked = false;
+  }
+  else
+    xbuffer_release(&key);
+  return changed;
+}
+
 static bool converge(void);
 
-// The passes at the end of a run, if on: true if the run has to continue;
-// settled (or given up), they turn off when the host turned them on
+// The passes at the end of a run, if on (or turned on by a change of the
+// bibliography): true if the run has to continue; settled (or given up),
+// they turn off when the host turned them on
 static bool converge_if_on(void)
 {
   converge_now = false;
+  if (!converge_on && converge_bibliography && converge_by_host && bib_changed())
+    converge_on = true;
   if (!converge_on)
     return false;
   if (converge())

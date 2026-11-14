@@ -7,6 +7,21 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The passes run by themselves when the bibliography changes.** Once
+  the passes had settled, citing a new reference or editing a `.bib` did
+  nothing until ↻ was pushed: BibTeX only runs within the passes. The
+  engine now checks, at the end of each run, the key BibTeX ran with (the
+  `\citation`, `\bibstyle`, `\bibdata` lines of the .aux) and the
+  databases it read, and turns the passes on when they changed, once per
+  change (a database missing does not loop): `tex_set_converge_bibliography`,
+  `tex_converge_on` (rmain.c; off unless the page asks, so an older page
+  is unchanged), the worker says `passes`. A menu ▾ next to ↻ (also
+  Document ▸ Passes and pages) chooses when they run by themselves: when
+  the project opens, then when the bibliography changes (the default), or
+  whenever typing pauses (1.5 s after a run is done, in the page); and the
+  pages compiled (low power or not, the setting of the same name). ↻
+  pushed always runs them (no longer turns them off). Setting `passes`.
+  Test: `tests/ab/bibliography.mjs`.
 - **Problems of a run before no longer stay after the run that dropped
   them.** At the end of a run, the problems of before not emitted again
   were cleared, then the last log was read: the warnings it no longer had

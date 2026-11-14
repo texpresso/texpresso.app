@@ -75,6 +75,9 @@ type message =
   | Converge of bool
       (** [{ cmd: 'converge', on }]: the passes at the end of the document,
           until they settle *)
+  | Bibliography of bool
+      (** [{ cmd: 'bibliography', on }]: the passes off, they turn on by
+          themselves when the bibliography changes *)
   | Whole
   | Drawn
   | Query of { qid : id; kind : int; path : string; line : int; column : int; arg : string; flag : int }
@@ -100,6 +103,7 @@ type reply =
   | Prefetch of string list  (** files the pages will need *)
   | Done of id
   | Converged of id  (** the passes settled (or gave up): they are off *)
+  | Passes of id  (** the passes turned on by themselves (the bibliography changed) *)
   | Failed of { id : id; message : string option }
   | Paused of { id : id; cycle : int }
   | Unchanged of id
@@ -156,6 +160,7 @@ module Page : sig
     | Ready
     | Done
     | Converged
+    | Passes
     | Outputs of { id : int option; put : (Jstr.t * Brr.Tarray.uint8) list; remove : Jstr.t list; all : bool }
     | Exported of { pdf : Brr.Tarray.uint8 option; log : Jstr.t; message : Jstr.t option }
         (** (log: "" if not given; message: why there is no PDF) *)

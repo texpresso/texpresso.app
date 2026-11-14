@@ -179,6 +179,15 @@ val tex_set_converge : t -> bool -> unit
     on, at once if the run is finished (nothing when the engine has no
     tex_set_converge). *)
 
+val tex_set_converge_bibliography : t -> bool -> unit
+(** The passes off, whether they turn on by themselves when the
+    bibliography changes (its citations, style or databases; nothing when
+    the engine has no tex_set_converge_bibliography). *)
+
+val tex_converge_on : t -> bool
+(** Whether the passes are on (false when the engine has no
+    tex_converge_on). *)
+
 val tex_converge_settled : t -> int
 (** How many times the passes settled (or gave up) since the engine
     started (0 when it has no tex_converge_settled). *)

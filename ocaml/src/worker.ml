@@ -164,6 +164,9 @@ let view = ref (-1.) and view_last = ref Float.infinity
    until they settle, as the page asks; the times they settled in the engine
    running (its count), to tell the page *)
 let converge_on = ref true and converge_settled = ref 0
+(* The passes off, they turn on by themselves when the bibliography
+   changes, as the page asks *)
+let converge_bibliography = ref true
 let low_power = ref false
 let page_wait_ms = 150
 
@@ -559,6 +562,11 @@ let main bundles default_bundle =
       Queue.push (Printf.sprintf "%d MB at step %d" (M.tex_memory s.m) cycle) memory_samples;
       if Queue.length memory_samples > 6 then ignore (Queue.pop memory_samples)
     end;
+    (* (the passes turned on by the engine: the bibliography changed) *)
+    if not !converge_on && not s.stop_requested && M.tex_converge_on s.m then begin
+      converge_on := true;
+      post (Passes s.id)
+    end;
     if reason = poll_done then begin
       post_outputs engine_files s;
       let n = M.tex_converge_settled s.m in
@@ -939,6 +947,7 @@ let main bundles default_bundle =
       seed_outputs s seeds;
       converge_settled := 0;
       M.tex_set_converge m !converge_on;
+      M.tex_set_converge_bibliography m !converge_bibliography;
       Option.iter (fun (path, offset) -> set_cursor s path offset) !cursor;
       M.tex_set_memory_limit m memory_limit_mb;
       Queue.clear stderr_tail;
@@ -1046,6 +1055,9 @@ let main bundles default_bundle =
       low_power := low;
       Option.iter (fun s -> Option.iter (fun f -> f ()) s.recheck) !session
     (* The passes on (at once if the run is finished) or off *)
+    | Bibliography on ->
+      converge_bibliography := on;
+      Option.iter (fun s -> M.tex_set_converge_bibliography s.m on) (live ())
     | Converge on ->
       converge_on := on;
       Option.iter (fun s ->
