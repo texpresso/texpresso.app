@@ -5,7 +5,7 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased
+## 2026-11-14: release-0.1
 
 - **We answer in the feedback panel, and post the news there.** An
   answer to a message (`deploy/db.sh CONF reply ID TEXT`, table
@@ -25,9 +25,6 @@ wrong or new, and its consequences. Known problems are in
   (`Merge3`), one scanner of groups and optional arguments for the spell
   checker, the outline, beamer and the completion (`Latex_scan`; the
   completion now skips `\{` and `\}` in a label's text).
-
-## 2026-11-14: release-0.1
-
 - **A click on text made by a macro goes to its use.** An `\item` label,
   babel's `---`, the text of a command of a style file: the click went
   into the definition, or to `\begin{document}`. The engines
@@ -41,7 +38,10 @@ wrong or new, and its consequences. Known problems are in
   `token.put_next`.
 - **Ctrl-click (⌘-click) shows the stack**, in the preview and in the
   editor: the text, the macro calls (innermost first), then the
-  `\input` places outwards; → marks where a click goes.
+  `\input` places outwards; → marks where a click goes. Places in the
+  files of the distribution too: they are fetched before the menu opens,
+  and a click shows them read only (as F12). On edit.texpresso.app, no
+  tags nor offsets (`App_layout.is_release`).
 - **A click on text of hidden files** goes to the first place out in a
   file shown (the `\input`, the macro's use); a problem in a hidden file
   likewise.
