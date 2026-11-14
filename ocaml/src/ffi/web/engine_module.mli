@@ -167,6 +167,10 @@ val tex_set_version : t -> int -> unit
 val tex_set_cursor : t -> int -> int -> unit
 (** [tex_set_cursor path offset] *)
 
+val tex_memory : t -> int
+(** The memory the engine uses, in MB (tex_memory of rmain.c; 0 if it has
+    none). *)
+
 val tex_set_memory_limit : t -> int -> unit
 (** In MB. *)
 
