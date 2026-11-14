@@ -675,7 +675,7 @@ app() {
   rsync -a --exclude '*.map' --exclude build.sh --exclude .gitignore \
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
     "$APP/ocaml.js" "$APP/ocaml-worker.js" "$APP/ocaml-spell.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
-    "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
+    "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" "$APP/news.json" \
     "$APP/vendor" "$dir/"
   for f in dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"

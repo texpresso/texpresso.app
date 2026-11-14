@@ -94,3 +94,46 @@ let post ~url:to_ m =
             | Ok r -> { ok = Js.truthy (Jv.get r "ok"); error = opt_str (Jv.get r "error") }
             | Error _ -> { ok = false; error = Some (Jstr.v (Printf.sprintf "HTTP %d" (Response.status resp))) })
           (Js_error.guard (fun () -> Body.json (Response.as_body resp))))
+
+(* Parsed as Date does (ISO dates and times; NaN if not) *)
+let parse_date s = Jv.to_float (Jv.call (Jv.get Jv.global "Date") "parse" [| Jv.of_jstr s |])
+
+(* GET url, as JSON; None when it fails (offline, not JSON, an HTTP error) *)
+let get_json to_ : Jv.t option Fut.t =
+  let open Brr_io.Fetch in
+  let init = Request.init ~cache:Request.Cache.no_cache () in
+  Fut.bind (Js_error.guard (fun () -> url ~init (Jstr.v to_))) (function
+      | Error _ -> Fut.return None
+      | Ok resp when not (Response.ok resp) -> Fut.return None
+      | Ok resp ->
+        Fut.map (function Ok j -> Some j | Error _ -> None)
+          (Js_error.guard (fun () -> Body.json (Response.as_body resp))))
+
+type item = { id : Jstr.t; at : float; text : Jstr.t }
+
+let items f j = try Jv.to_list f j |> List.filter (fun i -> not (Float.is_nan i.at)) with Jv.Error _ -> []
+
+let get_news ~url =
+  Fut.map (Option.map (items (fun e ->
+      let date = str (get e "date") and text = str (get e "text") in
+      (* (a day alone: its start here, not in UTC as Date.parse reads it) *)
+      let local = if Jstr.length date = 10 then Jstr.append date (Jstr.v "T00:00") else date in
+      { id = Jstr.concat [ Jstr.v "n"; date; Jstr.v " "; text ]; at = parse_date local; text })))
+    (get_json url)
+
+let get_replies ~url uid =
+  let sep = if String.contains url '?' then "&" else "?" in
+  let url = url ^ sep ^ "uid=" ^ Jstr.to_string (Jv.to_jstr (Jv.apply (Jv.get Jv.global "encodeURIComponent") [| Jv.of_jstr uid |])) in
+  Fut.map (function
+      | Some j when Js.truthy (get j "ok") ->
+        Some (items (fun r -> { id = Jstr.append (Jstr.v "r") (str (get r "id")); at = parse_date (str (get r "at"));
+                                text = str (get r "message") }) (get j "replies"))
+      | _ -> None)
+    (get_json url)
+
+let load_seen key =
+  match Local_storage.get_item key with
+  | None -> None
+  | Some _ -> (try Some (Jv.to_list Jv.to_jstr (Local_storage.load key (Jv.of_list Fun.id []))) with Jv.Error _ -> Some [])
+
+let save_seen key ids = Local_storage.save key (Jv.of_list Jv.of_jstr ids)

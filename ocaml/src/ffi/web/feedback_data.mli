@@ -42,3 +42,22 @@ type reply = { ok : bool; error : Jstr.t option }
 val post : url:string -> message -> reply Fut.t
 (** POSTs the message as JSON (a failure of the network: not ok, "Not
     sent: check the connection."; an answer not JSON: "HTTP status"). *)
+
+(** What we send to the chat: a news item (news.json, the same for all) or
+    an answer to the messages of this browser. id: its own ("n" date text,
+    or "r" and the number of the answer); at: ms. *)
+type item = { id : Jstr.t; at : float; text : Jstr.t }
+
+val get_news : url:string -> item list option Fut.t
+(** The news (JSON: [{ date, text }], date as Date.parse reads it); None
+    when it could not be read. *)
+
+val get_replies : url:string -> Jstr.t -> item list option Fut.t
+(** [get_replies ~url uid]: GET url?uid= (cloudflare/feedback.js), the
+    answers to this browser, oldest first; None when they could not be
+    read. *)
+
+val load_seen : string -> Jstr.t list option
+(** The ids of the items seen in this browser, None if never kept. *)
+
+val save_seen : string -> Jstr.t list -> unit

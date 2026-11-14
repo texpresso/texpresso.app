@@ -28,6 +28,9 @@ import time
 # The messages of the feedback form, as the deployed app saves them in D1
 # (cloudflare/feedback.js): one JSON object per line
 FEEDBACK = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build', 'feedback.jsonl')
+# Our answers to it (GET .../feedback?uid=, as deploy/db.sh reply writes them
+# in D1): one JSON object per line, { uid, created_at, message }, written by hand
+REPLIES = os.path.join(os.path.dirname(FEEDBACK), 'feedback-replies.jsonl')
 # The crash reports (cloudflare/crashes.js), likewise, without throttling
 CRASHES = os.path.join(os.path.dirname(FEEDBACK), 'crashes.jsonl')
 # The mailbox of shared projects (deploy/MAILBOX.md): deploy/mailboxd.py, in
@@ -122,8 +125,27 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
         return True
 
     def do_GET(self):
-        if not self.mailbox():
-            super().do_GET()
+        if self.mailbox():
+            return
+        url = urlsplit(self.path)
+        if url.path.endswith('/feedback'):
+            uid = parse_qs(url.query).get('uid', [''])[0]
+            replies = []
+            if os.path.exists(REPLIES):
+                with open(REPLIES, encoding='utf-8') as f:
+                    for i, line in enumerate(f):
+                        r = json.loads(line) if line.strip() else None
+                        if r and r.get('uid') == uid:
+                            replies.append({'id': i + 1, 'at': r['created_at'], 'message': r['message']})
+            data = json.dumps({'ok': True, 'replies': replies}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        super().do_GET()
 
     def do_PUT(self):
         if not self.mailbox():

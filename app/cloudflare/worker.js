@@ -4,7 +4,8 @@
 //   <app path>/signal/<room>   WebSocket: the peers of a shared project find
 //                              each other (see ui/collab.js)
 //   <app path>/feedback        POST: a message of the feedback form, saved in
-//                              the D1 database DB (see feedback.js)
+//                              the D1 database DB; GET ?uid=: our answers
+//                              to a browser (see feedback.js)
 //   <app path>/crash           POST: a crash report, saved there too (see
 //                              crashes.js)
 //   <app path>/mailbox/...     the changes of shared projects kept for those
