@@ -1,17 +1,29 @@
 # TeXpresso
 
-A web TeX editor around a backtrackable XeTeX compiled to WebAssembly: the
-document is typeset as you type, and an edit only reruns TeX from the last
-point it affects.
+A web TeX editor around backtrackable XeTeX and LuaTeX compiled to
+WebAssembly: the document is typeset as you type, and an edit only reruns
+TeX from the last point it affects.
 
 Structure of the repository:
+- [engines/](engines/)
+  The submodule texpresso-engines: XeTeX and LuaTeX of TeX Live, with the
+  patches that make them backtrackable and tag their output (built with
+  commode).
 - [engine/](engine/)
-  The C codebase of the engine (tXeTeX, from Tectonic's XeTeX), with native
-  and wasm targets. See [engine/README.md](engine/README.md).
+  The driver of the engines in the app (`src/rmain.c`) and xdvipdfmx, with
+  native and wasm targets. See [engine/README.md](engine/README.md).
+- [ocaml/](ocaml/)
+  The app itself, in OCaml compiled to JavaScript (js_of_ocaml, Brr): the
+  editor, the preview, the projects, sharing, sync. See
+  [ocaml/README.md](ocaml/README.md).
 - [app/](app/)
-  The web app: `index.html`, `ui/`, `renderer/`, `worker.js`, `config.js`
-  (where its data is), `server.py` (a local server), `cloudflare/` (the
-  Worker of a deployment).
+  The web app as served: `index.html`, the scripts built from `ocaml/`,
+  `worker.js`, `config.js` (where its data is), `manual.html` and
+  `manual.tex` (the manual and the welcome document), `news.json` (the
+  news shown in the feedback panel), `server.py` (a local server),
+  `cloudflare/` (the Worker of a deployment).
+- [vscode/](vscode/)
+  The VS Code extension: the engine and the preview in a webview.
 - [bundles/](bundles/)
   The TeX data files: which TeX Live archives they are made from
   (`bundles.toml`, pinned by hash), the tectonic spec, and the scripts
@@ -28,7 +40,9 @@ Structure of the repository:
 - [tests/](tests/)
   `tests/engine`, a test suite made of arXiv papers; `tests/packages`,
   a document per package; `tests/regressions`, documents that crashed
-  the engine (`tests/regressions/run.sh`).
+  the engine (`tests/regressions/run.sh`); `tests/ab`, scenarios run in
+  the browser on two versions of the app, their logs compared
+  (`tests/ab/run.sh SCENARIO REV`, `tests/ab/all.sh`).
 - `build/` (not in git)
   Everything made: the engine builds (`build/engine`), the format
   of the local app (`build/txetex.fmt`), the working directories of the

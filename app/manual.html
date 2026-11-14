@@ -142,7 +142,8 @@ the page on the right follow. The window has three parts:</p>
 <span class="ui">File</span>, <span class="ui">Edit</span>, <span class="ui">View</span> and
 <span class="ui">Document</span>, which hold every action with its keyboard shortcut
 (<kbd>F10</kbd> reaches them from the keyboard), <span class="ui">Share</span>, the engine
-(<span class="ui">XeLaTeX</span>), the status (✓), and at the right
+(<span class="ui">XeLaTeX</span>), <span class="ui">↻</span> and <span class="ui">⏸</span> (the passes and
+the pause, see <a href="#editor">Writing</a>), the status (✓), and at the right
 <span class="ui">Edit</span> · <span class="ui">Both</span> · <span class="ui">PDF</span> and
 <span class="ui">?</span>.</p>
 <figure><a href="manual/menu.webp" target="_blank"><img src="manual/menu.webp" alt="The Document menu open: main file, engine (XeLaTeX checked), TeX Live, rebuild from scratch" width="760" height="330" loading="lazy"></a>
@@ -188,8 +189,18 @@ full screen to present (<a href="#slides">Slides</a>).</p></div>
 <h2 id="editor">Writing</h2>
 <p>Every change is typeset as you type. Only the part of the document after your edit is
 computed again, and while you type, only up to the pages on screen: the ones after follow when
-you pause. Long documents stay responsive. When the edit changes references, the table of
-contents or citations, the app compiles again on its own until they settle.</p>
+you pause. Long documents stay responsive.</p>
+<ul>
+  <li><strong>Passes.</strong> References, the table of contents and citations go through the
+    auxiliary files (<code>.aux</code>, <code>.toc</code>…), which take more than one run to
+    settle. When a project opens, <span class="ui">↻</span>, next to the engine, is pushed: at the end
+    of the document, TeX runs again while those files change, at most 4 times, then
+    <span class="ui">↻</span> is released. Edits are then compiled once, the references and the
+    contents as they were: push <span class="ui">↻</span> (or <span class="ui">Document ▸ Passes until
+    the auxiliary files settle</span>) to bring them up to date.</li>
+  <li><strong>Pause.</strong> <span class="ui">⏸</span> pauses the engine: what you type still shows
+    in the pages at once, and is compiled when <span class="ui">▶</span> resumes.</li>
+</ul>
 <ul>
   <li><strong>Syntax highlighting</strong> for LaTeX, matching brackets, and brackets closed as you
     open them.</li>
@@ -241,8 +252,15 @@ copy elsewhere, <a href="#files">download the project</a>.</p>
     selection. A right-click offers cut, copy, paste, undo and redo. On a touch screen, a long press
     jumps to the source.</li>
   <li>What you type shows in the pages at once, before TeX catches up (<span class="ui">Show typing
-    immediately</span>, in the <a href="#settings">settings</a>); TeX's own result replaces it within
-    moments.</li>
+    immediately</span>, in the <a href="#settings">settings</a>), the line keeping its width; TeX's
+    own result replaces it within moments.</li>
+  <li>A click on text made by a macro, an <code>\item</code> label, a dash typed
+    <code>---</code>, the title a command of your own sets, goes to where the macro is used in your
+    text, not into its definition (in a package, or in a file of the project you have hidden).</li>
+  <li><kbd>Ctrl</kbd>+click (<kbd>⌘</kbd>+click on a Mac), on the pages or in the editor, shows
+    how the text there was made: the text, the macro calls it came from (the innermost first), then
+    the files that <code>\input</code> it; → marks where a click goes, and a click on a line goes
+    to its place.</li>
   <li>With <span class="ui">Show the cursor in the preview</span> turned off, <kbd>Alt</kbd>+<kbd>Enter</kbd>
     in the editor (or <span class="ui">⇥</span> in its bar) shows the current line in the preview,
     and a double-click on the pages goes to the source.</li>
@@ -268,7 +286,9 @@ as in the text around; on a touch screen, a tap follows the link).</p>
   <li>To have the preview on the left, see the <a href="#settings">settings</a>.</li>
   <li id="detach"><span class="ui">Window</span> moves the preview, continuous or slides, to a
     window of its own (for another screen, or a projector), and the editor takes the whole width
-    here. Everything works there as here: clicks, links, zoom, keys. <span class="ui">⧉</span> in
+    here. Everything works there as here: clicks, links, zoom, keys. What you type there goes to
+    the editor (the arrows and page keys stay with the preview; for accents typed with dead
+    keys, or an input method, type in the editor). <span class="ui">⧉</span> in
     its bar, closing that window, or another choice (<span class="ui">Both</span>...) puts it back.
     Your browser may ask you to allow pop-ups first. On a narrower screen (a tablet, a small
     window), <span class="ui">Window</span> is among the buttons at the bottom; not on phones.</li>
@@ -290,13 +310,14 @@ of TeX, as a terminal would. The ✓ at the top turns into ✕ when something go
 it for details. <span class="ui">▾</span> folds the panel away, to give the editor its height.</p>
 <figure><a href="manual/problems.webp" target="_blank"><img src="manual/problems.webp" alt="An unclosed \emph in the source; the Problems panel lists the error and the warnings it causes" width="1280" height="800" loading="lazy"></a>
   <figcaption>An <code>\emph{</code> left open: the error, and the undefined reference it causes.</figcaption></figure>
+<p>While an edit is compiled, the problems of the part of the document TeX has not reached again
+stay listed, in their order: they go only if TeX passes their place without them.</p>
 <p><span class="ui">Document ▸ Rebuild from scratch</span> compiles the document again, with empty
-auxiliary files (<code>.aux</code>, <code>.toc</code>…). Use it if references or the table of
-contents ever look wrong.</p>
+auxiliary files (<code>.aux</code>, <code>.toc</code>…), and runs the <a href="#editor">passes</a>.
+Use it if references or the table of contents ever look wrong.</p>
 <p>When the errors show that the document was written for the other engine (<code>\directlua</code>
-under XeLaTeX, say), or when its first lines ask for it (<code>% !TEX program = lualatex</code>),
-<span class="ui">Problems</span> says so, with a button to switch; the engine at the top is
-highlighted meanwhile (<a href="#engines">Engines</a>).</p>
+under XeLaTeX, say), <span class="ui">Problems</span> says so, with a button to switch; the engine at
+the top is highlighted meanwhile (<a href="#engines">Engines</a>).</p>
 
 <h2 id="files">Files</h2>
 <p>A project is a folder of files: <code>.tex</code> sources, packages and classes of your own
@@ -412,6 +433,9 @@ for the token.</p>
 minted's files, the PDF of the main file...), from a folder or an archive, are hidden from the
 start: untick <span class="ui">Hide auxiliary files</span> to see them. Which files are hidden is
 remembered by this browser, for each project.</p>
+<p>A click on the pages, on text that comes from a hidden file, goes to the first place in a file
+shown that leads to it: the <code>\input</code> of that file, or the use of its macro. A problem in
+a hidden file goes likewise to a place in a file shown, when its trace has one.</p>
 
 <h3 id="written">Files written by TeX</h3>
 <p>Under the files, <span class="ui">Written by TeX</span> lists the files the document writes:
@@ -479,8 +503,9 @@ project, it changes for everyone.</p>
   <li>Documents written for pdfLaTeX usually compile with XeLaTeX.</li>
   <li>A document that needs LuaLaTeX (<code>\directlua</code>, or a package that requires LuaTeX)
     gets a suggestion in <span class="ui">Problems</span>, with a button to switch.</li>
-  <li>A project opened from a <code>.zip</code> whose main file starts with
-    <code>% !TEX program = lualatex</code> is compiled with LuaLaTeX from the start.</li>
+  <li>A main file whose first lines say <code>% !TEX program = lualatex</code> (or
+    <code>xelatex</code>) chooses the engine: when the project opens, or when it becomes the main
+    file, a notice says so. Without the line, the engine menu chooses.</li>
 </ul>
 
 <h2 id="slides">Slides (beamer)</h2>
@@ -621,7 +646,8 @@ device as an app, with its own window and icon.</p>
   <li><strong>Sharing</strong> sends your files to the people you share them with, directly and
     encrypted; if the changes are <a href="#keeping">kept</a>, encrypted on the server too.</li>
   <li><strong>Feedback</strong> sends what you write, with the version of the app and of TeX Live,
-    and the name and e-mail you choose to give.</li>
+    a random id of this browser, and the name and e-mail you choose to give. Once you wrote, the
+    app asks for our answers with that id, twice a day.</li>
   <li><strong>Dropbox</strong> and <strong>GitHub</strong>, when you link a project to them, get its
     files, directly from your browser.</li>
   <li><strong>Crash reports</strong> send the error, the app's version and your browser's name, never
@@ -667,6 +693,7 @@ browser, and your projects can still be edited meanwhile.</p>
   <tr><td>Click, drag</td><td>Preview</td><td>Put the cursor there, select</td></tr>
   <tr><td>Double-click on a link</td><td>Preview</td><td>Follow it</td></tr>
   <tr><td>Long press</td><td>Preview, touch screens</td><td>Jump to the source</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+click</td><td>Preview, editor</td><td>How the text there was made: the macro calls, the files</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd></td><td>Editor</td><td>Go to line</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Editor</td><td>Search and replace</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Editor</td><td>Undo, redo</td></tr>
@@ -685,6 +712,11 @@ browser, and your projects can still be edited meanwhile.</p>
 <p>TeXpresso is in beta. <span class="ui">Feedback</span>, in the panel in the corner of the app
 (its button is below the files, or at the top on smaller screens), is a conversation with us: tell us what works, what does not, what you miss. A few words are enough,
 and we read every message. If you would like an answer, leave an e-mail.</p>
+<p>We answer there too: when what you wrote about is fixed, our answer shows in the panel, among
+your messages, within half a day (the app asks when it opens, then twice a day; with the random id
+of this browser it sent with your messages). The news of each version show there as well. The
+button that opens the panel counts what you have not read yet: <span class="ui">Feedback
+(2)</span>.</p>
 
 <footer>TeXpresso is free software.</footer>
 </main>
