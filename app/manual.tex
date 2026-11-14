@@ -39,6 +39,10 @@ click.
     a line. A right click offers copy, cut and paste.
   \item A double-click follows a link: Section~\ref{sec:math} is one,
     and so is the equation~\eqref{eq:gauss} below.
+  \item A click on text a macro made goes to where you used the macro:
+    click the bullet of this item, and the cursor goes to its
+    \verb|\item|. \textbf{Ctrl+click} (\textbf{Cmd+click} on a Mac) shows the macro
+    calls that made the text there.
   \item \textbf{Outline}, next to \textbf{Files} on the left, lists the
     sections (and the frames of slides); a click goes there.
 \end{itemize}
@@ -96,22 +100,23 @@ Aligned equations, with \verb|align|:
 
 Projects are kept in your browser, and work offline: the name of the
 project, at the top, switches between them and creates new ones. The
-menus next to it, \textbf{Project}, \textbf{Edit}, \textbf{View} and
+menus next to it, \textbf{File}, \textbf{Edit}, \textbf{View} and
 \textbf{Document}, hold every action, with its keyboard shortcut.
 
 \begin{itemize}
   \item Drop files, a folder, a \texttt{.zip} or the sources of an arXiv
-    paper on the window to add them. \textbf{Project}, \textbf{Download as
+    paper on the window to add them. \textbf{File}, \textbf{Download as
     .zip} keeps a copy, and \textbf{Export PDF} makes the PDF.
   \item \textbf{Share}, at the top, makes a link to edit the project with
     others, at the same time. A project can also be kept in sync with a
     folder of your computer, with Dropbox, or with a GitHub repository
-    (\textbf{Project} menu).
+    (\textbf{File}, \textbf{Sync with}).
   \item The files \TeX\ writes (\texttt{.aux}, \texttt{.toc}, \texttt{.bbl}\dots)
     are listed under \textbf{Written by \TeX}. References, the table of
-    contents and Bib\TeX\ bibliographies are updated by compiling again
-    when needed; if they ever look wrong, \textbf{Document},
-    \textbf{Rebuild from scratch} starts afresh.
+    contents and Bib\TeX\ bibliographies take more than one run: when the
+    project opens, and when you push the round arrow next to the engine, the
+    document is compiled again until they settle. If they ever look
+    wrong, \textbf{Document}, \textbf{Rebuild from scratch} starts afresh.
 \end{itemize}
 
 \section{Engines, packages and slides}
@@ -120,7 +125,8 @@ menus next to it, \textbf{Project}, \textbf{Edit}, \textbf{View} and
 Documents are compiled with Xe\LaTeX\ and a full \TeX\ Live, whose
 packages are fetched as the document needs them. \textbf{Document},
 \textbf{Engine} switches a project to Lua\LaTeX, and the problems below
-the editor suggest it when a document needs it. Code listings with
+the editor suggest it when a document needs it; a first line
+\verb|% !TEX program = lualatex| chooses it too. Code listings with
 \texttt{minted} are highlighted too, without running Python.
 
 For \texttt{beamer} presentations, the slides button of the preview shows
@@ -128,7 +134,7 @@ one slide at a time, following the frame you are editing; the preview
 detached (\textbf{Window}, at the top right) shows it on a
 projector while you edit on your screen.
 
-\textbf{Settings} (\textbf{Project}, \textbf{Settings}) has a dark theme,
+\textbf{Settings} (\textbf{File}, \textbf{Settings}) has a dark theme,
 Vim keys, the preview on the left, and a low power mode, which compiles
 only the pages on screen.
 
@@ -140,9 +146,13 @@ The \textbf{?} button at the top right of the window opens the manual of
 work. It describes every feature, and the limits: Bib\TeX\ runs, but not
 Biber, nor other external programs.
 
+\TeX presso is in beta: tell us what works and what does not in the
+\textbf{Feedback} panel. We answer there, and post the news of each
+version.
+
 \bigskip
 \noindent To start your own document, create a new project
-(\textbf{Project}, \textbf{New project}), or drop yours on the window;
+(the project's name, \textbf{New project}), or drop yours on the window;
 \textbf{Reset}, below the files, brings this one back. \TeX presso is free software:
 \url{https://github.com/texpresso}.
 

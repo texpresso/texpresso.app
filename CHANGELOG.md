@@ -7,6 +7,71 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **We answer in the feedback panel, and post the news there.** An
+  answer to a message (`deploy/db.sh CONF reply ID TEXT`, table
+  `replies`) shows in the panel of the browser that wrote it, among its
+  messages: a browser that wrote asks `GET feedback?uid=` when the app
+  opens, then every 12 hours. The news of a version are `app/news.json`
+  (`[{ date, text }]`, edited by hand, deployed with the app). Both count
+  on the panel's button until read; at a first visit, the news then are
+  not new. `tests/ab/feedbacknews.mjs`.
+- **Keys typed in the preview's window go to the editor.** The browser
+  keeps the window clicked focused: what was typed there was lost. The
+  command the editor binds to the key runs, else the character is typed;
+  arrows, pages, Home and End stay with the preview. Dead keys and input
+  methods still need the editor.
+- **Cleanups with tests of their own** (`make test` in `ocaml/`, native):
+  one three-way merge table for the folder sync and GitHub pulls
+  (`Merge3`), one scanner of groups and optional arguments for the spell
+  checker, the outline, beamer and the completion (`Latex_scan`; the
+  completion now skips `\{` and `\}` in a label's text).
+
+## 2026-11-14: release-0.1
+
+- **A click on text made by a macro goes to its use.** An `\item` label,
+  babel's `---`, the text of a command of a style file: the click went
+  into the definition, or to `\begin{document}`. The engines
+  (texpresso-engines, branch `contexts`) now give each token the macro
+  call it came from (a table of calls, hash-consed, sent to the app);
+  arguments keep the call of their macro, tokens put back by
+  `\futurelet`, `\expandafter`, `\afterassignment` and `\aftergroup`
+  keep theirs, and TFM characters carry it in their tag. The app places
+  the click at the outermost call in the text read (`Tags.read_before`).
+  XeTeX and LuaTeX. Limits: one context per native word; Lua's
+  `token.put_next`.
+- **Ctrl-click (⌘-click) shows the stack**, in the preview and in the
+  editor: the text, the macro calls (innermost first), then the
+  `\input` places outwards; → marks where a click goes.
+- **A click on text of hidden files** goes to the first place out in a
+  file shown (the `\input`, the macro's use); a problem in a hidden file
+  likewise.
+- **Passes on demand: ↻ next to the engine.** The engine compares the
+  auxiliary files and runs again at the end of the document only while
+  the passes are on (at most 4); on when the project opens, released
+  once they settle. Off, edits are compiled once. Rebuild forgets the
+  auxiliary files and turns them on. `tests/ab/passes.mjs`.
+- **⏸ pauses the engine** (▶ resumes): edits show at once, not
+  compiled.
+- **`% !TEX program` chooses the engine** of the project when it opens or
+  when the main file changes, with a notice (it only suggested it).
+- **Problems no longer flicker when the engine backtracks.** The engine
+  posts how far it read (channel 8); the problems of before not emitted
+  again stay while it has not passed their place, by order of emission,
+  whatever their severity (`problem_track.ml`).
+- **What is typed keeps the line's width** (Settings: Keep the width of
+  the line, on): its spaces stretch or shrink as if TeX broke the lines
+  at the same places; the letters typed are kerned (native and TFM
+  fonts). Inline verbatim (`\mintinline`, `\newmintinline`) is typed in
+  the pages too.
+- **A File menu**: new, upload, Export PDF, Download as .zip, Sync with ▸
+  (a folder, Dropbox, GitHub), Projects…, Settings…; the project's
+  actions in the dialog of the projects. View in three groups (Panes ▸,
+  the preview, the theme).
+- **Users' colors in the light theme**: darker shades of the same hue.
+- **The app is OCaml** (js_of_ocaml and Brr, `ocaml/`), on `main` since
+  2026-11-12; the former JavaScript is the tag `js`. Only `ocaml/src/ffi/`
+  touches JavaScript values (`ocaml/check-ffi.sh`). `tests/ab/` compares
+  a version with another, scenario by scenario.
 - **One button for the panel**: instead of Send feedback, AI assistance
   and Chat stacked below the files, one button names what the panel has
   (Chat · Feedback · AI) and counts the new messages of the chat; the
