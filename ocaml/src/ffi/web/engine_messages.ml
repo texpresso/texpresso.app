@@ -192,7 +192,9 @@ module Page = struct
       send w ([ cmd "files"; "put", Jv.obj (Array.of_list (List.map (fun (p, c) -> p, contents c) put));
                 "remove", Jv.of_list Jv.of_string remove ] @ version v)
     | Patch { path; edits; version = v } ->
-      send w ~transfer:(List.map (fun (_, _, d) -> Brr.Tarray.Buffer.to_jv (Brr.Tarray.buffer d)) edits)
+      (* (copied, not transferred: the page keeps the bytes of the edits,
+         Edits.patch, applied to the text sent when it is sent whole) *)
+      send w
         ([ cmd "patch"; "path", Jv.of_string path;
                 "edits", Jv.of_list (fun (a, b, d) -> Jv.of_list Fun.id [ Jv.of_int a; Jv.of_int b; Brr.Tarray.to_jv d ]) edits ]
               @ version v)
