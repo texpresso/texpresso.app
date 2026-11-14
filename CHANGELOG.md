@@ -19,8 +19,8 @@ wrong or new, and its consequences. Known problems are in
   Document ▸ Passes and pages) chooses when they run by themselves: when
   the project opens, then when the bibliography changes (the default), or
   whenever typing pauses (1.5 s after a run is done, in the page); and the
-  pages compiled (low power or not, the setting of the same name). ↻
-  pushed always runs them (no longer turns them off). Setting `passes`.
+  pages compiled (low power or not, the setting of the same name). Setting
+  `passes`.
   Test: `tests/ab/bibliography.mjs`.
 - **Problems of a run before no longer stay after the run that dropped
   them.** At the end of a run, the problems of before not emitted again
