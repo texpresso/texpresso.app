@@ -7,6 +7,15 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Problems of a run before no longer stay after the run that dropped
+  them.** At the end of a run, the problems of before not emitted again
+  were cleared, then the last log was read: the warnings it no longer had
+  were put aside after the clearing, and stayed until the end of the next
+  run (an undefined reference resolved by ↻, a fixed warning far in the
+  document). `finish_outputs` reads the last outputs first. Tests:
+  `tests/ab/stalewarnings.mjs`; `tests/ab/problemsback.mjs` (its last step
+  now 1, as its comment says).
+
 - **The engine's memory checked as it allocates, not only at its
   snapshots.** A LuaLaTeX run went from under its limit (1400 MB) to over
   the 2 GB of the browser's engines between two snapshots, and aborted
