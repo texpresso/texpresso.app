@@ -509,6 +509,16 @@ type zoom = Zoom of float | Fit of (float -> float)
    when it was drawn *)
 type rendered = { page : Xdv.result; damage : float array option; missing : Pdfobj.ref_key list }
 
+(* The largest canvas the browsers draw (Safari: 16384 pixels a side, and
+   16777216 in all); a page larger (a size gone wrong) is drawn at a lower
+   resolution, at its size on screen. A size that is not one: 1 pixel. *)
+let max_side = 16384. and max_area = 16777216.
+let canvas_size w h =
+  let sane x = if Float.is_finite x && x >= 1. then x else 1. in
+  let w = sane w and h = sane h in
+  let s = Float.min 1. (Float.min (Float.min (max_side /. w) (max_side /. h)) (Float.sqrt (max_area /. (w *. h)))) in
+  if s >= 1. then w, h else Float.max 1. (Float.floor (w *. s)), Float.max 1. (Float.floor (h *. s))
+
 (* source: (bytes, doc) to draw in place of the output (ui/overlay.js).
    recolor: the colors of dark pages (Color.dark_palette) with its key, None
    for those of the document. *)
@@ -524,9 +534,10 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
       let zoom = match zoom with Zoom z -> z | Fit f -> f page.pwidth in
       (* Canvas pixels per bp *)
       let dpr = Dom_window.device_pixel_ratio Dom_window.global in
-      let width, height = match pixels with
+      let wanted_w, wanted_h = match pixels with
         | Some (w, h) -> w, h
         | None -> Float.ceil (page.pwidth *. css_px_per_bp *. zoom *. dpr), Float.ceil (page.pheight *. css_px_per_bp *. zoom *. dpr) in
+      let width, height = canvas_size wanted_w wanted_h in
       let kx = width /. page.pwidth and ky = height /. page.pheight in
       let k = Float.max kx ky in
       let faces = ref [] and pictures = ref [] in
@@ -551,7 +562,7 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
                     | None -> ())
                   (Images.get images i.file pg px_per_bp))
         | _ -> Fut.return () in
-      Fut.map (fun _ ->
+      Fut.map (fun _ -> try
           (* The region to paint again, in pixels (None: all) *)
           let colors = Option.map snd recolor in
           let region = ref None in
@@ -578,8 +589,10 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
             Canvas.set_width canvas width;
             Canvas.set_height canvas height;
             let el = Brr_canvas.Canvas.to_el canvas in
-            Dom.style el "width" (Js.num_str (canvas_width canvas /. dpr) ^ "px");
-            Dom.style el "height" (Js.num_str (canvas_height canvas /. dpr) ^ "px")
+            (* (at the size wanted, whatever the pixels) *)
+            let css wanted pixels = if Float.is_finite wanted && wanted >= pixels then wanted else pixels in
+            Dom.style el "width" (Js.num_str (css wanted_w width /. dpr) ^ "px");
+            Dom.style el "height" (Js.num_str (css wanted_h height /. dpr) ^ "px")
           end;
           let missing_list () = Pdfobj.Refs.fold (fun key () acc -> key :: acc) missing [] in
           let remember () =
@@ -642,7 +655,9 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
                Canvas.draw_image_part ctx (Canvas.image_of_canvas patch) x0 y0 w h x0 y0 w h);
             (match doc.store.missing with Some m when m == missing -> doc.store.missing <- None | _ -> ());
             remember ();
-            Stdlib.Ok { page; damage = region; missing = missing_list () })
+            Stdlib.Ok { page; damage = region; missing = missing_list () }
+        (* (a canvas the browser refuses, a page that fails: this page only) *)
+        with e -> Stdlib.Error e)
         (Fut.of_list (Fonts.prepare_faces fonts !faces :: List.map place (List.rev !pictures))))
 
 (* An error of the renderer, for the console *)
