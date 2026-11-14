@@ -27,6 +27,11 @@ let same (a : P.file) (b : P.file) = match a, b with
   | _ -> false
 (* The bytes of a file as last sent to the engine (for the tags) *)
 let encoded : (P.file * Tarray.uint8) Js.Strings.t = Js.Strings.create 16
+(* The version of the texts sent, for the tags: a text read again after an
+   edit is another one (Outline: a call at the same position of the clock) *)
+let version = ref 0
+let next_version () = incr version; !version
+
 let text_of path =
   let path = Jstr.to_string path in
   match Js.Strings.find_opt files path with
@@ -153,7 +158,7 @@ let start ~main ~engine ~bundle ~app =
        | None -> ())
     | Ready, Some w ->
       status (if engine = "luatex" then "engine ready: LuaLaTeX" else "engine ready: XeLaTeX");
-      W.send_files w (all_files ());
+      W.send_files w ~version:(next_version ()) (all_files ());
       running := true;
       W.start w main
     | Console text, _ -> status text
@@ -179,7 +184,7 @@ let start ~main ~engine ~bundle ~app =
       | P.Files put ->
         running := true;
         stale := true;
-        W.send_files w (P.files_js put)
+        W.send_files w ~version:(next_version ()) (P.files_js put)
       | P.Editor e ->
         editor_state := e;
         Option.iter (fun (e : P.editor) -> W.cursor w e.selection.path e.offset) e;

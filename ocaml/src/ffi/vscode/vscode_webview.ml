@@ -141,7 +141,7 @@ let start_worker ~app ~engine ~bundle f =
     (worker_urls app engine)
 
 let send worker fields = ignore (Jv.call worker "postMessage" [| Jv.obj fields |])
-let send_files w put = send w [| "cmd", Jv.of_string "files"; "put", put |]
+let send_files w ~version put = send w [| "cmd", Jv.of_string "files"; "put", put; "version", Jv.of_int version |]
 let start w main = send w [| "cmd", Jv.of_string "start"; "id", Jv.of_int 1; "name", Jv.of_jstr main |]
 let drawn w = send w [| "cmd", Jv.of_string "drawn" |]
 let cursor w path offset = send w [| "cmd", Jv.of_string "cursor"; "path", Jv.of_jstr path; "offset", Jv.of_int offset |]
