@@ -3597,6 +3597,9 @@ static struct {
   // then (see bib_changed)
   struct xbuffer asked;
   bool dirty_unasked;
+  // A database was missing when it last ran or was due: a .bib added since
+  // may be it
+  bool missing;
   // The .bib files it read
   struct vfs_entry **reads;
   int read_count, read_cap;
@@ -3618,7 +3621,7 @@ static bool bib_read_by(struct vfs_entry *e)
 
 static unsigned int bib_input_changed(struct vfs_entry *e)
 {
-  if (!bib_read_by(e))
+  if (!bib_read_by(e) && !(bib.missing && str_endswith(e->path, ".bib")))
     return NO_CYCLE;
   bib.dirty = true;
   bib.dirty_unasked = true;
@@ -3736,7 +3739,10 @@ static bool bib_found(const char *name)
 {
   struct vfs_entry *e = open_reader(name, TTBC_FILE_FORMAT_BIB);
   if (!e)
+  {
     fprintf(stderr, "BibTeX: database %s not found\n", name);
+    bib.missing = true;
+  }
   return e != NULL;
 }
 
@@ -3985,6 +3991,7 @@ static unsigned int run_bibtex(void)
     return NO_CYCLE;
   }
   // The databases and the style, before (see above)
+  bib.missing = false;
   if (!bibtex_names(&key, "\\bibdata{", bib_found))
   {
     xbuffer_release(&key);

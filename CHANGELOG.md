@@ -13,7 +13,8 @@ wrong or new, and its consequences. Known problems are in
   engine now checks, at the end of each run, the key BibTeX ran with (the
   `\citation`, `\bibstyle`, `\bibdata` lines of the .aux) and the
   databases it read, and turns the passes on when they changed, once per
-  change (a database missing does not loop): `tex_set_converge_bibliography`,
+  change (a database missing does not loop; a `.bib` added later, which may
+  be it, counts as a change): `tex_set_converge_bibliography`,
   `tex_converge_on` (rmain.c; off unless the page asks, so an older page
   is unchanged), the worker says `passes`. A menu ▾ next to ↻ (also
   Document ▸ Passes and pages) chooses when they run by themselves: when
