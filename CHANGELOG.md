@@ -5,6 +5,12 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **The File menu in groups**: New ▸ (File…, Folder…) and Upload ▸
+  (Files…, Folder…); Export PDF and Download as .zip; Sync with ▸;
+  Projects… and Settings….
+
 ## 2026-11-14: release-0.1
 
 - **LuaLaTeX stopped after a few edits of heavy Lua code** ("inconsistent

@@ -22,10 +22,9 @@ let menus () =
   (* (the projects, this one's sharing and settings: in the dialog of the
      projects, as from the project's name) *)
   let file_menu () = [
-    item "New file…" ~action:App_files.new_file;
-    item "New folder…" ~action:App_files.new_folder;
-    item "Upload files…" ~action:App_files.upload;
-    item "Upload a folder…" ~action:App_files.upload_folder;
+    item "New" ~submenu:[ item "File…" ~action:App_files.new_file; item "Folder…" ~action:App_files.new_folder ];
+    item "Upload" ~submenu:[ item "Files…" ~action:App_files.upload; item "Folder…" ~action:App_files.upload_folder ];
+    Menubar.Separator;
     item "Export PDF" ~action:(fun () -> ignore (App_compile.export_pdf ())) ~disabled:(disabled "export-pdf");
     item "Download as .zip" ~action:(fun () -> ignore (App_files.download_project ()));
     Menubar.Separator;
