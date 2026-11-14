@@ -17,7 +17,10 @@ Usage:
           FILE...
       where FOLDER is the bundle storing the files after it, under files/,
       each as FILE~h: the file, with its sha256 on a first line (~h, the
-      SUFFIX of the header).
+      SUFFIX of the header). deploy.sh then adds the packs, if any
+      (bundles/make-packs.py): an '@packs' section of '=PACK' lines, each
+      followed by 'NAME OFFSET LENGTH' lines; the files stay listed in
+      their folders too.
 
 The bundles of a bucket form a chain: a list, once uploaded, does not
 change, and the folders it names are never removed while it is served.
@@ -73,16 +76,18 @@ def sums(bundle, out):
 
 
 def read_list(path):
-    """name → folder"""
-    folders, folder = {}, None
+    """name → folder (the packs left out)"""
+    folders, folder, packs = {}, None, False
     with open(path, encoding='utf-8') as f:
         for line in f:
             line = line.rstrip('\n')
             if not line or line[0] == '#':
                 continue
             if line[0] == '@':
-                folder = line[1:]
-            else:
+                folder, packs = line[1:], False
+            elif line[0] == '=':
+                packs = True
+            elif not packs:
                 folders[line] = folder
     return folders
 

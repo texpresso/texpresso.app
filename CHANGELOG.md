@@ -7,6 +7,16 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Packs of bundle files: fewer downloads.** tt2026 revision 4 has the
+  same files as revision 3, and packs (`bundles/make-packs.py`, made by
+  `deploy.sh`): the files at least a quarter of the documents of
+  `tests/engine` read, by band of use, and the small ones (under 16 KB)
+  by package, in packs of 64 KB to 8 MB. The worker and the page
+  download a pack once for its files. Starting on the tour: 12 requests
+  instead of 170; a tikz document after it, 32 instead of 62. The list
+  says which file is in which pack by its number in the list
+  (delta-coded): 54 KB more compressed, read before TeX starts.
+
 - **VS Code: a section added by an edit showed in the outline** only
   after a reload: the view sent the files without a version, and the
   call of a section read again is found changed by it alone (the call

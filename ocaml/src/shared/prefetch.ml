@@ -193,15 +193,17 @@ let fetch_retrying ?(hashed = false) ?(delays = retry_delays) url : fetched Fut.
    SUFFIX', says how the files are stored: under their name and SUFFIX,
    '~h' for files starting with their sha256 (none: as they are). '~'
    needs no encoding in addresses. Files can be in packs (see
-   bundles/make-packs.py): a '=PACK' line, the pack in the folder, then
-   'NAME OFFSET LENGTH' lines, its files; a pack starts with its sha256,
-   whatever the suffix, the offsets after it. *)
+   bundles/make-packs.py): after an '@folder' line, a line per pack, '='
+   and the numbers of its files in the list (their order of first
+   appearance), delta-coded; pack N is N~h in the folder: its sha256 on a
+   line, the lengths of its files on a line, then the files, in the order
+   of their names. *)
 type list = {
   folders : string Js.Strings.t;
   names : string array; (* in the order of the list *)
   suffix : string;
   hashed : bool;
-  packs : (string * int * int) Js.Strings.t; (* name → address of its pack, offset, length *)
+  packs : (string * int) Js.Strings.t; (* name → address of its pack, rank in it *)
 }
 
 let suffixes = ["", false; "~h", true] (* suffix → hashed *)
@@ -217,22 +219,27 @@ let parse_list text files : (list, string) result =
   | None -> Error (Printf.sprintf "files stored as NAME%s, which this app does not read" suffix)
   | Some hashed ->
     let folders = Js.Strings.create 4096 and names = ref [] and packs = Js.Strings.create 1024 in
-    let base = ref files and pack = ref None in
-    let add name =
-      if not (Js.Strings.mem folders name) then names := name :: !names;
-      Js.Strings.replace folders name !base in
+    let base = ref files and count = ref 0 and listed = ref [||] in
     List.iter (fun line ->
         if line = "" || line.[0] = '#' then ()
-        else if line.[0] = '@' then begin
-          base := files ^ String.sub line 1 (String.length line - 1) ^ "/";
-          pack := None
+        else if line.[0] = '@' then base := files ^ String.sub line 1 (String.length line - 1) ^ "/"
+        else if line.[0] = '=' then begin
+          (* (the names so far, once: the packs come after them) *)
+          if Array.length !listed = 0 then listed := Array.of_list (List.rev !names);
+          let pack = Printf.sprintf "%s%d~h" !base !count in
+          incr count;
+          let at = ref 0 in
+          let members = List.filter_map (fun d ->
+              at := !at + int_of_string d;
+              if !at >= 0 && !at < Array.length !listed then Some !listed.(!at) else None)
+              (String.split_on_char ' ' (String.sub line 1 (String.length line - 1))) in
+          (* (in the pack, in the order of their names) *)
+          List.iteri (fun rank name -> Js.Strings.replace packs name (pack, rank)) (List.sort String.compare members)
         end
-        else if line.[0] = '=' then pack := Some (!base ^ String.sub line 1 (String.length line - 1))
-        else match !pack, String.split_on_char ' ' line with
-          | Some p, [ name; off; len ] ->
-            add name;
-            Js.Strings.replace packs name (p, int_of_string off, int_of_string len)
-          | _ -> pack := None; add line)
+        else begin
+          if not (Js.Strings.mem folders line) then names := line :: !names;
+          Js.Strings.replace folders line !base
+        end)
       (String.split_on_char '\n' text);
     Ok { folders; names = Array.of_list (List.rev !names); suffix; hashed; packs }
 
@@ -242,31 +249,51 @@ let pack_of list name = Js.Strings.find_opt list.packs name
    its pack, for a file in one) *)
 let file_url list name =
   match pack_of list name with
-  | Some (pack, _, _) -> pack
+  | Some (pack, _) -> pack
   | None -> (match Js.Strings.find_opt list.folders name with Some f -> f | None -> "undefined") ^ name ^ list.suffix
 
-(* The packs downloading or downloaded: address → contents, kept *)
-let pack_cache : fetched Fut.t Js.Strings.t = Js.Strings.create 64
+(* A pack downloaded: its files, the offsets of their starts and of its
+   end (from the line of their lengths), or why not *)
+type pack = { bytes : bytes; offsets : int array }
+
+let read_pack (d : bytes) : (pack, string) result =
+  let n = Brr.Tarray.length d in
+  let nl = ref 0 in
+  while !nl < n && Js.byte d !nl <> 10 do incr nl done;
+  if !nl >= n then Error "no line of lengths"
+  else
+    match List.map int_of_string (String.split_on_char ' ' (to_string (Brr.Tarray.sub ~start:0 ~stop:!nl d))) with
+    | exception Failure _ -> Error "not a line of lengths"
+    | lengths ->
+      let offsets = Array.make (List.length lengths + 1) (!nl + 1) in
+      List.iteri (fun i l -> offsets.(i + 1) <- offsets.(i) + l) lengths;
+      if offsets.(Array.length offsets - 1) <> n then Error (Printf.sprintf "%d bytes, not %d" n offsets.(Array.length offsets - 1))
+      else Ok { bytes = d; offsets }
+
+(* The packs downloading or downloaded: address → its files, kept *)
+let pack_cache : (pack, string) result Fut.t Js.Strings.t = Js.Strings.create 64
 
 let fetch_file list name =
   match pack_of list name with
   | None -> fetch_retrying ~hashed:list.hashed (file_url list name)
-  | Some (pack, off, len) ->
-    let p = match Js.Strings.find_opt pack_cache pack with
+  | Some (address, rank) ->
+    let p = match Js.Strings.find_opt pack_cache address with
       | Some p -> p
-      | None -> let p = fetch_retrying ~hashed:true pack in Js.Strings.replace pack_cache pack p; p in
-    Fut.map (fun (f : fetched) ->
-        match f.data with
-        (* (a copy: the files leave for the engine and the page) *)
-        | Some d when off + len <= Brr.Tarray.length d ->
-          { data = Some (Brr.Tarray.slice ~start:off ~stop:(off + len) d); detail = None }
-        | Some d ->
-          Js.Strings.remove pack_cache pack;
-          { data = None; detail = Some (Printf.sprintf "%s: %d bytes, %s at %d+%d" pack (Brr.Tarray.length d) name off len) }
-        | None ->
+      | None ->
+        let p = Fut.map (fun (f : fetched) -> match f.data with
+            | Some d -> read_pack d
+            | None -> Error (Option.value f.detail ~default:"not found"))
+            (fetch_retrying ~hashed:true address) in
+        Js.Strings.replace pack_cache address p; p in
+    Fut.map (function
+        | Ok { bytes; offsets } when rank + 1 < Array.length offsets ->
+          (* (a copy: the files leave for the engine and the page) *)
+          { data = Some (Brr.Tarray.slice ~start:offsets.(rank) ~stop:offsets.(rank + 1) bytes); detail = None }
+        | r ->
           (* (tried again at the next file) *)
-          (match Js.Strings.find_opt pack_cache pack with Some q when q == p -> Js.Strings.remove pack_cache pack | _ -> ());
-          f)
+          (match Js.Strings.find_opt pack_cache address with Some q when q == p -> Js.Strings.remove pack_cache address | _ -> ());
+          { data = None; detail = Some (Printf.sprintf "%s: %s" address
+                                          (match r with Error e -> e | Ok _ -> Printf.sprintf "no file %d" rank)) })
       p
 
 let load_list ?(delays = retry_delays) ~list ~files () : (list, string) result Fut.t =

@@ -31,7 +31,12 @@ The script checks the archive, extracts it, and makes in `bundles/`:
 - the format of the local app (`make -C engine`): `build/txetex.fmt` for
   its default bundle, `build/txetex-NAME.fmt` for the others
   (`deploy/deploy.sh` makes its own, one per bundle);
-- `NAME.deps`, the prefetch lists (`bundles/make-prefetch.py`).
+- `NAME.deps`, the prefetch lists, and `NAME.usage`, how many documents
+  of `tests/engine` read each file (`bundles/make-prefetch.py`): what
+  `deploy.sh` makes the packs of the bundle from (`bundles/make-packs.py`,
+  fewer downloads). `bundles/make-packs.py local NAME` makes them for the
+  local app (`NAME.packs/`, `NAME.packed.lst`: point `app/config.js` to
+  it).
 
 The local app reads them there (`app/config.js`).
 

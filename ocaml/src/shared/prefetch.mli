@@ -64,15 +64,18 @@ val fetch_retrying : ?hashed:bool -> ?delays:int list -> string -> fetched Fut.t
     '~h' for files starting with their sha256 (none: as they are).
 
     Small files, and those most documents read, can be in packs (see
-    bundles/make-packs.py): a '=PACK' line, the pack in the folder, then
-    'NAME OFFSET LENGTH' lines, the files in it. A pack starts with its
-    sha256, whatever the suffix; the offsets are those after it. *)
+    bundles/make-packs.py): after an '@folder' line, a line per pack, '='
+    and the numbers of its files in the list (their order of first
+    appearance, from 0), the first then the differences. Pack N is N~h in
+    the folder: its sha256 on a line (whatever the suffix), the lengths
+    of its files on a line, then the files, in the order of their names
+    (bytes). *)
 type list = {
   folders : string Js.Strings.t;         (** name → address of its folder *)
   names : string array;                  (** in the order of the list *)
   suffix : string;
   hashed : bool;                         (** whether the files start with their sha256 *)
-  packs : (string * int * int) Js.Strings.t;  (** name → address of its pack, offset, length *)
+  packs : (string * int) Js.Strings.t;  (** name → address of its pack, rank in it *)
 }
 
 val parse_list : string -> string -> (list, string) result
@@ -90,8 +93,8 @@ val fetch_file : list -> string -> fetched Fut.t
 (** A file of the list, tried again after network failures. A file in a
     pack: the pack is downloaded once, for all its files (a copy of each). *)
 
-val pack_of : list -> string -> (string * int * int) option
-(** The pack of a file, its offset and length in it. *)
+val pack_of : list -> string -> (string * int) option
+(** The pack of a file, and its rank in it. *)
 
 val parse_deps : string -> (string * string List.t) List.t
 (** The lists of files to download together: name → files ("*" for the

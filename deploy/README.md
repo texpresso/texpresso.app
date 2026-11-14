@@ -12,6 +12,7 @@ a Worker. They go in an R2 bucket, served on its own domain:
       feedback                          the feedback form (D1 database)
     https://data.example.com/         the bucket
       files/tt2026/v1/article.cls~h ... the files of the bundles, brotli-compressed
+      files/packs/tt2026/v4/0~h ...     packs of them (from revision 4)
       tt2026/v1.lst                     the names of the files of tt2026, revision 1
       tt2026/v1.sums                    their sha256
       tt2026/v1-HASH.deps               what to download together
@@ -139,6 +140,13 @@ first, each made by `bundles/build.py NAME` in `bundles/` (or in
   listing checks them. It then fetches a few files from `DATA_URL` as a
   browser would; a failure there is reported, and the upload goes on. An
   interrupted upload resumes when run again.
+- Makes its packs (`bundles/make-packs.py`, when `NAME.dirs`, `NAME.deps`
+  and `NAME.usage` are in `bundles/`): the files most documents read
+  together, and the small ones by package, a download for several (the
+  tour: 12 requests instead of 170). They are compressed and uploaded to
+  `files/packs/ID/` like the files, and the list says which file is in
+  which pack (about 50 KB more, compressed). Without them, no packs: the
+  app downloads each file alone.
 - Uploads `ID.sums`, then `ID.lst`: once the list is there, the
   revision is complete, and later runs skip it (`RECHECK=1` compares every
   file again with the compressed copy and the bucket).

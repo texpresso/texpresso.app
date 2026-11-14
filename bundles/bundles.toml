@@ -50,7 +50,8 @@ urls = [
 title = "TeX Live 2026"
 # 2: with LuaLaTeX (the Lua files, tex/luatex and tex/lualatex)
 # 3: TeX Live's updates to 2026-11-08 (luadraw...)
-revision = 3
+# 4: the same files, in packs (bundles/make-packs.py, deploy.sh)
+revision = 4
 texlive = "texlive-20260301-texmf"
 sha256 = "349eb7c5c2c15333d77490a52934b053c6dcb88834f2224978f7a4edf67940e7"
 size_gb = 5.0
