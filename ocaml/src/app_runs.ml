@@ -34,8 +34,13 @@ let render_outputs () =
 let schedule_outputs () =
   if not (Timer.pending output_timer) then Timer.after output_timer ~ms:output_delay render_outputs
 
-(* The engine reached the end: forget what it did not write again *)
+(* The engine reached the end: forget what it did not write again. The
+   problems of the last outputs first: those of a run before that they
+   have no more are put aside then, and go with the others (read after,
+   they would stay until the end of the next run) *)
 let finish_outputs () =
   List.iter Output.finish [ log; terminal; diag ];
+  App_problems.update ();
   App_problems.finish ();
+  shown_versions := "";
   render_outputs ()
