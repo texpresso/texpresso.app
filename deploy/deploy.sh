@@ -90,8 +90,12 @@
 #                     name, same contents), each with its sha256 on a first
 #                     line (~h)
 #   ID.lst            the names of the files of ID, under @FOLDER lines: the
-#                     folder of files/ holding them. Uploaded once its files
-#                     are, and never changed
+#                     folder of files/ holding them, then its packs, if
+#                     any ('@packs/ID' and a line per pack, see
+#                     bundles/make-packs.py). Uploaded once its files and
+#                     packs are, and never changed
+#   files/packs/ID/N~h  the packs of ID: the files most documents read, and
+#                     the small ones, a download for several
 #   ID.sums           the sha256 of the files of ID: for the bundles after
 #                     it (see bundle-lists.py)
 #   ID-HASH.deps      what to download together, named by contents
@@ -237,15 +241,19 @@ FORMAT_ENGINE=$ENGINE_BUILD/dxetex-bin.exe
 #   B     its name          R     its revision (bundles.toml)
 #   ID    B/vR, its name in the bucket
 #   BDIR  the bundle        BDEPS its prefetch lists
+#   BDIRS, BUSAGE   the directories of its files, how many documents read
+#                   each (make-prefetch.py): what its packs are made of
+#   BPACKS          its packs
 #   BFMT  its format        BR    its compressed copy (the files it stores)
 #   BLIST its list as in the bucket (in CACHE, see bundle)
 #   LDIR  where its LuaTeX format LFMT and caches LTAR are made
 use() {
   B=$1 BDIR=$BUNDLES_DIR/$1 BDEPS=$BUNDLES_DIR/$1.deps
+  BDIRS=$BUNDLES_DIR/$1.dirs BUSAGE=$BUNDLES_DIR/$1.usage
   R=$(toml revision); R=${R:-1}
   case $R in ''|*[!0-9]*|0*) echo "$0: bundles.toml: revision '$R' of $B: a number from 1" >&2; exit 1 ;; esac
   ID=$B/v$R
-  BFMT=$OUT/formats/$B-v$R.fmt BR=$OUT/$B-v$R-br BLIST=$CACHE/$ID.lst
+  BFMT=$OUT/formats/$B-v$R.fmt BR=$OUT/$B-v$R-br BLIST=$CACHE/$ID.lst BPACKS=$OUT/$B-v$R.packs
   LDIR=$OUT/formats/$B-v$R-luatex
   LFMT=$LDIR/texpresso.fmt LTAR=$LDIR/luatex-cache.tar
   mkdir -p "$CACHE/$B"
@@ -477,6 +485,9 @@ bundle_one() {
     *) exit "$status" ;;
   esac
 
+  # Its packs, before the list that names them
+  [ "$state" != none ] || packs
+
   # The list last, once its files are all there
   if [ "$state" = none ]; then
     say "bundle $ID: lists $ID.sums, $ID.lst"
@@ -489,6 +500,32 @@ $ID.lst
 $ID.sums"
   fi
   deps
+}
+
+# The packs of $B (make-packs.py), if what they are made of is there: their
+# section added to its list, then compressed and uploaded to
+# files/packs/ID (those there already skipped). A pack made again with the
+# same contents is kept, and its compressed copy (compress-bundle.sh
+# resumes).
+packs() {
+  for f in "$BDIRS" "$BDEPS" "$BUSAGE"; do
+    [ -f "$f" ] || { say "bundle $ID: no packs ($f missing: bundles/make-prefetch.py)"; return 0; }
+  done
+  say "bundle $ID: packs"
+  python3 "$REPO/bundles/make-packs.py" packs "$BDIR" "$OUT/$B-v$R.lst" "$BPACKS" "packs/$ID" > "$OUT/$B.packs.section"
+  (cd "$BPACKS" && ls) > "$OUT/$B.packs.own"
+  say "bundle $ID: compressing $(wc -l < "$OUT/$B.packs.own") packs"
+  FILES=$OUT/$B.packs.own "$DEPLOY/compress-bundle.sh" "$BPACKS" "$BPACKS-br"
+  say "bundle $ID: uploading its packs to $REMOTE/files/packs/$ID"
+  status=0
+  BUNDLE="$BPACKS-br" "$DEPLOY/upload-bundle.sh" "$REMOTE/files/packs/$ID" "$DATA_URL/files/packs/$ID" "$ORIGIN" || status=$?
+  case $status in
+    0|3) ;;
+    *) exit "$status" ;;
+  esac
+  cat "$OUT/$B.packs.section" >> "$OUT/$B-v$R.lst"
+  DONE="${DONE}bundle  $ID: $(wc -l < "$OUT/$B.packs.own") packs in $REMOTE/files/packs/$ID
+"
 }
 
 deps() {
@@ -1084,6 +1121,17 @@ check() {
     head=$(curl -s --compressed "$file" | head -c 65 | tr -d '\n')
     case $head in *[!0-9a-f]*) served=plain ;; *) [ ${#head} = 64 ] && served=hashed || served=plain ;; esac
     [ "$served" = hashed ] && ok "files/$folder: with their sha256" || ko "files/$folder/article.cls~h: no sha256 on its first line"
+    # Its first pack, if the list has packs, with its sha256 on a first line
+    if printf '%s\n' "$list" | grep -q '^='; then
+      pack=$DATA_URL/files/packs/$ID/0~h
+      data "$pack"
+      body=$(mktemp)
+      curl -s --compressed "$pack" > "$body"
+      [ "$(head -c 64 "$body")" = "$(tail -c +66 "$body" | sha256sum | cut -c1-64)" ] &&
+        ok "files/packs/$ID: $(printf '%s\n' "$list" | grep -c '^=') packs, with their sha256" ||
+        ko "files/packs/$ID/0~h: not its sha256 on its first line"
+      rm -f "$body"
+    fi
     # Right after it is filled, the cache may not answer yet: try a few times
     for i in 1 2 3 4 5; do
       c=$(get -H 'Accept-Encoding: br' "$file" | header cf-cache-status)

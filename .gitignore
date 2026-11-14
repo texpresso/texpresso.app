@@ -7,6 +7,7 @@
 /bundles/*.lst
 /bundles/*.deps
 /bundles/*.dirs
+/bundles/*.usage
 /bundles/*.source
 /bundles/tlnet/
 /bundles/texlive-*-texmf.tar.xz*
