@@ -56,6 +56,7 @@ type message =
   | View of { page : float; last : float }
   | Power of bool
   | Converge of bool
+  | Bibliography of bool
   | Whole
   | Drawn
   | Query of { qid : id; kind : int; path : string; line : int; column : int; arg : string; flag : int }
@@ -89,6 +90,7 @@ let message data =
     View { page = Jv.to_float (get "page"); last = Jv.to_float (if Jv.is_none (get "last") then get "page" else get "last") }
   | "power" -> Power (Js.truthy (get "low"))
   | "converge" -> Converge (Js.truthy (get "on"))
+  | "bibliography" -> Bibliography (Js.truthy (get "on"))
   | "whole" -> Whole
   | "drawn" -> Drawn
   | "cursor" -> Cursor { path = Jv.to_string (get "path"); offset = Jv.to_int (get "offset") }
@@ -120,6 +122,7 @@ type reply =
   | Prefetch of string list
   | Done of id
   | Converged of id
+  | Passes of id
   | Failed of { id : id; message : string option }
   | Paused of { id : id; cycle : int }
   | Unchanged of id
@@ -148,6 +151,7 @@ let fields = function
   | Prefetch names -> [ cmd "prefetch"; "names", Jv.of_list Jv.of_string names ]
   | Done id -> [ cmd "done"; "id", id ]
   | Converged id -> [ cmd "converged"; "id", id ]
+  | Passes id -> [ cmd "passes"; "id", id ]
   | Failed { id; message } -> [ cmd "failed"; "message", Js.nullable Jv.of_string message; "id", id ]
   | Paused { id; cycle } -> [ cmd "paused"; "cycle", Jv.of_int cycle; "id", id ]
   | Unchanged id -> [ cmd "unchanged"; "id", id ]
@@ -204,6 +208,7 @@ module Page = struct
     | View { page; last } -> send w [ cmd "view"; "page", Jv.of_float page; "last", Jv.of_float last ]
     | Power low -> send w [ cmd "power"; "low", Jv.of_bool low ]
     | Converge on -> send w [ cmd "converge"; "on", Jv.of_bool on ]
+    | Bibliography on -> send w [ cmd "bibliography"; "on", Jv.of_bool on ]
     | Whole -> send w [ cmd "whole" ]
     | Drawn -> send w [ cmd "drawn" ]
     | Query { qid; kind; path; line; column; arg; flag } ->
@@ -236,6 +241,7 @@ module Page = struct
     | Ready
     | Done
     | Converged
+    | Passes
     | Outputs of { id : int option; put : (Jstr.t * Brr.Tarray.uint8) list; remove : Jstr.t list; all : bool }
     | Exported of { pdf : Brr.Tarray.uint8 option; log : Jstr.t; message : Jstr.t option }
     | Paused
@@ -276,6 +282,7 @@ module Page = struct
       | "ready" -> Ready
       | "done" -> Done
       | "converged" -> Converged
+      | "passes" -> Passes
       | "outputs" ->
         Outputs { id = int_id (get "id"); put = jstr_entries (get "put"); remove = Jv.to_list Jv.to_jstr (get "remove");
                   all = Js.truthy (get "all") }

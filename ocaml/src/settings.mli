@@ -74,6 +74,10 @@ val crashes : bool key
 (** crash reports sent *)
 
 val low_power : bool key
+val passes : Jstr.t key
+(** When the passes run by themselves: "once" (when the project opens),
+    "bibliography" (and when the bibliography changes; the default),
+    "idle" (whenever typing pauses). *)
 
 val open_ : Jstr.t list key
 (** the topics open in the dialog *)

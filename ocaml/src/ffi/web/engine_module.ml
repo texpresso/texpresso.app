@@ -135,6 +135,11 @@ let tex_memory m = if Jv.is_none (Jv.get m "_tex_memory") then 0 else Jv.to_int 
 let tex_set_memory_limit m mb = ignore (Jv.call m "_tex_set_memory_limit" [| Jv.of_int mb |])
 let tex_set_converge m on =
   if not (Jv.is_none (Jv.get m "_tex_set_converge")) then ignore (Jv.call m "_tex_set_converge" [| Jv.of_bool on |])
+let tex_set_converge_bibliography m on =
+  if not (Jv.is_none (Jv.get m "_tex_set_converge_bibliography")) then
+    ignore (Jv.call m "_tex_set_converge_bibliography" [| Jv.of_bool on |])
+let tex_converge_on m =
+  not (Jv.is_none (Jv.get m "_tex_converge_on")) && Jv.to_int (Jv.call m "_tex_converge_on" [||]) <> 0
 let tex_converge_settled m =
   if Jv.is_none (Jv.get m "_tex_converge_settled") then 0 else Jv.to_int (Jv.call m "_tex_converge_settled" [||])
 

@@ -44,6 +44,7 @@ type t = {
   mutable dark_pages : bool option;
   mutable crashes : bool option;
   mutable low_power : bool option;
+  mutable passes : Jstr.t option;
   mutable open_ : Jstr.t list option;
   mutable ai : ai option;
   mutable predict : bool option;
@@ -120,6 +121,9 @@ let dark_pages = flag "darkPages" false (fun t -> t.dark_pages) (fun t x -> t.da
 let crashes = flag "crashes" false (fun t -> t.crashes) (fun t x -> t.crashes <- x)
 let low_power = flag "lowPower" false (fun t -> t.low_power) (fun t x -> t.low_power <- x)
 let spell_auto = flag "spellAuto" true (fun t -> t.spell_auto) (fun t x -> t.spell_auto <- x)
+(* When the passes run by themselves: "once" (when the project opens),
+   "bibliography" (and when it changes), "idle" (whenever typing pauses) *)
+let passes = key ~default:(v "bibliography") "passes" string J.of_jstr (fun t -> t.passes) (fun t x -> t.passes <- x)
 let theme = key ~default:(v "auto") "theme" string J.of_jstr (fun t -> t.theme) (fun t x -> t.theme <- x)
 let open_ = key ~default:[] "open" strings of_strings (fun t -> t.open_) (fun t x -> t.open_ <- x)
 let spell_langs = key ~default:[] "spellLangs" strings of_strings (fun t -> t.spell_langs) (fun t x -> t.spell_langs <- x)
@@ -131,7 +135,7 @@ let spell_key =
     (fun t -> t.spell) (fun t x -> t.spell <- x)
 let ai_key = key "ai" decode_ai encode_ai (fun t -> t.ai) (fun t x -> t.ai <- x)
 
-let keys = [ Any cursor; Any swap; Any vim; Any theme; Any dark_pages; Any crashes; Any low_power; Any open_;
+let keys = [ Any cursor; Any swap; Any vim; Any theme; Any dark_pages; Any crashes; Any low_power; Any passes; Any open_;
              Any ai_key; Any predict; Any justify; Any spell_key; Any spell_auto; Any spell_langs ]
 let find_key k = List.find_opt (fun (Any key) -> String.equal key.name (Jstr.to_string k)) keys
 
@@ -159,7 +163,7 @@ let create ~provider =
   ai.enabled <- Some false; ai.provider <- Some provider; ai.models <- Some [];
   ai.ai_fields.keys <- [ v "enabled"; v "provider"; v "models" ];
   { cursor = None; swap = Some false; vim = Some false; theme = Some (v "auto"); dark_pages = Some true;
-    crashes = Some true; low_power = Some false; open_ = Some [ v "editor" ]; ai = Some ai;
+    crashes = Some true; low_power = Some false; passes = None; open_ = Some [ v "editor" ]; ai = Some ai;
     predict = None; justify = None; spell = None; spell_auto = None; spell_langs = None;
     fields = { keys = List.map v [ "cursor"; "swap"; "vim"; "theme"; "darkPages"; "crashes"; "lowPower"; "open"; "ai" ];
                other = [] } }

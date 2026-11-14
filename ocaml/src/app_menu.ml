@@ -15,6 +15,30 @@ let item' ?action ?checked ?(radio = false) label =
 let flag = Option.value ~default:false
 let ai_enabled () = match Settings.ai (settings ()) with Some ai -> flag ai.enabled | None -> false
 
+(* When the passes run by themselves, and which pages are compiled (the
+   menu ▾ next to ↻, and Document ▸ Passes and pages) *)
+let passes_items () =
+  let mode = Jstr.to_string (Settings.get (settings ()) Settings.passes)
+  and low = Settings.get (settings ()) Settings.low_power in
+  let passes value label =
+    item label ~radio:true ~checked:(String.equal mode value) ~action:(fun () ->
+        App_settings.set Settings.passes (v value);
+        App_compile.send_passes_mode ()) in
+  let pages low' label =
+    item label ~radio:true ~checked:(Bool.equal low low') ~action:(fun () ->
+        App_settings.set Settings.low_power low';
+        App_compile.send_power ()) in
+  [ item "Run the passes now" ~disabled:(App_compile.passes ()) ~action:(fun () -> App_compile.set_passes true);
+    Menubar.Separator;
+    Menubar.Heading (v "The passes run by themselves");
+    passes "once" "When the project opens";
+    passes "bibliography" "Then when the bibliography changes";
+    passes "idle" "Whenever typing pauses";
+    Menubar.Separator;
+    Menubar.Heading (v "Pages compiled");
+    pages true "Those on screen (low power)";
+    pages false "On screen first, all when typing pauses" ]
+
 let menus () =
   let platform = App_tags.platform and mod_ = App_tags.mod_ in
   let alt = if platform = "mac" then "⌥" else "Alt+" in
@@ -125,8 +149,7 @@ let menus () =
           item' (v b.title) ~radio:true ~checked:same
             ~action:(fun () -> if not same then ignore (App_settings.change_bundle (v b.name)))) bundles);
       Menubar.Separator;
-      item "Passes until the auxiliary files settle" ~checked:(App_compile.passes ())
-        ~action:(fun () -> App_compile.set_passes (not (App_compile.passes ())));
+      item "Passes and pages" ~submenu:(passes_items ());
       item "Rebuild from scratch" ~action:App_compile.rebuild ~disabled:(disabled "run") ] in
   [ { Menubar.label = v "File"; title = None; items = file_menu };
     { label = v "Edit"; title = None; items = edit_menu };
@@ -134,6 +157,9 @@ let menus () =
     { label = v "Document"; title = None; items = document_menu } ]
 
 let setup () =
+  ignore (Menubar.create ~f10:false (el "passes-menu")
+            [ { label = v "▾"; title = Some (v "When the passes run by themselves, and which pages are compiled");
+                items = passes_items } ]);
   (* + in the bar of the files: what adds files *)
   ignore (Menubar.create ~f10:false (el "add-menu")
             [ { label = v "+"; title = Some (v "Add: a new file or folder, or files from this device");
