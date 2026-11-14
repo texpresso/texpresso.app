@@ -252,13 +252,19 @@ let type_key key =
       [ { Cm.from = S.from range; to_ = None; insert = open_ }; { from = S.to_ range; to_ = None; insert = close } ],
       S.range (S.anchor range + n) (S.head range + n))
 
+(* The deployment, by the first name of its host: edit (the release), test,
+   preprod, or another (locally) *)
+let host_first () =
+  let host = Jstr.to_string (Uri.host (Window.location G.window)) in
+  match String.index_opt host '.' with Some i -> String.sub host 0 i | None -> host
+
+let is_release () = String.equal (host_first ()) "edit"
+
 let setup () =
   ignore (l ());
   ignore (Lazy.force drawer_home);
-  (* The label of the deployment, by the first name of its host *)
-  (let host = Jstr.to_string (Uri.host (Window.location G.window)) in
-   let first = match String.index_opt host '.' with Some i -> String.sub host 0 i | None -> host in
-   let channel = match first with
+  (* The label of the deployment *)
+  (let channel = match host_first () with
      | "edit" -> Some ("beta", "TeXpresso is in beta: keep a copy of your projects (sync with a folder, Dropbox or GitHub, or download them)")
      | "test" -> Some ("test", "A test version of TeXpresso, where changes are tried before they reach edit.texpresso.app: its projects are not those of edit.texpresso.app")
      | "preprod" -> Some ("preprod", "The version of TeXpresso about to be released")
