@@ -23,6 +23,10 @@ They are added to the lists.
 BUNDLE.deps: one line per list, `NAME FILE...`; NAME `*` is the startup
 set. Lines starting with # are comments.
 
+BUNDLE.usage: how many documents of CORPUS read each file (with what the
+renderer needs), `COUNT NAME` lines, after `# documents N`: what
+make-packs.py packs together.
+
 The engine is build/engine/retcon/dxetex-bin.exe (READ_TRACE set: it
 prints the files it reads) with the format FORMAT (default
 build/txetex.fmt), made from BUNDLE by that engine (see build.py).
@@ -155,6 +159,11 @@ def main(bundle, corpus=os.path.join(REPO, 'tests/engine')):
     startup = sorted((f for f, c in use.items() if c >= SHARE * len(docs)),
                      key=lambda f: place[f] / use[f])
     startup = with_renderer(['pdftex.map'] + startup)
+    usage = Counter(f for r in docs for f in with_renderer(r))
+    with open(bundle + '.usage', 'w') as f:
+        f.write(f'# Usage of {os.path.basename(bundle)}, made by make-prefetch.py\n# documents {len(docs)}\n')
+        for name, count in sorted(usage.items(), key=lambda x: (-x[1], x[0])):
+            f.write(f'{count} {name}\n')
 
     out = bundle + '.deps'
     with open(out, 'w') as f:

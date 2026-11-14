@@ -55,7 +55,7 @@ let create (bundle : Msg.bundle) =
           (match detail with Some d when not background -> download_failed name d | _ -> ());
           Option.iter (share_font name) data;
           Ok data)
-        (Prefetch.fetch_retrying ~hashed:(!bundle_list).hashed (file_url name))) in
+        (Prefetch.fetch_file !bundle_list name)) in
   (* The page shows downloads in progress: at once when the file TeX waits
      for changes, or when they start or end; counts at most every report_ms *)
   let report_ms = 200 in

@@ -40,7 +40,7 @@ let bundle_files = Prefetch.create ~jobs:6 (fun name _ ->
     Fut.bind (list_of_bundle ()) (function
         | Some (list : Prefetch.list) when Js.Strings.mem list.folders name ->
           Fut.map (fun { Prefetch.data; _ } -> Ok data)
-            (Prefetch.fetch_retrying ~hashed:list.hashed (Prefetch.file_url list name))
+            (Prefetch.fetch_file list name)
         | _ -> Fut.return (Ok None)))
 
 (* Bundle files downloading, next to the status mark: those of the worker
