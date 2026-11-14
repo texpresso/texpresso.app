@@ -621,8 +621,7 @@ let () = restart_worker_ref := restart_worker
 
 let setup () =
   Dom.on' (el "export-pdf") Ev.click (fun _ -> ignore (export_pdf ()));
-  (* (pushed, they run: on already, they are running) *)
-  Dom.on' (el "converge") Ev.click (fun _ -> if not !passes_on then set_passes true);
+  Dom.on' (el "converge") Ev.click (fun _ -> set_passes (not !passes_on));
   show_passes ()
 
 let () =
