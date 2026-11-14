@@ -1,5 +1,9 @@
 // POST <app path>/feedback: a message of the feedback form (ocaml/src/feedback.ml),
 // saved in the table feedback of the D1 database DB (schema.sql).
+// GET <app path>/feedback?uid=UID: our answers to the messages of that
+// browser (table replies, written by deploy/db.sh reply), oldest first:
+// { ok, replies: [{ id, at, message }] }. The uid, random and kept by the
+// browser, is what lets it read them.
 //
 // The body is JSON: { message, name?, email?, uid, version?, bundle?,
 // website? }. A name or an e-mail without a message is the contact of the
@@ -18,6 +22,7 @@ export const json = (body, status = 200) => new Response(JSON.stringify(body), {
 export const fail = (status, error) => json({ ok: false, error }, status);
 
 export async function feedback(request, env) {
+    if (request.method === 'GET') return replies(request, env);
     if (request.method !== 'POST') return fail(405, 'Use POST to send feedback.');
     // From the app only
     const origin = request.headers.get('Origin');
@@ -59,4 +64,18 @@ export async function feedback(request, env) {
         return fail(500, 'The message could not be saved right now. Try again in a minute.');
     }
     return json({ ok: true });
+}
+
+async function replies(request, env) {
+    if (!env.DB) return fail(503, 'Feedback is not set up on this server.');
+    const uid = new URL(request.url).searchParams.get('uid') ?? '';
+    if (!UID.test(uid)) return fail(400, 'No such browser.');
+    try {
+        const { results } = await env.DB.prepare('SELECT id, created_at AS at, message FROM replies WHERE uid = ?1 ORDER BY created_at LIMIT 100')
+            .bind(uid).all();
+        return json({ ok: true, replies: results });
+    } catch (err) {
+        console.error('feedback: D1 failed', err);
+        return fail(500, 'The answers could not be read right now.');
+    }
 }

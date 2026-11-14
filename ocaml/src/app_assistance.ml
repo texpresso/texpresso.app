@@ -285,12 +285,17 @@ let conversation_store : Assist.store =
 (* The buttons that open the panel (one in the sidebar, one in the header
    of smaller screens): what it has, the messages of the chat not read *)
 let chat_unread = ref (fun () -> 0)
+let feedback_unread = ref (fun () -> 0)
 let blink_buttons = ref (fun () -> ())
 let render_buttons (panel : Panel.t) =
-  let tabs = panel.tabs () and unread = !chat_unread () in
+  let tabs = panel.tabs () and chat = !chat_unread () and feedback = !feedback_unread () in
+  let unread = chat + feedback in
+  let count name n = if n > 0 then Printf.sprintf "%s (%d)" name n else name in
   let name = function
-    | "chat" -> if unread > 0 then Printf.sprintf "Chat (%d)" unread else "Chat"
-    | "feedback" -> "Feedback" | "ai" -> "AI" | t -> t in
+    | "chat" -> count "Chat" chat
+    | "feedback" -> count "Feedback" feedback | "ai" -> "AI" | t -> t in
+  Option.iter (fun b -> Dom.set_text b (v (name "feedback")))
+    (Dom.query (el "feedback-dialog") ".tabs [data-tab=feedback]");
   let what = function
     | "chat" -> "write to the people editing this project" | "feedback" -> "tell us what works and what does not"
     | "ai" -> "ask the model of your provider about the document" | _ -> "" in
@@ -346,16 +351,27 @@ let setup () =
   the_panel := Some panel;
   List.iter (fun b ->
       Dom.on' b animationend (fun _ -> El.set_class (v "blink") false b);
-      (* (at the chat when it has new messages) *)
-      Dom.on' b Ev.click (fun _ -> panel.open_ (if !chat_unread () > 0 then Some "chat" else None)))
+      (* (at the chat when it has new messages, else at the feedback when we
+         sent some) *)
+      Dom.on' b Ev.click (fun _ ->
+          panel.open_ (if !chat_unread () > 0 then Some "chat"
+                       else if !feedback_unread () > 0 then Some "feedback" else None)))
     buttons;
   let bundle = (bundle ()) in
   (match Config.feedback_url () with
    | Some url ->
-    Feedback.setup_feedback (panel_pane "feedback") ~url:(Jstr.to_string url)
-      ~version:(Jstr.to_string (Config.version ())) ~bundle:(fun () -> v bundle.name)
-      ~crashes:(Option.is_some (Config.crash_url ()))
-      ~settings:(Some (fun () -> El.click (el "settings")));
+    let dialog = el "feedback-dialog" in
+    (* (in sight: the panel open, not collapsed, at the feedback) *)
+    let shown () =
+      Dom_more.is_open dialog && not (El.class' (v "collapsed") dialog)
+      && (match Dom.data dialog "tab" with Some t -> Jstr.equal t (v "feedback") | None -> false) in
+    let f = Feedback.setup_feedback (panel_pane "feedback") ~url:(Jstr.to_string url) ~news:"news.json"
+        ~version:(Jstr.to_string (Config.version ())) ~bundle:(fun () -> v bundle.name)
+        ~crashes:(Option.is_some (Config.crash_url ()))
+        ~settings:(Some (fun () -> El.click (el "settings")))
+        ~unread_changed:(fun () -> render_buttons panel) ~shown in
+    feedback_unread := f.unread;
+    Dom_more.on_attributes dialog [ "open"; "class"; "data-tab" ] f.mark_read;
     panel.enable "feedback" true
    | None -> ());
   the_assist := Some (Assist.setup (panel_pane "ai")

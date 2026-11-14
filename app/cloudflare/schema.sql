@@ -23,6 +23,18 @@ CREATE TABLE IF NOT EXISTS feedback (
 CREATE INDEX IF NOT EXISTS idx_feedback_uid ON feedback (uid, created_at);
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback (created_at);
 
+-- Our answers to the feedback (deploy/db.sh reply), read by the browser
+-- that sent it (its uid: GET feedback?uid=, feedback.js) when the app
+-- opens, then twice a day. feedback_id: the message answered.
+CREATE TABLE IF NOT EXISTS replies (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  uid         TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL,
+  message     TEXT    NOT NULL,
+  feedback_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_replies_uid ON replies (uid, created_at);
+
 -- Crash reports (crashes.js): one row per crash (signature: its kind,
 -- message and first frame) and browser (uid), count adding its repeats.
 CREATE TABLE IF NOT EXISTS crashes (

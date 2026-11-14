@@ -9,6 +9,11 @@ let uid_key = "texpresso.feedback.uid"
 let from_key = "texpresso.feedback.from" (* { name, email } given *)
 let log_key = "texpresso.feedback.log" (* [{ text, at }] sent from this browser *)
 let log_max = 50
+let seen_key = "texpresso.feedback.seen" (* [id] of the news and answers seen *)
+let seen_max = 200
+let check_every = 12 * 3600 * 1000 (* the answers: at the start, then twice a day *)
+
+type t = { unread : unit -> int; mark_read : unit -> unit }
 
 let greeting = "Hi! TeXpresso is in beta. What works, what doesn’t, what do you miss? A few words are enough."
 let ask_contact_text = "Thanks, we read everything! If you would like an answer, leave an e-mail (optional)."
@@ -28,7 +33,7 @@ let scroll_to_end log = El.set_prop (El.Prop.float (v "scrollTop")) (El.scroll_h
 let prevent e = Ev.prevent_default e
 let key e = Jstr.to_string (Ev.Keyboard.key (Ev.as_type e))
 
-let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
+let setup_feedback pane ~url ~news ~version ~bundle ~crashes ~settings ~unread_changed ~shown =
   let q sel = Option.get (Dom.query pane sel) in
   let log = q ".log" and form = q ".compose" in
   let input = Option.get (Dom.query form "[name=\"message\"]") in
@@ -37,8 +42,28 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
   let from = ref (Feedback_data.load_contact from_key) in
   let has_email () = match !from.email with Some e -> not (Jstr.is_empty e) | None -> false in
   let asked = ref false in (* the contact question, once per page *)
-  let last_day = ref None in
   let scroll () = scroll_to_end log in
+  (* The messages in the order of their times (data-at, ms; the greeting
+     and the notes without: first), a mark at each day *)
+  let at_of e = Option.map Js.number (Dom.data e "at") in
+  let days () =
+    List.iter El.remove (Dom.query_all log ".day");
+    ignore (List.fold_left (fun last e ->
+        match at_of e with
+        | Some at ->
+          let d = day at in
+          if not (Option.equal Js.Str.equal (Some d) last) then
+            El.insert_siblings `Before e
+              [ Dom.el ~cls:"day" ~text:(if Js.Str.equal d (day (now ())) then v "Today" else d) "div" ];
+          Some d
+        | None -> last)
+      None (El.children ~only_els:true log)) in
+  let place m at =
+    El.set_at (v "data-at") (Some (Jstr.of_float at)) m;
+    (match List.find_opt (fun e -> match at_of e with Some a -> a > at | None -> false) (El.children ~only_els:true log) with
+     | Some later -> El.insert_siblings `Before later [ m ]
+     | None -> El.append_children log [ m ]);
+    days () in
   (* Below the messages: what is sent, and where answers go (kept in this
      browser, sent with each message: typed once) *)
   let foot = q ".foot" in
@@ -57,12 +82,6 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
       { message; contact; uid = browser_uid (); version; bundle = bundle ();
         website = (match website with Some w -> value w | None -> Jstr.empty) }
 
-  and day_mark at =
-    let d = day at in
-    if not (Option.equal Js.Str.equal (Some d) !last_day) then
-      El.append_children log [ Dom.el ~cls:"day" ~text:(if Js.Str.equal d (day (now ())) then v "Today" else d) "div" ];
-    last_day := Some d
-
   and them text =
     let m = Dom.el ~cls:"msg them" ~text "div" in
     El.append_children log [ m ];
@@ -70,11 +89,10 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
     m
 
   and me text at =
-    day_mark at;
     let m = Dom.el ~cls:"msg me" ~text "div" in
     let meta = Dom.el ~cls:"meta" ~text:(time at) "span" in
     El.append_children m [ meta ];
-    El.append_children log [ m ];
+    place m at;
     scroll ();
     m, meta
 
@@ -184,3 +202,55 @@ let setup_feedback pane ~url ~version ~bundle ~crashes ~settings =
         fit ();
         deliver text
       end)
+  ;
+  (* What we send: the news, and the answers to this browser (asked only
+     once it wrote to us), each at its time; unread until the chat is in
+     sight. Seen: never kept (the first visit), the news of then are not
+     new. *)
+  let shown_ids = Js.Tbl.create 16 and items = ref [] in
+  let seen = ref (Feedback_data.load_seen seen_key) in
+  let is_seen (i : Feedback_data.item) = match !seen with Some l -> List.exists (Js.Str.equal i.id) l | None -> false in
+  let unread () = List.length (List.filter (fun i -> not (is_seen i)) !items) in
+  let mark_read () =
+    if shown () && unread () > 0 then begin
+      let fresh = List.filter (fun i -> not (is_seen i)) !items in
+      List.iter (fun (i : Feedback_data.item) ->
+          Option.iter (fun m -> El.set_class (v "fresh") true m) (Js.Tbl.find_opt shown_ids i.id)) fresh;
+      let ids = List.map (fun (i : Feedback_data.item) -> i.id) fresh @ Option.value !seen ~default:[] in
+      seen := Some (List.filteri (fun k _ -> k < seen_max) ids);
+      Feedback_data.save_seen seen_key (Option.get !seen);
+      unread_changed ()
+    end in
+  let add kind (i : Feedback_data.item) =
+    if not (Js.Tbl.mem shown_ids i.id) then begin
+      let m = Dom.el ~cls:("msg them " ^ kind) "div" in
+      (* (the news: at their day, no time) *)
+      let news = String.equal kind "news" in
+      El.append_children m
+        ([ Dom.el ~cls:"who" ~text:(v (if news then "News" else "TeXpresso")) "span"; El.txt i.text ]
+         @ if news then [] else [ Dom.el ~cls:"meta" ~text:(time i.at) "span" ]);
+      Js.Tbl.replace shown_ids i.id m;
+      items := i :: !items;
+      place m i.at
+    end in
+  let got kind = function
+    | None -> ()
+    | Some l ->
+      List.iter (add kind) l;
+      (* (the first visit: the news there are now are not new) *)
+      if Option.is_none !seen && String.equal kind "news" then begin
+        seen := Some (List.map (fun (i : Feedback_data.item) -> i.id) l);
+        Feedback_data.save_seen seen_key (Option.get !seen)
+      end;
+      scroll ();
+      unread_changed ();
+      mark_read () in
+  let wrote () = not (List.is_empty (Feedback_data.load_log log_key)) || Option.is_some !from.email || Option.is_some !from.name in
+  let timer = Timer.create () in
+  let rec check () =
+    Fut.await (Feedback_data.get_news ~url:news) (fun n ->
+        got "news" n;
+        if wrote () then Fut.await (Feedback_data.get_replies ~url (browser_uid ())) (got "reply"));
+    Timer.after timer ~ms:check_every check in
+  check ();
+  { unread; mark_read }

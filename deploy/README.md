@@ -483,7 +483,8 @@ configuration the usual questions (`-l`: the local one of `wrangler dev`):
     deploy/db.sh my.conf subscribers      # the waitlist
     deploy/db.sh my.conf feedback 20      # the last messages still open
     deploy/db.sh my.conf feedback -a -1   # all, one line each
-    deploy/db.sh my.conf conversations    # the messages by browser, with its e-mail
+    deploy/db.sh my.conf conversations    # the messages by browser, with its e-mail and our answers
+    deploy/db.sh my.conf reply 12 'Fixed, thanks!'  # an answer in that browser's panel (#12 done)
     deploy/db.sh my.conf treat 12 14-16   # treated (status done)
     deploy/db.sh my.conf treat -s later -n 'after the beta' 17
     deploy/db.sh my.conf feedback -s later  # those of a status
@@ -521,6 +522,23 @@ Reading them:
     # all the messages of one browser, e.g. to delete spam
     npx wrangler@4 d1 execute DATABASE_NAME --remote \
       --command "DELETE FROM feedback WHERE uid = '...'"
+
+**Answers and news.** The panel also shows what we send, among the
+messages at their times, counted on its button until read:
+
+- our answers: `db.sh CONF reply ID TEXT` answers the message `#ID`
+  (table `replies`, by its `uid`; the message is then treated, unless
+  `-o`). A browser that wrote to us asks `GET APP_URL/feedback?uid=` when
+  the app opens, then twice a day: an answer shows within half a day
+  (and is not sent by e-mail);
+- the news: `app/news.json`, `[{ "date": "2026-11-14", "text": "..." }]`,
+  deployed with the app (edited by hand with a version; an item is new to
+  each browser until read, by its date and text: editing an item shows it
+  again). At a browser's first visit, the news there are then are not
+  counted as new.
+
+Locally (`app/server.py`), the answers are the lines of
+`build/feedback-replies.jsonl`: `{"uid": ..., "created_at": ..., "message": ...}`.
 
 **Crash reports.** When the engine fails (a wasm trap, an exception of
 its worker), fails to load, or a script of the app throws, the app sends

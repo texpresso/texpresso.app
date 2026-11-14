@@ -16,7 +16,13 @@
 #                   then a line of the message (-1: one line each)
 #   conversations [-a]
 #                   the messages by browser (uid), oldest first, with the
-#                   e-mail it gave: those with messages still open, or all
+#                   e-mail it gave and our answers (↳): those with
+#                   messages still open, or all
+#   reply [-o] ID TEXT
+#                   answer the message ID: its browser shows TEXT in the
+#                   feedback panel (read when the app opens, then twice a
+#                   day), and the message is treated (done, the note
+#                   "answered"), unless -o: it stays open
 #   treat [-s STATUS] [-n NOTE] ID...
 #                   mark messages (numbers, or ranges 12-15) as treated:
 #                   status done, or another (later, wontfix, spam...),
@@ -26,7 +32,7 @@
 #   crashes [N]     the N crashes seen by the most browsers (default 30)
 #   crash TEXT      the reports of the crashes whose message has TEXT:
 #                   stack, version, bundle, backend, browser
-#   forget UID      delete the messages and crash reports of a browser
+#   forget UID      delete the messages, answers and crash reports of a browser
 #                   (spam)
 #   init            make the tables (site/schema.sql,
 #                   app/cloudflare/schema.sql), as deploy.sh app does
@@ -98,6 +104,10 @@ def cut(s, n): return s if len(s) <= n else s[:max(0, n - 1)] + "…"
 uid = None
 for r in rows:
     head = "#%s" % r["id"]
+    if r.get("reply"):
+        print("   ", dim("↳ answered " + when(r["created_at"]) + (" (#%s)" % r["feedback_id"] if r.get("feedback_id") else "")))
+        print("   ", body(r))
+        continue
     if mode == "lines":
         rest = "%s %s: %s" % (when(r["created_at"]), who(r), body(r))
         st = status(r)
@@ -160,6 +170,7 @@ case $QUERY in
     run "SELECT (SELECT COUNT(*) FROM subscribers) AS subscribers,
                 (SELECT COUNT(*) FROM feedback WHERE message <> '') AS messages,
                 (SELECT COUNT(DISTINCT uid) FROM feedback) AS writers,
+                (SELECT COUNT(*) FROM replies) AS replies,
                 (SELECT COUNT(DISTINCT signature) FROM crashes) AS crashes,
                 (SELECT COALESCE(SUM(count), 0) FROM crashes) AS crash_reports" ;;
   subscribers)
@@ -180,7 +191,29 @@ case $QUERY in
   conversations)
     which="f.uid IN (SELECT f.uid FROM feedback f WHERE $SHOWN AND f.status IS NULL)"
     [ "${1:-}" != -a ] || which=1
-    rows "SELECT $ENTRY, f.uid FROM feedback f WHERE $SHOWN AND $which ORDER BY f.uid, f.created_at" | show conversations ;;
+    rows "SELECT $ENTRY, f.uid, NULL AS reply, NULL AS feedback_id FROM feedback f WHERE $SHOWN AND $which
+          UNION ALL
+          SELECT r.id, r.created_at, NULL, NULL, r.message, NULL, NULL, NULL, NULL, NULL, NULL, r.uid, 1, r.feedback_id
+            FROM replies r WHERE r.uid IN (SELECT f.uid FROM feedback f WHERE $SHOWN AND $which)
+          ORDER BY uid, created_at" | show conversations ;;
+  reply)
+    keep_open= OPTIND=1
+    while getopts o opt; do
+      case $opt in o) keep_open=1 ;; *) usage ;; esac
+    done
+    shift $((OPTIND - 1))
+    [ $# -eq 2 ] && [ -n "$2" ] || usage
+    number "$1"
+    run "INSERT INTO replies (uid, created_at, message, feedback_id)
+           SELECT uid, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), $(quote "$2"), id FROM feedback WHERE id = $1" > /dev/null
+    [ -n "$keep_open" ] ||
+      run "UPDATE feedback SET status = 'done', status_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), note = 'answered'
+           WHERE $(with_contacts "id = $1") AND status IS NULL" > /dev/null
+    rows "SELECT $ENTRY, f.uid, NULL AS reply, NULL AS feedback_id FROM feedback f WHERE f.uid = (SELECT uid FROM feedback WHERE id = $1) AND $SHOWN
+          UNION ALL
+          SELECT r.id, r.created_at, NULL, NULL, r.message, NULL, NULL, NULL, NULL, NULL, NULL, r.uid, 1, r.feedback_id
+            FROM replies r WHERE r.uid = (SELECT uid FROM feedback WHERE id = $1)
+          ORDER BY uid, created_at" | show conversations ;;
   treat)
     status=done note= OPTIND=1
     while getopts s:n: opt; do
@@ -210,7 +243,7 @@ case $QUERY in
   forget)
     [ $# -ge 1 ] || usage
     case $1 in *[!A-Za-z0-9_-]*|'') echo "$0: forget: not a uid: $1" >&2; exit 2 ;; esac
-    run "DELETE FROM feedback WHERE uid = '$1'; DELETE FROM crashes WHERE uid = '$1'" ;;
+    run "DELETE FROM feedback WHERE uid = '$1'; DELETE FROM replies WHERE uid = '$1'; DELETE FROM crashes WHERE uid = '$1'" ;;
   init)
     for schema in "$REPO/site/schema.sql" "$REPO/app/cloudflare/schema.sql"; do
       $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --file "$schema"
