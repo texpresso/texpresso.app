@@ -33,7 +33,7 @@ val start_worker : app:string -> engine:string -> bundle:Jv.t -> (said -> unit) 
 (** The worker of the engine (xetex, luatex) with the files of media/app/
     (app, its address), the bundle (as the BUNDLES of config.js) *)
 
-val send_files : worker -> Jv.t -> unit
+val send_files : worker -> version:int -> Jv.t -> unit
 (** path → text or contents *)
 
 val start : worker -> Jstr.t -> unit
