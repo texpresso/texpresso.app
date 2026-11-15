@@ -99,11 +99,9 @@ let yield_task = M.Promise.next_task
 (* ---------------------------------------------------------------
    The engine's memory *)
 
-let heap = M.heap
 let alloc = M.alloc_buffer
 let free = M.free_buffer
 
-let u32 (h : bytes) p = Js.byte h p lor (Js.byte h (p + 1) lsl 8) lor (Js.byte h (p + 2) lsl 16) lor (Js.byte h (p + 3) lsl 24)
 let set_u32 (b : bytes) p v =
   for i = 0 to 3 do Uint8.set b (p + i) ((v lsr (8 * i)) land 255) done
 
@@ -111,7 +109,7 @@ let set_u32 (b : bytes) p v =
 let with_bytes m (data : bytes) f =
   let n = Brr.Tarray.length data in
   let ptr = alloc m (Int.max 1 n) in
-  Brr.Tarray.set_tarray (heap m) ~dst:ptr data;
+  M.write m ptr data;
   Fun.protect ~finally:(fun () -> free m ptr) (fun () -> f ptr n)
 
 (* f of a C string *)
@@ -119,9 +117,8 @@ let with_string m s f =
   let bytes = Js.encode (Jstr.v s) in
   let n = Brr.Tarray.length bytes in
   let ptr = alloc m (n + 1) in
-  let h = heap m in
-  Brr.Tarray.set_tarray h ~dst:ptr bytes;
-  Uint8.set h (ptr + n) 0;
+  M.write m ptr bytes;
+  M.write_byte m (M.ptr_add ptr n) 0;
   Fun.protect ~finally:(fun () -> free m ptr) (fun () -> f ptr)
 
 (* ---------------------------------------------------------------
@@ -217,16 +214,15 @@ let seed_outputs s seeds =
 (* The files TeX wrote, as they are now: f path data, data a view of the
    memory of the engine *)
 let read_outputs s f =
-  let h = heap s.m in
   let p = ref (M.tex_outputs s.m) in
-  let next () = let n = u32 h !p in p := !p + 4; n in
+  let next () = let n = M.read_u32 s.m !p in p := M.ptr_add !p 4; n in
   for _ = 1 to next () do
     let n = next () in
-    let path = Jstr.to_string (Js.decode (Brr.Tarray.sub ~start:!p ~stop:(!p + n) h)) in
-    p := !p + n;
+    let path = Jstr.to_string (Js.decode (M.view s.m !p n)) in
+    p := M.ptr_add !p n;
     let len = next () in
-    let data = Brr.Tarray.sub ~start:!p ~stop:(!p + len) h in
-    p := !p + len;
+    let data = M.view s.m !p len in
+    p := M.ptr_add !p len;
     f path data
   done
 
@@ -353,9 +349,8 @@ let query s ~kind ~path ~line ~column ~arg ~flag =
   with_string s.m path (fun path_ptr ->
       with_string s.m arg (fun arg_ptr ->
           let p = M.tex_query s.m kind path_ptr line column arg_ptr flag in
-          let h = heap s.m in
-          let n = u32 h p in
-          let fields = Jstr.cuts ~sep:(Jstr.v "\000") (Js.decode (Brr.Tarray.sub ~start:(p + 4) ~stop:(p + 4 + n) h)) in
+          let n = M.read_u32 s.m p in
+          let fields = Jstr.cuts ~sep:(Jstr.v "\000") (Js.decode (M.view s.m (M.ptr_add p 4) n)) in
           (* (after the last NUL) *)
           List.rev (List.tl (List.rev fields))))
 
@@ -683,7 +678,7 @@ let main bundles default_bundle =
       match !found with
       | None -> 0
       | Some data ->
-        Brr.Tarray.set_tarray (heap m) ~dst:ptr (Brr.Tarray.sub ~start:0 ~stop:(Int.min size (Brr.Tarray.length data)) data);
+        M.write m ptr (Brr.Tarray.sub ~start:0 ~stop:(Int.min size (Brr.Tarray.length data)) data);
         found := None;
         1 in
     (* latexminted (lio_system, minted.ml): the size of the answer, which
@@ -718,7 +713,7 @@ let main bundles default_bundle =
       minted_answer := Some out;
       Brr.Tarray.length out in
     let minted_fetch ptr size =
-      Option.iter (fun a -> Brr.Tarray.set_tarray (heap m) ~dst:ptr (Brr.Tarray.sub ~start:0 ~stop:size a)) !minted_answer;
+      Option.iter (fun a -> M.write m ptr (Brr.Tarray.sub ~start:0 ~stop:size a)) !minted_answer;
       minted_answer := None in
     { M.lookup; lookup_nocase;
       lookup_size = (fun () -> match !found with Some d -> Brr.Tarray.length d | None -> 0);
@@ -805,7 +800,7 @@ let main bundles default_bundle =
      The compiled module is shared: only instantiation is repeated. The last
      lines of the engine's stderr: when it aborts, the reason (in crash
      reports, see start). *)
-  let stderr_tail = Queue.create () in
+  let stderr_tail = Queue.create () and memory_events = Queue.create () in
   let engine_build = if luatex then "dluatex-bin" else "dxetex-bin" in
   let build = engine_build ^ "-jspi" in
   let ( let* ) = Fut.Result_syntax.( let* ) in
@@ -824,7 +819,12 @@ let main bundles default_bundle =
         let print_err text =
           Brr.Console.error [ text ];
           Queue.push (Jstr.slice ~stop:200 text) stderr_tail;
-          if Queue.length stderr_tail > 12 then ignore (Queue.pop stderr_tail) in
+          if Queue.length stderr_tail > 12 then ignore (Queue.pop stderr_tail);
+          (* (what the engine did of its memory: kept apart, for the report) *)
+          if Jstr.starts_with ~prefix:(Jstr.v "Memory:") text then begin
+            Queue.push (Jstr.slice ~stop:200 text) memory_events;
+            if Queue.length memory_events > 4 then ignore (Queue.pop memory_events)
+          end in
         Fut.map (Result.map (fun m ->
             let s = new_session m in
             M.set_session m ~fatal:(fun () -> s.fatal) ~set_fatal:(fun f -> s.fatal <- f) ~given:(fun () -> s.given);
@@ -870,12 +870,12 @@ let main bundles default_bundle =
     M.set_host m (make_host m set None);
     let n = Brr.Tarray.length xdv in
     let ptr = M.malloc m n in
-    Brr.Tarray.set_tarray (heap m) ~dst:ptr xdv;
+    M.write m ptr xdv;
     let* failed = M.xdvipdfmx_export m ptr n (date_now () /. 1000.) 1 in
     let log = M.utf8_to_string m (M.xdvipdfmx_log m) in
     let at = M.xdvipdfmx_pdf m in
     let pdf = if failed <> 0 then None
-      else Some (Brr.Tarray.slice ~start:at ~stop:(at + M.xdvipdfmx_pdf_size m) (heap m)) in
+      else Some (M.copy m at (M.xdvipdfmx_pdf_size m)) in
     Fut.return (Ok (pdf, log)) in
 
   (* -------------------------------------------------------------
@@ -893,14 +893,22 @@ let main bundles default_bundle =
      kept for backtracking and goes on as a run without it: an edit before
      that point restarts the run from scratch. The wasm memory has 2 GB at
      most, the tables of the arena and its growth included. *)
-  let memory_limit_mb = 1400 and max_restarts = 3 in
+  (* (the history kept up to it: higher where the device has the memory,
+     the engine growing to 4 GB) *)
+  let memory_limit_mb = (match M.device_memory_gb () with Some g when g >= 8. -> 2400 | _ -> 1400)
+  and max_restarts = 3 in
 
+  (* (tests: worker.js?ballast=MB, that much of the memory taken first, so
+     that the engine's blocks are past it, past 2 GB; the history kept as
+     without it) *)
+  let ballast_mb = match param "ballast" with Some b -> Option.value (int_of_string_opt b) ~default:0 | None -> 0 in
   let run m s fmt name : (int * bool * string option) Fut.or_error =
+    for _ = 1 to ballast_mb / 256 do ignore (alloc m (256 lsl 20)) done;
     let n = Brr.Tarray.length fmt in
     let fmt_ptr = alloc m n in
-    if fmt_ptr = 0 then Fut.return (Error (Js_error.v (Jstr.v "Failed to allocate buffer for format.")))
+    if M.is_null fmt_ptr then Fut.return (Error (Js_error.v (Jstr.v "Failed to allocate buffer for format.")))
     else begin
-      Brr.Tarray.set_tarray (heap m) ~dst:fmt_ptr fmt;
+      M.write m fmt_ptr fmt;
       let time = int_of_float (Float.floor (date_now () /. 1000.)) in
       (* Returns a promise. When the engine unwinds (fatal error, or changes during a cycle), the stack
          pointer is restored and the engine resumes on the same heap: it
@@ -913,8 +921,8 @@ let main bundles default_bundle =
       let sp = M.stack_save m in
       let name_bytes = Js.encode (Jstr.v name) in
       let name_ptr = alloc m (Brr.Tarray.length name_bytes + 1) in
-      Brr.Tarray.set_tarray (heap m) ~dst:name_ptr name_bytes;
-      Uint8.set (heap m) (name_ptr + Brr.Tarray.length name_bytes) 0;
+      M.write m name_ptr name_bytes;
+      M.write_byte m (M.ptr_add name_ptr (Brr.Tarray.length name_bytes)) 0;
       (* (the engine reads the texts as they are now) *)
       give s !files_version;
       (* (the engine keeps the format, fmt_ptr: not freed) *)
@@ -949,8 +957,11 @@ let main bundles default_bundle =
       M.tex_set_converge m !converge_on;
       M.tex_set_converge_bibliography m !converge_bibliography;
       Option.iter (fun (path, offset) -> set_cursor s path offset) !cursor;
-      M.tex_set_memory_limit m memory_limit_mb;
+      M.tex_set_memory_limit m (match param "memlimit" with
+          | Some l -> Option.value (int_of_string_opt l) ~default:memory_limit_mb (* (tests) *)
+          | None -> memory_limit_mb + ballast_mb);
       Queue.clear stderr_tail;
+      Queue.clear memory_events;
       Queue.clear recent_files;
       Queue.clear memory_samples;
       Fut.bind (guard (fun () -> run m s fmt name)) (function
@@ -960,7 +971,7 @@ let main bundles default_bundle =
             if not runtime then Fut.return (Error err)
             else begin
               let memory = Queue.fold (fun acc l -> acc || Js.test out_of_memory l) false stderr_tail in
-              let mb = Brr.Tarray.length (heap m) lsr 20 in
+              let mb = M.memory_mb m in
               if memory && not restarted then begin
                 console_log (Printf.sprintf "Worker: out of memory (%d MB), restarting from scratch" mb);
                 go ~restarted:true ~passes ~version seeds
@@ -968,10 +979,18 @@ let main bundles default_bundle =
                 let failure = Js_error.v (if memory then Jstr.v "The engine ran out of memory" else Js_error.message err) in
                 let tail = Jstr.concat ~sep:(Jstr.v "\n") (List.of_seq (Queue.to_seq stderr_tail)) in
                 let lines q = String.concat "; " (List.of_seq (Queue.to_seq q)) in
+                (* (what holds the memory, as the engine counts it) *)
+                let parts = match List.map (M.tex_memory_part m) [ 0; 1; 2; 3; 4; 5; 6 ] with
+                  | [ Some a; Some f; Some l; Some h; Some d; Some o; Some i ] ->
+                    Printf.sprintf "arena %d MB, used %d MB (freed, kept by size: %d MB), history %d MB, %d checkpoint(s), outputs %d MB, inputs %d MB"
+                      a f l h d o i
+                  | _ -> "?" in
+                let events = String.concat "; " (List.map Jstr.to_string (List.of_seq (Queue.to_seq memory_events))) in
                 Js_error.set_stack failure
                   (Jstr.concat [ Js_error.stack err;
-                                 Jstr.v (Printf.sprintf "\nmemory: %d MB (before: %s)\nfiles: %s\nstderr:\n" mb
-                                           (lines memory_samples) (lines recent_files)); tail ]);
+                                 Jstr.v (Printf.sprintf "\nmemory: %d MB (before: %s)\nparts: %s\nreleases: %s\nfiles: %s\nstderr:\n" mb
+                                           (lines memory_samples) parts (if events = "" then "none" else events)
+                                           (lines recent_files)); tail ]);
                 Fut.return (Error failure)
               end
             end

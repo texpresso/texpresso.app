@@ -7,6 +7,30 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The engines can use up to 4 GB of memory in the browser, not 2.** An
+  XeLaTeX run of a long paper grew past the 2 GB that WebAssembly gets by
+  default and aborted ("The engine ran out of memory", 1.8 GB in use, the
+  last 600 MB taken within two seconds). The engines are linked with
+  `-sMAXIMUM_MEMORY=4GB`; commode's arena may grow to 3.75 GB with 32-bit
+  pointers (`RETCON_TRAIL_ARENA_LIMIT`, commode e100855: the addresses
+  below it still wrap around past the limit; 02945b0: the slab of an
+  address 2 GB past the arena's start was a negative offset, so realloc
+  took a block of the compartment for one of the outside, "free of a block
+  not allocated"); the worker no longer takes
+  the engine's addresses as OCaml ints (31-bit signed past 2 GB):
+  `Engine_module.ptr`, with `write`, `view`, `copy` and `read_u32`, and the
+  imports of rmain.c make theirs unsigned. The history is kept up to
+  2400 MB on devices with 8 GB or more (`navigator.deviceMemory`), 1400 MB
+  elsewhere. The memory-pressure hook counts the block asked for, so a
+  large one releases the history before the memory grows. Crash reports
+  now give what holds the memory (`tex_memory_part`: the arena, what is
+  used, the freed blocks kept by size, the history, the outputs, the
+  inputs) and the engine's "Memory:" lines. `tex_set_memory_limit` is
+  clamped to 3.5 GB (the pressure threshold to 3.75 GB), so the limit
+  never wraps around in a 32-bit size_t. Test: `tests/ab/highmem.mjs`
+  (worker.js?ballast=MB: the run's memory past 2 GB; MEMLIMIT=MB:
+  ?memlimit, the history released there).
+
 - **The passes run by themselves when the bibliography changes.** Once
   the passes had settled, citing a new reference or editing a `.bib` did
   nothing until ↻ was pushed: BibTeX only runs within the passes. The
