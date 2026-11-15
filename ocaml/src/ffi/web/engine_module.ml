@@ -60,14 +60,23 @@ let instantiate ?print_err factory compiled =
     | None -> Jv.obj [| "instantiateWasm", instantiate_wasm compiled |] in
   Js.await_js (Jv.apply (Jv.get factory "default") [| options |])
 
+(* An address of the engine's memory, up to 4 GB: a number of JavaScript,
+   unsigned (the exports give those past 2 GB as negative) *)
+type ptr = float
+let ptr_of_jv j = let f = Jv.to_float j in if f < 0. then f +. 4294967296. else f
+let jv_of_ptr p = Jv.of_float p
+let null = 0.
+let is_null p = p = 0.
+let ptr_add p n = p +. float n
+
 type host = {
   lookup : string -> string list -> answer;
   lookup_nocase : string -> string list -> string option;
   lookup_size : unit -> int;
-  fetch : int -> int -> int;
+  fetch : ptr -> int -> int;
   poll : int -> int -> answer;
   minted : Jstr.t array -> Jstr.t option -> answer;
-  minted_fetch : int -> int -> unit;
+  minted_fetch : ptr -> int -> unit;
 }
 
 let exts e = Jv.to_list Jv.to_string e
@@ -77,11 +86,11 @@ let set_host m h =
       "lookup", Jv.callback ~arity:2 (fun path e -> answer_jv (h.lookup (Jv.to_string path) (exts e)));
       "lookupNocase", Jv.callback ~arity:2 (fun path e -> Js.nullable Jv.of_string (h.lookup_nocase (Jv.to_string path) (exts e)));
       "lookupSize", Jv.callback ~arity:1 (fun _ -> Jv.of_int (h.lookup_size ()));
-      "fetch", Jv.callback ~arity:5 (fun _ _ _ ptr size -> Jv.of_int (h.fetch (Jv.to_int ptr) (Jv.to_int size)));
+      "fetch", Jv.callback ~arity:5 (fun _ _ _ ptr size -> Jv.of_int (h.fetch (ptr_of_jv ptr) (Jv.to_int size)));
       "poll", Jv.callback ~arity:2 (fun reason cycle -> answer_jv (h.poll (Jv.to_int reason) (Jv.to_int cycle)));
       "minted", Jv.callback ~arity:2 (fun args data ->
           answer_jv (h.minted (Jv.to_jstr_array args) (Jv.to_option Jv.to_jstr data)));
-      "mintedFetch", Jv.callback ~arity:2 (fun ptr size -> h.minted_fetch (Jv.to_int ptr) (Jv.to_int size); Jv.undefined);
+      "mintedFetch", Jv.callback ~arity:2 (fun ptr size -> h.minted_fetch (ptr_of_jv ptr) (Jv.to_int size); Jv.undefined);
     |])
 
 let set_session m ~fatal ~set_fatal ~given =
@@ -99,16 +108,24 @@ let unwind_reason (e : Js_error.t) =
   if Js.truthy (Jv.get e "unwind") then Some (Jv.to_int (Jv.get e "reason")) else None
 let unwind_message (e : Js_error.t) = Jv.to_string (Jv.get (Jv.repr e) "message")
 
-let heap m : Brr.Tarray.uint8 = Brr.Tarray.of_jv (Jv.get m "HEAPU8")
-let call1 m f a = Jv.to_int (Jv.call m f [| Jv.of_int a |])
-let malloc m n = call1 m "_malloc" n
-let alloc_buffer m n = call1 m "_alloc_buffer" n
-let free_buffer m p = ignore (Jv.call m "_free_buffer" [| Jv.of_int p |])
+let heap_jv m = Jv.get m "HEAPU8"
+let memory_mb m = int_of_float (Jv.to_float (Jv.get (heap_jv m) "length") /. 1048576.)
+let write m p (data : Brr.Tarray.uint8) = ignore (Jv.call (heap_jv m) "set" [| Brr.Tarray.to_jv data; jv_of_ptr p |])
+let write_byte m p b = ignore (Jv.call (heap_jv m) "fill" [| Jv.of_int b; jv_of_ptr p; jv_of_ptr (p +. 1.) |])
+let view m p n : Brr.Tarray.uint8 = Brr.Tarray.of_jv (Jv.call (heap_jv m) "subarray" [| jv_of_ptr p; jv_of_ptr (p +. float n) |])
+let copy m p n : Brr.Tarray.uint8 = Brr.Tarray.of_jv (Jv.call (heap_jv m) "slice" [| jv_of_ptr p; jv_of_ptr (p +. float n) |])
+let read_u32 m p =
+  let b = view m p 4 in
+  let byte i = Jv.to_int (Jv.get' (Brr.Tarray.to_jv b) (Jstr.of_int i)) in
+  byte 0 lor (byte 1 lsl 8) lor (byte 2 lsl 16) lor (byte 3 lsl 24)
+let malloc m n = ptr_of_jv (Jv.call m "_malloc" [| Jv.of_int n |])
+let alloc_buffer m n = ptr_of_jv (Jv.call m "_alloc_buffer" [| Jv.of_int n |])
+let free_buffer m p = ignore (Jv.call m "_free_buffer" [| jv_of_ptr p |])
 
 type stack = Jv.t
 let stack_save m = Jv.call m "stackSave" [||]
 let stack_restore m sp = ignore (Jv.call m "stackRestore" [| sp |])
-let utf8_to_string m p = Jv.to_jstr (Jv.call m "UTF8ToString" [| Jv.of_int p |])
+let utf8_to_string m p = Jv.to_jstr (Jv.call m "UTF8ToString" [| jv_of_ptr p |])
 
 (* An export that may suspend (a promise), or throw *)
 let suspending call =
@@ -116,22 +133,28 @@ let suspending call =
   Fut.map (Result.map Jv.to_int) (Js.await_js p)
 
 let tex_start m fmt n name time =
-  suspending (fun () -> Jv.call m "_tex_start" [| Jv.of_int fmt; Jv.of_int n; Jv.of_int name; Jv.of_int time |])
+  suspending (fun () -> Jv.call m "_tex_start" [| jv_of_ptr fmt; Jv.of_int n; jv_of_ptr name; Jv.of_int time |])
 let tex_resume m = suspending (fun () -> Jv.call m "_tex_resume" [||])
 let tex_seed_output m path ptr n =
-  ignore (Jv.call m "_tex_seed_output" [| Jv.of_int path; Jv.of_int ptr; Jv.of_int n |])
-let tex_outputs m = Jv.to_int (Jv.call m "_tex_outputs" [||])
-let tex_set_file m path ptr n = Jv.to_int (Jv.call m "_tex_set_file" [| Jv.of_int path; Jv.of_int ptr; Jv.of_int n |])
+  ignore (Jv.call m "_tex_seed_output" [| jv_of_ptr path; jv_of_ptr ptr; Jv.of_int n |])
+let tex_outputs m = ptr_of_jv (Jv.call m "_tex_outputs" [||])
+let tex_set_file m path ptr n = Jv.to_int (Jv.call m "_tex_set_file" [| jv_of_ptr path; jv_of_ptr ptr; Jv.of_int n |])
 let tex_patch_file m path from to_ ptr n =
-  Jv.to_int (Jv.call m "_tex_patch_file" [| Jv.of_int path; Jv.of_int from; Jv.of_int to_; Jv.of_int ptr; Jv.of_int n |])
+  Jv.to_int (Jv.call m "_tex_patch_file" [| jv_of_ptr path; Jv.of_int from; Jv.of_int to_; jv_of_ptr ptr; Jv.of_int n |])
 let has_tex_query m = not (Jv.is_none (Jv.get m "_tex_query"))
 let tex_query m kind path line column arg flag =
-  Jv.to_int (Jv.call m "_tex_query" [| Jv.of_int kind; Jv.of_int path; Jv.of_int line; Jv.of_int column;
-                                       Jv.of_int arg; Jv.of_int flag |])
+  ptr_of_jv (Jv.call m "_tex_query" [| Jv.of_int kind; jv_of_ptr path; Jv.of_int line; Jv.of_int column;
+                                       jv_of_ptr arg; Jv.of_int flag |])
 let tex_set_version m version =
   if not (Jv.is_none (Jv.get m "_tex_set_version")) then ignore (Jv.call m "_tex_set_version" [| Jv.of_int version |])
-let tex_set_cursor m path offset = ignore (Jv.call m "_tex_set_cursor" [| Jv.of_int path; Jv.of_int offset |])
+let tex_set_cursor m path offset = ignore (Jv.call m "_tex_set_cursor" [| jv_of_ptr path; Jv.of_int offset |])
 let tex_memory m = if Jv.is_none (Jv.get m "_tex_memory") then 0 else Jv.to_int (Jv.call m "_tex_memory" [||])
+let tex_memory_part m part =
+  if Jv.is_none (Jv.get m "_tex_memory_part") then None
+  else Some (Jv.to_int (Jv.call m "_tex_memory_part" [| Jv.of_int part |]))
+let device_memory_gb () =
+  let d = Jv.get (Jv.get Jv.global "navigator") "deviceMemory" in
+  if Jv.is_none d then None else Some (Jv.to_float d)
 let tex_set_memory_limit m mb = ignore (Jv.call m "_tex_set_memory_limit" [| Jv.of_int mb |])
 let tex_set_converge m on =
   if not (Jv.is_none (Jv.get m "_tex_set_converge")) then ignore (Jv.call m "_tex_set_converge" [| Jv.of_bool on |])
@@ -145,9 +168,9 @@ let tex_converge_settled m =
 
 let xdvipdfmx_export m ptr n time compress =
   Fut.map (Result.map Jv.to_int)
-    (Js.await_js (Jv.call m "_xdvipdfmx_export" [| Jv.of_int ptr; Jv.of_int n; Jv.of_float time; Jv.of_int compress |]))
-let xdvipdfmx_log m = Jv.to_int (Jv.call m "_xdvipdfmx_log" [||])
-let xdvipdfmx_pdf m = Jv.to_int (Jv.call m "_xdvipdfmx_pdf" [||])
+    (Js.await_js (Jv.call m "_xdvipdfmx_export" [| jv_of_ptr ptr; Jv.of_int n; Jv.of_float time; Jv.of_int compress |]))
+let xdvipdfmx_log m = ptr_of_jv (Jv.call m "_xdvipdfmx_log" [||])
+let xdvipdfmx_pdf m = ptr_of_jv (Jv.call m "_xdvipdfmx_pdf" [||])
 let xdvipdfmx_pdf_size m = Jv.to_int (Jv.call m "_xdvipdfmx_pdf_size" [||])
 
 (* B2 group 6: whether the browser has JSPI *)

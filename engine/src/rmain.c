@@ -545,8 +545,10 @@ static const char **extensions_to_try(ttbc_file_format format)
 // which the wasm stack is suspended (JSPI backend). The compartment uses wasm
 // exceptions for setjmp/longjmp: no JS frame is in the way.
 
+// (addresses past 2 GB come as negative numbers: made unsigned, >>> 0)
 EM_JS(int, fs_lookup, (const char *cpath, const char *cexts),
 {
+  cpath >>>= 0; cexts >>>= 0;
   const path = UTF8ToString(cpath);
   const exts = cexts ? UTF8ToString(cexts).split("/") : [];
   return Module.host.lookup(path, exts);
@@ -554,6 +556,7 @@ EM_JS(int, fs_lookup, (const char *cpath, const char *cexts),
 
 EM_JS(int, fs_lookup_nocase, (const char *cpath, const char *cexts, char *buf, size_t cap),
 {
+  cpath >>>= 0; cexts >>>= 0; buf >>>= 0; cap >>>= 0;
   const path = UTF8ToString(cpath);
   const exts = cexts ? UTF8ToString(cexts).split("/") : [];
   const name = Module.host.lookupNocase(path, exts);
@@ -569,6 +572,7 @@ EM_JS(size_t, fs_lookup_size, (void),
 
 EM_JS(void, fs_fetch, (const char *cpath, const char *cexts, int index, void *data, size_t sz),
 {
+  cpath >>>= 0; cexts >>>= 0; data >>>= 0; sz >>>= 0;
   const path = UTF8ToString(cpath);
   const exts = cexts ? UTF8ToString(cexts).split("/") : [];
   return Module.host.fetch(path, exts, index, data, sz);
@@ -578,6 +582,7 @@ EM_JS(void, post_output, (enum output_channel channel, size_t offset,
                           const uint8_t* ptrA, size_t lenA,
                           const uint8_t* ptrB, size_t lenB),
 {
+  offset >>>= 0; ptrA >>>= 0; lenA >>>= 0; ptrB >>>= 0; lenB >>>= 0;
   const out = new Uint8Array(lenA + lenB);
   out.set(Module.HEAPU8.subarray(ptrA, ptrA + lenA), 0);
   out.set(Module.HEAPU8.subarray(ptrB, ptrB + lenB), lenA);
@@ -589,6 +594,7 @@ EM_JS(void, post_output, (enum output_channel channel, size_t offset,
 // The message of a fatal error, for the failure reported by the host
 EM_JS(void, host_fatal, (const char *message),
 {
+  message >>>= 0;
   if (Module.session) Module.session.fatal = message ? UTF8ToString(message) : null;
 })
 
@@ -597,6 +603,7 @@ EM_JS(void, host_fatal, (const char *message),
 // Returns the size of the answer, which host_minted_fetch copies.
 EM_JS(size_t, host_minted, (const char *cargs, const char *data, size_t len),
 {
+  cargs >>>= 0; data >>>= 0; len >>>= 0;
   const args = UTF8ToString(cargs).split("\n");
   const text = data ? new TextDecoder().decode(Module.HEAPU8.subarray(data, data + len)) : null;
   return Module.host.minted(args, text);
@@ -604,6 +611,7 @@ EM_JS(size_t, host_minted, (const char *cargs, const char *data, size_t len),
 
 EM_JS(void, host_minted_fetch, (void *data, size_t sz),
 {
+  data >>>= 0; sz >>>= 0;
   Module.host.mintedFetch(data, sz);
 })
 
@@ -3117,9 +3125,15 @@ static void memory_pressure(void)
 EMSCRIPTEN_KEEPALIVE
 void tex_set_memory_limit(size_t megabytes)
 {
-  memory_limit = megabytes << 20;
-  retcon_trail_set_pressure(memory_limit ? memory_limit + memory_limit / 8 : 0,
-                            memory_limit ? memory_pressure : NULL);
+  // (in a 32-bit size_t: under 4 GB, the pressure too)
+  uint64_t limit = (uint64_t)megabytes << 20, max = (uint64_t)3584 << 20;
+  if (limit > max)
+    limit = max;
+  uint64_t pressure = limit + limit / 8;
+  if (pressure > (uint64_t)3840 << 20)
+    pressure = (uint64_t)3840 << 20;
+  memory_limit = (size_t)limit;
+  retcon_trail_set_pressure(memory_limit ? (size_t)pressure : 0, memory_limit ? memory_pressure : NULL);
 }
 
 // The memory in use, in MB (see retcon_trail_footprint)
@@ -3127,6 +3141,43 @@ EMSCRIPTEN_KEEPALIVE
 size_t tex_memory(void)
 {
   return retcon_trail_footprint() >> 20;
+}
+
+// The memory in detail, for the reports of crashes (in MB, but [part] 4):
+// 0 the arena up to its top, 1 its footprint, 2 the blocks freed kept for
+// their size class, 3 the history, 4 the checkpoints live, 5 the outputs
+// (all their versions), 6 the inputs
+EMSCRIPTEN_KEEPALIVE
+size_t tex_memory_part(int part)
+{
+  struct retcon_trail_memory m;
+  retcon_trail_memory(&m);
+  switch (part)
+  {
+  case 0: return m.arena >> 20;
+  case 1: return m.footprint >> 20;
+  case 2: return m.free_listed >> 20;
+  case 3: return m.history >> 20;
+  case 4: return m.depth;
+  case 5:
+  case 6:
+  {
+    size_t n = 0;
+    for (struct xcell *c = xtable_first(&state.vfs); c; c = xtable_next(&state.vfs, c))
+    {
+      struct vfs_entry *e = c->value;
+      if (!e)
+        continue;
+      if (part == 5)
+        for (struct vfs_output *o = e->output; o; o = o->previous)
+          n += o->contents.cap + o->shadow.cap;
+      else
+        n += e->input.cap + e->input.edits.cap;
+    }
+    return n >> 20;
+  }
+  default: return 0;
+  }
 }
 
 // What the history grew by from snapshot [i] to the next one (or now)

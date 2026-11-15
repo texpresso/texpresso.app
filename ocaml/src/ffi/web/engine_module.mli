@@ -73,6 +73,14 @@ val instantiate : ?print_err:(Jstr.t -> unit) -> factory -> compiled -> t Fut.or
 
 (** {1 The host} *)
 
+(** An address of the engine's memory, up to 4 GB (past 2 GB, not an int of
+    OCaml here). *)
+type ptr
+
+val null : ptr
+val is_null : ptr -> bool
+val ptr_add : ptr -> int -> ptr
+
 (** The functions an instance calls ([Module.host], see engine/src/rmain.c
     and lio.c). *)
 type host = {
@@ -84,7 +92,7 @@ type host = {
       case. *)
   lookup_size : unit -> int;
   (** The size of the file found by the last lookup. *)
-  fetch : int -> int -> int;
+  fetch : ptr -> int -> int;
   (** [fetch ptr size]: its contents copied at ptr (at most size bytes);
       1 if done. *)
   poll : int -> int -> answer;
@@ -92,7 +100,7 @@ type host = {
   minted : Jstr.t array -> Jstr.t option -> answer;
   (** [minted args data]: latexminted run (lio_system), the size of its
       answer. *)
-  minted_fetch : int -> int -> unit;
+  minted_fetch : ptr -> int -> unit;
   (** [minted_fetch ptr size]: the answer copied at ptr. *)
 }
 
@@ -118,25 +126,40 @@ val unwind_message : Js_error.t -> string
 
 (** {1 The memory} *)
 
-val heap : t -> Brr.Tarray.uint8
-(** [HEAPU8]: the memory now (another view once it grows). *)
+val memory_mb : t -> int
+(** The size of the memory now. *)
 
-val malloc : t -> int -> int
-val alloc_buffer : t -> int -> int
-(** (0 when it fails) *)
+val write : t -> ptr -> Brr.Tarray.uint8 -> unit
+(** The bytes copied at ptr. *)
 
-val free_buffer : t -> int -> unit
+val write_byte : t -> ptr -> int -> unit
+
+val view : t -> ptr -> int -> Brr.Tarray.uint8
+(** [view m ptr n]: the n bytes at ptr, a view of the memory now (no longer
+    valid once it grows). *)
+
+val copy : t -> ptr -> int -> Brr.Tarray.uint8
+(** {!view}, copied. *)
+
+val read_u32 : t -> ptr -> int
+(** The little-endian 32-bit word at ptr (below 2^30 here: lengths). *)
+
+val malloc : t -> int -> ptr
+val alloc_buffer : t -> int -> ptr
+(** (null when it fails) *)
+
+val free_buffer : t -> ptr -> unit
 
 type stack
 val stack_save : t -> stack
 val stack_restore : t -> stack -> unit
 
-val utf8_to_string : t -> int -> Jstr.t
+val utf8_to_string : t -> ptr -> Jstr.t
 (** The C string at ptr. *)
 
 (** {1 The exports of the engine (rmain.c)} *)
 
-val tex_start : t -> int -> int -> int -> int -> int Fut.or_error
+val tex_start : t -> ptr -> int -> ptr -> int -> int Fut.or_error
 (** [tex_start fmt fmt_size name time]: runs (suspending), and returns
     tex_failed, tex_done or tex_restart; an exception, or what Unwind
     made, as an error. *)
@@ -144,28 +167,37 @@ val tex_start : t -> int -> int -> int -> int -> int Fut.or_error
 val tex_resume : t -> int Fut.or_error
 (** After an Unwind: goes on, as tex_start. *)
 
-val tex_seed_output : t -> int -> int -> int -> unit
+val tex_seed_output : t -> ptr -> ptr -> int -> unit
 (** [tex_seed_output path ptr size] *)
 
-val tex_outputs : t -> int
+val tex_outputs : t -> ptr
 (** The files TeX wrote: their table. *)
 
-val tex_set_file : t -> int -> int -> int -> int
+val tex_set_file : t -> ptr -> ptr -> int -> int
 (** [tex_set_file path ptr size]: 1 if it invalidates part of the run. *)
 
-val tex_patch_file : t -> int -> int -> int -> int -> int -> int
+val tex_patch_file : t -> ptr -> int -> int -> ptr -> int -> int
 (** [tex_patch_file path from to ptr size]: 1 if it invalidates part of
     the run, negative if the file cannot be patched. *)
 
 val has_tex_query : t -> bool
-val tex_query : t -> int -> int -> int -> int -> int -> int -> int
+val tex_query : t -> int -> ptr -> int -> int -> ptr -> int -> ptr
 (** [tex_query kind path line column arg flag]: the answer. *)
 
 val tex_set_version : t -> int -> unit
 (** (nothing when the engine has no tex_set_version) *)
 
-val tex_set_cursor : t -> int -> int -> unit
+val tex_set_cursor : t -> ptr -> int -> unit
 (** [tex_set_cursor path offset] *)
+
+val tex_memory_part : t -> int -> int option
+(** The memory in detail (tex_memory_part of rmain.c: 0 the arena, 1 its
+    footprint, 2 the blocks kept by their size class, 3 the history, in MB;
+    4 the checkpoints live; 5 the outputs, 6 the inputs, in MB); None when
+    the engine has no tex_memory_part. *)
+
+val device_memory_gb : unit -> float option
+(** [navigator.deviceMemory] (Chromium's, up to 8), if the browser says. *)
 
 val tex_memory : t -> int
 (** The memory the engine uses, in MB (tex_memory of rmain.c; 0 if it has
@@ -194,12 +226,12 @@ val tex_converge_settled : t -> int
 
 (** {1 The exports of xdvipdfmx} *)
 
-val xdvipdfmx_export : t -> int -> int -> float -> int -> int Fut.or_error
+val xdvipdfmx_export : t -> ptr -> int -> float -> int -> int Fut.or_error
 (** [xdvipdfmx_export ptr size time compress] (suspending): non-zero when
     it failed. *)
 
-val xdvipdfmx_log : t -> int
-val xdvipdfmx_pdf : t -> int
+val xdvipdfmx_log : t -> ptr
+val xdvipdfmx_pdf : t -> ptr
 val xdvipdfmx_pdf_size : t -> int
 
 (* B2 group 6: whether the browser has JSPI *)

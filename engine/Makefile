@@ -32,7 +32,7 @@ BUILD_DIRECTORY := ../build/engine
 
 LDFLAGS_wasm += -sWASM=1 \
   -sEXPORTED_RUNTIME_METHODS=stackSave,stackRestore,wasmMemory,HEAP8,HEAPU8,HEAP16,HEAPU16,HEAP32,HEAPU32,HEAP64,HEAPU64 \
-  -sINITIAL_MEMORY=256MB -sALLOW_MEMORY_GROWTH=1 -sASSERTIONS=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker
+  -sINITIAL_MEMORY=256MB -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sASSERTIONS=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker
 # (the engines with JSPI: the lookups of files suspend the wasm stack until
 # the page answers)
 LDFLAGS_jspi = -sJSPI -sJSPI_IMPORTS=fs_lookup,fs_fetch,host_poll -sJSPI_EXPORTS=tex_start,tex_resume
