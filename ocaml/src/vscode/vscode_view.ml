@@ -91,7 +91,7 @@ let start ~main ~engine ~bundle ~app =
       Fut.bind list (function
           | Ok (list : Prefetch.list) when Js.Strings.mem list.folders name ->
             Fut.map (fun { Prefetch.data; _ } -> Ok data)
-              (Prefetch.fetch_retrying ~hashed:list.hashed (Prefetch.file_url list name))
+              (Prefetch.fetch_file list name) (* (a file of a pack: cut from it) *)
           | _ -> Fut.return (Ok None))) in
   let load name =
     match Js.Strings.find_opt files name with
