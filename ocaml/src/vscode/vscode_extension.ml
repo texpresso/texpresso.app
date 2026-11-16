@@ -230,13 +230,24 @@ let editor_state folder =
      | _ -> None)
   | None -> None
 
-let show_pages context (bundle : A.bundle) =
+(* The editor of the main file: the active one; while another panel has
+   the focus, the last one seen or a .tex file shown *)
+let main_editor () =
   match A.active_editor () with
-  | None -> A.error_message "TeXpresso: open a .tex file of a workspace folder"
+  | Some ed -> Some ed
+  | None ->
+    let visible = A.visible_editors () in
+    match !last_editor with
+    | Some ed when List.memq ed visible -> Some ed
+    | _ -> List.find_opt (fun ed -> Filename.check_suffix (A.uri_key (A.uri (A.document ed))) ".tex") visible
+
+let show_pages context (bundle : A.bundle) =
+  match main_editor () with
+  | None -> A.error_message "TeXpresso: open a .tex file first"
   | Some editor ->
     let doc = A.document editor in
     match A.folder_of (A.uri doc) with
-    | None -> A.error_message "TeXpresso: open a .tex file of a workspace folder"
+    | None -> A.error_message "TeXpresso: save the file first"
     | Some folder ->
       match !panel with
       | Some p -> A.reveal_panel p
