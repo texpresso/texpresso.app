@@ -18,7 +18,7 @@ a Worker. They go in an R2 bucket, served on its own domain:
       tt2026/v1-HASH.deps               what to download together
       tt2026/v1-HASH.fmt                its format
       tt2026/v1-HASH.luatex.fmt         its LuaTeX format, if it has LuaLaTeX
-      tt2026/v1-HASH.luatex-cache.tar   and the caches of luaotfload made with it
+      tt2026/v1-HASH.luatex-cache       and the caches of luaotfload made with it (a tar)
 
 A bundle (`tt2026`: TeX Live 2026, as tectonic's spec makes it) is
 deployed at a revision (`v1`), the one `bundles/bundles.toml` gives; files

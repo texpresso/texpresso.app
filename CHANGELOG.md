@@ -7,6 +7,19 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **IDM took the caches of luaotfload.** A user's download manager,
+  Internet Download Manager, intercepted a request of the app since the v4
+  deployment: that of `tt2026/v4-HASH.luatex-cache.tar`, served as
+  `application/x-tar` (IDM takes the requests of files with an extension
+  of its list, as .tar, from the browser, whose request then fails). The
+  caches are deployed as `ID-HASH.luatex-cache`, `application/octet-stream`
+  (a new name: deploy again). And a pack of the bundle that cannot be
+  fetched no longer fails its files: they are fetched alone (prefetch.ml;
+  after two packs failed, packs are not tried again). Test:
+  `CONFIG=build/deploy/app/assets/config.js tests/ab/blockedpacks.mjs`
+  (every pack request fails: the files come alone, the document compiles;
+  "File `article.cls' not found" before).
+
 - **A file created after a rollback was not seen.** The engine kept, for
   each name it looked up, the step of its first lookup, never moved: after
   a rollback, the run looked the name up at an earlier step, and a file of
