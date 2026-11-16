@@ -106,20 +106,57 @@ let document_symbols doc =
       | _ -> [])
     (outline_wait ())
 
-(* The files of the folder: the texts of those open, the contents of the
-   others *)
-let read_files folder =
-  Fut.bind (A.find_files folder ~exclude:"**/{.git,node_modules,.texpresso-status}/**") (fun uris ->
-      let rec go acc = function
-        | [] -> Fut.return (List.rev acc)
-        | uri :: rest ->
-          let path = A.relative uri and key = A.uri_key uri in
-          match List.find_opt (fun d -> A.uri_key (A.uri d) = key) (A.documents ()) with
-          | Some d -> go ((path, P.Text (A.text d)) :: acc) rest
-          | None ->
-            Fut.bind (A.read_file uri) (fun b ->
-                go (match b with Some b -> (path, P.Bytes b) :: acc | None -> acc) rest) in
-      go [] uris)
+(* The files of the folder, read as the engine looks them up (the folder
+   is not listed): the text of a document open, else the file, if the
+   listing of its directory has it. The listings are kept until a file is
+   created or deleted there; the paths asked for are watched (Files) *)
+let open_texts folder =
+  List.filter_map (fun d -> match A.folder_of (A.uri d) with
+      | Some f when A.same_folder f folder -> Some (A.relative (A.uri d), P.Text (A.text d))
+      | _ -> None) (A.documents ())
+
+let listings : (string, string list Fut.t) Hashtbl.t = Hashtbl.create 8
+let asked : (string, unit) Hashtbl.t = Hashtbl.create 64
+
+let dir_uri folder dir = if dir = "" then A.folder_uri folder else A.join (A.folder_uri folder) dir
+let listing folder dir =
+  let uri = dir_uri folder dir in
+  let key = A.uri_key uri in
+  match Hashtbl.find_opt listings key with
+  | Some l -> l
+  | None ->
+    let l = Fut.map (List.filter_map (fun (name, kind) -> if kind land 1 <> 0 then Some name else None))
+        (A.read_directory uri) in
+    Hashtbl.replace listings key l;
+    l
+
+(* A path of the folder (not above it), without ./ *)
+let rec normal path =
+  if String.starts_with ~prefix:"./" path then normal (String.sub path 2 (String.length path - 2))
+  else if path = "" || path.[0] = '/' || List.mem ".." (String.split_on_char '/' path) then None
+  else Some path
+
+let provide folder paths =
+  let texts = open_texts folder in
+  let rec go = function
+    | [] -> Fut.return None
+    | p :: rest ->
+      match List.find_opt (fun (q, _) -> Jstr.equal q p) texts with
+      | Some (_, f) -> Fut.return (Some (p, f))
+      | None ->
+        match normal (Jstr.to_string p) with
+        | None -> go rest
+        | Some s ->
+          Hashtbl.replace asked s ();
+          let dir, name = match String.rindex_opt s '/' with
+            | Some i -> String.sub s 0 i, String.sub s (i + 1) (String.length s - i - 1)
+            | None -> "", s in
+          Fut.bind (listing folder dir) (fun names ->
+              if not (List.mem name names) then go rest
+              else Fut.bind (A.read_file (A.join (A.folder_uri folder) s)) (function
+                  | Some b -> Fut.return (Some (p, P.Bytes b))
+                  | None -> go rest)) in
+  go paths
 
 (* The page of the webview: its scripts and styles are the extension's;
    the bundle's hosts, read only. The styles of the app's pages, in VS
@@ -274,7 +311,17 @@ let show_pages context (bundle : A.bundle) =
             A.set_html p html
           end in
         choose ();
+        (* A file asked for created or changed outside the editors: sent *)
+        let watcher = A.watch folder (fun kind uri ->
+            if kind <> A.Changed then Hashtbl.remove listings (A.uri_key (A.join uri ".."));
+            let path = A.relative uri and key = A.uri_key uri in
+            if kind <> A.Deleted && Hashtbl.mem asked (Jstr.to_string path)
+               && not (List.exists (fun d -> A.uri_key (A.uri d) = key) (A.documents ())) then
+              Fut.await (A.read_file uri) (Option.iter (fun b -> outline_sent (); post (P.Files [ path, P.Bytes b ])))) in
         A.on_dispose p (fun () ->
+            A.dispose watcher;
+            Hashtbl.reset listings;
+            Hashtbl.reset asked;
             panel := None;
             A.set_status (Lazy.force status) None;
             A.set_diagnostics (Lazy.force diagnostics) []);
@@ -348,9 +395,10 @@ let show_pages context (bundle : A.bundle) =
         let heard = function
           | P.Loaded ->
             note "loaded";
-            Fut.await (read_files folder) (fun files ->
-                post (P.Init { main; files; app = Jstr.v (A.webview_uri p media ^ "/app/"); bundle = bundle.json; engine = !engine });
-                send_editor ())
+            post (P.Init { main; files = open_texts folder; app = Jstr.v (A.webview_uri p media ^ "/app/");
+                           bundle = bundle.json; engine = !engine });
+            send_editor ()
+          | P.Need { id; paths } -> Fut.await (provide folder paths) (fun file -> post (P.Provided { id; file }))
           | P.Status text ->
             note text;
             test_step text;

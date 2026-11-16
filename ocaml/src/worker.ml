@@ -74,8 +74,12 @@ let files_version = ref 0
 
 let contents : Msg.contents -> bytes = function Text t -> Js.encode t | Bytes b -> b
 
+(* The paths of the project asked for and not found (Scripts.project_file),
+   until a file of theirs is sent *)
+let missing : unit Js.Strings.t = Js.Strings.create 64
+
 let update_files put remove =
-  List.iter (fun (path, c) -> Ordered.set user_files path (contents c)) put;
+  List.iter (fun (path, c) -> Js.Strings.remove missing path; Ordered.set user_files path (contents c)) put;
   List.iter (Ordered.remove user_files) remove
 
 (* Edits of a text file: (from, to, bytes) replacing byte ranges of the
@@ -652,9 +656,21 @@ let main bundles default_bundle =
       let rec engine i = if i = n then None else match Js.Strings.find_opt engine_files candidates.(i) with
           | Some data -> found := Some data; note_file candidates.(i); Some (Now (n + i))
           | None -> engine (i + 1) in
+      let others () = match engine 0 with Some a -> a | None -> try_bundle candidates 0 in
       match user 0 with
       | Some a -> a
-      | None -> match engine 0 with Some a -> a | None -> try_bundle candidates 0 in
+      | None ->
+        (* (a project whose files are read as they are looked up: asked
+           for, those not asked yet) *)
+        let ask = List.filter (fun c -> not (Js.Strings.mem missing c)) (Array.to_list candidates) in
+        match Scripts.project_file (), ask with
+        | Some get, _ :: _ ->
+          then_ (M.Promise.of_fut (get ask)) (function
+              | Some (path, data) ->
+                Ordered.set user_files path data;
+                (match user 0 with Some a -> a | None -> others ())
+              | None -> List.iter (fun c -> Js.Strings.replace missing c ()) ask; others ())
+        | _ -> others () in
     (* After lookup failed: the name of a file matching a candidate when
        ignoring case, user files first, or null. *)
     let lookup_nocase path exts =

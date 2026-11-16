@@ -16,6 +16,9 @@ val on_message : (Vscode_protocol.to_view -> unit) -> unit
 
 type worker
 
+type need
+(** A question of the worker: a file of the project *)
+
 (** What it says (worker.ml) *)
 type said =
   | Output of { channel : int; offset : int; data : Brr.Tarray.uint8 }
@@ -23,6 +26,9 @@ type said =
   | Console of string
   | Load of { id : Jv.t; path : string } (** a file of media/app/: those of minted *)
   | File of { name : string; data : Brr.Tarray.uint8 } (** a file of the bundle, for the pages *)
+  | Need of { id : need; paths : Jstr.t list }
+  (** a file of the project the engine looks up: the first of these paths
+      found, answered by {!provided} *)
   | Page
   | Done
   | Failed of string
@@ -32,6 +38,9 @@ val start_worker : app:string -> engine:string -> bundle:Jv.t -> (said -> unit) 
   (worker, Jv.Error.t) result Fut.t
 (** The worker of the engine (xetex, luatex) with the files of media/app/
     (app, its address), the bundle (as the BUNDLES of config.js) *)
+
+val provided : worker -> need -> (Jstr.t * Brr.Tarray.uint8) option -> unit
+(** The answer to [Need] *)
 
 val send_files : worker -> version:int -> Jv.t -> unit
 (** path → text or contents *)

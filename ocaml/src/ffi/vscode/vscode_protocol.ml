@@ -29,6 +29,7 @@ type to_view =
   | Files of (Jstr.t * file) list (* the files changed *)
   | Editor of editor option (* None: no file of the folder shown *)
   | Count_cache (* (tests) how many files are kept: told as a status *)
+  | Provided of { id : int; file : (Jstr.t * file) option } (* the answer to Need *)
 
 type to_extension =
   | Loaded
@@ -44,6 +45,10 @@ type to_extension =
   | Edit of action
   | Focus
   | Open_uri of Jstr.t
+  | Need of { id : int; paths : Jstr.t list }
+  (* a file of the folder the engine looks up: the first of the paths
+     there, if any (the folder is not listed: its files are read as they
+     are needed) *)
 
 (* ---------------------------------------------------------------- *)
 
@@ -83,6 +88,9 @@ let encode_to_view = function
     obj [| "type", str "editor"; "selection", selection_js e.selection; "offset", int e.offset;
            "selected", jstr e.selected; "readOnly", Jv.of_bool e.read_only |]
   | Count_cache -> obj [| "type", str "cache" |]
+  | Provided { id; file = None } -> obj [| "type", str "provided"; "id", int id |]
+  | Provided { id; file = Some (path, f) } ->
+    obj [| "type", str "provided"; "id", int id; "path", jstr path; "file", file_js f |]
 
 let decode_to_view m =
   match get_str m "type" with
@@ -96,6 +104,9 @@ let decode_to_view m =
           read_only = Jv.to_bool (Jv.get m "readOnly") })
         (opt Fun.id m "selection")))
   | "cache" -> Some Count_cache
+  | "provided" ->
+    Some (Provided { id = get_int m "id";
+                     file = Option.map (fun path -> path, file_of (Jv.get m "file")) (opt Jv.to_jstr m "path") })
   | _ -> None
   | exception Jv.Error _ -> None
 
@@ -132,6 +143,7 @@ let encode_to_extension = function
   | Edit a -> obj [| "type", str "edit"; "action", str (action_name a) |]
   | Focus -> obj [| "type", str "focus" |]
   | Open_uri uri -> obj [| "type", str "openUri"; "uri", jstr uri |]
+  | Need { id; paths } -> obj [| "type", str "need"; "id", int id; "paths", list jstr paths |]
 
 let decode_to_extension m =
   match get_str m "type" with
@@ -147,6 +159,7 @@ let decode_to_extension m =
                    anchor = (match opt pos_of m "anchor" with Some p -> Place p | None -> Editor);
                    head = pos_of (Jv.get m "head"); by = by_of (get_str m "by") })
   | "openFile" -> Some (Open_file (get_jstr m "file"))
+  | "need" -> Some (Need { id = get_int m "id"; paths = to_list Jv.to_jstr m "paths" })
   | "replaceSelection" ->
     Some (Replace_selection (get_jstr m "text", if get_str m "kind" = "cut" then `Cut else `Paste))
   | "edit" -> Option.map (fun a -> Edit a) (action_of (get_str m "action"))
