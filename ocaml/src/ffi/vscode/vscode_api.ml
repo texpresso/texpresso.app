@@ -157,6 +157,12 @@ let set_diagnostics d files =
           d) l |])) files
 let disposable_of_diagnostics d = d
 
+(* An output channel (View > Output) *)
+type output = Jv.t
+let output_channel name = call window "createOutputChannel" [| str name |]
+let append_line o text = ignore (call o "appendLine" [| str text |])
+let disposable_of_output o = o
+
 (* The status bar *)
 type status = Jv.t
 let status_item ~command =

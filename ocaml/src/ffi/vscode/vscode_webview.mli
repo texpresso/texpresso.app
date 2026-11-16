@@ -23,7 +23,8 @@ type need
 type said =
   | Output of { channel : int; offset : int; data : Brr.Tarray.uint8 }
   | Ready
-  | Console of string
+  | Console of { level : string; text : string }
+  (** what it writes to its console: log, warn or error *)
   | Load of { id : Jv.t; path : string } (** a file of media/app/: those of minted *)
   | File of { name : string; data : Brr.Tarray.uint8 } (** a file of the bundle, for the pages *)
   | Need of { id : need; paths : Jstr.t list }

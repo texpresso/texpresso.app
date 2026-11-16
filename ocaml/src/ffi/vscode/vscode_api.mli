@@ -125,6 +125,13 @@ val disposable_of_diagnostics : diagnostics -> disposable
 
 type status
 val status_item : command:string -> status
+(** {1 An output channel (View > Output)} *)
+
+type output
+val output_channel : string -> output
+val append_line : output -> string -> unit
+val disposable_of_output : output -> disposable
+
 val set_status : status -> string option -> unit
 (** Shown with this text, or hidden *)
 

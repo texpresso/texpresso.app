@@ -34,6 +34,7 @@ type to_view =
 type to_extension =
   | Loaded
   | Status of string
+  | Log of { level : string; text : string } (* what the engine says as it runs: log, warn, error *)
   | Problems of problem list
   | Outline of section list
   | Mark of (int * string) option (* the page (from 0) and kind of the mark of the cursor *)
@@ -127,6 +128,7 @@ let section_of o : section =
 let encode_to_extension = function
   | Loaded -> obj [| "type", str "loaded" |]
   | Status text -> obj [| "type", str "status"; "text", str text |]
+  | Log { level; text } -> obj [| "type", str "log"; "level", str level; "text", str text |]
   | Problems l -> obj [| "type", str "problems"; "problems", list problem_js l |]
   | Outline l -> obj [| "type", str "outline"; "sections", list section_js l |]
   | Mark m -> obj [| "type", str "mark"; "page", (match m with Some (p, _) -> int p | None -> Jv.null);
@@ -149,6 +151,7 @@ let decode_to_extension m =
   match get_str m "type" with
   | "loaded" -> Some Loaded
   | "status" -> Some (Status (get_str m "text"))
+  | "log" -> Some (Log { level = get_str m "level"; text = get_str m "text" })
   | "problems" -> Some (Problems (to_list problem_of m "problems"))
   | "outline" -> Some (Outline (to_list section_of m "sections"))
   | "mark" -> Some (Mark (Option.map (fun p -> p, get_str m "kind") (opt Jv.to_int m "page")))

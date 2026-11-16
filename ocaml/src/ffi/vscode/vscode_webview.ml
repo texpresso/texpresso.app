@@ -89,7 +89,7 @@ type need = Jv.t
 type said =
   | Output of { channel : int; offset : int; data : Tarray.uint8 }
   | Ready
-  | Console of string
+  | Console of { level : string; text : string }
   | Load of { id : Jv.t; path : string }
   | File of { name : string; data : Tarray.uint8 }
   | Need of { id : need; paths : Jstr.t list }
@@ -105,7 +105,7 @@ let said data =
              data = Tarray.of_jv (Jv.new' (Jv.get Jv.global "Uint8Array") [| Jv.get data "data" |]) }
   else match Jv.to_option Jv.to_string (Jv.get data "cmd") with
     | Some "ready" -> Ready
-    | Some "console" -> Console (str "text")
+    | Some "console" -> Console { level = str "level"; text = str "text" }
     | Some "load" -> Load { id = Jv.get data "id"; path = str "path" }
     | Some "need" -> Need { id = Jv.get data "id"; paths = Jv.to_list Jv.to_jstr (Jv.get data "paths") }
     | Some "file" -> File { name = str "name"; data = Tarray.of_jv (Jv.get data "data") }
@@ -123,7 +123,7 @@ let start_worker ~app ~engine ~bundle f =
      mapping waiting for an answer: a local server of the bundle is on
      another address, as 127.0.0.2, see test.sh) *)
   let source urls = cache_fetch ^ Printf.sprintf
-      "for (const k of ['warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', text: 'worker ' + k + ': ' + a.map(x => x && x.stack || String(x)).join(' ') }); }; }\n\
+      "for (const k of ['log', 'warn', 'error']) { const f = console[k]; console[k] = (...a) => { f(...a); postMessage({ cmd: 'console', level: k, text: a.map(x => x && x.stack || String(x)).join(' ') }); }; }\n\
        globalThis.texpresso_urls = %s;\n\
        globalThis.texpresso_params = { engine: %s };\n\
        const loading = new Map(); let loads = 0;\n\

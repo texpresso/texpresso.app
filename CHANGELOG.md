@@ -7,6 +7,20 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **VS Code: the engine's messages in View > Output, not as errors.** What
+  the engine writes as it runs (its rollbacks, "Finished in N steps") went
+  to the console as errors, and the extension showed each as a status,
+  "worker error: ...", in the status bar: neither an error nor meaningful
+  to users. The engine's stderr is logged (console.log); in VS Code, the
+  console of the worker goes to an output channel, TeXpresso, the status
+  bar keeping the pages and the errors.
+
+- **VS Code: virtual fonts drawn there too.** The pages of the extension
+  fetched a file of the bundle at its address, that of its pack for a file
+  in one (Prefetch.file_url): the whole pack, so the virtual fonts (in
+  packs, and never read by the engine) did not parse. Prefetch.fetch_file,
+  as the app.
+
 - **Virtual fonts are drawn.** The characters of a TFM font that is a
   virtual font (a .vf: its characters made of those of other fonts) drew
   nothing in the pages: the font is in no map file. newpxmath's math fonts
