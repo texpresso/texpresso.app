@@ -7,6 +7,14 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **VS Code: a .tex file opened alone shows its pages.** "TeXpresso: Show
+  the pages" said "open a .tex file of a workspace folder" when the file
+  was opened in no folder (File > Open File), or when another panel had the
+  focus. A file of no workspace folder now has its directory as its folder
+  (its files read with workspace.fs: findFiles searches the workspace
+  folders only), and the command takes the last .tex editor shown when no
+  editor is active. Test: `LOOSE=1 vscode/test.sh`.
+
 - **The engines can use up to 4 GB of memory in the browser, not 2.** An
   XeLaTeX run of a long paper grew past the 2 GB that WebAssembly gets by
   default and aborted ("The engine ran out of memory", 1.8 GB in use, the

@@ -43,13 +43,64 @@ let parse_uri s = call (ns "Uri") "parse" [| str s |]
 let config key = call (call workspace "getConfiguration" [| str "texpresso" |]) "get" [| str key |]
 let config_string key = let v = config key in if truthy v then Jv.to_string v else ""
 let config_bool key = truthy (config key)
-let folder_of uri = Jv.to_option Fun.id (call workspace "getWorkspaceFolder" [| uri |])
-let same_folder = Jv.strict_equal
+(* A file of no workspace folder (opened alone, File > Open File): the
+   directory of the first such file as its folder, with the files below it;
+   one object per directory, as same_folder compares them *)
+let loose_folders = Jv.new' (Jv.get Jv.global "Map") [||]
+let is_loose f = truthy (Jv.get f "loose")
 let folder_uri f = Jv.get f "uri"
-let relative uri = Jv.to_jstr (call workspace "asRelativePath" [| uri; Jv.false' |])
+let starts_with s prefix = Jv.to_bool (call s "startsWith" [| prefix |])
+let folder_of uri =
+  match Jv.to_option Fun.id (call workspace "getWorkspaceFolder" [| uri |]) with
+  | Some f -> Some f
+  | None when Jv.to_string (Jv.get uri "scheme") = "untitled" -> None
+  | None ->
+    let key = call uri "toString" [||] in
+    let found = ref None in
+    ignore (call loose_folders "forEach" [| Jv.callback ~arity:2 (fun f k ->
+        if !found = None && starts_with key (call k "concat" [| str "/" |]) then found := Some f;
+        Jv.undefined) |]);
+    match !found with
+    | Some f -> Some f
+    | None ->
+      let dir = join uri ".." in
+      let f = Jv.obj [| "uri", dir; "loose", Jv.true' |] in
+      ignore (call loose_folders "set" [| call dir "toString" [||]; f |]);
+      Some f
+let same_folder = Jv.strict_equal
+let relative uri =
+  match folder_of uri with
+  | Some f when is_loose f ->
+    let base = Jv.get (folder_uri f) "path" and path = Jv.get uri "path" in
+    let n = Jv.to_int (Jv.get base "length") in
+    let n = if starts_with (call base "slice" [| Jv.of_int (-1) |]) (str "/") then n else n + 1 in
+    Jv.to_jstr (call path "slice" [| Jv.of_int n |])
+  | _ -> Jv.to_jstr (call workspace "asRelativePath" [| uri; Jv.false' |])
 let documents () = Jv.to_list Fun.id (Jv.get workspace "textDocuments")
 let open_document uri = await (call workspace "openTextDocument" [| uri |])
+let read_directory uri =
+  Fut.map (function
+      | Ok l -> List.map (fun e -> Jv.to_string (Jv.Jarray.get e 0), Jv.to_int (Jv.Jarray.get e 1)) (Jv.to_list Fun.id l)
+      | Error _ -> [])
+    (await (call (Jv.get workspace "fs") "readDirectory" [| uri |]))
+(* findFiles searches the workspace folders only: below a loose folder,
+   its directories read (at most 2000 files, 6 levels: it may be a home) *)
+let loose_files folder =
+  let skip = [ ".git"; "node_modules"; ".texpresso-status" ] in
+  let rec go files = function
+    | [] -> Fut.return (List.rev files)
+    | _ when List.length files >= 2000 -> Fut.return (List.rev files)
+    | (dir, depth) :: rest ->
+      Fut.bind (read_directory dir) (fun entries ->
+          let files, dirs = List.fold_left (fun (files, dirs) (name, kind) ->
+              if List.mem name skip then files, dirs
+              else if kind land 1 <> 0 then join dir name :: files, dirs
+              else if kind land 2 <> 0 && depth < 6 then files, (join dir name, depth + 1) :: dirs
+              else files, dirs) (files, []) entries in
+          go files (rest @ List.rev dirs)) in
+  go [] [ folder_uri folder, 0 ]
 let find_files folder ~exclude =
+  if is_loose folder then loose_files folder else
   Fut.map (function Ok l -> Jv.to_list Fun.id l | Error _ -> [])
     (await (call workspace "findFiles" [| Jv.new' (ns "RelativePattern") [| folder; str "**/*" |]; str exclude |]))
 let read_file uri =

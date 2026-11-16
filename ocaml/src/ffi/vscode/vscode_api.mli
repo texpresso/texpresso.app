@@ -38,6 +38,9 @@ val config_string : string -> string
 val config_bool : string -> bool
 
 val folder_of : uri -> folder option
+(** Its workspace folder; for a file of none (opened alone), the directory
+    of the first such file it is below (None for an unsaved file) *)
+
 val same_folder : folder -> folder -> bool
 val folder_uri : folder -> uri
 val relative : uri -> Jstr.t
