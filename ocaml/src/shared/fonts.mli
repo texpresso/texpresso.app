@@ -40,7 +40,8 @@ type t
 val create : (string -> Brr.Tarray.uint8 option Fut.t) -> t
 
 (** Load what is needed to interpret pages: metrics of all TFM fonts (of
-    LuaTeX's OpenType fonts, the advances of their glyphs). *)
+    LuaTeX's OpenType fonts, the advances of their glyphs), and their
+    virtual fonts, with the fonts those use. *)
 val prepare_metrics : t -> def list -> unit Fut.t
 
 (** Load what is needed to draw the given fonts. *)
@@ -52,6 +53,10 @@ val prepare_faces : t -> def list -> unit Fut.t
     at a scale, the kern of a pair of codes at a scale (Tfm.t; zero for
     LuaTeX's OpenType fonts). *)
 type metrics = { width : int -> float -> float; glue : float -> float * float * float * float; kern : int -> int -> float -> float }
+
+(** The virtual font of a TFM font, loaded by prepare_metrics, or None
+    (the font has none). *)
+val vf : t -> string -> Vf.t option
 
 (** The metrics of a font loaded by prepare_metrics, or None. *)
 val metrics : t -> def -> metrics option

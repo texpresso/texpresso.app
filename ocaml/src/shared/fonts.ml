@@ -210,13 +210,17 @@ type t = {
   open_types : Opentype.font Js.Strings.t;  (* native font name → OpenType font, once loaded *)
   cmaps : cmap option Js.Strings.t;
   text_fonts : text_font Defs.t;  (* (those known: not those not loaded yet) *)
+  vf_files : Vf.t files;
+  vfs : Vf.t option Js.Strings.t;  (* tfm name → its virtual font, once looked for *)
+  prepared : unit Fut.t Js.Strings.t;  (* tfm name → its metrics and virtual font loaded *)
 }
 
 let create load_file =
   { load_file; tfms = Js.Strings.create 64; type1s = Js.Strings.create 64; encodings = Js.Strings.create 16;
     maps = Js.Strings.create 1; open_type_files = Js.Strings.create 16;
     metrics_by_name = Js.Strings.create 64; faces = Defs.create 64; last_face = None; font_map = None;
-    open_types = Js.Strings.create 16; cmaps = Js.Strings.create 16; text_fonts = Defs.create 16 }
+    open_types = Js.Strings.create 16; cmaps = Js.Strings.create 16; text_fonts = Defs.create 16;
+    vf_files = Js.Strings.create 16; vfs = Js.Strings.create 64; prepared = Js.Strings.create 64 }
 
 let warn parts = Brr.Console.warn parts
 
@@ -281,14 +285,31 @@ let open_type_metrics t name =
 (* Load what is needed to interpret pages: metrics of all TFM fonts (of
    LuaTeX's OpenType fonts, the advances of their glyphs). *)
 let prepare_metrics t (defs : def list) =
-  let todo = List.filter_map (function
-      | Tfm d when not (Js.Strings.mem t.metrics_by_name d.name) -> Some d | _ -> None) defs in
-  Fut.map ignore (Fut.of_list (List.map (fun (d : tfm_def) ->
-      let m = if d.opentype then open_type_metrics t d.name
+  (* A TFM font: its metrics, and its virtual font if it has one (quietly:
+     most have none), with the fonts this one uses *)
+  let rec prepare ~opentype name =
+    match Js.Strings.find_opt t.prepared name with
+    | Some f -> f
+    | None ->
+      let m = if opentype then open_type_metrics t name
         else Fut.map (Option.map (fun (tfm : Tfm.t) -> { width = tfm.width; glue = tfm.glue; kern = tfm.kern }))
-            (load t t.tfms (d.name ^ ".tfm") (sync Tfm.parse_tfm)) in
-      Fut.map (fun m -> Js.Strings.replace t.metrics_by_name d.name m) m)
-      todo))
+            (load t t.tfms (name ^ ".tfm") (sync Tfm.parse_tfm)) in
+      let v = if opentype then Fut.return None else load ~quiet:true t t.vf_files (name ^ ".vf") (sync Vf.parse_vf) in
+      let f = Fut.bind (Fut.pair m v) (fun (m, v) ->
+          Js.Strings.replace t.metrics_by_name name m;
+          Js.Strings.replace t.vfs name v;
+          match v with
+          | None -> Fut.return ()
+          | Some vf ->
+            Fut.map ignore (Fut.of_list (List.filter_map (fun (l : Vf.local_font) ->
+                if String.equal l.name name then None else Some (prepare ~opentype:false l.name))
+                (Array.to_list vf.fonts)))) in
+      Js.Strings.replace t.prepared name f;
+      f in
+  Fut.map ignore (Fut.of_list (List.filter_map (function
+      | Tfm d -> Some (prepare ~opentype:d.opentype d.name) | Native _ -> None) defs))
+
+let vf t name = Option.join (Js.Strings.find_opt t.vfs name)
 
 let metrics t def = Option.join (Js.Strings.find_opt t.metrics_by_name (def_name def))
 
