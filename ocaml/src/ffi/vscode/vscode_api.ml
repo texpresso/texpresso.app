@@ -53,7 +53,8 @@ let starts_with s prefix = Jv.to_bool (call s "startsWith" [| prefix |])
 let folder_of uri =
   match Jv.to_option Fun.id (call workspace "getWorkspaceFolder" [| uri |]) with
   | Some f -> Some f
-  | None when Jv.to_string (Jv.get uri "scheme") = "untitled" -> None
+  (* (not an unsaved file, nor the version of a file in git, an output...) *)
+  | None when not (List.mem (Jv.to_string (Jv.get uri "scheme")) [ "file"; "vscode-remote"; "vscode-vfs" ]) -> None
   | None ->
     let key = call uri "toString" [||] in
     let found = ref None in
@@ -83,26 +84,6 @@ let read_directory uri =
       | Ok l -> List.map (fun e -> Jv.to_string (Jv.Jarray.get e 0), Jv.to_int (Jv.Jarray.get e 1)) (Jv.to_list Fun.id l)
       | Error _ -> [])
     (await (call (Jv.get workspace "fs") "readDirectory" [| uri |]))
-(* findFiles searches the workspace folders only: below a loose folder,
-   its directories read (at most 2000 files, 6 levels: it may be a home) *)
-let loose_files folder =
-  let skip = [ ".git"; "node_modules"; ".texpresso-status" ] in
-  let rec go files = function
-    | [] -> Fut.return (List.rev files)
-    | _ when List.length files >= 2000 -> Fut.return (List.rev files)
-    | (dir, depth) :: rest ->
-      Fut.bind (read_directory dir) (fun entries ->
-          let files, dirs = List.fold_left (fun (files, dirs) (name, kind) ->
-              if List.mem name skip then files, dirs
-              else if kind land 1 <> 0 then join dir name :: files, dirs
-              else if kind land 2 <> 0 && depth < 6 then files, (join dir name, depth + 1) :: dirs
-              else files, dirs) (files, []) entries in
-          go files (rest @ List.rev dirs)) in
-  go [] [ folder_uri folder, 0 ]
-let find_files folder ~exclude =
-  if is_loose folder then loose_files folder else
-  Fut.map (function Ok l -> Jv.to_list Fun.id l | Error _ -> [])
-    (await (call workspace "findFiles" [| Jv.new' (ns "RelativePattern") [| folder; str "**/*" |]; str exclude |]))
 let read_file uri =
   Fut.map (function Ok b -> Some (Brr.Tarray.of_jv b) | Error _ -> None) (await (call (Jv.get workspace "fs") "readFile" [| uri |]))
 let write_file uri text =
@@ -115,6 +96,16 @@ let listen target name f = call target name [| Jv.callback ~arity:1 (fun e -> f 
 let on_change f = listen workspace "onDidChangeTextDocument" (fun e -> f (Jv.get e "document"))
 let on_selection f = listen window "onDidChangeTextEditorSelection" (fun e -> f (Jv.get e "textEditor"))
 let on_active_editor f = listen window "onDidChangeActiveTextEditor" (fun e -> f (Jv.to_option Fun.id e))
+(* The changes of the files below a folder (outside the workspace too, from
+   its directory) *)
+type watch = Created | Changed | Deleted
+let watch folder f =
+  let base = if is_loose folder then folder_uri folder else folder in
+  let w = call workspace "createFileSystemWatcher" [| Jv.new' (ns "RelativePattern") [| base; str "**/*" |] |] in
+  List.iter (fun (name, kind) -> ignore (listen w name (fun uri -> f kind uri)))
+    [ "onDidCreate", Created; "onDidChange", Changed; "onDidDelete", Deleted ];
+  w
+let dispose d = ignore (call d "dispose" [||])
 
 (* Documents and editors *)
 let uri d = Jv.get d "uri"

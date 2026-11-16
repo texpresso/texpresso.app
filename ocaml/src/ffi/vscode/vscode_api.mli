@@ -50,7 +50,15 @@ val documents : unit -> document list
 (** Those open *)
 
 val open_document : uri -> (document, Jv.Error.t) result Fut.t
-val find_files : folder -> exclude:string -> uri list Fut.t
+val read_directory : uri -> (string * int) list Fut.t
+(** Its entries: name, and type (1 file, 2 directory, 64 a link); none
+    if it cannot be read *)
+
+type watch = Created | Changed | Deleted
+val watch : folder -> (watch -> uri -> unit) -> disposable
+(** The changes of the files below the folder *)
+
+val dispose : disposable -> unit
 val read_file : uri -> Brr.Tarray.uint8 option Fut.t
 val write_file : uri -> string -> unit
 val insert : uri -> (position * string) list -> bool Fut.t

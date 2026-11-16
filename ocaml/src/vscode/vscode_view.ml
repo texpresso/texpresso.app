@@ -78,6 +78,11 @@ let editor : E.t = {
 
 let outline = Outline.create ()
 
+(* The files the engine looks up, asked of the extension: the worker's
+   question, by the id of the extension's *)
+let needs : (int, W.need) Hashtbl.t = Hashtbl.create 16
+let next_need = ref 0
+
 let start ~main ~engine ~bundle ~app =
   let field k = P.bundle_field bundle k in
   (* Bundle files of the renderer (fonts, pictures), as in app_preview.ml *)
@@ -164,6 +169,13 @@ let start ~main ~engine ~bundle ~app =
     | Console text, _ -> status text
     | Load { id; path }, Some w -> Fut.await (W.fetch_text (app ^ path)) (W.loaded w id)
     | File { name; data }, _ -> Prefetch.put bundle_files name data
+    | Need { id; paths }, Some w ->
+      (match List.find_opt (fun p -> Js.Strings.mem files (Jstr.to_string p)) paths with
+       | Some p -> W.provided w id (Option.map (fun b -> p, b) (text_of p))
+       | None ->
+         incr next_need;
+         Hashtbl.replace needs !next_need id;
+         W.tell (P.Need { id = !next_need; paths }))
     | Page, _ -> draw ()
     | Done, _ ->
       List.iter (fun (_, o) -> Output.finish o) channels;
@@ -177,7 +189,7 @@ let start ~main ~engine ~bundle ~app =
           mark ();
           status (Printf.sprintf "%d page(s), %d bytes" (Preview.count preview) (Tarray.length (Output.data dvi))))
     | Failed message, _ -> running := false; tell_problems (); status ("error: " ^ message)
-    | (Ready | Load _ | Other), _ -> () in
+    | (Ready | Load _ | Need _ | Other), _ -> () in
   Fut.map (Result.map (fun w ->
       worker := Some w;
       function
@@ -190,6 +202,10 @@ let start ~main ~engine ~bundle ~app =
         Option.iter (fun (e : P.editor) -> W.cursor w e.selection.path e.offset) e;
         Option.iter Page_select.cursor_moved !select;
         mark ()
+      | P.Provided { id; file } ->
+        Option.iter (fun wid -> Hashtbl.remove needs id;
+                      W.provided w wid (Option.map (fun (path, f) -> path, Option.get (text_of path)) file))
+          (Hashtbl.find_opt needs id)
       | P.Init _ | P.Count_cache -> ()))
     (W.start_worker ~app ~engine ~bundle heard)
 
@@ -217,8 +233,8 @@ let () =
         Fut.await (W.count_cache ()) (function
             | Ok n -> status (Printf.sprintf "cache: %d files" n)
             | Error e -> status ("cache: " ^ Jstr.to_string (Js_error.message e)))
-      | (P.Files _ | P.Editor _) as m ->
-        (match m with P.Files f -> put f | _ -> ());
+      | (P.Files _ | P.Editor _ | P.Provided _) as m ->
+        (match m with P.Files f -> put f | P.Provided { file = Some f; _ } -> put [ f ] | _ -> ());
         match !started with
         | Some (Some handle) -> handle m
         | _ -> pending := m :: !pending);

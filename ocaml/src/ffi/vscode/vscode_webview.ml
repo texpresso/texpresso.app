@@ -84,6 +84,7 @@ let count_cache () =
       | Error e -> Fut.error e)
 
 type worker = Jv.t
+type need = Jv.t
 
 type said =
   | Output of { channel : int; offset : int; data : Tarray.uint8 }
@@ -91,6 +92,7 @@ type said =
   | Console of string
   | Load of { id : Jv.t; path : string }
   | File of { name : string; data : Tarray.uint8 }
+  | Need of { id : need; paths : Jstr.t list }
   | Page
   | Done
   | Failed of string
@@ -105,6 +107,7 @@ let said data =
     | Some "ready" -> Ready
     | Some "console" -> Console (str "text")
     | Some "load" -> Load { id = Jv.get data "id"; path = str "path" }
+    | Some "need" -> Need { id = Jv.get data "id"; paths = Jv.to_list Jv.to_jstr (Jv.get data "paths") }
     | Some "file" -> File { name = str "name"; data = Tarray.of_jv (Jv.get data "data") }
     | Some "page" -> Page
     | Some "done" -> Done
@@ -127,6 +130,9 @@ let start_worker ~app ~engine ~bundle f =
        globalThis.texpresso_load = path => new Promise((resolve, reject) => { loading.set(++loads, [resolve, reject]); postMessage({ cmd: 'load', id: loads, path }); });\n\
        globalThis.texpresso_run_script = text => import(URL.createObjectURL(new Blob([text + '\\n;if (typeof hljs !== \\'undefined\\') globalThis.hljs = hljs;'], { type: 'text/javascript' })));\n\
        addEventListener('message', e => { const d = e.data, l = d && loading.get(d.loaded); if (!l) return; e.stopImmediatePropagation(); loading.delete(d.loaded); if (d.error) l[1](new Error(d.error)); else l[0](d.text); });\n\
+       const needs = new Map(); let need = 0;\n\
+       globalThis.texpresso_project_file = paths => new Promise(resolve => { needs.set(++need, resolve); postMessage({ cmd: 'need', id: need, paths }); });\n\
+       addEventListener('message', e => { const d = e.data, r = d && needs.get(d.provided); if (!r) return; e.stopImmediatePropagation(); needs.delete(d.provided); r(d.path ? { path: d.path, data: d.data } : null); });\n\
        const bundle = %s;\n\
        import(texpresso_urls['ocaml-worker.js']).then(() => texpresso_ocaml.worker.main(new Map([[bundle.name, bundle]]), bundle.name))\n\
        .catch(e => postMessage({ cmd: 'error', message: 'loading the engine: ' + e }));"
@@ -145,6 +151,9 @@ let send_files w ~version put = send w [| "cmd", Jv.of_string "files"; "put", pu
 let start w main = send w [| "cmd", Jv.of_string "start"; "id", Jv.of_int 1; "name", Jv.of_jstr main |]
 let drawn w = send w [| "cmd", Jv.of_string "drawn" |]
 let cursor w path offset = send w [| "cmd", Jv.of_string "cursor"; "path", Jv.of_jstr path; "offset", Jv.of_int offset |]
+let provided w id = function
+  | Some (path, data) -> send w [| "provided", id; "path", Jv.of_jstr path; "data", Tarray.to_jv data |]
+  | None -> send w [| "provided", id |]
 let loaded w id = function
   | Ok text -> send w [| "loaded", id; "text", Jv.of_string text |]
   | Error e -> send w [| "loaded", id; "error", Jv.of_jstr (Jv.Error.message e) |]

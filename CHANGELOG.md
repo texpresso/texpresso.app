@@ -7,13 +7,29 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
-- **VS Code: a .tex file opened alone shows its pages.** "TeXpresso: Show
-  the pages" said "open a .tex file of a workspace folder" when the file
-  was opened in no folder (File > Open File), or when another panel had the
-  focus. A file of no workspace folder now has its directory as its folder
-  (its files read with workspace.fs: findFiles searches the workspace
-  folders only), and the command takes the last .tex editor shown when no
-  editor is active. Test: `LOOSE=1 vscode/test.sh`.
+- **A file created after a rollback was not seen.** The engine kept, for
+  each name it looked up, the step of its first lookup, never moved: after
+  a rollback, the run looked the name up at an earlier step, and a file of
+  that name added later invalidated from the step of the abandoned run (in
+  the VS Code test: from step 49 of a run now 37 steps long), so the
+  lookup was not redone and the file not read. `mark_use` (rmain.c) keeps
+  the earliest step of the run as it is, and the names of a missing file
+  found in the cache are marked too.
+
+- **VS Code: the files are read as the engine looks them up.** The
+  extension listed and read the whole folder before the first run; it now
+  sends the texts of the documents open, and the worker asks for the other
+  files of the project when the engine looks them up
+  (`texpresso_project_file`, Scripts.project_file: the page asks the
+  extension, which reads the listing of that directory once and the file;
+  the app, which sends all its files, has no such hook). The paths asked
+  for and missing are remembered by the worker until a file of theirs is
+  sent; a file watcher sends those created or changed outside the editors.
+  A file opened alone, in no workspace folder (File > Open File), has its
+  directory as its folder ("TeXpresso: open a .tex file of a workspace
+  folder" before), and the command takes the last .tex editor shown when
+  none is active. Tests: `vscode/test.sh` (a file in a directory, one
+  created at the end), `LOOSE=1 vscode/test.sh`.
 
 - **The engines can use up to 4 GB of memory in the browser, not 2.** An
   XeLaTeX run of a long paper grew past the 2 GB that WebAssembly gets by

@@ -10,3 +10,9 @@ val fetch_text : string -> Jstr.t Fut.or_error
 
 val run : Jstr.t -> unit Fut.or_error
 (** Runs a classic script, its globals those of the worker. *)
+
+val project_file : unit -> (string list -> (string * Brr.Tarray.uint8) option Fut.t) option
+(** The hook [texpresso_project_file] (paths → a promise of the first file
+    found, [{ path, data }], or null), if the worker has one: the files of
+    the project read as the engine looks them up (the VS Code extension's,
+    which does not list its folder); None in the app, which sends them all. *)

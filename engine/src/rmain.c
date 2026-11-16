@@ -142,6 +142,8 @@ struct vfs_entry {
   } input;
 
   // 1 + the step at which the engine first looked this entry up, 0 if never
+  // (in the run as it is: a lookup at an earlier step, after a rollback,
+  // moves it there)
   unsigned int first_use;
 
   // Written by latexminted (lio_system) when minted found it missing: its
@@ -331,7 +333,7 @@ enum { MARK_CURSOR, MARK_BEGIN_DOCUMENT, MARK_COUNT };
 
 static void mark_use(struct vfs_entry *entry)
 {
-  if (!entry->first_use)
+  if (!entry->first_use || entry->first_use > state.cycle + 1)
     entry->first_use = state.cycle + 1;
 }
 
@@ -841,6 +843,8 @@ static struct vfs_entry *try_lookup(const char *prefix, const char *path, const 
     entry = xtable_find(&state.vfs, MK_KEY(prefix, path, *exts))->value;
     if (!entry || entry->input.data || entry->output)
       return entry;
+    // (a candidate missing: looked up at this step too, for tex_set_file)
+    mark_use(entry);
     exts++;
   } while (*exts);
   return entry;
