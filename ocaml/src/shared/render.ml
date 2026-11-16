@@ -528,7 +528,7 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
   Fut.bind (Fonts.prepare_metrics fonts (all_defs doc)) (fun () ->
       let missing = Pdfobj.Refs.create 4 in
       doc.store.missing <- Some missing;
-      match Xdv.interpret_page bytes doc index (Fonts.metrics fonts) with
+      match Xdv.interpret_page ~vf:(Fonts.vf fonts) bytes doc index (Fonts.metrics fonts) with
       | exception e -> Fut.return (Stdlib.Error e)
       | page ->
       let zoom = match zoom with Zoom z -> z | Fit f -> f page.pwidth in

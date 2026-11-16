@@ -7,6 +7,19 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Virtual fonts are drawn.** The characters of a TFM font that is a
+  virtual font (a .vf: its characters made of those of other fonts) drew
+  nothing in the pages: the font is in no map file. newpxmath's math fonts
+  are (zplmr7m, zplmr7y...), and some characters of newpxtext (the decimal
+  point of "0.3613"), so the math of arXiv 2611.09501 was blank. The
+  renderer reads the .vf of each TFM font with its metrics, quietly (most
+  have none), with the fonts it uses (Vf.parse_vf, Fonts.prepare_metrics),
+  and a character of a virtual font runs its packet (Xdv.virtual_char: its
+  fonts at the size of the font, its dimensions scaled, the registers
+  kept; virtual fonts of virtual fonts, 8 deep). The PDF export was right
+  (xdvipdfmx expands them). Test: `tests/ab/virtualfonts.mjs` (main: 22 dark
+  pixels, the formula missing; 75).
+
 - **arXiv's 00README chooses the main file.** A project with a
   `00README.json` (arXiv: the first source of usage `toplevel`) or an older
   `00README.XXX` (a line `FILE toplevelfile`) has that file as its main

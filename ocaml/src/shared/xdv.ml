@@ -699,6 +699,8 @@ type form = { fst : state; fout : sink option; fgs : gs; fgs_stack : gs array;
 
 type interp = {
   ibytes : bytes; doc : doc; metrics : Fonts.def -> Fonts.metrics option; icolors : Color.t;
+  vf : string -> Vf.t option;
+  vf_fonts : (int * Fonts.def) array Js.Strings.t;  (* the fonts of a virtual font at a size *)
   s : float; dc : context;
   mutable bscale : (float * float) list;
   mutable forms : form list;   (* forms being recorded on the page: nothing is drawn *)
@@ -876,16 +878,88 @@ let glyph it st glyph dx dy =
       extend_link_text it st dx dy (match font with Tfm _ -> char_width it st.font glyph | Native _ -> 0.)
   | _ -> ()
 
+let draw_rule it st width height =
+  if height > 0. && width > 0. && Option.is_some it.dc.out then begin
+    let s = it.s in
+    let x, y = current_point it st in
+    fill_path it.dc st (rect_path x y (x +. width *. s) (y +. height *. s));
+    extend_link it st x y (x +. width *. s) (y +. height *. s)
+  end
+
 let rule it st r move =
   let height = s32 r in
   let width = s32 r in
-  if height > 0 && width > 0 && Option.is_some it.dc.out then begin
-    let s = it.s in
-    let x, y = current_point it st in
-    fill_path it.dc st (rect_path x y (x +. float width *. s) (y +. float height *. s));
-    extend_link it st x y (x +. float width *. s) (y +. float height *. s)
-  end;
+  draw_rule it st (float width) (float height);
   if move then st.regs.h <- st.regs.h +. float width
+
+(* A character of a virtual font (vf.ml): the DVI commands of its packet,
+   its dimensions and the sizes of its fonts in fix_words of the size of
+   the font, from where it is, the registers kept; its own font used by
+   another one, nothing (virtual fonts of virtual fonts, 8 deep at most) *)
+let rec virtual_char it st (d : Fonts.tfm_def) (vf : Vf.t) code depth =
+  match if code >= 0 && code < 256 then vf.packets.(code) else None with
+  | Some p when depth < 8 ->
+    let scale = float d.scale in
+    let fix x = Float.round (float x *. scale /. 1048576.) in
+    let key = d.name ^ "/" ^ string_of_int d.scale in
+    let fonts = match Js.Strings.find_opt it.vf_fonts key with
+      | Some f -> f
+      | None ->
+        let f = Array.map (fun (l : Vf.local_font) ->
+            l.number, Fonts.Tfm { id = -1; checksum = l.checksum; scale = int_of_float (fix l.size);
+                                  design_size = l.design / 16; name = l.name; opentype = false }) vf.fonts in
+        Js.Strings.replace it.vf_fonts key f;
+        f in
+    let font n = Array.find_map (fun (m, def) -> if m = n then Some def else None) fonts in
+    let saved_font = st.font and depth0 = st.reg_depth in
+    push_registers st;
+    let g = st.regs in
+    g.w <- 0.; g.x <- 0.; g.y <- 0.; g.z <- 0.;
+    st.font <- (if Array.length fonts > 0 then Some (snd fonts.(0)) else None);
+    let set c move =
+      (match st.font with
+       | Some (Fonts.Tfm l) ->
+         (match it.vf l.name with
+          | Some lvf -> virtual_char it st l lvf c (depth + 1)
+          | None -> glyph it st c 0. 0.)
+       | _ -> ());
+      if move then g.h <- g.h +. char_width it st.font c in
+    let r = reader ~pos:p.start vf.bytes in
+    (try
+       while r.pos < p.stop do
+         let op = u8 r in
+         if op < set1 then set op true
+         else if op < set1 + 4 then set (uN r (op - set1 + 1)) true
+         else if op >= put1 && op < put1 + 4 then set (uN r (op - put1 + 1)) false
+         else if op = set_rule || op = put_rule then begin
+           let height = fix (s32 r) in
+           let width = fix (s32 r) in
+           draw_rule it st width height;
+           if op = set_rule then g.h <- g.h +. width
+         end
+         else if op = nop then ()
+         else if op = push then push_registers st
+         else if op = pop then (if st.reg_depth > depth0 + 1 then pop_registers st)
+         else if op >= right1 && op < right1 + 4 then g.h <- g.h +. fix (sN r (op - right1 + 1))
+         else if op = w0 then g.h <- g.h +. g.w
+         else if op > w0 && op <= w0 + 4 then (g.w <- fix (sN r (op - w0)); g.h <- g.h +. g.w)
+         else if op = x0 then g.h <- g.h +. g.x
+         else if op > x0 && op <= x0 + 4 then (g.x <- fix (sN r (op - x0)); g.h <- g.h +. g.x)
+         else if op >= down1 && op < down1 + 4 then g.v <- g.v +. fix (sN r (op - down1 + 1))
+         else if op = y0 then g.v <- g.v +. g.y
+         else if op > y0 && op <= y0 + 4 then (g.y <- fix (sN r (op - y0)); g.v <- g.v +. g.y)
+         else if op = z0 then g.v <- g.v +. g.z
+         else if op > z0 && op <= z0 + 4 then (g.z <- fix (sN r (op - z0)); g.v <- g.v +. g.z)
+         else if op >= fnt_num_0 && op < fnt1 then st.font <- font (op - fnt_num_0)
+         else if op >= fnt1 && op < fnt1 + 4 then st.font <- font (uN r (op - fnt1 + 1))
+         else if op >= xxx1 && op < xxx1 + 4 then skip r (uN r (op - xxx1 + 1))
+         else raise Exit
+       done
+     with Exit | Truncated -> warn_once (Printf.sprintf "virtual font %s: unexpected command" d.name));
+    st.reg_depth <- depth0 + 1;
+    pop_registers st;
+    st.font <- saved_font
+  | _ -> ()
 
 (* Fill the page with a color *)
 let background it st spec =
@@ -1079,7 +1153,12 @@ let rec run it st start end_ =
   let g = st.regs in
   let fonts = it.doc.fonts in
   let set_char code move pos =
-    glyph it st code 0. 0.;
+    (match st.font with
+     | Some (Fonts.Tfm d) ->
+       (match it.vf d.name with
+        | Some vf -> virtual_char it st d vf code 0
+        | None -> glyph it st code 0. 0.)
+     | _ -> glyph it st code 0. 0.);
     let width = char_width it st.font code in
     tag_char it st width code pos r.pos;
     if move then g.h <- g.h +. width in
@@ -1144,9 +1223,9 @@ and replay it sub (form : Pdfobj.dvi) =
     Fun.protect (fun () -> run it sub form.start form.end_) ~finally:(fun () -> it.replaying <- it.replaying - 1)
   end
 
-let create_interp bytes doc metrics colors =
+let create_interp ?(vf = fun _ -> None) bytes doc metrics colors =
   let it = {
-    ibytes = bytes; doc; metrics; icolors = colors; s = unit_in_bp doc;
+    ibytes = bytes; doc; metrics; icolors = colors; s = unit_in_bp doc; vf; vf_fonts = Js.Strings.create 8;
     dc = new_context doc.store (fun _ _ -> ());
     bscale = []; forms = []; links = Dynarray.create (); link = None;
     dests = Js.Strings.create 8; dest_order = Dynarray.create ();
@@ -1168,11 +1247,11 @@ type result = {
 (* Interpret one page. metrics def: the metrics of a TFM font, or None if
    unknown (characters then have zero width). Not draw: no items (a
    layout). *)
-let interpret_page ?(draw = true) bytes (doc : doc) page_index metrics =
+let interpret_page ?(draw = true) ?vf bytes (doc : doc) page_index metrics =
   let page = doc.pages.(page_index) in
   let width = page.size.width and height = page.size.height in
   let colors = Color.clone page.colors in
-  let it = create_interp bytes doc metrics colors in
+  let it = create_interp ?vf bytes doc metrics colors in
   let items = Dynarray.create () in
   it.dc.out <- Some (if draw then into items else nowhere);
   (* A link started on a previous page continues on this one *)
