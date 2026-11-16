@@ -25,6 +25,8 @@ let note folder text =
   if A.config_bool "openOnStart" then A.write_file (A.join (A.folder_uri folder) ".texpresso-status") (Buffer.contents log)
 
 let diagnostics = lazy (A.diagnostics "texpresso")
+(* What the engine says as it runs (its rollbacks, its runs), in View > Output *)
+let output = lazy (A.output_channel "TeXpresso")
 (* What the view says last (in the status bar) *)
 let status = lazy (A.status_item ~command:"texpresso.preview")
 
@@ -399,6 +401,9 @@ let show_pages context (bundle : A.bundle) =
                            bundle = bundle.json; engine = !engine });
             send_editor ()
           | P.Need { id; paths } -> Fut.await (provide folder paths) (fun file -> post (P.Provided { id; file }))
+          | P.Log { level; text } ->
+            A.append_line (Lazy.force output) (if level = "log" then text else level ^ ": " ^ text);
+            note ("log: " ^ text)
           | P.Status text ->
             note text;
             test_step text;
@@ -488,6 +493,7 @@ let activate context =
       | Error e -> A.error_message ("TeXpresso: no engine in the extension (vscode/pack.sh): " ^ Jstr.to_string (Js_error.message e))) in
   A.subscribe context (A.disposable_of_diagnostics (Lazy.force diagnostics));
   A.subscribe context (A.disposable_of_status (Lazy.force status));
+  A.subscribe context (A.disposable_of_output (Lazy.force output));
   A.subscribe context (A.document_symbols ~language:"latex" document_symbols);
   A.subscribe context (A.command_handler "texpresso.preview" show);
   if A.config_bool "openOnStart" then begin

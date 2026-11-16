@@ -166,7 +166,7 @@ let start ~main ~engine ~bundle ~app =
       W.send_files w ~version:(next_version ()) (all_files ());
       running := true;
       W.start w main
-    | Console text, _ -> status text
+    | Console { level; text }, _ -> W.tell (P.Log { level; text })
     | Load { id; path }, Some w -> Fut.await (W.fetch_text (app ^ path)) (W.loaded w id)
     | File { name; data }, _ -> Prefetch.put bundle_files name data
     | Need { id; paths }, Some w ->

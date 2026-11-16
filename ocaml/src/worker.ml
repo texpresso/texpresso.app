@@ -833,7 +833,9 @@ let main bundles default_bundle =
       let* () = engine_cache in
       let instantiate () =
         let print_err text =
-          Brr.Console.error [ text ];
+          (* (what the engine says as it runs: not errors, those are in
+             its log) *)
+          Brr.Console.log [ text ];
           Queue.push (Jstr.slice ~stop:200 text) stderr_tail;
           if Queue.length stderr_tail > 12 then ignore (Queue.pop stderr_tail);
           (* (what the engine did of its memory: kept apart, for the report) *)
