@@ -7,6 +7,14 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **arXiv's 00README chooses the main file.** A project with a
+  `00README.json` (arXiv: the first source of usage `toplevel`) or an older
+  `00README.XXX` (a line `FILE toplevelfile`) has that file as its main
+  file, rather than main.tex or the first .tex file: when its main file is
+  guessed (an archive imported, the main file removed), and when files
+  uploaded bring a 00README (Project.readme_main). A file it names that the
+  project does not have is ignored. Test: `tests/ab/readme.mjs`.
+
 - **IDM took the caches of luaotfload.** A user's download manager,
   Internet Download Manager, intercepted a request of the app since the v4
   deployment: that of `tt2026/v4-HASH.luatex-cache.tar`, served as

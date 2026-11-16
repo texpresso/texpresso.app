@@ -498,8 +498,40 @@ let set_main ?(silent = false) t path =
 let main_re = Js.re {|\\documentclass|\\begin\s*\{document\}|}
 let main_tex_re = Js.re {|(^|\/)main\.tex$|}
 
-(* The .tex file with \documentclass, preferring main.tex *)
+(* The main file arXiv's 00README names, if the project has it: the first
+   source of usage "toplevel" of 00README.json (info.arxiv.org/help/00README),
+   or the file of a line "FILE toplevelfile" of the older 00README.XXX *)
+let readme_main t =
+  let module J = Json_value in
+  let present f =
+    let f = Js.replace (Js.re {|^(?:\.\/+)+|}) ~by:"" f in
+    if Option.is_some (file t f) then Some f else None in
+  let json () =
+    match Option.bind (file t (v "00README.json")) (fun d -> J.parse (decode_text d)) with
+    | None -> None
+    | Some j ->
+      let sources = match J.member j (v "sources") with Some l when J.is_array l -> J.to_list l | _ -> [] in
+      List.find_map (fun s ->
+          match J.member s (v "usage"), J.member s (v "filename") with
+          | Some u, Some f when J.equal_jstr u (v "toplevel") -> Option.bind (J.string f) present
+          | _ -> None) sources in
+  let legacy () =
+    match file t (v "00README.XXX") with
+    | None -> None
+    | Some d ->
+      List.find_map (fun line ->
+          match List.filter (fun w -> w <> "") (String.split_on_char ' ' (String.trim line)) with
+          | [ f; "toplevelfile" ] -> present (v f)
+          | _ -> None)
+        (String.split_on_char '\n' (Jstr.to_string (decode_text d))) in
+  match json () with Some f -> Some f | None -> legacy ()
+
+let is_readme path = Js.test (Js.re {|^00README\.(json|XXX)$|}) path
+
+(* The file 00README names, else the .tex file with \documentclass,
+   preferring main.tex *)
 let guess_main t =
+  match readme_main t with Some f -> Some f | None ->
   let candidates = List.filter (fun p -> Js.test main_re (decode_text (Option.get (file t p)))) (tex_files t) in
   match List.find_opt (Js.test main_tex_re) candidates with
   | Some p -> Some p
@@ -520,6 +552,9 @@ let put_text ?silent t path text = put_file ?silent t path (Js.encode text)
 (* Several files at once (uploads) *)
 let put_all t entries =
   List.iter (fun (path, data) -> put_file ~silent:true t path data) entries;
+  (* (the main file a 00README added names, rather than the first .tex) *)
+  if List.exists (fun (path, _) -> is_readme path) entries then
+    Option.iter (fun f -> set_main ~silent:true t (Some f)) (readme_main t);
   notify t (change ~put:(List.map fst entries) ())
 
 let is_meta t k path = match meta_path t k with Some p -> Js.Str.equal p path | None -> false
