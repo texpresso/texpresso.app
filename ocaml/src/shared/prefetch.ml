@@ -247,10 +247,17 @@ let pack_of list name = Js.Strings.find_opt list.packs name
 
 (* The address of a file of the list: its folder, its name, the suffix (of
    its pack, for a file in one) *)
+(* The address of a file of the list alone (also there when it is in a
+   pack) *)
+let alone_url list name =
+  (match Js.Strings.find_opt list.folders name with Some f -> f | None -> "undefined") ^ name ^ list.suffix
+
+(* The address of a file of the list: its folder, its name, the suffix (of
+   its pack, for a file in one) *)
 let file_url list name =
   match pack_of list name with
   | Some (pack, _) -> pack
-  | None -> (match Js.Strings.find_opt list.folders name with Some f -> f | None -> "undefined") ^ name ^ list.suffix
+  | None -> alone_url list name
 
 (* A pack downloaded: its files, the offsets of their starts and of its
    end (from the line of their lengths), or why not *)
@@ -273,8 +280,15 @@ let read_pack (d : bytes) : (pack, string) result =
 (* The packs downloading or downloaded: address → its files, kept *)
 let pack_cache : (pack, string) result Fut.t Js.Strings.t = Js.Strings.create 64
 
+(* Packs that could not be fetched: their files are fetched alone, and
+   after two, packs are no longer tried (a download manager, as IDM, may
+   take the requests of large binary files from the browser, which then
+   fails them) *)
+let packs_failed = ref 0
+
 let fetch_file list name =
   match pack_of list name with
+  | Some _ when !packs_failed >= 2 -> fetch_retrying ~hashed:list.hashed (alone_url list name)
   | None -> fetch_retrying ~hashed:list.hashed (file_url list name)
   | Some (address, rank) ->
     let p = match Js.Strings.find_opt pack_cache address with
@@ -283,18 +297,20 @@ let fetch_file list name =
         let p = Fut.map (fun (f : fetched) -> match f.data with
             | Some d -> read_pack d
             | None -> Error (Option.value f.detail ~default:"not found"))
-            (fetch_retrying ~hashed:true address) in
+            (fetch_retrying ~hashed:true ~delays:[ 250 ] address) in
         Js.Strings.replace pack_cache address p; p in
-    Fut.map (function
+    Fut.bind p (function
         | Ok { bytes; offsets } when rank + 1 < Array.length offsets ->
           (* (a copy: the files leave for the engine and the page) *)
-          { data = Some (Brr.Tarray.slice ~start:offsets.(rank) ~stop:offsets.(rank + 1) bytes); detail = None }
+          Fut.return { data = Some (Brr.Tarray.slice ~start:offsets.(rank) ~stop:offsets.(rank + 1) bytes); detail = None }
         | r ->
-          (* (tried again at the next file) *)
-          (match Js.Strings.find_opt pack_cache address with Some q when q == p -> Js.Strings.remove pack_cache address | _ -> ());
-          { data = None; detail = Some (Printf.sprintf "%s: %s" address
-                                          (match r with Error e -> e | Ok _ -> Printf.sprintf "no file %d" rank)) })
-      p
+          (* (tried again at the next file of the pack; this one alone) *)
+          (match Js.Strings.find_opt pack_cache address with
+           | Some q when q == p -> Js.Strings.remove pack_cache address; incr packs_failed
+           | _ -> ());
+          Brr.Console.warn [ Jstr.v (Printf.sprintf "%s: %s, %s fetched alone" address
+                                   (match r with Error e -> e | Ok _ -> Printf.sprintf "no file %d" rank) name) ];
+          fetch_retrying ~hashed:list.hashed (alone_url list name))
 
 let load_list ?(delays = retry_delays) ~list ~files () : (list, string) result Fut.t =
   Fut.map (fun { data; detail } ->

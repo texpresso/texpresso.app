@@ -101,7 +101,7 @@
 #   ID-HASH.deps      what to download together, named by contents
 #   ID-HASH.fmt       the formats, named by their contents
 #   ID-HASH.luatex.fmt          the LuaTeX formats, and the caches of
-#   ID-HASH.luatex-cache.tar    luaotfload made with them (ustar)
+#   ID-HASH.luatex-cache        luaotfload made with them (ustar; no .tar)
 #
 # LuaTeX: LuaLaTeX is offered with the bundles that have it (lualatex.ini,
 # luaotfload.sty and luaotfload-main.lua: a bundle built with the Lua files),
@@ -357,7 +357,9 @@ use_luatex() { has_luatex && luatex_engine; }
 luatex_names() {
   [ -f "$LFMT" ] && [ -f "$LTAR" ] || { echo "$0: $LDIR: no LuaTeX format: run format" >&2; exit 1; }
   LFMT_NAME=$ID-$(sha256sum "$LFMT" | cut -c1-16).luatex.fmt
-  LTAR_NAME=$ID-$(sha256sum "$LTAR" | cut -c1-16).luatex-cache.tar
+  # (no .tar, nor application/x-tar: download managers, as IDM, take the
+  # requests of such files from the browser, and the app's fails)
+  LTAR_NAME=$ID-$(sha256sum "$LTAR" | cut -c1-16).luatex-cache
 }
 # What they are made from: the engines, the script, the sample, the bundle
 luatex_key() {
@@ -595,7 +597,7 @@ format_luatex() {
     luatex_key > "$LDIR.stamp"
   fi
   luatex_names
-  for pair in "$LFMT $LFMT_NAME application/octet-stream" "$LTAR $LTAR_NAME application/x-tar"; do
+  for pair in "$LFMT $LFMT_NAME application/octet-stream" "$LTAR $LTAR_NAME application/octet-stream"; do
     set -- $pair
     if [ -n "$(rclone lsf --s3-no-check-bucket "$REMOTE/$2" 2>/dev/null)" ]; then
       say "format $B: $2 already uploaded"
