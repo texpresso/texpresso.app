@@ -687,7 +687,7 @@ are fetched, not your documents.</p>
   <li><strong>Fonts</strong> are those of TeX Live: the fonts installed on your computer are not
     available.</li>
   <li>Some rare PDF drawing features (complex shadings) may not show in the preview.</li>
-  <li>Compiling needs a browser with WebAssembly JSPI (see <a href="#jspi">below</a>).</li>
+  <li>Compiling needs a recent browser (see <a href="#jspi">below</a>).</li>
 </ul>
 
 <h3 id="jspi">JSPI</h3>
@@ -696,8 +696,12 @@ recent addition to WebAssembly: it lets TeX, compiled to WebAssembly, pause in t
 run, to wait for a file to download or for your next edit, and go on from there. TeXpresso
 uses it to keep the run alive between edits, and to compile again only from the place of a
 change. Chrome, Edge, Opera and Brave have it from version 137, Firefox from 153, Safari from 27
-(iOS 27 on iPhone and iPad). Without it, TeXpresso cannot compile: it asks you to update the
-browser, and your projects can still be edited meanwhile.</p>
+(iOS 27 on iPhone and iPad).</p>
+<p>Older browsers compile all the same, with every feature: TeX runs in a thread of its own,
+which waits for files and edits instead of pausing. That needs the page to be isolated from
+other sites, so the first time, the page reloads once by itself. Only a browser without either
+(very old, or with service workers turned off, as in some private windows) cannot compile: it
+asks you to update the browser, and your projects can still be edited meanwhile.</p>
 
 <h2 id="keys">Keyboard shortcuts</h2>
 <p>On a Mac, <kbd>⌘</kbd> replaces <kbd>Ctrl</kbd>.</p>
