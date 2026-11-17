@@ -519,7 +519,8 @@ let main bundles default_bundle =
   (* The engine (`worker.js?engine=luatex`: LuaLaTeX, with the format of the
      bundle for it; XeLaTeX otherwise) *)
   let luatex = (match param "engine" with Some "luatex" -> true | _ -> false) && Option.is_some bundle.luatex_format in
-  console_log (Printf.sprintf "🟢 Worker: bundle %s, %s" bundle.name (if luatex then "LuaLaTeX" else "XeLaTeX"));
+  console_log (Printf.sprintf "🟢 Worker: bundle %s, %s, %s" bundle.name (if luatex then "LuaLaTeX" else "XeLaTeX")
+                 (if M.threaded () then "the engine in a thread (no JSPI)" else "JSPI"));
 
   let files = Worker_bundle.create bundle in
   let bundle_set = Worker_bundle.set files in

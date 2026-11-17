@@ -204,7 +204,7 @@ let start ~main ~engine ~bundle ~app =
         mark ()
       | P.Provided { id; file } ->
         Option.iter (fun wid -> Hashtbl.remove needs id;
-                      W.provided w wid (Option.map (fun (path, f) -> path, Option.get (text_of path)) file))
+                      W.provided w wid (Option.map (fun (path, _) -> path, Option.get (text_of path)) file))
           (Hashtbl.find_opt needs id)
       | P.Init _ | P.Count_cache -> ()))
     (W.start_worker ~app ~engine ~bundle heard)

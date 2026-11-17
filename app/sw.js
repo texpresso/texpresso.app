@@ -13,8 +13,25 @@
 //   documents compile with the packages they used before.
 //
 // Responses are cached with their headers.
+//
+// - In a browser without WebAssembly JSPI, the app's responses get the
+//   headers of a cross-origin isolated page (COOP/COEP): SharedArrayBuffer,
+//   for the engine in a thread of its own (app/engine-thread.js). The
+//   page reloads once for them (Pwa.isolate_once). Other browsers get the
+//   responses as they are.
 
 const CACHE = 'texpresso';
+
+const ISOLATE = typeof WebAssembly === 'object' && !('Suspending' in WebAssembly);
+
+function isolated(response) {
+    if (!ISOLATE || response.type === 'opaque' || response.type === 'opaqueredirect' || response.status === 0) return response;
+    const headers = new Headers(response.headers);
+    headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+    headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+    if (!headers.has('Cross-Origin-Resource-Policy')) headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 // Fetched when they are first needed, so fetched now: offline, they would
 // be missing until then. With the images of the manual (its <img>).
@@ -40,7 +57,7 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
     const request = e.request;
     if (request.method !== 'GET' || !/^https?:/.test(request.url) || request.headers.has('range')) return;
-    e.respondWith(respond(request, e));
+    e.respondWith(respond(request, e).then(r => new URL(request.url).origin === self.location.origin ? isolated(r) : r));
 });
 
 // The cache is a help, never an obstacle: when the browser's storage fails

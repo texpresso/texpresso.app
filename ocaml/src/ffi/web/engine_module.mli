@@ -6,6 +6,12 @@
     promise). An instance calls the functions of [Module.host] (the host,
     see {!set_host}), and reads [Module.session] (see {!set_session}).
 
+    Without JSPI, in a cross-origin isolated page (or with [?backend=sab]),
+    an instance runs in a thread of its own instead ({!threaded},
+    Engine_thread), with the same functions: its imports wait there for
+    the host's answers, and the calls of its exports, the reads and writes
+    of its memory are done there (those of the memory are copies).
+
     Pointers and sizes are ints, offsets in {!heap}. *)
 
 (** {1 Promises for the engine} *)
@@ -234,8 +240,16 @@ val xdvipdfmx_log : t -> ptr
 val xdvipdfmx_pdf : t -> ptr
 val xdvipdfmx_pdf_size : t -> int
 
-(* B2 group 6: whether the browser has JSPI *)
+(* B2 group 6: whether the browser has JSPI, or can run the engine in a
+   thread *)
 
 val jspi : unit -> bool
-(** [typeof WebAssembly.Suspending === "function"]: the engine can run
-    (see worker.ml). *)
+(** [typeof WebAssembly.Suspending === "function"]: the engine can run as
+    it is (see worker.ml). *)
+
+val threaded : unit -> bool
+(** The instances run in a thread (Engine_thread): [?backend=sab], or no
+    JSPI and {!threads_possible} ([?backend=jspi]: never). *)
+
+val threads_possible : unit -> bool
+(** SharedArrayBuffer and a cross-origin isolated page. *)
