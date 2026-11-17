@@ -196,11 +196,18 @@ class MultiRootHTTPRequestHandler(SimpleHTTPRequestHandler):
     # (csp.py: the workers have the policies of their own responses)
     csp = None
     csp_app = None
+    # (--isolated: a cross-origin isolated page, SharedArrayBuffer: the
+    # engine in a thread without JSPI, ocaml/src/ffi/web/engine_thread.ml)
+    isolated = False
 
     def end_headers(self):
         # (any origin may read: the webview of the VS Code extension, vscode/,
         # loads the app's scripts and data from here)
         self.send_header("Access-Control-Allow-Origin", "*")
+        if self.isolated:
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+            self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
         page = urlsplit(self.path).path
         if self.csp and self.csp_app and (page.endswith('/') or page.endswith('.html')):
             name = 'Content-Security-Policy' + ('-Report-Only' if self.csp == 'report-only' else '')
@@ -222,6 +229,8 @@ def parse_args():
                         help="Port number (default: 8000).")
     parser.add_argument("--csp", choices=["report-only", "enforce"],
                         help="Send the app's Content-Security-Policy (deploy/csp.py).")
+    parser.add_argument("--isolated", action="store_true",
+                        help="Send COOP/COEP: a cross-origin isolated page (SharedArrayBuffer).")
     return parser.parse_args()
 
 
@@ -238,6 +247,7 @@ def main():
         absolute_roots.append(('/' + prefix.strip('/') if prefix.strip('/') else '', abs_r))
 
     MultiRootHTTPRequestHandler.roots = absolute_roots
+    MultiRootHTTPRequestHandler.isolated = args.isolated
     if args.csp:
         global csp_policy
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'deploy'))
