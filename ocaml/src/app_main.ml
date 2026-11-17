@@ -87,6 +87,11 @@ let console_api () : Console_api.t =
 }
 
 let main () : unit Fut.or_error =
+  (* The engine needs JSPI, or a thread of its own (see worker.ml), in a
+     page cross-origin isolated: made one by the service worker, the page
+     reloaded (nothing started before) *)
+  let engine = Engine_module.jspi () || Engine_module.threads_possible () in
+  if not engine && Pwa.isolate_once "sw.js" then ok () else begin
   (* The state of the document, the notices, the settings of this
      browser, the project opened, its bundle and engine: app_start.ml *)
   App_start.apply_settings ();
@@ -120,8 +125,7 @@ let main () : unit Fut.or_error =
   (* (the side shown last: the outline needs the state above) *)
   if App_layout.side_is "outline" then App_outline.show_side (Jstr.v "outline");
   App_compile.setup ();
-  (* The engine needs JSPI (see worker.ml) *)
-  if not (Engine_module.jspi ()) then Dom_more.show_modal (App.el "engine-unsupported-dialog");
+  if not engine then Dom_more.show_modal (App.el "engine-unsupported-dialog");
   Console_api.register (console_api ());
   (* The welcome of a first visit, the start, an installable app *)
   let* () = App_start.start () in
@@ -133,6 +137,7 @@ let main () : unit Fut.or_error =
   (* The links of the project restored; the main file, the run button *)
   let* () = App_start.links () in
   ok ()
+  end
 
 (* The entry point of index.html: texpresso_ocaml.app.main () *)
 let exports = Exports.async (fun () -> Fut_result.guard main)

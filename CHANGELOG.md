@@ -7,6 +7,24 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Browsers without JSPI compile again, with every feature.** The engine
+  runs in a thread of its own (`app/engine-thread.js`, a worker of the
+  engine's worker), the same wasm as with JSPI (Suspending and promising
+  are the identity there): its imports wait with `Atomics.wait` on a
+  SharedArrayBuffer while the worker answers, and the worker's calls and
+  reads and writes of its memory are done there meanwhile
+  (`Engine_thread`; `Engine_module` dispatches, worker.ml is unchanged):
+  incremental runs, polls, minted, LuaTeX, the PDF export, definitions.
+  SharedArrayBuffer needs a cross-origin isolated page: `sw.js` adds
+  COOP/COEP (require-corp) in a browser without JSPI only, and the page
+  reloads once for them before starting anything (`Pwa.isolate_once`).
+  `?backend=sab` forces the thread, `?backend=jspi` never. On the A/B
+  suite with the thread (`SAB=1 tests/ab/all.sh`, `server.py
+  --isolated`), every scenario as with JSPI but the snapshot numbers of
+  bigfont (steps cut by time); the time of an edit the same. Tested on
+  the test deployment in Firefox with JSPI turned off and in GNOME Web
+  (WebKitGTK). The update dialog now only shows without either.
+
 - **VS Code: the engine's messages in View > Output, not as errors.** What
   the engine writes as it runs (its rollbacks, "Finished in N steps") went
   to the console as errors, and the extension showed each as a status,
