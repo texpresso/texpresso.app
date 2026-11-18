@@ -7,6 +7,14 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Safari and GNOME Web: the preview in its own window crashed.**
+  `Observers.observe_device_pixels` asks for `device-pixel-content-box`,
+  which WebKit does not have: a TypeError, caught. With the preview
+  detached, the observer is of the popup's window, and so is its
+  TypeError: not an instance of the page's Error, js_of_ocaml makes it a
+  `Failure` ("0,248,Failure,-3,TypeError: Type error" in a crash
+  report), which the `with Jv.Error _` let through. Both caught.
+
 - **Browsers without JSPI compile again, with every feature.** The engine
   runs in a thread of its own (`app/engine-thread.js`, a worker of the
   engine's worker), the same wasm as with JSPI (Suspending and promising
