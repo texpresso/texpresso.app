@@ -22,8 +22,11 @@ let resize w f =
             (list entries))) |]
 
 let observe o el = ignore (Jv.call o "observe" [| Brr.El.to_jv el |])
+(* (WebKit has no such box: a TypeError. An observer of the preview's
+   window, detached, throws that of its window, not an instance of this
+   one's Error: js_of_ocaml makes it a Failure, not a Jv.Error) *)
 let observe_device_pixels o el =
   try ignore (Jv.call o "observe" [| Brr.El.to_jv el; Jv.obj [| "box", Jv.of_string "device-pixel-content-box" |] |])
-  with Jv.Error _ -> ()
+  with Jv.Error _ | Failure _ -> ()
 let unobserve o el = ignore (Jv.call o "unobserve" [| Brr.El.to_jv el |])
 let disconnect o = if not (Jv.is_none o) then ignore (Jv.call o "disconnect" [||])
