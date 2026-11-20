@@ -203,7 +203,7 @@ type token = Jv.t
 let cancelled t = Jv.is_some t && truthy (Jv.get t "isCancellationRequested")
 type completion_kind = Function | Keyword | Class | Variable | Reference | Text | Module | Snippet
 type completion = { label : Jstr.t; ckind : completion_kind; detail : Jstr.t; sort : Jstr.t; range : range option;
-                    documentation : string option }
+                    documentation : string option; resolve : (unit -> string option Fut.t) option }
 let markdown ?(trusted = false) text =
   let m = Jv.new' (ns "MarkdownString") [| str text |] in
   if trusted then Jv.set m "isTrusted" Jv.true';
@@ -217,6 +217,10 @@ let completion_js c =
   Jv.set item "sortText" (Jv.of_jstr c.sort);
   Option.iter (fun r -> Jv.set item "range" (range_js r)) c.range;
   Option.iter (fun d -> Jv.set item "documentation" (markdown d)) c.documentation;
+  (* (its documentation when VS Code shows it: resolveCompletionItem) *)
+  Option.iter (fun r -> Jv.set item "texpressoResolve" (Jv.callback ~arity:1 (fun _ ->
+      Fut.to_promise ~ok:Fun.id (Fut.map (fun d -> Ok (match d with Some d -> markdown d | None -> Jv.undefined)) (r ())))))
+    c.resolve;
   item
 let selector language = Jv.obj [| "language", str language |]
 let promise f = Fut.to_promise ~ok:Fun.id (Fut.map Result.ok f)
@@ -229,7 +233,13 @@ let completions ~language ~triggers f =
                   | None -> Jv.undefined
                   | Some (items, incomplete) ->
                     Jv.new' (ns "CompletionList") [| Jv.of_list completion_js items; Jv.of_bool incomplete |])
-                  (f d (position_of p) token))) |] |]
+                  (f d (position_of p) token)));
+                    "resolveCompletionItem", Jv.callback ~arity:2 (fun item _ ->
+                        let r = Jv.get item "texpressoResolve" in
+                        if not (Jv.is_some r) then item
+                        else call (Jv.apply r [| Jv.undefined |]) "then" [| Jv.callback ~arity:1 (fun d ->
+                            if Jv.is_some d then Jv.set item "documentation" d;
+                            item) |]) |] |]
        (Array.of_list (List.map str triggers)))
 type location = { target : uri; at : range }
 let definitions ~language f =

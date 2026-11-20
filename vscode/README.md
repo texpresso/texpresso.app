@@ -40,7 +40,9 @@ sessions.
   `Reply`), which asks the engine (`tex_query`, the worker's `query`); the
   reading of the text before the cursor and the ranking are the app's
   (`shared/latex_complete.ml`, the usage table packed in
-  `media/app/vendor/usage/`). A question about a place the run has passed
+  `media/app/vendor/usage/`), as are the hints of the hover and of the
+  completion's details (`shared/hint_tables.ml`, its tables in
+  `media/app/vendor/hints/`, read through `workspace.fs`). A question about a place the run has passed
   makes it go back there (log-free completion): its answer may come
   seconds later; VS Code cancels the question if the text moved on.
 - The stack of a glyph (`Tags.stack`): Ctrl-click on the pages

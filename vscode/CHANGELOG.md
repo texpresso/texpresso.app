@@ -17,13 +17,16 @@ The changes of the VS Code extension that its users see, newest first.
   `\usepackage{}` and `\documentclass{}` the packages and classes of the
   distribution, of the folder and of the directories of `TEXINPUTS`.
   Ranked by how often documents use them where the cursor is (in math, in
-  the preamble, in that environment, after that command).
+  the preamble, in that environment, after that command); the details of
+  an item (Ctrl+Space) say what it does and link to its documentation.
 - **Go to Definition** (F12, Ctrl+click) of a control sequence: where the
   engine has it defined, in a file of the document or of the distribution
   (shown read only).
-- **Hover** on a control sequence: where it is defined (a link there),
-  the documentation of its package on texdoc.org, or why it has no
-  definition (a primitive, undefined).
+- **Hover** on a control sequence or the name of an environment, as the
+  app's hints: what it does and its arguments, its package with links to
+  its documentation (texdoc.org, CTAN), the package to load for a command
+  undefined there; where the engine has it defined (a link there) or why
+  not (a primitive, undefined).
 - **The stack of a place**: Ctrl-click on the pages, or **TeXpresso: Show
   the stack of this place** in the editor (its context menu, Ctrl+Alt+K):
   the text, the macro calls it was made in (innermost first), the
