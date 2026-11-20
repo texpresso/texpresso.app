@@ -5,7 +5,20 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased
+## 2026-11-20: release-0.3
+
+- **Long TikZ/pgf documents ran out of memory ("the arena is full").**
+  The history of the meanings of control sequences and of the catcodes,
+  kept for completion at the cursor (the state at an earlier line), got
+  an entry per assignment: the input clock moves only as lines are read,
+  so a loop of macros on one line made thousands, ~32M in the report, an
+  array of 512 MB that doubled to 1 GB in one block, while 1.7 GB of the
+  arena was free in pieces. A change at the same clock as the last one
+  kept for that entry is no longer kept (only the first after a clock
+  counts), and the history is in 1 MB segments. The pgf manual (17
+  chapters): 49.9M entries (761 MB) -> 1.2M (18 MB), the footprint 5852
+  -> 2618 MB, the same output. `deploy.sh app` now stops when a format was
+  not made by the engine it deploys.
 
 - **Safari and GNOME Web: the preview in its own window crashed.**
   `Observers.observe_device_pixels` asks for `device-pixel-content-box`,
