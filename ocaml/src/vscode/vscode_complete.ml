@@ -37,6 +37,40 @@ let uses_of doc ~now =
     counts
   end
 
+(* A hint (hint_tables.ml), in markdown: the command and its arguments,
+   what it does, the package to load for it, its documentation *)
+let hint_markdown (h : Hint_tables.hint) =
+  let t = Json_value.text and truthy = Json_value.truthy in
+  let symbol = match h.symbol with Some s -> s | None -> Json_value.undefined in
+  let b = Buffer.create 256 in
+  let add = Buffer.add_string b in
+  if not (Jstr.is_empty h.name) && (truthy h.text || truthy h.args || truthy symbol) then begin
+    if truthy symbol then add (Jstr.to_string (t symbol) ^ " ");
+    let args = Jstr.to_string (t h.args) in
+    let space = if args <> "" && (match args.[0] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false) then " " else "" in
+    add (Printf.sprintf "`%s%s%s`\n\n" (Jstr.to_string h.name) space args)
+  end;
+  if truthy h.text && not (Json_value.equal h.text symbol) then add (Jstr.to_string (t h.text) ^ "\n\n");
+  Option.iter (fun suggest ->
+      add (Printf.sprintf "Not defined here: `\\usepackage{%s}` defines it" (Jstr.to_string (List.hd suggest)));
+      (match suggest with
+       | _ :: (_ :: _ as others) -> add (" (also " ^ String.concat ", " (List.map Jstr.to_string others) ^ ")")
+       | _ -> ());
+      add ".\n\n")
+    h.suggest;
+  Option.iter (fun (p : Hint_tables.package) ->
+      add (Printf.sprintf "%s: [documentation](%s) · [CTAN](%s)" (Jstr.to_string p.pname) (Jstr.to_string p.docs)
+             (Jstr.to_string p.ctan)))
+    h.package;
+  let s = Buffer.contents b in
+  if String.trim s = "" then None else Some (String.trim s)
+
+let hint_doc f () = Fut.map (function Ok (Some h) -> hint_markdown h | _ -> None) (f ())
+
+(* Where an item is defined, for its hint *)
+let where_of (it : L.item) =
+  Some { (Hint_tables.defined_in it.path) with primitive = Jstr.equal it.ikind (v "primitive") }
+
 let kind_of_type = function
   | "function" -> A.Function | "variable" -> A.Variable | "text" -> A.Reference | "class" -> A.Class
   | "namespace" -> A.Module | _ -> A.Keyword
@@ -67,8 +101,8 @@ let provide env doc (pos : A.position) token : (A.completion list * bool) option
     let question ?(flag = 0) kind arg =
       P.Query { kind; path; line = pos.line + 1; column = col; arg; flag } in
     let ask q = Fut.map fields (env.ask q) in
-    let item ?(boost = 0.) ?range label type_ detail =
-      { A.label; ckind = kind_of_type type_; detail; sort = sort boost label; range; documentation = None } in
+    let item ?(boost = 0.) ?range ?resolve label type_ detail =
+      { A.label; ckind = kind_of_type type_; detail; sort = sort boost label; range; documentation = None; resolve } in
     let done_ items incomplete =
       if A.cancelled token || List.is_empty items then None else Some (items, incomplete) in
     Fut.bind (env.usage ()) (fun table ->
@@ -95,6 +129,7 @@ let provide env doc (pos : A.position) token : (A.completion list * bool) option
                     done_ (List.map (fun (it : L.item) ->
                         let is_open = match open_ with Some o -> Jstr.equal it.name o | None -> false in
                         item ~range it.name "class"
+                          ~resolve:(hint_doc (fun () -> Hint_tables.hint_for ~kind:"environments" it.name (where_of it)))
                           (if is_open then v "open environment" else Jstr.append (v "environment, ") (L.place it))
                           ~boost:(if is_open then 99. else L.rank table ctx uses "environments" it.name))
                         (L.items fields)) false)
@@ -141,7 +176,9 @@ let provide env doc (pos : A.position) token : (A.completion list * bool) option
                       if d <> 0. && not (Float.is_nan d) then (if d < 0. then -1 else 1)
                       else Js.Str.compare a b) (List.rev !order) in
                   done_ (List.filteri (fun i _ -> i < L.max_options) ranked |> List.map (fun name ->
-                      item ~range name "namespace" (v arg.kind) ~boost:(L.boost table kind name))) false)
+                      item ~range name "namespace" (v arg.kind) ~boost:(L.boost table kind name)
+                        ~resolve:(hint_doc (fun () -> Fut.map (fun h -> Ok (Some h)) (Hint_tables.package_hint ~kind:arg.kind name)))))
+                    false)
                 (env.packages ())
             | _ -> Fut.return None
           end
@@ -161,7 +198,8 @@ let provide env doc (pos : A.position) token : (A.completion list * bool) option
                   let detail (it : L.item) =
                     Jstr.concat ~sep:(v ", ") (List.filter (fun s -> not (Jstr.is_empty s)) [ it.ikind; L.place it ]) in
                   done_ (List.map (fun (it : L.item) ->
-                      item ~range it.name (L.types it.ikind) (detail it) ~boost:(L.rank table ctx uses "commands" it.name))
+                      item ~range it.name (L.types it.ikind) (detail it) ~boost:(L.rank table ctx uses "commands" it.name)
+                        ~resolve:(hint_doc (fun () -> Hint_tables.hint_for it.name (where_of it))))
                       found)
                     (List.length found >= L.max_options))
               (ask (question 0 before))

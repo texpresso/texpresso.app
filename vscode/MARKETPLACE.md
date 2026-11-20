@@ -18,8 +18,8 @@ needs them, then kept).
   the commands defined there, the environments of `\begin{}`, the labels of
   `\ref{}`, the citations of `\cite{}`, the packages of `\usepackage{}`.
 - Go to Definition (F12) of a command, in the document or in the
-  distribution (read only); hover: where it is defined, the documentation
-  of its package.
+  distribution (read only); hover: what a command or environment does,
+  where it is defined, the documentation of its package.
 - Ctrl-click on the pages, or **TeXpresso: Show the stack of this place**
   in the editor (Ctrl+Alt+K): the text, the macro calls and the `\input`
   lines a place of the pages comes from, to go to.

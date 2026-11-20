@@ -506,34 +506,87 @@ let definitions doc pos token =
             (A.open_document uri)
         | _ -> Fut.return [])
 
-(* The hover of a control sequence: where the engine has it defined (a
-   link there), the documentation of the package of a file of the
-   distribution (texdoc) *)
+(* Whether the document loads a package at a line of a file, as the engine
+   has it now (LaTeX defines \ver@NAME.sty; flag 2, QUERY_NOW in rmain.c:
+   the run does not go back there) *)
+let package_loaded path line name =
+  let arg = Jstr.concat [ Jstr.v "ver@"; name; Jstr.v ".sty" ] in
+  Fut.map (function Some (P.Fields (Some (first :: _))) -> Ok (Jstr.equal first arg) | _ -> Ok false)
+    (ask (P.Query { kind = 1; path; line; column = 0; arg; flag = 2 }))
+
+(* The environment whose name is at a character of a line: its name, start
+   and end *)
+let environment_re = Js.re ~flags:"g" {|\\(?:begin|end)\{([^{}\s]+)\}|}
+let environment_at text character =
+  Array.find_map (fun m ->
+      let start = Brr.Regexp.Result.start_index m in
+      let whole = Jstr.length (Option.value (Js.group m 0) ~default:Jstr.empty) in
+      let name = Option.value (Js.group m 1) ~default:Jstr.empty in
+      let from = start + whole - Jstr.length name - 1 in
+      if from <= character && character < start + whole - 1 then Some (name, from, start + whole - 1) else None)
+    (Js.match_all environment_re text)
+
+(* The hover of a control sequence or environment: its hint (hint_tables.ml:
+   what it does, its package and documentation), as the app's, where the
+   engine has it defined (a link there) or why not *)
 let hover doc (pos : A.position) token =
-  match !shown, cs_at (A.line_text doc pos.line) pos.character with
-  | Some folder, Some (start, stop) ->
-    Fut.map (function
-        | Some { name; defined } when not (A.cancelled token) ->
-          let range = { A.start = { line = pos.line; character = start }; stop = { line = pos.line; character = stop } } in
-          let code = "`" ^ Jstr.to_string name ^ "`" in
-          let text = match defined with
-            | Ok (path, line, column) ->
-              let p = Jstr.to_string path in
-              let dist = String.starts_with ~prefix:bundle_prefix p in
-              let file = if dist then String.sub p (String.length bundle_prefix) (String.length p - String.length bundle_prefix) else p in
-              let link = A.command_uri "texpresso.openPlace"
-                  (Json_value.obj [ "uri", Json_value.of_string (A.uri_key (engine_uri folder path));
-                                    "line", Json_value.of_int line; "column", Json_value.of_int column ]) in
-              let docs =
-                if dist && (Filename.check_suffix file ".sty" || Filename.check_suffix file ".cls") then
-                  Printf.sprintf " · [documentation](https://texdoc.org/pkg/%s)" (Filename.remove_extension file)
-                else "" in
-              Printf.sprintf "%s — defined in [%s:%d](%s)%s" code file line link docs
-            | Error reason -> Printf.sprintf "%s: %s" code (Jstr.to_string reason) in
-          Some (text, range)
-        | _ -> None)
-      (* (on the backslash) *)
-      (definition_at doc { pos with character = start + 1 })
+  let text = A.line_text doc pos.line in
+  let range start stop = { A.start = { line = pos.line; character = start }; stop = { line = pos.line; character = stop } } in
+  match !shown, engine_path doc with
+  | Some folder, Some path ->
+    (match environment_at text pos.character, cs_at text pos.character with
+     | Some (env, start, stop), _ ->
+       Fut.bind (ask (P.Query { kind = 2; path; line = pos.line + 1; column = start; arg = env; flag = 2 })) (fun answer ->
+           let where = match answer with
+             | Some (P.Fields (Some fields)) ->
+               let rec find found = function
+                 | name :: _ :: p :: _ :: _ :: rest -> find (if Jstr.equal name env then Some (Hint_tables.defined_in p) else found) rest
+                 | _ -> found in
+               find (Some (Hint_tables.defined_in (Jstr.v "?"))) fields
+             | _ -> None in
+           Fut.map (function
+               | Ok (Some h) when not (A.cancelled token) ->
+                 Option.map (fun md -> md, range start stop) (Vscode_complete.hint_markdown h)
+               | _ -> None)
+             (Hint_tables.hint_for ~kind:"environments" env where))
+     | None, Some (start, stop) ->
+       (* (on the backslash) *)
+       Fut.bind (definition_at doc { pos with character = start + 1 }) (fun def ->
+           let where = match def with
+             | None -> None
+             | Some { defined = Ok (p, _, _); _ } -> Some (Hint_tables.defined_in p)
+             | Some { defined = Error reason; _ } ->
+               let r = Jstr.to_string reason in
+               let has sub = let n = String.length sub in
+                 let rec go i = i + n <= String.length r && (String.sub r i n = sub || go (i + 1)) in go 0 in
+               if has "primitive" then Some { (Hint_tables.defined_in Jstr.empty) with primitive = true }
+               else if has "format" then Some (Hint_tables.defined_in Jstr.empty)
+               else Some { (Hint_tables.defined_in (Jstr.v "?")) with undefined = String.equal r "undefined";
+                                                                     loaded = package_loaded path (pos.line + 1) } in
+           let name = match def with Some d -> d.name | None -> Js.Str.slice text start stop in
+           Fut.map (fun hint ->
+               if A.cancelled token then None
+               else
+                 let hint = match hint with Ok (Some h) -> Vscode_complete.hint_markdown h | _ -> None in
+                 let code = "`" ^ Jstr.to_string name ^ "`" in
+                 let place = match def with
+                   | Some { defined = Ok (p, line, column); _ } ->
+                     let ps = Jstr.to_string p in
+                     let dist = String.starts_with ~prefix:bundle_prefix ps in
+                     let file = if dist then String.sub ps (String.length bundle_prefix) (String.length ps - String.length bundle_prefix) else ps in
+                     let link = A.command_uri "texpresso.openPlace"
+                         (Json_value.obj [ "uri", Json_value.of_string (A.uri_key (engine_uri folder p));
+                                           "line", Json_value.of_int line; "column", Json_value.of_int column ]) in
+                     Some (Printf.sprintf "%s — defined in [%s:%d](%s)" code file line link)
+                   | Some { defined = Error reason; _ } -> Some (Printf.sprintf "%s: %s" code (Jstr.to_string reason))
+                   | None -> None in
+                 match hint, place with
+                 | None, None -> None
+                 | Some h, None -> Some (h, range start stop)
+                 | None, Some p -> Some (p, range start stop)
+                 | Some h, Some p -> Some (h ^ "\n\n---\n\n" ^ p, range start stop))
+             (Hint_tables.hint_for name where))
+     | None, None -> Fut.return None)
   | _ -> Fut.return None
 
 let complete_env = {
@@ -730,7 +783,9 @@ let show_pages context (bundle : A.bundle) =
           let> d = A.definition_targets uri (at 3 2) in
           note ("definition \\section: " ^ String.concat ", " (List.map (fun (k, p) -> k ^ ":" ^ show_position p) d));
           let> h = A.hover_texts uri (at 3 2) in
-          note ("hover \\section: " ^ String.concat " " h);
+          note ("hover \\section: " ^ String.map (function '\n' -> ' ' | c -> c) (String.concat " " h));
+          let> h = A.hover_texts uri (at 2 9) in
+          note ("hover {document}: " ^ String.map (function '\n' -> ' ' | c -> c) (String.concat " " h));
           let style_at = let t = Jstr.to_string (A.line_text doc 4) in
             let rec find i = if i + 10 > String.length t then 0 else if String.sub t i 10 = {|\fromstyle|} then i + 1 else find (i + 1) in
             find 0 in
@@ -898,6 +953,10 @@ let activate context =
   let usage = lazy (Fut.map (function Some b -> A.parse_json b | None -> Json_value.null)
                       (A.read_file (A.join (A.extension_uri context) "media/app/vendor/usage/usage.json"))) in
   usage_table := (fun () -> Lazy.force usage);
+  (* (the tables of the hints, read from the extension's files) *)
+  let hints = A.join (A.extension_uri context) "media/app/vendor/hints" in
+  Hint_tables.set_reader (fun name ->
+      Fut.map (Option.map Js.decode) (A.read_file (A.join hints (Jstr.to_string name))));
   if A.config_bool "openOnStart" then begin
     let rec go () = if Option.is_some (A.active_editor ()) then show () else ignore (A.set_timeout 200 go) in
     go ()

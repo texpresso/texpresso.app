@@ -159,6 +159,7 @@ type completion = {
   sort : Jstr.t;  (** the order among those matching as well *)
   range : range option;  (** replaced; None: the word before the cursor *)
   documentation : string option;  (** markdown *)
+  resolve : (unit -> string option Fut.t) option;  (** its documentation, when shown *)
 }
 
 val completions :
