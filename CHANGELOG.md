@@ -5,6 +5,37 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **Completion without a history: the run stops at the place asked
+  about.** The engines no longer keep the changes of meanings and
+  catcodes (input_clock_changes, tag `log-based-completion`). A question
+  about a place (completion of a command, of the names, of the
+  environments) is answered by the state of the engine as it reads the
+  place: when the run reads the line, the driver gives the engine a
+  breakpoint (`input_clock_set_break`: the clocks from the place to the
+  end of the stretch of the file read), the engine yields as it reads a
+  character there, and the place it reads in its innermost file
+  (`input_clock_position`) is checked at each yield. A place the run has
+  passed: it goes back to the snapshot before the line and runs to it
+  again, as for an edit there; the answer comes later (tex_query says so,
+  `tex_query_answer` gives it; the worker posts it at a poll, waking an
+  engine that waits). The cursor's snapshot is just before its line:
+  completion as one types costs nothing more (on the pgf manual, 20-225 ms
+  with the cursor there, 0.6-32 s elsewhere: the work since the snapshot
+  before). Answered by the state as it is (flag `QUERY_NOW`): the hints
+  shown on hover and whether a package is loaded at a line (a run back on
+  each hover would redraw the preview), and every question while the
+  engine is paused. Places the run does not read (it ended, the history
+  before them released) as before, by the state at the end. The same
+  answers as the log on the A/B scenarios with completion
+  (`BASE_ENGINE=` in tests/ab/run.sh: the base's own engine;
+  completionplace.mjs: definitions before and after the place).
+  `retcon_clock.h` no longer declares the engine's variables `const`:
+  clang (the wasm build) kept their value across the calls of the
+  driver's loop, which read 0 for `input_clock` there. Native tests:
+  `QUERIES=FILE` in the driver (rmain.c usage).
+
 ## 2026-11-20: release-0.3
 
 - **Long TikZ/pgf documents ran out of memory ("the arena is full").**

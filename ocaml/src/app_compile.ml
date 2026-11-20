@@ -469,7 +469,13 @@ let current_run id = match id with Some id -> id = Pending.last runs | None -> f
 (* Questions to the engine (see QUERY in complete.ml): the fields of the
    answer, None without an engine (or after 3 s) *)
 let questions : Jstr.t list option Pending.t = Pending.create ()
-let ask question =
+let ask (question : P.question) =
+  (* (the engine paused: the state as it is, the run not going back to the
+     place, QUERY_NOW in rmain.c) *)
+  let question = match question.kind with
+    | (Complete | Prefix | Environments) when engine_paused () ->
+      { question with flag = Some (Option.value question.flag ~default:0 lor 2) }
+    | _ -> question in
   match !worker with
   | None -> Fut.return None
   | Some w ->

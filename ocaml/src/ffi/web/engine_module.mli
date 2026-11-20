@@ -188,7 +188,12 @@ val tex_patch_file : t -> ptr -> int -> int -> ptr -> int -> int
 
 val has_tex_query : t -> bool
 val tex_query : t -> int -> ptr -> int -> int -> ptr -> int -> ptr
-(** [tex_query kind path line column arg flag]: the answer. *)
+(** [tex_query kind path line column arg flag]: the answer, or that it
+    comes later (its length 0xFFFFFFFF, then its number). *)
+
+val tex_query_answer : t -> int -> ptr
+(** [tex_query_answer id]: the answer of the query [id], or that it comes
+    later (0xFFFFFFFF), as tex_query gives them. *)
 
 val tex_set_version : t -> int -> unit
 (** (nothing when the engine has no tex_set_version) *)
