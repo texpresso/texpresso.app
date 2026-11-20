@@ -730,9 +730,12 @@ app() {
     echo "    bundles: {"
     for name in $BUNDLES; do
       use "$name"
+      # (the engine deployed loads formats made by its own build only)
+      format_fresh || die "$BFMT was not made by this engine and bundle: run format"
       deps=$(deps_name) fmt=$(format_name) title=$(toml title | tr -d "'\\\\")
       luatex=
       if use_luatex; then
+        luatex_fresh || die "$LDIR: the LuaTeX format was not made by this engine and bundle: run format"
         luatex_names
         luatex="
             luatexFormat: '$DATA_URL/$LFMT_NAME',
