@@ -2091,7 +2091,7 @@ static int first_change_after(uint32_t t)
   while (first < last)
   {
     int mid = (first + last) / 2;
-    if (input_clock_changes[mid].clock <= t)
+    if (input_clock_change_at(mid)->clock <= t)
       first = mid + 1;
     else
       last = mid;
@@ -2114,7 +2114,7 @@ static void catcodes_init(catcodes_at *cc, int first)
   int cap = 0;
   for (int i = first; i < input_clock_change_count; i++)
   {
-    const input_clock_change *ch = &input_clock_changes[i];
+    const input_clock_change *ch = input_clock_change_at(i);
     if (ch->p >= 0)
       continue;
     int32_t c = -1 - ch->p;
@@ -2169,7 +2169,7 @@ static void meanings_at(int first, const int32_t *ps, int n, int32_t *kinds,
     places[i] = input_clock_cs_place(ps[i], &kinds[i]);
   for (int i = first; i < input_clock_change_count; i++)
   {
-    const input_clock_change *ch = &input_clock_changes[i];
+    const input_clock_change *ch = input_clock_change_at(i);
     if (ch->p < 0)
       continue;
     const int32_t *f = bsearch(&ch->p, ps, n, sizeof *ps, compare_int32);
@@ -4812,6 +4812,15 @@ int main(int argc, char **argv)
 
     printf("tex_start: %d\n", tex_start(fmt, sz, input_file, DOCUMENT_TIME));
     free(fmt);
+    if (getenv("ENGINE_STATS"))
+    {
+      struct retcon_trail_memory m;
+      retcon_trail_memory(&m);
+      fprintf(stderr, "# changes %d (%zu MB), arena %zu MB, footprint %zu MB, history %zu MB\n",
+              (int)input_clock_change_count,
+              (size_t)input_clock_change_count * sizeof(input_clock_change) >> 20,
+              m.arena >> 20, m.footprint >> 20, m.history >> 20);
+    }
 
     // The complete document, with its postamble, for other DVI tools
     char name[PATH_MAX];
