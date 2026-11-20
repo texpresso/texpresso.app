@@ -1,0 +1,46 @@
+# Changelog
+
+The changes of the VS Code extension that its users see, newest first.
+
+## Unreleased (0.1.0)
+
+- **The engine of texpresso.app of 2026-11-20**: completion answered as
+  the run reads the place asked about (it goes back there if it has passed
+  it: an answer may come later, VS Code shows "Loading..." meanwhile), and
+  the pages made by macros placed at their calls in the document (call
+  contexts). Its formats are those of the bundle tt2026 (revision 4).
+- **Completion**: after a backslash, the control sequences defined where
+  the cursor is (with where they are defined); in `\begin{}` and `\end{}`
+  the environments (the one open first for `\end`); in `\ref{}`,
+  `\cref{}`... the labels (from the `.aux` read, then those of the
+  sources); in `\cite{}`... the citations of the bibliography; in
+  `\usepackage{}` and `\documentclass{}` the packages and classes of the
+  distribution, of the folder and of the directories of `TEXINPUTS`.
+  Ranked by how often documents use them where the cursor is (in math, in
+  the preamble, in that environment, after that command).
+- **Go to Definition** (F12, Ctrl+click) of a control sequence: where the
+  engine has it defined, in a file of the document or of the distribution
+  (shown read only).
+- **Hover** on a control sequence: where it is defined (a link there),
+  the documentation of its package on texdoc.org, or why it has no
+  definition (a primitive, undefined).
+- **The stack of a place**: Ctrl-click on the pages, or **TeXpresso: Show
+  the stack of this place** in the editor (its context menu, Ctrl+Alt+K):
+  the text, the macro calls it was made in (innermost first), the
+  `\input` lines of its file, to go to; → marks the place a click goes to.
+  Files of the distribution open read only.
+- **The passes** at the end of the document (references, citations): the
+  setting `texpresso.passes` says when they run by themselves (when the
+  pages open; then when the bibliography changes, the default; also
+  whenever typing pauses), **TeXpresso: Run the passes now** runs them; a
+  status bar item shows them running.
+- **TEXINPUTS**: files of the document (`\input`, `\usepackage`...) are
+  looked up in more directories, after its folder: the setting
+  `texpresso.texinputs` (a list of directories, or a string as the
+  environment variable), or else the `TEXINPUTS` that LaTeX Workshop gives
+  its tools (`latex-workshop.latex.tools`, `env`). As kpathsea: an empty
+  entry is the distribution (the directories after it only for files it
+  does not have), `DIR//` searches below `DIR`, entries relative to the
+  directory of the main file, `%DIR%`, `%WORKSPACE_FOLDER%`,
+  `${workspaceFolder}` and `~` replaced. Files created there later are
+  seen; such a file opened in the editor is compiled as edited.
