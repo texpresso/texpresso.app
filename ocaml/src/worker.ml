@@ -199,6 +199,9 @@ type session = {
      output posted after it is made of them (rmain.c: post_output) *)
   mutable given : int;
   mutable drawn : unit -> unit;
+  (* The queries the engine answers later (at the place they are about):
+     their numbers there, and here *)
+  mutable pending : (int * Msg.id) list;
 }
 
 let new_session m = {
@@ -206,6 +209,7 @@ let new_session m = {
   loop = (-1, 0.); fatal = None; held = []; held_base = Js.Strings.create 8; held_since = 0.; held_cursor = None;
   last_edit = 0.; recheck = None; recheck_timer = 0; whole = false; changed_since = None; outputs = None;
   given = !files_version; drawn = (fun () -> ());
+  pending = [];
 }
 
 (* Files written by an earlier session (kept by the page): before tex_start *)
@@ -347,16 +351,38 @@ let patch_engine_file ?(whole = fun () -> ()) s path (edits : edit list) =
           else go (invalidated lor r) rest in
       go 0 (List.rev edits))
 
-(* A question of the editor about the document, at a place of it (see
-   tex_query in engine/src/rmain.c): the fields of the answer *)
+(* An answer of the engine at [p]: its fields, or the number of the query
+   it answers later (see tex_query in engine/src/rmain.c) *)
+let answer_at s p =
+  let n = M.read_u32 s.m p in
+  (* (0xFFFFFFFF: -1 in 32 bits) *)
+  if n < 0 then Error (M.read_u32 s.m (M.ptr_add p 4))
+  else begin
+    let fields = Jstr.cuts ~sep:(Jstr.v "\000") (Js.decode (M.view s.m (M.ptr_add p 4) n)) in
+    (* (after the last NUL) *)
+    Ok (List.rev (List.tl (List.rev fields)))
+  end
+
+(* A question of the editor about the document, at a place of it: the
+   fields of the answer, or its number when it comes later, as the engine
+   reaches the place *)
 let query s ~kind ~path ~line ~column ~arg ~flag =
   with_string s.m path (fun path_ptr ->
       with_string s.m arg (fun arg_ptr ->
-          let p = M.tex_query s.m kind path_ptr line column arg_ptr flag in
-          let n = M.read_u32 s.m p in
-          let fields = Jstr.cuts ~sep:(Jstr.v "\000") (Js.decode (M.view s.m (M.ptr_add p 4) n)) in
-          (* (after the last NUL) *)
-          List.rev (List.tl (List.rev fields))))
+          answer_at s (M.tex_query s.m kind path_ptr line column arg_ptr flag)))
+
+(* The answers of the queries that came, posted *)
+let answer_pending s =
+  if s.pending <> [] then
+    s.pending <- List.filter (fun (id, qid) ->
+        match answer_at s (M.tex_query_answer s.m id) with
+        | Ok fields -> post (Answer { qid; fields = Some fields }); false
+        | Error _ -> true) s.pending
+
+(* No answer for the queries waiting: the run is over *)
+let drop_pending s =
+  List.iter (fun (_, qid) -> post (Answer { qid; fields = None })) s.pending;
+  s.pending <- []
 
 (* The version of the texts the engine has now: that of the places of the
    clock it reads in them (tex_set_version, ui/edits.js) *)
@@ -555,6 +581,7 @@ let main bundles default_bundle =
      that. *)
   let last_sample = ref 0. in
   let poll s reason cycle =
+    answer_pending s;
     (* (the memory, every 2 s at most) *)
     let t = now () in
     if t -. !last_sample > 2000. then begin
@@ -986,6 +1013,7 @@ let main bundles default_bundle =
       Fut.bind (guard (fun () -> run m s fmt name)) (function
           | Error err ->
             s.live <- false;
+            drop_pending s;
             let runtime = M.is_runtime_error err in
             if not runtime then Fut.return (Error err)
             else begin
@@ -1015,6 +1043,7 @@ let main bundles default_bundle =
             end
           | Ok (result, success, fatal) ->
             s.live <- false;
+            drop_pending s;
             if result <> tex_restart then Fut.return (Ok (success, fatal))
             else begin
               (* (the engine released its history, see memory_limit_mb: the
@@ -1129,12 +1158,18 @@ let main bundles default_bundle =
     | Stop -> Option.iter stop (live ())
     (* Completions and definitions (null: no engine to ask) *)
     | Query { qid; kind; path; line; column; arg; flag } ->
-      let fields =
+      let answer =
         try match live () with
-          | Some s when M.has_tex_query s.m -> Some (query s ~kind ~path ~line ~column ~arg ~flag)
+          | Some s when M.has_tex_query s.m -> Some (s, query s ~kind ~path ~line ~column ~arg ~flag)
           | _ -> None
         with e -> Brr.Console.warn [ Jstr.v "query:"; Js_error.of_any e ]; None in
-      post (Answer { qid; fields })
+      (match answer with
+       | Some (_, Ok fields) -> post (Answer { qid; fields = Some fields })
+       | Some (s, Error id) ->
+         (* (the engine goes on to the place, if it waits) *)
+         s.pending <- (id, qid) :: s.pending;
+         if Option.is_some s.wake then resume s 0
+       | None -> post (Answer { qid; fields = None }))
     | Export { id; xdv } ->
       Fut.await (try export_pdf xdv with e -> Fut.return (Error (Js_error.of_any e))) (function
           | Ok (pdf, log) -> post (Exported { id; pdf; log })

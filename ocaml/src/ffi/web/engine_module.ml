@@ -187,6 +187,7 @@ let has_tex_query m = has m "_tex_query"
 let tex_query m kind path line column arg flag =
   ptr_of_jv (call m "_tex_query" [| Jv.of_int kind; jv_of_ptr path; Jv.of_int line; Jv.of_int column;
                                        jv_of_ptr arg; Jv.of_int flag |])
+let tex_query_answer m id = ptr_of_jv (call m "_tex_query_answer" [| Jv.of_int id |])
 let tex_set_version m version =
   if has m "_tex_set_version" then ignore (call m "_tex_set_version" [| Jv.of_int version |])
 let tex_set_cursor m path offset = ignore (call m "_tex_set_cursor" [| jv_of_ptr path; Jv.of_int offset |])

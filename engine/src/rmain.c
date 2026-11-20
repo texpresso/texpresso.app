@@ -305,7 +305,7 @@ struct
     struct vfs_entry *entry;
     // 1 + the step at which the snapshot was taken, 0 if not yet taken
     unsigned int taken;
-  } marks[2];
+  } marks[3];
 
   // The message of a fatal error of the run
   char *fatal;
@@ -328,8 +328,10 @@ static unsigned int bib_input_changed(struct vfs_entry *e);
 // - the cursor: snapshot just before reading the line preceding it, so that
 //   edits on the cursor line restart from there;
 // - \begin{document} in the main file: snapshot at the end of the preamble,
-//   before the .aux file is read, so that LaTeX passes restart from there.
-enum { MARK_CURSOR, MARK_BEGIN_DOCUMENT, MARK_COUNT };
+//   before the .aux file is read, so that LaTeX passes restart from there;
+// - the place of a question (see Queries): snapshot when its line is read,
+//   from which the engine goes to the place pass by pass.
+enum { MARK_CURSOR, MARK_BEGIN_DOCUMENT, MARK_QUERY, MARK_COUNT };
 
 static void mark_use(struct vfs_entry *entry)
 {
@@ -471,6 +473,13 @@ static void mark_resolve(int index, struct vfs_entry *entry)
     m->limit = line_start(in, offset, 0);
     if (m->limit <= m->trigger)
       m->limit = m->trigger + 1;
+  }
+  else if (index == MARK_QUERY)
+  {
+    // While reading its line up to the place
+    size_t offset = m->offset < len ? m->offset : len;
+    m->trigger = line_start(in, offset, 0);
+    m->limit = offset + 1;
   }
   else
   {
@@ -2084,103 +2093,7 @@ static uint32_t place_clock(const char *path, int line, int column)
   return UINT32_MAX;
 }
 
-// The first change of the history after clock [t]
-static int first_change_after(uint32_t t)
-{
-  int first = 0, last = input_clock_change_count;
-  while (first < last)
-  {
-    int mid = (first + last) / 2;
-    if (input_clock_change_at(mid)->clock <= t)
-      first = mid + 1;
-    else
-      last = mid;
-  }
-  return first;
-}
-
-// The catcodes at a clock: the current ones, with the changes from the
-// change [first] on undone
-typedef struct {
-  int32_t ascii[256];
-  bool changed[256];
-  struct { int32_t c, old; } *others; // (the other characters: rare)
-  int others_len;
-} catcodes_at;
-
-static void catcodes_init(catcodes_at *cc, int first)
-{
-  memset(cc, 0, sizeof *cc);
-  int cap = 0;
-  for (int i = first; i < input_clock_change_count; i++)
-  {
-    const input_clock_change *ch = input_clock_change_at(i);
-    if (ch->p >= 0)
-      continue;
-    int32_t c = -1 - ch->p;
-    if (c < 256)
-    {
-      if (!cc->changed[c])
-        cc->changed[c] = true, cc->ascii[c] = ch->old;
-      continue;
-    }
-    int k = 0;
-    while (k < cc->others_len && cc->others[k].c != c)
-      k++;
-    if (k < cc->others_len)
-      continue;
-    if (cc->others_len == cap)
-    {
-      cap = cap ? 2 * cap : 16;
-      cc->others = realloc(cc->others, cap * sizeof *cc->others);
-      if (!cc->others) abort();
-    }
-    cc->others[cc->others_len].c = c;
-    cc->others[cc->others_len++].old = ch->old;
-  }
-}
-
-static int32_t catcode_at(catcodes_at *cc, int32_t c)
-{
-  if (c >= 0 && c < 256 && cc->changed[c])
-    return cc->ascii[c];
-  for (int k = 0; c >= 256 && k < cc->others_len; k++)
-    if (cc->others[k].c == c)
-      return cc->others[k].old;
-  return input_clock_catcode(c);
-}
-
 enum { CAT_ESCAPE = 0, CAT_LETTER = 11, MAX_COMPLETIONS = 5000 };
-
-static int compare_int32(const void *a, const void *b)
-{
-  int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
-  return x < y ? -1 : x > y;
-}
-
-// The meanings of the control sequences [ps] (n, sorted) at the clock of
-// the change [first]: their kinds (0 undefined, 1 a macro, 2 something
-// else) and the places of their definitions, [undone] when it is not their
-// current meaning
-static void meanings_at(int first, const int32_t *ps, int n, int32_t *kinds,
-                        uint32_t *places, bool *undone)
-{
-  for (int i = 0; i < n; i++)
-    places[i] = input_clock_cs_place(ps[i], &kinds[i]);
-  for (int i = first; i < input_clock_change_count; i++)
-  {
-    const input_clock_change *ch = input_clock_change_at(i);
-    if (ch->p < 0)
-      continue;
-    const int32_t *f = bsearch(&ch->p, ps, n, sizeof *ps, compare_int32);
-    if (f && !undone[f - ps])
-    {
-      undone[f - ps] = true;
-      kinds[f - ps] = ch->old;
-      places[f - ps] = ch->old_place;
-    }
-  }
-}
 
 // UTF-8
 static uint32_t utf8_at(const unsigned char *s, size_t len, size_t i, size_t *next)
@@ -2267,107 +2180,81 @@ static void answer_item(const int32_t *name, int len, int32_t kind, uint32_t pla
   answer_str(text);
 }
 
-// The control sequences defined at the clock of the change [first] whose
-// names start with [prefix], then only letters by [cc] (any characters if
-// NULL), with their replacement texts if [text]
-static void collect_cs(int first, const int32_t *prefix, int plen, catcodes_at *cc, bool text)
+// The control sequences defined whose names start with [prefix], then
+// only letters (any characters if not [letters]), with their replacement
+// texts if [text]
+static void collect_cs(const int32_t *prefix, int plen, bool letters, bool text)
 {
-  int32_t *ps = NULL, name[256];
-  int n = 0, cap = 0;
-  for (int32_t p = input_clock_cs_next(0); p; p = input_clock_cs_next(p))
+  int32_t name[256];
+  for (int32_t p = input_clock_cs_next(0), count = 0; p && count < MAX_COMPLETIONS;
+       p = input_clock_cs_next(p))
   {
     int len = input_clock_cs_name(p, name, 256);
     if (len < plen || memcmp(name, prefix, plen * sizeof *name) != 0)
       continue;
     int i = plen;
-    while (cc && i < len && catcode_at(cc, name[i]) == CAT_LETTER)
+    while (letters && i < len && input_clock_catcode(name[i]) == CAT_LETTER)
       i++;
-    if (cc && i < len)
+    if (letters && i < len)
       continue;
-    if (n == cap)
-    {
-      cap = cap ? 2 * cap : 256;
-      ps = realloc(ps, cap * sizeof *ps);
-      if (!ps) abort();
-    }
-    ps[n++] = p;
-  }
-  if (n)
-    qsort(ps, n, sizeof *ps, compare_int32);
-  int32_t *kinds = calloc(n ? n : 1, sizeof *kinds);
-  uint32_t *places = calloc(n ? n : 1, sizeof *places);
-  bool *undone = calloc(n ? n : 1, 1);
-  if (!kinds || !places || !undone) abort();
-  meanings_at(first, ps, n, kinds, places, undone);
-  for (int i = 0, count = 0; i < n && count < MAX_COMPLETIONS; i++)
-  {
-    if (kinds[i] == 0)
+    int32_t kind;
+    uint32_t place = input_clock_cs_place(p, &kind);
+    if (kind == 0)
       continue;
-    int len = input_clock_cs_name(ps[i], name, 256);
-    // the text of the current meaning, if it is that of the place
     char body[4 * 512 + 1];
     const char *txt = NULL;
-    if (text && kinds[i] == 1 && !undone[i])
+    if (text && kind == 1)
     {
       int32_t cps[512];
-      int m = input_clock_cs_text(ps[i], cps, 512), b = 0;
+      int m = input_clock_cs_text(p, cps, 512), b = 0;
       for (int j = 0; j < m; j++)
         b += utf8_put(body + b, cps[j]);
       body[b] = 0;
       if (m >= 0)
         txt = body;
     }
-    answer_item(name, len, kinds[i], places[i], txt);
+    answer_item(name, len, kind, place, txt);
     count++;
   }
-  free(kinds);
-  free(places);
-  free(undone);
-  free(ps);
 }
 
 // The control sequence before the end of [before] (the line up to the
 // cursor): the letters after an escape character, by the catcodes there.
 // Answer: the prefix, then the items; nothing if there is no control
 // sequence there
-static void query_complete(int first, const char *before)
+static void query_complete(const char *before)
 {
-  catcodes_at cc;
-  catcodes_init(&cc, first);
   const unsigned char *s = (const unsigned char *)before;
   size_t len = strlen(before), b = len, next;
   int plen = 0;
   while (b > 0 && plen < 256)
   {
     size_t q = utf8_before(s, b);
-    if (catcode_at(&cc, utf8_at(s, len, q, &next)) != CAT_LETTER)
+    if (input_clock_catcode(utf8_at(s, len, q, &next)) != CAT_LETTER)
       break;
     b = q;
     plen++;
   }
-  if (b > 0 && catcode_at(&cc, utf8_at(s, len, utf8_before(s, b), &next)) == CAT_ESCAPE)
+  if (b > 0 && input_clock_catcode(utf8_at(s, len, utf8_before(s, b), &next)) == CAT_ESCAPE)
   {
     int32_t prefix[256];
     int k = 0;
     for (size_t i = b; i < len && k < plen; i = next)
       prefix[k++] = utf8_at(s, len, i, &next);
     answer_cps(prefix, k);
-    collect_cs(first, prefix, k, &cc, false);
+    collect_cs(prefix, k, true, false);
   }
-  free(cc.others);
 }
 
-// The environments defined at the clock of the change [first] (the macros
-// NAME with a macro \endNAME) whose names start with [prefix]; those with an
-// @ only if the prefix has one
-static void query_environments(int first, const char *prefix)
+// The environments defined (the macros NAME with a macro \endNAME) whose
+// names start with [prefix]; those with an @ only if the prefix has one
+static void query_environments(const char *prefix)
 {
   int32_t want[260] = {'e', 'n', 'd'}, name[256];
   int plen = 3 + utf8_decode(prefix, want + 3, 256);
   bool internal = strchr(prefix, '@') != NULL;
-  int32_t *ends = NULL, *names = NULL;
-  int n = 0, cap = 0;
-  for (int32_t p = input_clock_cs_next(0); p; p = input_clock_cs_next(p))
+  for (int32_t p = input_clock_cs_next(0), count = 0; p && count < MAX_COMPLETIONS;
+       p = input_clock_cs_next(p))
   {
     int len = input_clock_cs_name(p, name, 256);
     if (len <= 3 || len < plen || memcmp(name, want, plen * sizeof *name) != 0)
@@ -2380,44 +2267,15 @@ static void query_environments(int first, const char *prefix)
     int32_t q = input_clock_cs_lookup(name + 3, len - 3);
     if (!q)
       continue;
-    if (n == cap)
-    {
-      cap = cap ? 2 * cap : 256;
-      ends = realloc(ends, cap * sizeof *ends);
-      names = realloc(names, cap * sizeof *names);
-      if (!ends || !names) abort();
-    }
-    ends[n] = p;
-    names[n++] = q;
-  }
-  // their meanings there: both macros (not \input: \endinput is a primitive)
-  int m = n ? n : 1;
-  int32_t *se = malloc(m * sizeof *se), *sn = malloc(m * sizeof *sn);
-  int32_t *ke = calloc(m, sizeof *ke), *kn = calloc(m, sizeof *kn);
-  uint32_t *pe = calloc(m, sizeof *pe), *pn = calloc(m, sizeof *pn);
-  bool *ue = calloc(m, 1), *un = calloc(m, 1);
-  if (!se || !sn || !ke || !kn || !pe || !pn || !ue || !un) abort();
-  memcpy(se, ends, n * sizeof *se);
-  memcpy(sn, names, n * sizeof *sn);
-  if (n)
-  {
-    qsort(se, n, sizeof *se, compare_int32);
-    qsort(sn, n, sizeof *sn, compare_int32);
-  }
-  meanings_at(first, se, n, ke, pe, ue);
-  meanings_at(first, sn, n, kn, pn, un);
-  for (int i = 0, count = 0; i < n && count < MAX_COMPLETIONS; i++)
-  {
-    int ie = (int32_t *)bsearch(&ends[i], se, n, sizeof *se, compare_int32) - se;
-    int in = (int32_t *)bsearch(&names[i], sn, n, sizeof *sn, compare_int32) - sn;
-    if (ke[ie] != 1 || kn[in] != 1)
+    // both macros (not \input: \endinput is a primitive)
+    int32_t ke, kn;
+    input_clock_cs_place(p, &ke);
+    uint32_t place = input_clock_cs_place(q, &kn);
+    if (ke != 1 || kn != 1)
       continue;
-    int len = input_clock_cs_name(names[i], name, 256);
-    answer_item(name, len, 1, pn[in], NULL);
+    answer_item(name + 3, len - 3, 1, place, NULL);
     count++;
   }
-  free(ends); free(names); free(se); free(sn);
-  free(ke); free(kn); free(pe); free(pn); free(ue); free(un);
 }
 
 // The letters of the names of control sequences, by class: 0 the ASCII
@@ -2588,36 +2446,34 @@ static void query_trace(int i)
 
 enum query_kind {
   QUERY_COMPLETE,     // arg: the line before the cursor
-  QUERY_PREFIX,       // arg: a prefix (any characters); flag: with the texts
+  QUERY_PREFIX,       // arg: a prefix (any characters); flag 1: with the texts
   QUERY_ENVIRONMENTS, // arg: a prefix
   QUERY_DEFINITION,   // arg: the line, column: the cursor in it (characters)
   QUERY_TRACE,        // flag: an error (its index, #N# in its diagnostic)
 };
+// (flag of the first three: answered by the state as it is, the run not
+// going to the place: the engine paused by the user)
+enum { QUERY_NOW = 2 };
 
-// A query at line (from 1), column of [path] (its meanings and catcodes are
-// those of the document there): the answer, its length in the first 4
-// bytes, valid until the next query
-EMSCRIPTEN_KEEPALIVE
-const unsigned char *tex_query(int kind, const char *path, int line, int column,
-                               const char *arg, int flag)
+// The answer of a query, in [answer]
+static void query_run(int kind, const char *arg, int column, int flag)
 {
   answer.len = 0;
   xbuffer_ensure(&answer, 4);
   answer.len = 4;
   if (input_clock_log_len > 0)
   {
-    int first = kind >= QUERY_DEFINITION ? 0 : first_change_after(place_clock(path, line, column));
     int32_t prefix[256];
     switch (kind)
     {
     case QUERY_COMPLETE:
-      query_complete(first, arg);
+      query_complete(arg);
       break;
     case QUERY_PREFIX:
-      collect_cs(first, prefix, utf8_decode(arg, prefix, 256), NULL, flag != 0);
+      collect_cs(prefix, utf8_decode(arg, prefix, 256), false, (flag & 1) != 0);
       break;
     case QUERY_ENVIRONMENTS:
-      query_environments(first, arg);
+      query_environments(arg);
       break;
     case QUERY_DEFINITION:
       query_definition(arg, column);
@@ -2629,6 +2485,228 @@ const unsigned char *tex_query(int kind, const char *path, int line, int column,
   }
   uint32_t n = answer.len - 4;
   memcpy(answer.data, &n, 4);
+}
+
+/* Queries
+
+   The questions about a place of a document (completion, the names, the
+   environments) are answered by the state of the engine there: its
+   meanings and catcodes as it reads the place. The run stops at the place
+   (a breakpoint): when it reads the line of the place (MARK_QUERY), the
+   driver gives the engine the clocks of the place to the end of the stretch
+   of the file read (input_clock_set_break); reading a character there, the
+   engine yields, and the place it reads in its innermost file is that of
+   the query (the characters before it read). A place the run has read
+   already: the run goes back to the snapshot before (as for an edit there)
+   and runs again to it. The queries of a place are answered later: tex_query
+   says so, with their number, for tex_query_answer.
+
+   Answered by the state as it is: a place the run will not read (it ended,
+   or the history before it was released), the queries of a place when one
+   about another place comes. */
+
+struct place_query
+{
+  int id, kind, flag;
+  char *arg;
+  bool ready;
+  struct xbuffer answer;
+};
+
+static struct
+{
+  struct place_query *q;
+  int len, cap, next_id;
+  // the place: its file, line (from 1), column, offset in the file
+  char *path;
+  int line, column;
+  size_t offset;
+  // the breakpoint given to the engine, since the line was read
+  bool armed;
+} queries;
+
+// The offset of line (from 1), column in [in] (at most the end of the line)
+static size_t place_offset(struct vfs_input *in, int line, int column)
+{
+  size_t len = in->prefix + in->suffix, i = 0;
+  for (int l = 1; l < line && i < len; i++)
+    if (input_at(in, i) == '\n')
+      l++;
+  for (int c = 0; c < column && i < len && input_at(in, i) != '\n'; c++)
+    i++;
+  return i;
+}
+
+// Whether the engine reads the file of the place, up to it: the next
+// character it reads there is at the place or after it
+static bool place_reached(void)
+{
+  uint32_t at = input_clock_position();
+  int i = at ? clock_entry(at) : -1;
+  if (i < 0 || input_clock_log[i].file < 0)
+    return false;
+  input_clock_entry *ce = &input_clock_log[i];
+  struct vfs_entry *e = clock_entry_file(ce->file);
+  return e && strcmp(e->path, queries.path) == 0 && ce->offset + (at - ce->clock) + 1 >= queries.offset;
+}
+
+// The queries of the place answered by the state now; no place
+static void queries_answer(void)
+{
+  for (int i = 0; i < queries.len; i++)
+  {
+    struct place_query *q = &queries.q[i];
+    if (q->ready)
+      continue;
+    query_run(q->kind, q->arg, 0, q->flag);
+    q->answer.len = 0;
+    xbuffer_ensure(&q->answer, answer.len);
+    memcpy(q->answer.data, answer.data, answer.len);
+    q->answer.len = answer.len;
+    q->ready = true;
+  }
+  free(queries.path);
+  queries.path = NULL;
+  if (queries.armed)
+    input_clock_set_break(1, 0);
+  queries.armed = false;
+  state.marks[MARK_QUERY].entry = NULL;
+}
+
+// At a yield of the run: the place reached (the queries answered), or its
+// line read, the breakpoint given: from the place to the end of the stretch
+// of its file read
+static void queries_step(void)
+{
+  if (!queries.path)
+    return;
+  if (place_reached())
+  {
+    queries_answer();
+    return;
+  }
+  if (queries.armed || !state.marks[MARK_QUERY].taken)
+    return;
+  uint32_t lo = place_clock(queries.path, queries.line, queries.column);
+  int i = lo != UINT32_MAX ? clock_entry(lo) : -1;
+  if (i < 0)
+    return;
+  uint32_t end = i + 1 < input_clock_log_len ? input_clock_log[i + 1].clock : input_clock;
+  input_clock_set_break(lo, end - 1);
+  queries.armed = true;
+}
+
+// The run is over (ended, failed): the places not read are not read
+static void queries_run_over(void)
+{
+  if (queries.path)
+    queries_answer();
+}
+
+// The run goes back: the place read again, the breakpoint given again when
+// its line is read (the engine's is that of the snapshot)
+static void queries_backtracked(void)
+{
+  queries.armed = false;
+}
+
+// Whether the run is over, waiting for changes (see drive)
+static bool run_over;
+
+static unsigned int tracker_cycle(struct xtracker *t, size_t offset);
+
+// The place of a query: answered later (false), or now by the state as it
+// is (true)
+static bool query_place(const char *path, int line, int column)
+{
+  if (queries.path && (strcmp(queries.path, path) != 0 || queries.line != line ||
+                       queries.column != column))
+    queries_answer();
+  if (queries.path)
+    return false;
+  struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(path))->value;
+  if (!e || !e->input.data || e->output || input_clock_log_len == 0)
+    return true;
+  struct vfs_input *in = &e->input;
+  size_t offset = place_offset(in, line, column);
+  if (place_clock(path, line, 0) != UINT32_MAX)
+  {
+    // read already: again from the snapshot before its line, if there is one
+    unsigned int cycle = tracker_cycle(&in->tracker, line_start(in, offset, 0));
+    if (cycle == NO_CYCLE ||
+        (state.rebased && (state.snapshot_count == 0 || state.snapshots[0]->cycle >= cycle)))
+      return true;
+    if (cycle < state.invalid_cycle)
+      state.invalid_cycle = cycle;
+  }
+  else if (run_over)
+    return true;
+  queries.path = strdup(path);
+  queries.line = line;
+  queries.column = column;
+  queries.offset = offset;
+  queries.armed = false;
+  state.marks[MARK_QUERY].offset = offset;
+  mark_set(MARK_QUERY, path);
+  return false;
+}
+
+// A query at line (from 1), column of [path] (its meanings and catcodes are
+// those of the document there): the answer, its length in the first 4
+// bytes, valid until the next query. A query answered later: 0xFFFFFFFF,
+// then its number for tex_query_answer.
+EMSCRIPTEN_KEEPALIVE
+const unsigned char *tex_query(int kind, const char *path, int line, int column,
+                               const char *arg, int flag)
+{
+  if (kind >= QUERY_DEFINITION || (flag & QUERY_NOW) || query_place(path, line, column))
+  {
+    query_run(kind, arg, column, flag);
+    return answer.data;
+  }
+  if (queries.len == queries.cap)
+  {
+    queries.cap = queries.cap ? 2 * queries.cap : 8;
+    queries.q = realloc(queries.q, queries.cap * sizeof *queries.q);
+    if (!queries.q)
+      abort();
+  }
+  struct place_query *q = &queries.q[queries.len++];
+  *q = (struct place_query){.id = ++queries.next_id, .kind = kind, .flag = flag,
+                            .arg = strdup(arg ? arg : "")};
+  answer.len = 0;
+  xbuffer_ensure(&answer, 8);
+  uint32_t later = UINT32_MAX, id = q->id;
+  memcpy(answer.data, &later, 4);
+  memcpy(answer.data + 4, &id, 4);
+  answer.len = 8;
+  return answer.data;
+}
+
+// The answer of the query [id] (see tex_query), as tex_query gives it, or
+// 0xFFFFFFFF while it waits; valid until the next query. An answer is given
+// once.
+EMSCRIPTEN_KEEPALIVE
+const unsigned char *tex_query_answer(int id)
+{
+  answer.len = 0;
+  xbuffer_ensure(&answer, 4);
+  uint32_t later = UINT32_MAX;
+  memcpy(answer.data, &later, 4);
+  answer.len = 4;
+  for (int i = 0; i < queries.len; i++)
+  {
+    struct place_query *q = &queries.q[i];
+    if (q->id != id || !q->ready)
+      continue;
+    xbuffer_ensure(&answer, q->answer.len);
+    memcpy(answer.data, q->answer.data, q->answer.len);
+    answer.len = q->answer.len;
+    free(q->arg);
+    free(q->answer.data);
+    queries.q[i] = queries.q[--queries.len];
+    break;
+  }
   return answer.data;
 }
 
@@ -3616,6 +3694,7 @@ static bool rollback(void)
           (int)cycle, (int)state.snapshots[i]->cycle, i);
   retcon_trail_backtrack(i);
   truncate_clock();
+  queries_backtracked();
   state.want_snapshot = false;
   state.snapshot_mark = -1;
   state.work_ms = 0;
@@ -4419,6 +4498,7 @@ static int drive(void)
 
     if (retcon_trail_is_suspended())
     {
+      queries_step();
       adapt_step_limit(elapsed);
       if (state.cycle >= state.snapshot_at)
       {
@@ -4447,6 +4527,8 @@ static int drive(void)
     {
       flush_output();
       post_clock();
+      queries_run_over();
+      run_over = true;
       if (run_failed())
       {
         fprintf(stderr, "# Failed at step %d\n", state.cycle);
@@ -4472,6 +4554,7 @@ static int drive(void)
       }
     }
 
+    run_over = false;
     if (state.invalid_cycle != NO_CYCLE && !rollback())
       return TEX_RESTART;
   }
@@ -4493,7 +4576,10 @@ static void usage(void)
   printf("  Each time the document is finished, the output is\n"
          "  saved to <input.tex>.<n>.xdv (and .out, .diag, .clock...) and the contents of <input.tex> are\n"
          "  replaced by the next version, continuing the run incrementally.\n"
-         "  CURSOR=<offset> sets the cursor position in <input.tex>.\n"
+         "  CURSOR=<offset> sets the cursor position in <input.tex> (CURSOR_FILE: in that file).\n"
+         "  QUERIES=<file>: when the run is done, the queries of <file>, one per line\n"
+         "  (KIND LINE COLUMN ARG, in <input.tex> or QUERY_FILE), answers on stdout.\n"
+         "  ENGINE_STATS=1: the memory of the engine, at the end.\n"
          "  RANDOM_WALK=<n> [SEED=<s>]: after the first run, roll back <n> times\n"
          "  to a random step (taking a snapshot there) and check that the\n"
          "  output does not change.\n");
@@ -4591,8 +4677,77 @@ static void save_channel(enum output_channel chan, const char *ext, int run)
   fclose(f);
 }
 
+// QUERIES=FILE (tests): when the run is done, the queries of FILE, one per
+// line ("KIND LINE COLUMN ARG", of the input file or of QUERY_FILE), each
+// answered before the next one is asked; their answers on stdout ("query
+// N: FIELD|FIELD...", and the time it waited)
+static bool native_queries(int reason)
+{
+  static FILE *f;
+  static int started, begun, pending = -1, n;
+  static long waited;
+  if (!started)
+  {
+    const char *path = getenv("QUERIES");
+    started = 1;
+    f = path ? fopen(path, "r") : NULL;
+  }
+  if (!f)
+    return false;
+  if (!begun)
+  {
+    if (reason != POLL_DONE)
+      return false;
+    begun = 1;
+  }
+  for (;;)
+  {
+    const unsigned char *a;
+    if (pending >= 0)
+    {
+      a = tex_query_answer(pending);
+      if (*(const uint32_t *)a == UINT32_MAX)
+        return true;
+      pending = -1;
+      struct timespec ts;
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      printf("query %d: answered in %ld ms\n", n, ts.tv_sec * 1000 + ts.tv_nsec / 1000000 - waited);
+    }
+    else
+    {
+      char line[1024], arg[1024] = "";
+      int kind, l, c;
+      if (!fgets(line, sizeof line, f) || sscanf(line, "%d %d %d %1023[^\n]", &kind, &l, &c, arg) < 3)
+      {
+        fclose(f);
+        f = NULL;
+        return false;
+      }
+      n++;
+      a = tex_query(kind, getenv("QUERY_FILE") ? getenv("QUERY_FILE") : script.input, l, c, arg, 0);
+      if (*(const uint32_t *)a == UINT32_MAX)
+      {
+        pending = (int)((const uint32_t *)a)[1];
+        printf("query %d: later (%d)\n", n, pending);
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        waited = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        return true;
+      }
+    }
+    uint32_t len = *(const uint32_t *)a;
+    printf("query %d:", n);
+    for (uint32_t i = 0; i < len; i++)
+      putchar(a[4 + i] ? a[4 + i] : '|');
+    putchar('\n');
+    fflush(stdout);
+  }
+}
+
 static int host_poll(int reason, unsigned cycle)
 {
+  if (native_queries(reason))
+    return 0;
   if (reason == POLL_STEP || reason == POLL_PAGE)
     return 0;
 
@@ -4795,7 +4950,7 @@ int main(int argc, char **argv)
       tex_set_memory_limit(atoi(limit));
     const char *cursor = getenv("CURSOR");
     if (cursor)
-      tex_set_cursor(input_file, atoi(cursor));
+      tex_set_cursor(getenv("CURSOR_FILE") ? getenv("CURSOR_FILE") : input_file, atoi(cursor));
     const char *walks = getenv("RANDOM_WALK"), *seed = getenv("SEED");
     script.walks = walks ? atoi(walks) : -1;
     srand(seed ? atoi(seed) : 1);
@@ -4816,9 +4971,7 @@ int main(int argc, char **argv)
     {
       struct retcon_trail_memory m;
       retcon_trail_memory(&m);
-      fprintf(stderr, "# changes %d (%zu MB), arena %zu MB, footprint %zu MB, history %zu MB\n",
-              (int)input_clock_change_count,
-              (size_t)input_clock_change_count * sizeof(input_clock_change) >> 20,
+      fprintf(stderr, "# arena %zu MB, footprint %zu MB, history %zu MB\n",
               m.arena >> 20, m.footprint >> 20, m.history >> 20);
     }
 

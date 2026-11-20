@@ -41,7 +41,8 @@ let tex_complete = lazy (Complete.tex_completion ~ask ~path:open_path ~labels:do
                            ~files:App_preview.bundle_names)
 
 (* Whether the document loads the package at that line of the file open
-   (LaTeX defines \ver@NAME.sty) *)
+   (LaTeX defines \ver@NAME.sty); as the engine has it now (flag 2,
+   QUERY_NOW in rmain.c: the run does not go back to the line) *)
 let package_loaded ?path name line =
   let path = match path with Some p -> Some p | None -> open_path () in
   let arg = Jstr.concat [ v "ver@"; name; v ".sty" ] in
@@ -49,12 +50,13 @@ let package_loaded ?path name line =
   | None -> Fut.return false
   | Some path ->
     Fut.map (function Some (first :: _) -> Jstr.equal first arg | _ -> false)
-      (ask { Engine_messages.Page.kind = Prefix; path; line; column = 0; arg = Some arg; flag = Some 0 })
+      (ask { Engine_messages.Page.kind = Prefix; path; line; column = 0; arg = Some arg; flag = Some 2 })
 
 let primitive_re = Js.re "primitive" and format_re = Js.re "format"
 
 (* The hint of the control sequence or environment (hints.ml), from where
-   the engine has it defined (without an engine, as LaTeX does) *)
+   the engine has it defined (without an engine, as LaTeX does): now, not at
+   the place hovered (flag 2: no run back to it) *)
 let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_error =
   match target with
   | None -> ok None
@@ -65,7 +67,7 @@ let hint_at state (target : Hints.target option) : Hints.hint option Fut.or_erro
       | Some path ->
         Fut.map Result.ok
           (ask { Engine_messages.Page.kind = Environments; path; line = line.number; column = from - line.from;
-                 arg = Some env; flag = None }) in
+                 arg = Some env; flag = Some 2 }) in
     (* (groups of 5 fields: name, kind, path, line, text) *)
     let rec where found = function
       | name :: _ :: path :: _ :: _ :: rest ->
