@@ -78,9 +78,54 @@ let editor : E.t = {
 
 let outline = Outline.create ()
 
+(* The stack of a glyph (Tags.stack), for the extension: the places of the
+   frames in files of the distribution found in them (fetched), the frame a
+   click goes to (target) *)
+let stack_of ~bundle_file (frames : Tags.frame list) (target : Tags.place option) : P.stack Fut.t =
+  let in_folder file = Js.Strings.mem files (Jstr.to_string file) in
+  let wanted = List.sort_uniq Js.Str.compare (List.filter_map (fun (f : Tags.frame) ->
+      match f.at, f.file with
+      | None, Some file when f.offset >= 0 && not (in_folder file) -> Some file
+      | _ -> None) frames) in
+  let rec fetch acc = function
+    | [] -> Fut.return acc
+    | file :: rest ->
+      Fut.bind (bundle_file (Jstr.to_string file)) (fun data ->
+          fetch (match data with Some d -> (file, d) :: acc | None -> acc) rest) in
+  Fut.map (fun texts ->
+      let place (f : Tags.frame) = match f.at, f.file with
+        | Some p, _ -> Some p
+        | None, Some file ->
+          Option.bind (List.find_opt (fun (n, _) -> Js.Str.equal n file) texts)
+            (fun (_, data) -> Tags.place_at file data f.offset)
+        | None, None -> None in
+      let places = List.map place frames in
+      let same (p : Tags.place) (q : Tags.place) = Js.Str.equal p.file q.file && p.line = q.line && p.column = q.column in
+      let rec index i = function
+        | [] -> None
+        | Some p :: _ when (match target with Some q -> same p q | None -> false) -> Some i
+        | _ :: rest -> index (i + 1) rest in
+      let kind = function Tags.Glyph -> "text" | Call -> "macro" | Input -> "input" in
+      { P.frames = List.map2 (fun (f : Tags.frame) p -> match p with
+            | Some (p : Tags.place) ->
+              { P.kind = kind f.kind; file = Some p.file; dist = not (in_folder p.file); line = p.line; column = p.column }
+            | None -> { P.kind = kind f.kind; file = None; dist = false; line = 0; column = 0 }) frames places;
+        target = index 0 places })
+    (fetch [] wanted)
+
+(* The passes at the end of the document (as the app's, app_compile.ml):
+   on when the pages open, until they settle; by themselves as the setting
+   says (when the bibliography changes, the engine turns them on; whenever
+   typing pauses: 1.5 s after a run following an edit) *)
+let passes_mode = ref P.Bibliography
+let passes_on = ref true
+let edited_since_passes = ref false
+let idle_passes = ref None
+let idle_passes_ms = 1500
+
 (* The files the engine looks up, asked of the extension: the worker's
    question, by the id of the extension's *)
-let needs : (int, W.need) Hashtbl.t = Hashtbl.create 16
+let needs : W.need Js.Ints.t = Js.Ints.create 16
 let next_need = ref 0
 
 let start ~main ~engine ~bundle ~app =
@@ -121,10 +166,13 @@ let start ~main ~engine ~bundle ~app =
   (* The engine: busy from the files sent to the end of the run; the tags
      are those of the text before until it has them (stale) *)
   let running = ref false and stale = ref false in
+  let bundle_file name = Prefetch.get bundle_files name in
   select := Some (Page_select.create ~preview ~index ~editor ~pages ~resolve:project_file
                     ~stale:(fun () -> !stale) ~pending:(fun () -> !running)
                     ~menu:(Page_select.edit_items editor)
-                    ~on_mark:(fun m -> W.tell (P.Mark m)) ());
+                    ~on_mark:(fun m -> W.tell (P.Mark m))
+                    ~on_stack:(fun frames target _ _ ->
+                        Fut.await (stack_of ~bundle_file frames target) (fun s -> W.tell (P.Stack_clicked (Ok s)))) ());
   (* The problems, for VS Code's *)
   let tell_problems () =
     let problems = Diagnostics.collect_problems (Output.shown diag) (Js.decode (Output.shown log)) None in
@@ -139,6 +187,19 @@ let start ~main ~engine ~bundle ~app =
     W.tell (P.Outline (List.map (fun (e : Outline.entry) ->
         { P.level = e.level; kind = e.kind; file = e.file; line = e.line; column = e.column; title = e.title }) entries)) in
   let worker = ref None in
+  (* The questions to the engine: the extension's, by the number of the
+     worker's *)
+  let queries : int Js.Ints.t = Js.Ints.create 8 and next_query = ref 0 in
+  let reply id answer = W.tell (P.Reply { id; answer }) in
+  let set_passes w on =
+    if on then begin
+      edited_since_passes := false;
+      Option.iter G.stop_timer !idle_passes;
+      idle_passes := None
+    end;
+    passes_on := on;
+    W.converge w on;
+    W.tell (P.Passes_running on) in
   (* Drawn as the DVI grows, one update at a time *)
   let drawing = ref false and again = ref false in
   let rec draw () =
@@ -163,6 +224,8 @@ let start ~main ~engine ~bundle ~app =
        | None -> ())
     | Ready, Some w ->
       status (if engine = "luatex" then "engine ready: LuaLaTeX" else "engine ready: XeLaTeX");
+      W.converge w !passes_on;
+      W.bibliography w (!passes_mode = P.Bibliography);
       W.send_files w ~version:(next_version ()) (all_files ());
       running := true;
       W.start w main
@@ -174,8 +237,19 @@ let start ~main ~engine ~bundle ~app =
        | Some p -> W.provided w id (Option.map (fun b -> p, b) (text_of p))
        | None ->
          incr next_need;
-         Hashtbl.replace needs !next_need id;
-         W.tell (P.Need { id = !next_need; paths }))
+         let need = !next_need in
+         Js.Ints.replace needs need id;
+         (* (whether the distribution has one: TEXINPUTS after its default
+            entry come after it) *)
+         Fut.await list (fun l ->
+             let in_bundle = match l with
+               | Ok (l : Prefetch.list) -> List.exists (fun p -> Js.Strings.mem l.folders (Jstr.to_string p)) paths
+               | Error _ -> false in
+             W.tell (P.Need { id = need; paths; in_bundle })))
+    | Answer { qid; fields }, _ ->
+      Option.iter (fun id -> Js.Ints.remove queries qid; reply id (P.Fields fields)) (Js.Ints.find_opt queries qid)
+    | Converged, _ -> passes_on := false; W.tell (P.Passes_running false)
+    | Passes, _ -> passes_on := true; W.tell (P.Passes_running true)
     | Page, _ -> draw ()
     | Done, _ ->
       List.iter (fun (_, o) -> Output.finish o) channels;
@@ -187,7 +261,16 @@ let start ~main ~engine ~bundle ~app =
           tell_problems ();
           tell_outline ();
           mark ();
-          status (Printf.sprintf "%d page(s), %d bytes" (Preview.count preview) (Tarray.length (Output.data dvi))))
+          status (Printf.sprintf "%d page(s), %d bytes" (Preview.count preview) (Tarray.length (Output.data dvi))));
+      (* (passes whenever typing pauses) *)
+      if !passes_mode = P.Idle && !edited_since_passes && not !passes_on then begin
+        Option.iter G.stop_timer !idle_passes;
+        idle_passes := Some (G.set_timeout ~ms:idle_passes_ms (fun () ->
+            idle_passes := None;
+            match !worker with
+            | Some w when !passes_mode = P.Idle && !edited_since_passes && not !passes_on && not !running -> set_passes w true
+            | _ -> ()))
+      end
     | Failed message, _ -> running := false; tell_problems (); status ("error: " ^ message)
     | (Ready | Load _ | Need _ | Other), _ -> () in
   Fut.map (Result.map (fun w ->
@@ -196,16 +279,44 @@ let start ~main ~engine ~bundle ~app =
       | P.Files put ->
         running := true;
         stale := true;
+        edited_since_passes := true;
+        Option.iter G.stop_timer !idle_passes;
+        idle_passes := None;
         W.send_files w ~version:(next_version ()) (P.files_js put)
+      | P.Ask { id; question } ->
+        (match question with
+         | P.Query { kind; path; line; column; arg; flag } ->
+           incr next_query;
+           Js.Ints.replace queries !next_query id;
+           W.query w ~qid:!next_query ~kind ~path ~line ~column ~arg ~flag
+         | P.Caret_stack ->
+           Fut.await (match !select with Some t -> Page_select.caret_stack t | None -> Fut.return None) (function
+               | Some (frames, target) -> Fut.await (stack_of ~bundle_file frames target) (fun s -> reply id (P.Stack (Ok s)))
+               | None ->
+                 reply id (P.Stack (Error (if Option.is_none (Page_index.index index) then "no tags" else "not in the pages"))))
+         | P.Bundle_file name -> Fut.await (bundle_file (Jstr.to_string name)) (fun d -> reply id (P.Data d))
+         | P.Packages ->
+           Fut.await list (fun l ->
+               let names = match l with
+                 | Ok (l : Prefetch.list) ->
+                   Array.fold_left (fun acc n ->
+                       if Filename.check_suffix n ".sty" || Filename.check_suffix n ".cls" then Jstr.v n :: acc else acc)
+                     [] l.names
+                 | Error _ -> [] in
+               reply id (P.Names (List.rev names))))
+      | P.Passes mode ->
+        passes_mode := mode;
+        W.bibliography w (mode = P.Bibliography)
+      | P.Run_passes -> set_passes w true
       | P.Editor e ->
         editor_state := e;
         Option.iter (fun (e : P.editor) -> W.cursor w e.selection.path e.offset) e;
         Option.iter Page_select.cursor_moved !select;
         mark ()
       | P.Provided { id; file } ->
-        Option.iter (fun wid -> Hashtbl.remove needs id;
+        Option.iter (fun wid -> Js.Ints.remove needs id;
                       W.provided w wid (Option.map (fun (path, _) -> path, Option.get (text_of path)) file))
-          (Hashtbl.find_opt needs id)
+          (Js.Ints.find_opt needs id)
       | P.Init _ | P.Count_cache -> ()))
     (W.start_worker ~app ~engine ~bundle heard)
 
@@ -233,7 +344,7 @@ let () =
         Fut.await (W.count_cache ()) (function
             | Ok n -> status (Printf.sprintf "cache: %d files" n)
             | Error e -> status ("cache: " ^ Jstr.to_string (Js_error.message e)))
-      | (P.Files _ | P.Editor _ | P.Provided _) as m ->
+      | (P.Files _ | P.Editor _ | P.Provided _ | P.Ask _ | P.Passes _ | P.Run_passes) as m ->
         (match m with P.Files f -> put f | P.Provided { file = Some f; _ } -> put [ f ] | _ -> ());
         match !started with
         | Some (Some handle) -> handle m

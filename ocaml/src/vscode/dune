@@ -12,7 +12,7 @@
 
 (executable
  (name vscode_extension)
- (modules vscode_extension)
+ (modules vscode_extension vscode_texinputs vscode_complete)
  (modes js)
  (libraries brr texpresso_ffi_shared texpresso_shared texpresso_ffi_vscode)
  (js_of_ocaml

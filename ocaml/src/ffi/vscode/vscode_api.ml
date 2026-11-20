@@ -43,6 +43,14 @@ let parse_uri s = call (ns "Uri") "parse" [| str s |]
 let config key = call (call workspace "getConfiguration" [| str "texpresso" |]) "get" [| str key |]
 let config_string key = let v = config key in if truthy v then Jv.to_string v else ""
 let config_bool key = truthy (config key)
+let config_json ~section key =
+  Json_value.of_json (call (call workspace "getConfiguration" [| str section |]) "get" [| str key |])
+let uri_path uri = Jv.to_string (Jv.get uri "path")
+let uri_scheme uri = Jv.to_string (Jv.get uri "scheme")
+let with_path uri path = call uri "with" [| Jv.obj [| "path", str path |] |]
+let parse_json (bytes : Brr.Tarray.uint8) =
+  let text = Jv.to_jstr (call (Jv.new' (Jv.get Jv.global "TextDecoder") [||]) "decode" [| Brr.Tarray.to_jv bytes |]) in
+  Option.value (Json_value.parse text) ~default:Json_value.null
 (* A file of no workspace folder (opened alone, File > Open File): the
    directory of the first such file as its folder, with the files below it;
    one object per directory, as same_folder compares them *)
@@ -54,12 +62,12 @@ let folder_of uri =
   match Jv.to_option Fun.id (call workspace "getWorkspaceFolder" [| uri |]) with
   | Some f -> Some f
   (* (not an unsaved file, nor the version of a file in git, an output...) *)
-  | None when not (List.mem (Jv.to_string (Jv.get uri "scheme")) [ "file"; "vscode-remote"; "vscode-vfs" ]) -> None
+  | None when not (List.exists (String.equal (Jv.to_string (Jv.get uri "scheme"))) [ "file"; "vscode-remote"; "vscode-vfs" ]) -> None
   | None ->
     let key = call uri "toString" [||] in
     let found = ref None in
     ignore (call loose_folders "forEach" [| Jv.callback ~arity:2 (fun f k ->
-        if !found = None && starts_with key (call k "concat" [| str "/" |]) then found := Some f;
+        if Option.is_none !found && starts_with key (call k "concat" [| str "/" |]) then found := Some f;
         Jv.undefined) |]);
     match !found with
     | Some f -> Some f
@@ -105,6 +113,13 @@ let watch folder f =
   List.iter (fun (name, kind) -> ignore (listen w name (fun uri -> f kind uri)))
     [ "onDidCreate", Created; "onDidChange", Changed; "onDidDelete", Deleted ];
   w
+let watch_uri uri ~recursive f =
+  let w = call workspace "createFileSystemWatcher"
+      [| Jv.new' (ns "RelativePattern") [| uri; str (if recursive then "**/*" else "*") |] |] in
+  List.iter (fun (name, kind) -> ignore (listen w name (fun uri -> f kind uri)))
+    [ "onDidCreate", Created; "onDidChange", Changed; "onDidDelete", Deleted ];
+  w
+let on_config f = listen workspace "onDidChangeConfiguration" (fun _ -> f ())
 let dispose d = ignore (call d "dispose" [||])
 
 (* Documents and editors *)
@@ -139,8 +154,106 @@ let symbols_text uri =
       Jv.to_string (Jv.get s "name") ^ (if List.is_empty children then "" else " (" ^ names children ^ ")")) l) in
   Fut.map (function Ok l when Jv.is_some l -> names (Jv.to_list Fun.id l) | _ -> "")
     (await (call (ns "commands") "executeCommand" [| str "vscode.executeDocumentSymbolProvider"; uri |]))
+(* (tests) what VS Code's providers give at a place *)
+let execute name args = await (call (ns "commands") "executeCommand" (Array.of_list (str name :: args)))
+let completion_labels uri p =
+  Fut.map (function
+      | Ok l when Jv.is_some l ->
+        List.map (fun i -> let l = Jv.get i "label" in
+                   Jv.to_string (if Jstr.equal (Jv.typeof l) (Jstr.v "string") then l else Jv.get l "label"))
+          (Jv.to_list Fun.id (Jv.get l "items"))
+      | _ -> [])
+    (execute "vscode.executeCompletionItemProvider" [ uri; position_js p ])
+let definition_targets uri p =
+  Fut.map (function
+      | Ok l when Jv.is_some l ->
+        List.map (fun d ->
+            let target = if Jv.is_some (Jv.get d "targetUri") then Jv.get d "targetUri" else Jv.get d "uri" in
+            let r = if Jv.is_some (Jv.get d "targetRange") then Jv.get d "targetRange" else Jv.get d "range" in
+            uri_key target, (range_of r).start)
+          (Jv.to_list Fun.id l)
+      | _ -> [])
+    (execute "vscode.executeDefinitionProvider" [ uri; position_js p ])
+let hover_texts uri p =
+  Fut.map (function
+      | Ok l when Jv.is_some l ->
+        List.concat_map (fun h ->
+            List.map (fun c -> Jv.to_string (if Jv.is_some (Jv.get c "value") then Jv.get c "value" else c))
+              (Jv.to_list Fun.id (Jv.get h "contents")))
+          (Jv.to_list Fun.id l)
+      | _ -> [])
+    (execute "vscode.executeHoverProvider" [ uri; position_js p ])
+
 let error_message text = ignore (call window "showErrorMessage" [| str text |])
 let open_external uri = ignore_promise (call (Jv.get vscode "env") "openExternal" [| call (ns "Uri") "parse" [| Jv.of_jstr uri |] |])
+
+let quick_pick ~placeholder items =
+  let objs = List.map (fun (label, description, detail) ->
+      Jv.obj [| "label", str label; "description", str description; "detail", str detail |]) items in
+  Fut.map (function
+      | Ok r when Jv.is_some r ->
+        let rec find i = function [] -> None | o :: rest -> if Jv.strict_equal o r then Some i else find (i + 1) rest in
+        find 0 objs
+      | _ -> None)
+    (await (call window "showQuickPick" [| Jv.of_list Fun.id objs; Jv.obj [| "placeHolder", str placeholder; "matchOnDescription", Jv.true' |] |]))
+let info_message text = ignore (call window "showInformationMessage" [| str text |])
+
+(* Languages *)
+type token = Jv.t
+let cancelled t = Jv.is_some t && truthy (Jv.get t "isCancellationRequested")
+type completion_kind = Function | Keyword | Class | Variable | Reference | Text | Module | Snippet
+type completion = { label : Jstr.t; ckind : completion_kind; detail : Jstr.t; sort : Jstr.t; range : range option;
+                    documentation : string option }
+let markdown ?(trusted = false) text =
+  let m = Jv.new' (ns "MarkdownString") [| str text |] in
+  if trusted then Jv.set m "isTrusted" Jv.true';
+  m
+let completion_js c =
+  let kind = match c.ckind with
+    | Function -> "Function" | Keyword -> "Keyword" | Class -> "Class" | Variable -> "Variable"
+    | Reference -> "Reference" | Text -> "Text" | Module -> "Module" | Snippet -> "Snippet" in
+  let item = Jv.new' (ns "CompletionItem") [| Jv.of_jstr c.label; Jv.get (ns "CompletionItemKind") kind |] in
+  Jv.set item "detail" (Jv.of_jstr c.detail);
+  Jv.set item "sortText" (Jv.of_jstr c.sort);
+  Option.iter (fun r -> Jv.set item "range" (range_js r)) c.range;
+  Option.iter (fun d -> Jv.set item "documentation" (markdown d)) c.documentation;
+  item
+let selector language = Jv.obj [| "language", str language |]
+let promise f = Fut.to_promise ~ok:Fun.id (Fut.map Result.ok f)
+let completions ~language ~triggers f =
+  call (ns "languages") "registerCompletionItemProvider"
+    (Array.append
+       [| selector language;
+          Jv.obj [| "provideCompletionItems", Jv.callback ~arity:4 (fun d p token _ ->
+              promise (Fut.map (function
+                  | None -> Jv.undefined
+                  | Some (items, incomplete) ->
+                    Jv.new' (ns "CompletionList") [| Jv.of_list completion_js items; Jv.of_bool incomplete |])
+                  (f d (position_of p) token))) |] |]
+       (Array.of_list (List.map str triggers)))
+type location = { target : uri; at : range }
+let definitions ~language f =
+  call (ns "languages") "registerDefinitionProvider"
+    [| selector language;
+       Jv.obj [| "provideDefinition", Jv.callback ~arity:3 (fun d p token ->
+           promise (Fut.map (Jv.of_list (fun l -> Jv.new' (ns "Location") [| l.target; range_js l.at |]))
+                      (f d (position_of p) token))) |] |]
+let hovers ~language f =
+  call (ns "languages") "registerHoverProvider"
+    [| selector language;
+       Jv.obj [| "provideHover", Jv.callback ~arity:3 (fun d p token ->
+           promise (Fut.map (function
+               | None -> Jv.undefined
+               | Some (text, r) -> Jv.new' (ns "Hover") [| markdown ~trusted:true text; range_js r |])
+               (f d (position_of p) token))) |] |]
+let content_provider ~scheme f =
+  call workspace "registerTextDocumentContentProvider"
+    [| str scheme;
+       Jv.obj [| "provideTextDocumentContent", Jv.callback ~arity:2 (fun uri _ ->
+           promise (Fut.map (function Some t -> Jv.of_jstr t | None -> Jv.undefined) (f uri))) |] |]
+let command_uri name arg =
+  let json = Jv.to_string (call (Jv.get Jv.global "JSON") "stringify" [| Jv.of_list Json_value.to_json [ arg ] |]) in
+  "command:" ^ name ^ "?" ^ Jv.to_string (call Jv.global "encodeURIComponent" [| str json |])
 
 (* Problems *)
 type severity = Error | Warning | Information
@@ -227,9 +340,13 @@ let extension_uri c = Jv.get c "extensionUri"
 let subscribe c d = ignore (call (Jv.get c "subscriptions") "push" [| d |])
 let command_handler name f =
   call (ns "commands") "registerCommand" [| str name; Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |]
+let command_handler_json name f =
+  call (ns "commands") "registerCommand"
+    [| str name; Jv.callback ~arity:1 (fun arg -> f (Json_value.of_json arg); Jv.undefined) |]
 let activate f =
   Jv.set (Jv.get (host_module ()) "exports") "activate" (Jv.callback ~arity:1 (fun c -> f c; Jv.undefined))
 
 type timer = Jv.t
 let set_timeout ms f = call Jv.global "setTimeout" [| Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined); Jv.of_int ms |]
 let clear_timeout t = ignore (call Jv.global "clearTimeout" [| t |])
+let now () = Jv.to_float (call (Jv.get Jv.global "Date") "now" [||])
