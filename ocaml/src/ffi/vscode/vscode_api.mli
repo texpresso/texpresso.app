@@ -37,6 +37,23 @@ val config_string : string -> string
 
 val config_bool : string -> bool
 
+val config_json : section:string -> string -> Json_value.t
+(** A setting of a section (texpresso, latex-workshop...), as it is
+    (undefined if none) *)
+
+val on_config : (unit -> unit) -> disposable
+(** When the settings change *)
+
+val uri_path : uri -> string
+(** Its path (/ separated, from the root; /C:/... on Windows) *)
+
+val uri_scheme : uri -> string
+val with_path : uri -> string -> uri
+(** The same scheme and authority, another path *)
+
+val parse_json : Brr.Tarray.uint8 -> Json_value.t
+(** The JSON of a file (null if it is not) *)
+
 val folder_of : uri -> folder option
 (** Its workspace folder; for a file of none (opened alone), the directory
     of the first such file it is below (None for an unsaved file) *)
@@ -57,6 +74,10 @@ val read_directory : uri -> (string * int) list Fut.t
 type watch = Created | Changed | Deleted
 val watch : folder -> (watch -> uri -> unit) -> disposable
 (** The changes of the files below the folder *)
+
+val watch_uri : uri -> recursive:bool -> (watch -> uri -> unit) -> disposable
+(** The changes of the files of a directory (outside the workspace too),
+    below it with recursive *)
 
 val dispose : disposable -> unit
 val read_file : uri -> Brr.Tarray.uint8 option Fut.t
@@ -107,8 +128,57 @@ val symbols_text : uri -> string Fut.t
 (** The names of the symbols of a document, those nested in each in
     parentheses: "A (b, c), D" (the tests) *)
 
+val completion_labels : uri -> position -> string list Fut.t
+val definition_targets : uri -> position -> (string * position) list Fut.t
+(** (uri_key, start) *)
+
+val hover_texts : uri -> position -> string list Fut.t
+(** (tests) What VS Code's providers give at a place of a document *)
+
 val error_message : string -> unit
 val open_external : Jstr.t -> unit
+
+val quick_pick : placeholder:string -> (string * string * string) list -> int option Fut.t
+(** The index of the item chosen (label, description, detail), if any *)
+
+val info_message : string -> unit
+
+(** {1 Languages} *)
+
+type token
+(** The cancellation of a question of VS Code *)
+
+val cancelled : token -> bool
+
+type completion_kind = Function | Keyword | Class | Variable | Reference | Text | Module | Snippet
+
+type completion = {
+  label : Jstr.t;
+  ckind : completion_kind;
+  detail : Jstr.t;
+  sort : Jstr.t;  (** the order among those matching as well *)
+  range : range option;  (** replaced; None: the word before the cursor *)
+  documentation : string option;  (** markdown *)
+}
+
+val completions :
+  language:string -> triggers:string list ->
+  (document -> position -> token -> (completion list * bool) option Fut.t) -> disposable
+(** A completion provider: the items and whether they are incomplete (asked
+    again as the name is typed) *)
+
+type location = { target : uri; at : range }
+
+val definitions : language:string -> (document -> position -> token -> location list Fut.t) -> disposable
+val hovers : language:string -> (document -> position -> token -> (string * range) option Fut.t) -> disposable
+(** A hover provider: markdown (its command: links trusted) *)
+
+val content_provider : scheme:string -> (uri -> Jstr.t option Fut.t) -> disposable
+(** The texts of the documents of a scheme (read only) *)
+
+val command_uri : string -> Json_value.t -> string
+(** A link running a command with an argument (a value of JSON), for
+    markdown *)
 
 (** {1 Problems} *)
 
@@ -170,6 +240,8 @@ val read_bundle : uri -> (bundle, Jv.Error.t) result Fut.t
 val extension_uri : context -> uri
 val subscribe : context -> disposable -> unit
 val command_handler : string -> (unit -> unit) -> disposable
+val command_handler_json : string -> (Json_value.t -> unit) -> disposable
+(** With its argument (that of command_uri) *)
 
 val activate : (context -> unit) -> unit
 (** The function VS Code calls *)
@@ -179,3 +251,6 @@ val activate : (context -> unit) -> unit
 type timer
 val set_timeout : int -> (unit -> unit) -> timer
 val clear_timeout : timer -> unit
+
+val now : unit -> float
+(** Date.now () *)

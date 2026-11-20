@@ -3,23 +3,105 @@
   "displayName": "TeXpresso",
   "description": "LaTeX compiled as you type, the pages beside the editor (an experiment)",
   "publisher": "texpresso",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "license": "UNLICENSED",
-  "repository": { "type": "git", "url": "https://github.com/texpresso/texpresso.app" },
-  "engines": { "vscode": "^1.100.0" },
-  "categories": ["Programming Languages"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/texpresso/texpresso.app"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
   "browser": "./media/extension.js",
-  "activationEvents": ["onLanguage:latex", "onStartupFinished"],
+  "activationEvents": [
+    "onLanguage:latex",
+    "onStartupFinished"
+  ],
   "contributes": {
-    "commands": [{ "command": "texpresso.preview", "title": "TeXpresso: Show the pages" }],
+    "commands": [
+      {
+        "command": "texpresso.preview",
+        "title": "TeXpresso: Show the pages"
+      },
+      {
+        "command": "texpresso.showStack",
+        "title": "TeXpresso: Show the stack of this place"
+      },
+      {
+        "command": "texpresso.runPasses",
+        "title": "TeXpresso: Run the passes now"
+      },
+      {
+        "command": "texpresso.openPlace",
+        "title": "TeXpresso: Open a place"
+      }
+    ],
     "configuration": {
       "title": "TeXpresso",
       "properties": {
-        "texpresso.testEdit": { "type": "string", "default": "",
-          "description": "Text inserted before \\end{document} once the pages are shown (for tests)" },
-        "texpresso.openOnStart": { "type": "boolean", "default": false,
-          "description": "Show the pages of the open LaTeX file at startup (for tests)" }
+        "texpresso.texinputs": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Directories where the files of the document (`\\input`, `\\usepackage`...) are also looked up, after the folder of the document, as the environment variable `TEXINPUTS`: a list, or a string with entries separated by `:` (`;` on Windows). An empty entry is the place of the distribution: entries before it come first, those after it only for files the distribution does not have (none: as if at the end). `DIR//` searches below `DIR` too. Relative entries are relative to the directory of the main file; `%DIR%`, `%WORKSPACE_FOLDER%`, `${workspaceFolder}` and `~` are replaced. Empty: the `TEXINPUTS` of the `env` of LaTeX Workshop's tools (`latex-workshop.latex.tools`), if any."
+        },
+        "texpresso.passes": {
+          "type": "string",
+          "enum": [
+            "once",
+            "bibliography",
+            "idle"
+          ],
+          "default": "bibliography",
+          "enumDescriptions": [
+            "When the pages open",
+            "Then when the bibliography changes",
+            "Also whenever typing pauses"
+          ],
+          "description": "When the passes at the end of the document (references, citations) run by themselves; \"TeXpresso: Run the passes now\" runs them at any time."
+        },
+        "texpresso.testEdit": {
+          "type": "string",
+          "default": "",
+          "description": "Text inserted before \\end{document} once the pages are shown (for tests)"
+        },
+        "texpresso.openOnStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show the pages of the open LaTeX file at startup (for tests)"
+        }
       }
-    }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "texpresso.openPlace",
+          "when": "false"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "texpresso.showStack",
+          "when": "editorLangId == latex",
+          "group": "navigation@90"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "texpresso.showStack",
+        "key": "ctrl+alt+k",
+        "mac": "cmd+alt+k",
+        "when": "editorTextFocus && editorLangId == latex"
+      }
+    ]
   }
 }

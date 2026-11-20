@@ -16,7 +16,7 @@
 # (ocaml-worker.js, as the view: make -C ../ocaml vscode), the page's
 # scripts (vendor/opentype.module.js, vendor/pdfjs/), and the sources of
 # minted (minted/, vendor/highlight/: the worker asks the page for those it
-# needs).
+# needs), and the usage table of completion (vendor/usage/usage.json).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(dirname "$HERE")
@@ -31,6 +31,9 @@ cp -L "$APP/dxetex-bin-jspi.js" "$APP/dxetex-bin-jspi.wasm" "$OUT/"
 cp -L "$REPO/app/ocaml-worker.js" "$OUT/"
 cp -L "$REPO/app/vendor/opentype.module.js" "$OUT/vendor/"
 cp -rL "$REPO/app/vendor/pdfjs" "$REPO/app/vendor/highlight" "$OUT/vendor/"
+# (the usage of commands, for the order of completion: read by the extension)
+mkdir -p "$OUT/vendor/usage"
+cp -L "$REPO/app/vendor/usage/usage.json" "$OUT/vendor/usage/"
 mkdir -p "$OUT/minted"
 cp -L "$REPO/app/minted/lexers.json" "$REPO/app/minted/styles.json" "$OUT/minted/"
 
