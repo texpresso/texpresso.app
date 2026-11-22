@@ -7,6 +7,24 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The engine's worker not loaded left the app waiting forever.** A
+  report from Edge on Windows: "worker|unknown error|undefined:undefined:
+  undefined". The worker's error was a plain Event, not an ErrorEvent:
+  its script (or a module it imports) did not load, over the network. It
+  was reported, nothing more, the status "⋯" for good. Such an error is
+  now a failure of the engine to load: the status says "The engine did
+  not load. Trying again…", the report has the service worker and the
+  network, and the worker is made again in 15 s or as soon as the browser
+  is online (retry_load). Test: `tests/ab/workerload.mjs` (the first
+  worker made with a missing script; main stays "⋯").
+
+- **Leaving the tab during an edit: "Reading the editor layout isn't
+  allowed during an update".** A report from Firefox: pagehide saves the
+  view of the editor (its first line on screen, lineBlockAtHeight), and
+  the tab was left while CodeMirror was in an update (it runs some
+  handlers synchronously). `Cm.View.read_layout` gives None then: the
+  cursor is saved, with the line saved before.
+
 - **Completion without a history: the run stops at the place asked
   about.** The engines no longer keep the changes of meanings and
   catcodes (input_clock_changes, tag `log-based-completion`). A question
