@@ -14,6 +14,22 @@ needs them, then kept).
   in the outline.
 - XeLaTeX by default; LuaLaTeX when the main file asks for it
   (`% !TEX program = lualatex` in its first lines). minted works.
+- Completion from the engine, as it has the document where the cursor is:
+  the commands defined there, the environments of `\begin{}`, the labels of
+  `\ref{}`, the citations of `\cite{}`, the packages of `\usepackage{}`.
+- Go to Definition (F12) of a command, in the document or in the
+  distribution (read only); hover: what a command or environment does,
+  where it is defined, the documentation of its package.
+- Ctrl-click on the pages, or **TeXpresso: Show the stack of this place**
+  in the editor (Ctrl+Alt+K): the text, the macro calls and the `\input`
+  lines a place of the pages comes from, to go to.
+- The passes at the end of the document (references, citations): when
+  they run by themselves (`texpresso.passes`), or **TeXpresso: Run the
+  passes now**.
+- More directories for the files of the document, as `TEXINPUTS`
+  (`texpresso.texinputs`, or LaTeX Workshop's `TEXINPUTS` in
+  `latex-workshop.latex.tools`): `DIR//` searches below `DIR`, an empty
+  entry is the distribution.
 
 A browser engine with JSPI (WebAssembly's promise integration) is needed:
 recent VS Code, Chrome or Edge.

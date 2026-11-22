@@ -35,6 +35,34 @@ sessions.
   (cut, copy, paste, undo, redo, select all, done by VS Code's editor).
 - The errors and warnings of a run are VS Code's problems; its sections
   and frames the outline (the document's symbols).
+- Completion, Go to Definition and hover (`vscode_complete.ml`, the
+  extension's providers): the extension asks the view (`Ask`, answered by
+  `Reply`), which asks the engine (`tex_query`, the worker's `query`); the
+  reading of the text before the cursor and the ranking are the app's
+  (`shared/latex_complete.ml`, the usage table packed in
+  `media/app/vendor/usage/`), as are the hints of the hover and of the
+  completion's details (`shared/hint_tables.ml`, its tables in
+  `media/app/vendor/hints/`, read through `workspace.fs`). A question about a place the run has passed
+  makes it go back there (log-free completion): its answer may come
+  seconds later; VS Code cancels the question if the text moved on.
+- The stack of a glyph (`Tags.stack`): Ctrl-click on the pages
+  (`Stack_clicked`) or `texpresso.showStack` (the caret's glyph,
+  `Caret_stack`), in a QuickPick; files of the distribution are
+  `texpresso-dist:/NAME` documents (read only, a content provider asking
+  the view for the file of the bundle).
+- The passes at the end of the document: `texpresso.passes` (once,
+  bibliography, idle: as the app's ▾ menu), `texpresso.runPasses`.
+- TEXINPUTS (`vscode_texinputs.ml`): `texpresso.texinputs`, else the
+  `env.TEXINPUTS` of `latex-workshop.latex.tools`; kpathsea's entries (an
+  empty one: the distribution, `//`: below), placeholders of LaTeX
+  Workshop (`%DIR%`, `%WORKSPACE_FOLDER%`), `${workspaceFolder}`, `~`
+  (from the folder's path: a web extension has no environment). The
+  directories are read through `workspace.fs` (desktop VS Code reaches
+  `file:` outside the workspace) and watched; the worker asks for a file
+  (`Need`, with whether the distribution has it: the directories after
+  the empty entry come after the distribution), the extension answers with
+  the path asked for and keeps where it found it (`located`: places,
+  problems, edits of that file).
 - LuaLaTeX when the main file asks for it (`% !TEX program = lualatex` in
   its first lines, as in the app) and the bundle has a LuaTeX format: the
   page is loaded again with that engine (`pack.sh` packs it then; the page
@@ -53,15 +81,19 @@ sessions.
   `vscode_webview.ml`, VS Code's API `vscode_api.ml`.
 - `test.sh`: VS Code and xvfb-run from nixpkgs, the extension in web mode
   (packed with the local app), a document shown, the cursor marked, an
-  edit with an error, the outline, the cache, a click and a double-click
-  on the pages (`click.mjs`, mouse events through DevTools: the caret, the
-  word, the selection marked), a listing of minted, then LuaLaTeX asked
+  edit with an error, the outline, the cache, completion (commands,
+  environments, packages, labels), definitions (of LaTeX, of a package
+  found through LaTeX Workshop's TEXINPUTS), hover, the stack of the caret,
+  the passes, a click, a double-click and a Ctrl-click on the pages
+  (`click.mjs`, mouse events through DevTools: the caret, the word, the
+  selection marked, the stack), a listing of minted, then LuaLaTeX asked
   for (with the
   LuaTeX format of a deployment's build, `build/deploy/formats/`, if
-  there is one); no script from the server.
+  there is one), files created at the end in the folder and in the
+  TEXINPUTS directory; no script from the server.
 
-Not there yet: the bucket allowing any origin deployed
-(`setup`, then a purge of its host's cache).
+The bucket of the bundles allows any origin (`deploy/deploy.sh setup`,
+checked 2026-11-20: `access-control-allow-origin: *`).
 
 ## Releases
 
@@ -70,8 +102,10 @@ Not there yet: the bucket allowing any origin deployed
 
 `release.sh` makes `build/vsix/CHECKOUT/texpresso-VERSION.vsix` (vsce from
 nixpkgs) from a copy with only what the extension needs: `media/`, the
-icon, `LICENSE`, `MARKETPLACE.md` as its README, and `package.json`
-without the settings of the tests. `test.sh` with `VSIX` installs it in
+icon, `LICENSE`, `MARKETPLACE.md` as its README, `CHANGELOG.md` (what
+users see changed: an entry under Unreleased with each change, the version
+of `package.json` raised for a release), and `package.json` without the
+settings of the tests. `test.sh` with `VSIX` installs it in
 VS Code and runs it as users have it (desktop, no development path):
 the TeX Live files then come from the bundle's server, which must allow
 the webview's origin (`vscode-webview://...`: the bucket's CORS `*`,

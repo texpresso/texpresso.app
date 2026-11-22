@@ -96,6 +96,9 @@ type said =
   | Page
   | Done
   | Failed of string
+  | Answer of { qid : int; fields : Jstr.t list option }
+  | Converged
+  | Passes
   | Other
 
 let said data =
@@ -112,6 +115,10 @@ let said data =
     | Some "page" -> Page
     | Some "done" -> Done
     | Some ("error" | "failed") -> Failed (str "message")
+    | Some "answer" ->
+      Answer { qid = Jv.to_int (Jv.get data "qid"); fields = Jv.to_option (Jv.to_list Jv.to_jstr) (Jv.get data "fields") }
+    | Some "converged" -> Converged
+    | Some "passes" -> Passes
     | _ -> Other
 
 let start_worker ~app ~engine ~bundle f =
@@ -149,6 +156,11 @@ let start_worker ~app ~engine ~bundle f =
 let send worker fields = ignore (Jv.call worker "postMessage" [| Jv.obj fields |])
 let send_files w ~version put = send w [| "cmd", Jv.of_string "files"; "put", put; "version", Jv.of_int version |]
 let start w main = send w [| "cmd", Jv.of_string "start"; "id", Jv.of_int 1; "name", Jv.of_jstr main |]
+let query w ~qid ~kind ~path ~line ~column ~arg ~flag =
+  send w [| "cmd", Jv.of_string "query"; "qid", Jv.of_int qid; "kind", Jv.of_int kind; "path", Jv.of_jstr path;
+            "line", Jv.of_int line; "column", Jv.of_int column; "arg", Jv.of_jstr arg; "flag", Jv.of_int flag |]
+let converge w on = send w [| "cmd", Jv.of_string "converge"; "on", Jv.of_bool on |]
+let bibliography w on = send w [| "cmd", Jv.of_string "bibliography"; "on", Jv.of_bool on |]
 let drawn w = send w [| "cmd", Jv.of_string "drawn" |]
 let cursor w path offset = send w [| "cmd", Jv.of_string "cursor"; "path", Jv.of_jstr path; "offset", Jv.of_int offset |]
 let provided w id = function

@@ -40,26 +40,6 @@ let of_vscode doc (p : A.position) =
 let before (a : A.position) (b : A.position) = a.line < b.line || (a.line = b.line && a.character < b.character)
 let show_position (p : A.position) = Printf.sprintf "%d:%d" (p.line + 1) p.character
 
-let show_problems folder (problems : P.problem list) =
-  let files = List.fold_left (fun acc (p : P.problem) ->
-      match p.file, p.line with
-      | Some file, Some line ->
-        let uri = A.join (A.folder_uri folder) (Jstr.to_string file) in
-        let key = A.uri_key uri in
-        let doc = List.find_opt (fun d -> A.uri_key (A.uri d) = key) (A.documents ()) in
-        let line = line - 1 in
-        let text = match doc with Some d when line < A.line_count d -> A.line_text d line | _ -> Jstr.empty in
-        let start, stop = match p.column with
-          | Some c -> let s = A.units_of_bytes text (c - 1) in s, s + 1
-          | None -> 0, Jstr.length text in
-        let d = { A.start = { line; character = start }; stop = { line; character = stop } }, p.message,
-                (match p.severity with "error" -> A.Error | "warning" -> A.Warning | _ -> A.Information) in
-        let others = List.filter (fun (k, _, _) -> k <> key) acc in
-        let mine = match List.find_opt (fun (k, _, _) -> k = key) acc with Some (_, _, l) -> l | None -> [] in
-        (key, uri, mine @ [ d ]) :: others
-      | _ -> acc) [] problems in
-  A.set_diagnostics (Lazy.force diagnostics) (List.rev_map (fun (_, uri, l) -> uri, l) files)
-
 (* The outline of the last run (the sections as TeX ran them); while an
    edit is compiled, the symbols wait for the next one (3 s at most) *)
 let outline : (A.folder option * P.section list) ref = ref (None, [])
@@ -110,55 +90,113 @@ let document_symbols doc =
 
 (* The files of the folder, read as the engine looks them up (the folder
    is not listed): the text of a document open, else the file, if the
-   listing of its directory has it. The listings are kept until a file is
-   created or deleted there; the paths asked for are watched (Files) *)
+   listing of its directory has it; then those of the directories of
+   TEXINPUTS (vscode_texinputs.ml), known to the engine by the path it
+   asked for (located). The listings are kept until a file is created or
+   deleted there; the paths asked for are watched (Files) *)
+module T = Vscode_texinputs
+
 let open_texts folder =
   List.filter_map (fun d -> match A.folder_of (A.uri d) with
       | Some f when A.same_folder f folder -> Some (A.relative (A.uri d), P.Text (A.text d))
       | _ -> None) (A.documents ())
 
-let listings : (string, string list Fut.t) Hashtbl.t = Hashtbl.create 8
-let asked : (string, unit) Hashtbl.t = Hashtbl.create 64
+(* The paths asked for (normal), and those found in a directory of
+   TEXINPUTS: the file there *)
+let asked : bool Js.Strings.t = Js.Strings.create 64 (* (whether the distribution has one of its names) *)
+let located : A.uri Js.Strings.t = Js.Strings.create 16
 
-let dir_uri folder dir = if dir = "" then A.folder_uri folder else A.join (A.folder_uri folder) dir
-let listing folder dir =
-  let uri = dir_uri folder dir in
-  let key = A.uri_key uri in
-  match Hashtbl.find_opt listings key with
-  | Some l -> l
-  | None ->
-    let l = Fut.map (List.filter_map (fun (name, kind) -> if kind land 1 <> 0 then Some name else None))
-        (A.read_directory uri) in
-    Hashtbl.replace listings key l;
-    l
+(* The entries of TEXINPUTS of the pages shown *)
+let texinputs : T.entry list ref = ref [ T.Default ]
 
 (* A path of the folder (not above it), without ./ *)
 let rec normal path =
   if String.starts_with ~prefix:"./" path then normal (String.sub path 2 (String.length path - 2))
-  else if path = "" || path.[0] = '/' || List.mem ".." (String.split_on_char '/' path) then None
+  else if path = "" || path.[0] = '/' || List.exists (String.equal "..") (String.split_on_char '/' path) then None
   else Some path
 
-let provide folder paths =
+(* The file of a path of the engine: in a directory of TEXINPUTS, else in
+   the folder *)
+let uri_of folder path =
+  let s = Jstr.to_string path in
+  match Js.Strings.find_opt located (Option.value (normal s) ~default:s) with
+  | Some u -> u
+  | None -> A.join (A.folder_uri folder) (Option.value (normal s) ~default:s)
+
+(* The path of a document for the engine: of the folder, or a file found in
+   a directory of TEXINPUTS *)
+let path_of folder uri =
+  match A.folder_of uri with
+  | Some f when A.same_folder f folder -> Some (A.relative uri)
+  | _ ->
+    let key = A.uri_key uri in
+    Js.Strings.fold (fun p u acc -> if Option.is_none acc && A.uri_key u = key then Some (Jstr.v p) else acc) located None
+
+let read_uri uri =
+  let key = A.uri_key uri in
+  match List.find_opt (fun d -> A.uri_key (A.uri d) = key) (A.documents ()) with
+  | Some d -> Fut.return (Some (P.Text (A.text d)))
+  | None -> Fut.map (Option.map (fun b -> P.Bytes b)) (A.read_file uri)
+
+(* The first of the paths the engine looks up: in the folder, then in the
+   directories of TEXINPUTS before its default entry (the distribution);
+   after it, if the distribution has none of them (in_bundle) *)
+let provide folder ~in_bundle paths =
   let texts = open_texts folder in
-  let rec go = function
+  let normals = List.filter_map (fun p -> Option.map (fun s -> p, s) (normal (Jstr.to_string p))) paths in
+  List.iter (fun (_, s) -> Js.Strings.replace asked s in_bundle) normals;
+  let rec in_folder = function
     | [] -> Fut.return None
     | p :: rest ->
       match List.find_opt (fun (q, _) -> Jstr.equal q p) texts with
       | Some (_, f) -> Fut.return (Some (p, f))
       | None ->
         match normal (Jstr.to_string p) with
-        | None -> go rest
+        | None -> in_folder rest
         | Some s ->
-          Hashtbl.replace asked s ();
-          let dir, name = match String.rindex_opt s '/' with
-            | Some i -> String.sub s 0 i, String.sub s (i + 1) (String.length s - i - 1)
-            | None -> "", s in
-          Fut.bind (listing folder dir) (fun names ->
-              if not (List.mem name names) then go rest
-              else Fut.bind (A.read_file (A.join (A.folder_uri folder) s)) (function
+          Fut.bind (T.in_dir (A.folder_uri folder) s) (function
+              | None -> in_folder rest
+              | Some uri -> Fut.bind (A.read_file uri) (function
                   | Some b -> Fut.return (Some (p, P.Bytes b))
-                  | None -> go rest)) in
-  go paths
+                  | None -> in_folder rest)) in
+  let rec in_entries = function
+    | [] -> Fut.return None
+    | T.Default :: rest -> if in_bundle then Fut.return None else in_entries rest
+    | (T.Dir _ as e) :: rest ->
+      let rec each = function
+        | [] -> in_entries rest
+        | (p, s) :: others ->
+          Fut.bind (T.find e s) (function
+              | None -> each others
+              | Some uri ->
+                Fut.bind (read_uri uri) (function
+                    | None -> each others
+                    | Some f -> Js.Strings.replace located s uri; Fut.return (Some (p, f)))) in
+      each normals in
+  Fut.bind (in_folder paths) (function
+      | Some found -> Fut.return (Some found)
+      | None -> in_entries !texinputs)
+
+(* The problems of a run, VS Code's *)
+let show_problems folder (problems : P.problem list) =
+  let files = List.fold_left (fun acc (p : P.problem) ->
+      match p.file, p.line with
+      | Some file, Some line ->
+        let uri = uri_of folder file in
+        let key = A.uri_key uri in
+        let doc = List.find_opt (fun d -> A.uri_key (A.uri d) = key) (A.documents ()) in
+        let line = line - 1 in
+        let text = match doc with Some d when line < A.line_count d -> A.line_text d line | _ -> Jstr.empty in
+        let start, stop = match p.column with
+          | Some c -> let s = A.units_of_bytes text (c - 1) in s, s + 1
+          | None -> 0, Jstr.length text in
+        let d = { A.start = { line; character = start }; stop = { line; character = stop } }, p.message,
+                (match p.severity with "error" -> A.Error | "warning" -> A.Warning | _ -> A.Information) in
+        let others = List.filter (fun (k, _, _) -> k <> key) acc in
+        let mine = match List.find_opt (fun (k, _, _) -> k = key) acc with Some (_, _, l) -> l | None -> [] in
+        (key, uri, mine @ [ d ]) :: others
+      | _ -> acc) [] problems in
+  A.set_diagnostics (Lazy.force diagnostics) (List.rev_map (fun (_, uri, l) -> uri, l) files)
 
 (* The page of the webview: its scripts and styles are the extension's;
    the bundle's hosts, read only. The styles of the app's pages, in VS
@@ -245,8 +283,7 @@ let post m = Option.iter (fun p -> A.post p (P.encode_to_view m)) !panel
    while the pages have the focus), else the last one seen, if still
    visible *)
 let last_editor : A.editor option ref = ref None
-let in_folder folder ed =
-  match A.folder_of (A.uri (A.document ed)) with Some f -> A.same_folder f folder | None -> false
+let in_folder folder ed = Option.is_some (path_of folder (A.uri (A.document ed)))
 let current_editor folder =
   (match A.active_editor () with Some ed when in_folder folder ed -> last_editor := Some ed | _ -> ());
   match !last_editor with
@@ -259,14 +296,14 @@ let editor_state folder =
   match current_editor folder with
   | Some ed ->
     let doc = A.document ed in
-    (match A.folder_of (A.uri doc) with
-     | Some f when A.same_folder f folder ->
+    (match path_of folder (A.uri doc) with
+     | Some path ->
        let anchor, head = A.selection ed in
        let a, b = if before head anchor then head, anchor else anchor, head in
-       Some { P.selection = { path = A.relative (A.uri doc); anchor = of_vscode doc anchor; head = of_vscode doc head };
+       Some { P.selection = { path; anchor = of_vscode doc anchor; head = of_vscode doc head };
               offset = A.utf8_length (A.text_to doc head);
               selected = A.text_in doc { start = a; stop = b }; read_only = false }
-     | _ -> None)
+     | None -> None)
   | None -> None
 
 (* The editor of the main file: the active one; while another panel has
@@ -279,6 +316,299 @@ let main_editor () =
     match !last_editor with
     | Some ed when List.memq ed visible -> Some ed
     | _ -> List.find_opt (fun ed -> Filename.check_suffix (A.uri_key (A.uri (A.document ed))) ".tex") visible
+
+(* ----------------------------------------------------------------
+   Questions to the view: to the engine (completion, definitions), the
+   stack of the caret, the files of the distribution *)
+
+let asks : (P.answer option -> unit) Js.Ints.t = Js.Ints.create 8
+let next_ask = ref 0
+let ask question : P.answer option Fut.t =
+  match !panel with
+  | None -> Fut.return None
+  | Some _ ->
+    incr next_ask;
+    let f, set = Fut.create () in
+    Js.Ints.replace asks !next_ask set;
+    post (P.Ask { id = !next_ask; question });
+    f
+let answered id answer = Option.iter (fun set -> Js.Ints.remove asks id; set (Some answer)) (Js.Ints.find_opt asks id)
+let drop_asks () =
+  let waiting = Js.Ints.fold (fun _ set acc -> set :: acc) asks [] in
+  Js.Ints.reset asks;
+  List.iter (fun set -> set None) waiting
+
+(* The folder of the pages shown, the editor of the main file *)
+let shown : A.folder option ref = ref None
+let main_column : A.column option ref = ref None
+let send_editor_now = ref (fun () -> ())
+let note_shown text = Option.iter (fun f -> note f text) !shown
+
+(* The files of the distribution, shown read only: texpresso-dist:/NAME *)
+let dist_scheme = "texpresso-dist"
+let dist_uri name = A.parse_uri (dist_scheme ^ ":/" ^ Jstr.to_string name)
+let dist_text uri =
+  let path = A.uri_path uri in
+  let name = if String.length path > 0 && path.[0] = '/' then String.sub path 1 (String.length path - 1) else path in
+  Fut.map (function Some (P.Data (Some b)) -> Some (Js.decode b) | _ -> None) (ask (P.Bundle_file (Jstr.v name)))
+
+(* A file of the engine, of the folder (or of TEXINPUTS) or of the
+   distribution (bundle://NAME) *)
+let bundle_prefix = "bundle://"
+let engine_uri folder path =
+  let s = Jstr.to_string path in
+  if String.starts_with ~prefix:bundle_prefix s then
+    dist_uri (Jstr.v (String.sub s (String.length bundle_prefix) (String.length s - String.length bundle_prefix)))
+  else uri_of folder path
+
+(* A place of a file shown: line from 1, column in code points (or in
+   bytes) *)
+let show_place ?(bytes = false) uri line column =
+  Fut.await (A.open_document uri) (function
+      | Error _ -> A.error_message ("TeXpresso: cannot open " ^ A.uri_key uri)
+      | Ok d ->
+        Fut.await (A.show ?column:!main_column d) (function
+            | Error _ -> ()
+            | Ok ed ->
+              let l = Int.max 0 (Int.min (line - 1) (A.line_count d - 1)) in
+              let text = A.line_text d l in
+              let p = { A.line = l; character = if bytes then A.units_of_bytes text column else A.units text column } in
+              A.set_selection ed p p;
+              A.reveal ed { start = p; stop = p };
+              note_shown (Printf.sprintf "opened %s:%s" (A.uri_key uri) (show_position p))))
+
+(* The stack of a glyph (Ctrl-click on the pages, texpresso.showStack in
+   the editor): a list of its frames to go to, the one a click goes to
+   marked → *)
+let show_stack ~from folder (r : (P.stack, string) result) =
+  let note folder text = note folder (Printf.sprintf "stack (%s)%s" from text) in
+  match r with
+  | Error reason ->
+    note folder (": " ^ reason);
+    A.info_message ("TeXpresso: no stack here (" ^ reason ^ ")")
+  | Ok { frames = []; _ } -> note folder ": none"; A.info_message "TeXpresso: no stack here"
+  | Ok { frames; target } ->
+    let items = List.mapi (fun i (f : P.frame) ->
+        let arrow = if (match target with Some t -> t = i | None -> false) then "→ " else "" in
+        let where = match f.file with
+          | Some file -> Printf.sprintf "%s:%d:%d" (Jstr.to_string file) f.line (f.column + 1)
+          | None -> "?" in
+        arrow ^ f.kind, where, if f.dist then "the distribution (read only)" else "") frames in
+    note folder (": " ^ String.concat " | " (List.map (fun (k, w, _) -> k ^ " " ^ w) items));
+    let go (f : P.frame) = match f.file with
+      | None -> ()
+      | Some file -> show_place (if f.dist then dist_uri file else uri_of folder file) f.line f.column in
+    if A.config_string "testEdit" <> "" then
+      (* (tests: no list, the innermost frame of the distribution shown) *)
+      Option.iter go (List.find_opt (fun (f : P.frame) -> f.dist && Option.is_some f.file) frames)
+    else
+      Fut.await (A.quick_pick ~placeholder:"The stack of this place: the frame to go to" items)
+        (Option.iter (fun i -> go (List.nth frames i)))
+
+let show_caret_stack () =
+  match !shown with
+  | None -> A.error_message "TeXpresso: show the pages first"
+  | Some folder ->
+    !send_editor_now ();
+    Fut.await (ask P.Caret_stack) (function
+        | Some (P.Stack r) -> show_stack ~from:"caret" folder r
+        | _ -> ())
+
+(* ----------------------------------------------------------------
+   Completion, definitions, hover *)
+
+(* The path of a document for the engine, of the pages shown *)
+let engine_path doc = Option.bind !shown (fun folder -> path_of folder (A.uri doc))
+
+(* The texts of the TeX files read (for the labels), by path *)
+let sources : Jstr.t Js.Strings.t = Js.Strings.create 16
+let labels () =
+  match !shown with
+  | None -> []
+  | Some folder ->
+    let open_ = List.filter_map (fun d ->
+        match path_of folder (A.uri d) with
+        | Some p when Filename.check_suffix (Jstr.to_string p) ".tex" -> Some (Jstr.to_string p, A.text d)
+        | _ -> None) (A.documents ()) in
+    let others = Js.Strings.fold (fun p t acc -> if List.exists (fun (q, _) -> String.equal q p) open_ then acc else (p, t) :: acc) sources [] in
+    List.concat_map (fun (p, t) -> Vscode_complete.labels_of (Jstr.v p) t) (open_ @ others)
+
+(* The packages and classes: of the folder (its top), of the directories
+   of TEXINPUTS (listed again as files come and go), of the distribution *)
+let packages = ref None
+let package_names () =
+  let dist = match !packages with
+    | Some f -> f
+    | None ->
+      let f = Fut.map (function Some (P.Names l) -> l | _ -> []) (ask P.Packages) in
+      if Option.is_some !panel then packages := Some f;
+      f in
+  let dirs = match !shown with
+    | None -> Fut.return []
+    | Some folder ->
+      Fut.map List.concat (Fut.of_list (Fut.return [ A.folder_uri folder ] :: List.map (function
+          | T.Default -> Fut.return []
+          | T.Dir { uri; recursive = false; _ } -> Fut.return [ uri ]
+          | T.Dir { uri; recursive = true; _ } -> T.tree uri) !texinputs)) in
+  Fut.bind dirs (fun dirs ->
+      Fut.bind (Fut.of_list (List.map (fun d -> Fut.map fst (T.listing d)) dirs)) (fun local ->
+          let local = List.concat_map (List.filter (fun n -> Filename.check_suffix n ".sty" || Filename.check_suffix n ".cls")) local in
+          Fut.map (fun dist -> List.map Jstr.v local @ dist) dist))
+
+let usage_table = ref (fun () -> Fut.return Json_value.null)
+
+let now = A.now
+
+(* The control sequence at a character of a line: its start and end *)
+let cs_re = Js.re ~flags:"gu" {|\\(?:[\p{L}@]+|[^\p{L}\s])|}
+let cs_at text character =
+  Array.find_map (fun m ->
+      let start = Brr.Regexp.Result.start_index m in
+      let whole = Option.value (Js.group m 0) ~default:Jstr.empty in
+      if start <= character && character < start + Jstr.length whole then Some (start, start + Jstr.length whole) else None)
+    (Js.match_all cs_re text)
+
+(* The definition of the control sequence at a place, as the engine has it
+   now: its name, and where (bundle://NAME for a file of the distribution;
+   line from 1, column in bytes) or why not *)
+type definition = { name : Jstr.t; defined : (Jstr.t * int * int, Jstr.t) result }
+let definition_at doc (pos : A.position) : definition option Fut.t =
+  match engine_path doc with
+  | None -> Fut.return None
+  | Some path ->
+    let text = A.line_text doc pos.line in
+    let column = A.code_points text pos.character in
+    Fut.map (function
+        | Some (P.Fields (Some fields)) ->
+          let fields = Array.of_list fields in
+          let str i = if i < Array.length fields then fields.(i) else Jstr.empty in
+          let num i = match int_of_string_opt (Jstr.to_string (str i)) with Some n -> n | None -> 0 in
+          if Jstr.is_empty (str 0) then None
+          else Some { name = str 0; defined = (if Jstr.is_empty (str 1) then Error (str 2) else Ok (str 1, num 2, num 3)) }
+        | _ -> None)
+      (ask (P.Query { kind = 3; path; line = pos.line + 1; column; arg = text; flag = 0 }))
+
+let definitions doc pos token =
+  match !shown with
+  | None -> Fut.return []
+  | Some folder ->
+    Fut.bind (definition_at doc pos) (function
+        | Some { name; defined = Ok (path, line, column) } when not (A.cancelled token) ->
+          let uri = engine_uri folder path in
+          Fut.map (function
+              | Error _ -> []
+              | Ok d ->
+                let l = Int.max 0 (Int.min (line - 1) (A.line_count d - 1)) in
+                let text = A.line_text d l in
+                let c = A.units_of_bytes text column in
+                let stop = Int.min (Jstr.length text) (c + Jstr.length name) in
+                [ { A.target = uri; at = { start = { line = l; character = c }; stop = { line = l; character = stop } } } ])
+            (A.open_document uri)
+        | _ -> Fut.return [])
+
+(* Whether the document loads a package at a line of a file, as the engine
+   has it now (LaTeX defines \ver@NAME.sty; flag 2, QUERY_NOW in rmain.c:
+   the run does not go back there) *)
+let package_loaded path line name =
+  let arg = Jstr.concat [ Jstr.v "ver@"; name; Jstr.v ".sty" ] in
+  Fut.map (function Some (P.Fields (Some (first :: _))) -> Ok (Jstr.equal first arg) | _ -> Ok false)
+    (ask (P.Query { kind = 1; path; line; column = 0; arg; flag = 2 }))
+
+(* The environment whose name is at a character of a line: its name, start
+   and end *)
+let environment_re = Js.re ~flags:"g" {|\\(?:begin|end)\{([^{}\s]+)\}|}
+let environment_at text character =
+  Array.find_map (fun m ->
+      let start = Brr.Regexp.Result.start_index m in
+      let whole = Jstr.length (Option.value (Js.group m 0) ~default:Jstr.empty) in
+      let name = Option.value (Js.group m 1) ~default:Jstr.empty in
+      let from = start + whole - Jstr.length name - 1 in
+      if from <= character && character < start + whole - 1 then Some (name, from, start + whole - 1) else None)
+    (Js.match_all environment_re text)
+
+(* The hover of a control sequence or environment: its hint (hint_tables.ml:
+   what it does, its package and documentation), as the app's, where the
+   engine has it defined (a link there) or why not *)
+let hover doc (pos : A.position) token =
+  let text = A.line_text doc pos.line in
+  let range start stop = { A.start = { line = pos.line; character = start }; stop = { line = pos.line; character = stop } } in
+  match !shown, engine_path doc with
+  | Some folder, Some path ->
+    (match environment_at text pos.character, cs_at text pos.character with
+     | Some (env, start, stop), _ ->
+       Fut.bind (ask (P.Query { kind = 2; path; line = pos.line + 1; column = start; arg = env; flag = 2 })) (fun answer ->
+           let where = match answer with
+             | Some (P.Fields (Some fields)) ->
+               let rec find found = function
+                 | name :: _ :: p :: _ :: _ :: rest -> find (if Jstr.equal name env then Some (Hint_tables.defined_in p) else found) rest
+                 | _ -> found in
+               find (Some (Hint_tables.defined_in (Jstr.v "?"))) fields
+             | _ -> None in
+           Fut.map (function
+               | Ok (Some h) when not (A.cancelled token) ->
+                 Option.map (fun md -> md, range start stop) (Vscode_complete.hint_markdown h)
+               | _ -> None)
+             (Hint_tables.hint_for ~kind:"environments" env where))
+     | None, Some (start, stop) ->
+       (* (on the backslash) *)
+       Fut.bind (definition_at doc { pos with character = start + 1 }) (fun def ->
+           let where = match def with
+             | None -> None
+             | Some { defined = Ok (p, _, _); _ } -> Some (Hint_tables.defined_in p)
+             | Some { defined = Error reason; _ } ->
+               let r = Jstr.to_string reason in
+               let has sub = let n = String.length sub in
+                 let rec go i = i + n <= String.length r && (String.sub r i n = sub || go (i + 1)) in go 0 in
+               if has "primitive" then Some { (Hint_tables.defined_in Jstr.empty) with primitive = true }
+               else if has "format" then Some (Hint_tables.defined_in Jstr.empty)
+               else Some { (Hint_tables.defined_in (Jstr.v "?")) with undefined = String.equal r "undefined";
+                                                                     loaded = package_loaded path (pos.line + 1) } in
+           let name = match def with Some d -> d.name | None -> Js.Str.slice text start stop in
+           Fut.map (fun hint ->
+               if A.cancelled token then None
+               else
+                 let hint = match hint with Ok (Some h) -> Vscode_complete.hint_markdown h | _ -> None in
+                 let code = "`" ^ Jstr.to_string name ^ "`" in
+                 let place = match def with
+                   | Some { defined = Ok (p, line, column); _ } ->
+                     let ps = Jstr.to_string p in
+                     let dist = String.starts_with ~prefix:bundle_prefix ps in
+                     let file = if dist then String.sub ps (String.length bundle_prefix) (String.length ps - String.length bundle_prefix) else ps in
+                     let link = A.command_uri "texpresso.openPlace"
+                         (Json_value.obj [ "uri", Json_value.of_string (A.uri_key (engine_uri folder p));
+                                           "line", Json_value.of_int line; "column", Json_value.of_int column ]) in
+                     Some (Printf.sprintf "%s — defined in [%s:%d](%s)" code file line link)
+                   | Some { defined = Error reason; _ } -> Some (Printf.sprintf "%s: %s" code (Jstr.to_string reason))
+                   | None -> None in
+                 match hint, place with
+                 | None, None -> None
+                 | Some h, None -> Some (h, range start stop)
+                 | None, Some p -> Some (p, range start stop)
+                 | Some h, Some p -> Some (h ^ "\n\n---\n\n" ^ p, range start stop))
+             (Hint_tables.hint_for name where))
+     | None, None -> Fut.return None)
+  | _ -> Fut.return None
+
+let complete_env = {
+  Vscode_complete.ask;
+  path = engine_path;
+  labels;
+  packages = package_names;
+  usage = (fun () -> !usage_table ());
+  now = (fun () -> now ());
+}
+
+(* ----------------------------------------------------------------
+   The passes at the end of the document *)
+
+let passes_status = lazy (A.status_item ~command:"texpresso.runPasses")
+let passes_mode () = P.passes_of (A.config_string "passes")
+
+(* ----------------------------------------------------------------
+   The directories of TEXINPUTS of the pages shown, watched *)
+
+let texinputs_watchers = ref []
+let texinputs_source = ref ""
 
 let show_pages context (bundle : A.bundle) =
   match main_editor () with
@@ -296,6 +626,7 @@ let show_pages context (bundle : A.bundle) =
         let media = A.join (A.extension_uri context) "media" in
         let p = A.panel "texpresso.pages" ~title:("TeXpresso: " ^ Jstr.to_string main) ~resources:[ media ] in
         panel := Some p;
+        shown := Some folder;
         let html = page_html ~view:(A.webview_uri p (A.join media "view.js")) ~src:(A.csp_source p)
             ~data:(String.concat " " bundle.origins) in
         A.set_html p html;
@@ -309,29 +640,83 @@ let show_pages context (bundle : A.bundle) =
           engine := e;
           if changed && Option.is_some !panel then begin
             outline_sent ();
+            drop_asks ();
             A.set_html p "";
             A.set_html p html
           end in
         choose ();
-        (* A file asked for created or changed outside the editors: sent *)
+        (* A file read (asked for) sent again when it changes outside the
+           editors *)
+        let send_file path uri =
+          if not (List.exists (fun d -> A.uri_key (A.uri d) = A.uri_key uri) (A.documents ())) then
+            Fut.await (A.read_file uri) (Option.iter (fun b ->
+                if Filename.check_suffix (Jstr.to_string path) ".tex" then Js.Strings.replace sources (Jstr.to_string path) (Js.decode b);
+                outline_sent ();
+                post (P.Files [ path, P.Bytes b ]))) in
         let watcher = A.watch folder (fun kind uri ->
-            if kind <> A.Changed then Hashtbl.remove listings (A.uri_key (A.join uri ".."));
-            let path = A.relative uri and key = A.uri_key uri in
-            if kind <> A.Deleted && Hashtbl.mem asked (Jstr.to_string path)
-               && not (List.exists (fun d -> A.uri_key (A.uri d) = key) (A.documents ())) then
-              Fut.await (A.read_file uri) (Option.iter (fun b -> outline_sent (); post (P.Files [ path, P.Bytes b ])))) in
+            if kind <> A.Changed then T.forget uri;
+            let path = A.relative uri in
+            if kind <> A.Deleted && Js.Strings.mem asked (Jstr.to_string path) then send_file path uri) in
+        (* The directories of TEXINPUTS: a file found there changed, sent;
+           a file created there that was missing, sent *)
+        let main_dir = A.join (A.uri doc) ".." in
+        let watch_texinputs () =
+          List.iter A.dispose !texinputs_watchers;
+          T.reset ();
+          let entries, source, ignored = T.entries ~folder:(A.folder_uri folder) ~main_dir in
+          texinputs := entries;
+          if source <> !texinputs_source || not (List.is_empty ignored) then begin
+            texinputs_source := source;
+            if source <> "" then note ("texinputs (" ^ source ^ "): " ^ T.describe entries);
+            if not (List.is_empty ignored) then note ("texinputs: not understood: " ^ String.concat ", " ignored)
+          end;
+          texinputs_watchers := List.filter_map (function
+              | T.Default -> None
+              | T.Dir { uri = dir; recursive; _ } ->
+                Some (A.watch_uri dir ~recursive (fun kind uri ->
+                    if kind <> A.Changed then T.forget uri;
+                    let key = A.uri_key uri in
+                    let located_as = Js.Strings.fold (fun p u acc -> if A.uri_key u = key then Some p :: acc else acc) located [] in
+                    match kind, located_as with
+                    | A.Changed, _ :: _ -> List.iter (Option.iter (fun p -> send_file (Jstr.v p) uri)) located_as
+                    | A.Created, _ ->
+                      let name = Filename.basename (A.uri_path uri) in
+                      Js.Strings.iter (fun s in_bundle ->
+                          if Filename.basename s = name && not (Js.Strings.mem located s) then
+                            Fut.await (provide folder ~in_bundle [ Jstr.v s ]) (Option.iter (fun (path, f) ->
+                                outline_sent ();
+                                note ("texinputs: " ^ s ^ " found");
+                                post (P.Files [ path, f ]))))
+                        (Js.Strings.copy asked)
+                    | _ -> ()))) entries in
+        watch_texinputs ();
+        let config = A.on_config (fun () ->
+            watch_texinputs ();
+            post (P.Passes (passes_mode ()))) in
         A.on_dispose p (fun () ->
             A.dispose watcher;
-            Hashtbl.reset listings;
-            Hashtbl.reset asked;
+            A.dispose config;
+            List.iter A.dispose !texinputs_watchers;
+            texinputs_watchers := [];
+            texinputs_source := "";
+            T.reset ();
+            Js.Strings.reset asked;
+            Js.Strings.reset located;
+            Js.Strings.reset sources;
+            packages := None;
+            drop_asks ();
             panel := None;
+            shown := None;
             A.set_status (Lazy.force status) None;
+            A.set_status (Lazy.force passes_status) None;
             A.set_diagnostics (Lazy.force diagnostics) []);
         let column = A.column editor in
+        main_column := Some column;
         let send_editor () = post (P.Editor (editor_state folder)) in
-        (* A file of the folder shown, then this *)
+        send_editor_now := send_editor;
+        (* A file of the folder (or of TEXINPUTS) shown, then this *)
         let with_editor file f =
-          Fut.await (A.open_document (A.join (A.folder_uri folder) (Jstr.to_string file))) (function
+          Fut.await (A.open_document (uri_of folder file)) (function
               | Error _ -> ()
               | Ok d ->
                 match List.find_opt (fun ed -> A.same_document (A.document ed) d) (A.visible_editors ()) with
@@ -376,17 +761,57 @@ let show_pages context (bundle : A.bundle) =
             tested := "lualatex";
             insert [ { A.line = 0; character = 0 }, "% !TEX program = lualatex\n" ]
           end else tested := "done" in
+        (* (tests: completion, definitions, hover, the stack of the caret, a
+           file of TEXINPUTS, the passes asked for; then the clicks of
+           test.sh) *)
+        let features () =
+          let uri = A.uri doc in
+          let at line character = { A.line; character } in
+          let has l x = if List.exists (String.equal x) l then x else "no " ^ x in
+          let ( let> ) = Fut.bind in
+          let> l = A.completion_labels uri (at 3 4) in
+          note (Printf.sprintf "complete \\sec: %s (%d)" (has l "section") (List.length l));
+          let> l = A.completion_labels uri (at 2 8) in
+          note (Printf.sprintf "complete \\begin{d: %s" (has l "document"));
+          let> l = A.completion_labels uri (at 1 13) in
+          note (Printf.sprintf "complete \\usepackage{m: %s" (has l "mystyle"));
+          let ref_at = let t = Jstr.to_string (A.line_text doc 4) in
+            let rec find i = if i + 5 > String.length t then 0 else if String.sub t i 5 = {|\ref{|} then i + 6 else find (i + 1) in
+            find 0 in
+          let> l = A.completion_labels uri (at 4 ref_at) in
+          note (Printf.sprintf "complete \\ref{s: %s" (has l "sec:hello"));
+          let> d = A.definition_targets uri (at 3 2) in
+          note ("definition \\section: " ^ String.concat ", " (List.map (fun (k, p) -> k ^ ":" ^ show_position p) d));
+          let> h = A.hover_texts uri (at 3 2) in
+          note ("hover \\section: " ^ String.map (function '\n' -> ' ' | c -> c) (String.concat " " h));
+          let> h = A.hover_texts uri (at 2 9) in
+          note ("hover {document}: " ^ String.map (function '\n' -> ' ' | c -> c) (String.concat " " h));
+          let style_at = let t = Jstr.to_string (A.line_text doc 4) in
+            let rec find i = if i + 10 > String.length t then 0 else if String.sub t i 10 = {|\fromstyle|} then i + 1 else find (i + 1) in
+            find 0 in
+          let> d = A.definition_targets uri (at 4 style_at) in
+          note ("definition \\fromstyle: " ^ String.concat ", " (List.map (fun (k, p) -> k ^ ":" ^ show_position p) d));
+          let> s = ask P.Caret_stack in
+          (match s with Some (P.Stack r) -> show_stack ~from:"caret" folder r | _ -> note "stack (caret): no answer");
+          ignore (A.set_timeout 500 (fun () ->
+              tested := "features done";
+              note "features: done";
+              post P.Run_passes));
+          Fut.return () in
         let test_step text =
           let pages = Option.is_some (Jstr.find_sub ~sub:(Jstr.v "page(s)") (Jstr.v text)) in
           if test <> "" && pages && !tested = "" then begin
             tested := "cursor";
-            let p = { A.line = 2; character = 12 } in
+            let p = { A.line = 3; character = 12 } in
             A.set_selection editor p p
           end else if test <> "" && pages && !tested = "edit" then begin
             tested := "outline";
             Fut.await (A.symbols_text (A.uri doc)) (fun names ->
                 note ("outline: " ^ names);
                 post P.Count_cache)
+          end else if test <> "" && !tested = "outline" && String.starts_with ~prefix:"cache:" text then begin
+            tested := "features";
+            ignore (features ())
           end else if test <> "" && pages && !tested = "minted" then begin
             note ("minted: " ^ text);
             ask_lualatex ()
@@ -399,8 +824,29 @@ let show_pages context (bundle : A.bundle) =
             note "loaded";
             post (P.Init { main; files = open_texts folder; app = Jstr.v (A.webview_uri p media ^ "/app/");
                            bundle = bundle.json; engine = !engine });
+            post (P.Passes (passes_mode ()));
             send_editor ()
-          | P.Need { id; paths } -> Fut.await (provide folder paths) (fun file -> post (P.Provided { id; file }))
+          | P.Need { id; paths; in_bundle } ->
+            Fut.await (provide folder ~in_bundle paths) (fun file ->
+                (match file with
+                 | Some (path, P.Bytes b) when Filename.check_suffix (Jstr.to_string path) ".tex" ->
+                   Js.Strings.replace sources (Jstr.to_string path) (Js.decode b)
+                 | _ -> ());
+                post (P.Provided { id; file }))
+          | P.Reply { id; answer } -> answered id answer
+          | P.Stack_clicked r ->
+            show_stack ~from:"click" folder r;
+            (* (tests: after a click, a double-click and a Ctrl-click on
+               the pages, a listing of minted) *)
+            if test <> "" && !tested = "features done" then begin
+              tested := "minted";
+              insert [ { A.line = 1; character = 0 }, "\\usepackage{minted}\n";
+                       end_document (), "\\begin{minted}{python}\ndef f(x):\n    return x + 1\n\\end{minted}\n" ]
+            end
+          | P.Passes_running on ->
+            note (if on then "passes: running" else "passes: settled");
+            A.set_status (Lazy.force passes_status)
+              (Some (if on then "$(sync~spin) Passes" else "$(sync) Passes"))
           | P.Log { level; text } ->
             A.append_line (Lazy.force output) (if level = "log" then text else level ^ ": " ^ text);
             note ("log: " ^ text)
@@ -424,13 +870,6 @@ let show_pages context (bundle : A.bundle) =
                  tested := "edit";
                  Fut.await (A.insert (A.uri doc) [ end_document (), test ^ "\n" ]) (fun ok ->
                      note ("edit: " ^ string_of_bool ok))
-               end;
-               (* (tests: after a click and a double-click on the pages, a
-                  listing of minted) *)
-               if test <> "" && kind = "selection" && !tested = "outline" then begin
-                 tested := "minted";
-                 insert [ { A.line = 1; character = 0 }, "\\usepackage{minted}\n";
-                          end_document (), "\\begin{minted}{python}\ndef f(x):\n    return x + 1\n\\end{minted}\n" ]
                end
              | None -> ())
           | P.Go_to (file, pos) ->
@@ -468,14 +907,13 @@ let show_pages context (bundle : A.bundle) =
           Option.iter A.clear_timeout !cursor_timer;
           cursor_timer := Some (A.set_timeout 50 send_editor) in
         last_editor := Some editor;
-        A.subscribe context (A.on_selection (fun ed -> if in_folder folder ed then last_editor := Some ed; editor_changed ()));
-        A.subscribe context (A.on_active_editor (fun _ -> editor_changed ()));
+        let on_selection = A.on_selection (fun ed -> if in_folder folder ed then last_editor := Some ed; editor_changed ()) in
+        let on_active = A.on_active_editor (fun _ -> editor_changed ()) in
         (* The texts as they are edited *)
         let timer = ref None and changed = ref [] in
-        A.subscribe context (A.on_change (fun d ->
-            match !panel, A.folder_of (A.uri d) with
-            | Some _, Some f when A.same_folder f folder ->
-              let path = A.relative (A.uri d) in
+        let on_change = A.on_change (fun d ->
+            match !panel, path_of folder (A.uri d) with
+            | Some _, Some path ->
               changed := (path, d) :: List.filter (fun (q, _) -> not (Jstr.equal q path)) !changed;
               Option.iter A.clear_timeout !timer;
               timer := Some (A.set_timeout 50 (fun () ->
@@ -484,7 +922,8 @@ let show_pages context (bundle : A.bundle) =
                   changed := [];
                   outline_sent ();
                   post (P.Files put)))
-            | _ -> ()))
+            | _ -> ()) in
+        A.on_dispose p (fun () -> List.iter A.dispose [ on_selection; on_active; on_change ])
 
 let activate context =
   let bundle = A.read_bundle (A.join (A.extension_uri context) "media/app/bundle.json") in
@@ -496,6 +935,28 @@ let activate context =
   A.subscribe context (A.disposable_of_output (Lazy.force output));
   A.subscribe context (A.document_symbols ~language:"latex" document_symbols);
   A.subscribe context (A.command_handler "texpresso.preview" show);
+  A.subscribe context (A.command_handler "texpresso.showStack" show_caret_stack);
+  A.subscribe context (A.command_handler "texpresso.runPasses" (fun () ->
+      if Option.is_some !panel then post P.Run_passes else A.error_message "TeXpresso: show the pages first"));
+  A.subscribe context (A.command_handler_json "texpresso.openPlace" (fun j ->
+      match Json_value.string (Json_value.field j "uri") with
+      | Some uri ->
+        show_place ~bytes:true (A.parse_uri (Jstr.to_string uri))
+          (Json_value.as_int (Json_value.field j "line")) (Json_value.as_int (Json_value.field j "column"))
+      | None -> ()));
+  A.subscribe context (A.disposable_of_status (Lazy.force passes_status));
+  A.subscribe context (A.content_provider ~scheme:dist_scheme dist_text);
+  A.subscribe context (A.completions ~language:"latex" ~triggers:[ "\\"; "{"; "," ]
+                         (Vscode_complete.provide complete_env));
+  A.subscribe context (A.definitions ~language:"latex" definitions);
+  A.subscribe context (A.hovers ~language:"latex" hover);
+  let usage = lazy (Fut.map (function Some b -> A.parse_json b | None -> Json_value.null)
+                      (A.read_file (A.join (A.extension_uri context) "media/app/vendor/usage/usage.json"))) in
+  usage_table := (fun () -> Lazy.force usage);
+  (* (the tables of the hints, read from the extension's files) *)
+  let hints = A.join (A.extension_uri context) "media/app/vendor/hints" in
+  Hint_tables.set_reader (fun name ->
+      Fut.map (Option.map Js.decode) (A.read_file (A.join hints (Jstr.to_string name))));
   if A.config_bool "openOnStart" then begin
     let rec go () = if Option.is_some (A.active_editor ()) then show () else ignore (A.set_timeout 200 go) in
     go ()
