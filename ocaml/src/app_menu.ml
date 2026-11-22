@@ -57,6 +57,9 @@ let menus () =
       ~submenu:(List.map (fun (id, label, action) -> item label ~action ~hidden:(not (shown id)) ~checked:(pressed id))
                   [ "link-folder", "A folder…", App_folder.link_folder; "link-dropbox", "Dropbox…", App_folder.link_dropbox;
                     "link-github", "GitHub…", (fun () -> ignore (App_github.link_clicked ())) ]);
+    item "Bibliography from Zotero…" ~checked:(App_zotero.linked ()) ~action:(fun () -> ignore (App_zotero.link_clicked ()));
+    item "Update the bibliography from Zotero" ~hidden:(not (App_zotero.linked ()))
+      ~action:(fun () -> ignore (App_zotero.refresh ~force:true ()));
     Menubar.Separator;
     item "Projects…" ~action:App_projects.show;
     item "Open from arXiv…" ~action:App_arxiv.ask;
@@ -167,7 +170,10 @@ let setup () =
                 items = (fun () -> [ item "New file…" ~action:App_files.new_file;
                                      item "New folder…" ~action:App_files.new_folder;
                                      item "Upload files…" ~action:App_files.upload;
-                                     item "Upload a folder…" ~action:App_files.upload_folder ]) } ]);
+                                     item "Upload a folder…" ~action:App_files.upload_folder;
+                                     Menubar.Separator;
+                                     item "Bibliography from Zotero…" ~checked:(App_zotero.linked ())
+                                       ~action:(fun () -> ignore (App_zotero.link_clicked ())) ]) } ]);
   (* (the manual: the ? at the right, with the version) *)
   if Config.has_version () then
     El.set_prop El.Prop.title (Jstr.concat [ v "Manual (TeXpresso "; Config.version (); v ")" ]) (el "help");

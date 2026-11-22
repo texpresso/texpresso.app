@@ -367,7 +367,8 @@ let delete_project id : unit Fut.or_error =
     let* () = done_ tx in
     let* () = set_folder id None in
     let* () = set_outputs id None in
-    set_state ("github:" ^ Jstr.to_string id) None
+    let* () = set_state ("github:" ^ Jstr.to_string id) None in
+    set_state ("zotero:" ^ Jstr.to_string id) None
 
 (* A project brought from the app at its former address (import.html): its
    record, meta and files ((path, bytes)), and its entries of the state
