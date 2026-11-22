@@ -7,6 +7,11 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **After a ligature, the caret was one character off (XeTeX).** In
+  "office" (o, ffi, c, e), a click on c put the caret at the i, and the
+  caret at e showed on the c: the glyphs of a word were matched to its
+  characters in proportion when they were fewer. The engine now gives the
+  character of each glyph (HarfBuzz's cluster).
 - **The engine's worker not loaded left the app waiting forever.** A
   report from Edge on Windows: "worker|unknown error|undefined:undefined:
   undefined". The worker's error was a plain Event, not an ErrorEvent:
