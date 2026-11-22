@@ -140,6 +140,7 @@ module View = struct
     let b = Jv.call v "lineBlockAtHeight" [| Jv.of_float h |] in
     { from = int b "from"; to_ = int b "to"; top = Jv.to_float (Jv.get b "top"); height = Jv.to_float (Jv.get b "height") }
   let document_top (v : t) = Jv.to_float (Jv.get v "documentTop")
+  let read_layout (_ : t) f = try Some (f ()) with Jv.Error _ -> None
   let visible_ranges (v : t) = Jv.to_list (fun r -> int r "from", int r "to") (Jv.get v "visibleRanges")
   let scroll_snapshot (v : t) : Effect.t = Jv.call v "scrollSnapshot" [||]
   let scroll_into_view ?y ?y_margin pos : Effect.t =

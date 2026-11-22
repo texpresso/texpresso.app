@@ -28,9 +28,13 @@ let save_view () =
     let state = Cm.View.state ed in
     let doc = Cm.State.doc state in
     Js.Tbl.replace scrolls path { snapshot = Cm.View.scroll_snapshot ed; doc };
-    let height = (Dom.rect (Cm.View.scroll_dom ed)).top -. Cm.View.document_top ed +. 1. in
-    let block = Cm.View.line_block_at_height ed height in
-    let top = (Cm.Text.line_at doc block.from).number in
+    (* (the first line on screen; during an update, CodeMirror does not
+       let the layout be read: the line saved before) *)
+    let top = match Cm.View.read_layout ed (fun () ->
+        let height = (Dom.rect (Cm.View.scroll_dom ed)).top -. Cm.View.document_top ed +. 1. in
+        (Cm.View.line_block_at_height ed height).from) with
+      | Some from -> (Cm.Text.line_at doc from).number
+      | None -> match view_of path with Some w -> w.top | None -> 1 in
     let head = Cm.Selection.head (Cm.Selection.main (Cm.State.selection state)) in
     if not (match view_of path with Some w -> w.top = top && w.head = head | None -> false) then begin
       let fresh = List.filter (fun (p, _) -> has_file p) (views ()) in

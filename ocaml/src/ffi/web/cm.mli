@@ -201,6 +201,12 @@ module View : sig
   val line_block_at_height : t -> float -> block
   val document_top : t -> float
 
+  val read_layout : t -> (unit -> 'a) -> 'a option
+  (** [f ()], reading the layout of the view ([document_top],
+      [line_block_at_height]...), or [None] when CodeMirror refuses it
+      ("Reading the editor layout isn't allowed during an update": a
+      handler run synchronously by an update, such as pagehide) *)
+
   val visible_ranges : t -> (int * int) list
   (** [view.visibleRanges]: from, to. *)
 

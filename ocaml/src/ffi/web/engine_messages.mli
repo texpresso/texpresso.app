@@ -187,8 +187,10 @@ module Page : sig
   (** [worker.onmessage]: f of each message (not of those that are not
       objects), as it came (for the console) and decoded. *)
 
-  (** An uncaught error of the worker (an ErrorEvent). *)
+  (** An uncaught error of the worker (an ErrorEvent), or its script not
+      loaded (a plain Event: no message nor place). *)
   type error = {
+    not_loaded : bool;  (** the script of the worker did not load *)
     message : Jstr.t;  (** "" if none *)
     stack : Jstr.t;  (** of its error if any, else "filename:lineno:colno" *)
     event : raw;  (** the event, for the console *)

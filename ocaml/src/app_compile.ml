@@ -456,6 +456,7 @@ let load_retry_ms = 15000.
 let load_retry = Timer.create ()
 let online : Ev.void = Ev.Type.void (v "online")
 let retry_load () =
+  Timer.cancel load_retry;
   let listener = ref None in
   let again () =
     Timer.cancel load_retry;
@@ -595,7 +596,18 @@ let start_worker () =
   P.on_error w (fun e ->
       (* This catches errors that bypass the worker's own handler *)
       Console.error [ v "🛑 Uncaught worker error:"; e.message; e.event ];
-      report_crash "worker" e.message e.stack);
+      if e.not_loaded then begin
+        (* Its script, or a module it imports, did not load (the network,
+           the service worker): as a failure to load the engine (the
+           browser says no more) *)
+        set_status "error" (v "The engine did not load. Trying again…");
+        let controlled = Dom_more.service_worker_controlled () in
+        report_crash "load" (v "the worker's script did not load") (Jstr.concat [
+            v "service worker: "; v (if controlled then "yes" else "no");
+            v ", online: "; v (if Navigator.online G.navigator then "true" else "false") ]);
+        retry_load ()
+      end else
+        report_crash "worker" e.message e.stack);
   flush_edits ();
   Js_set.clear pending_put;
   Js_set.clear pending_remove;
