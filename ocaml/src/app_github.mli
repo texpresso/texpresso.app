@@ -15,4 +15,9 @@ val start : Brr.Json.t -> unit
 val link_clicked : unit -> unit Fut.or_error
 (** Sync with a repository of GitHub (the button, the menu). *)
 
+val ask_dialog : Brr.El.t -> (unit -> 'a Fut.or_error) -> (unit -> unit) -> 'a option Fut.t
+(** [ask_dialog dialog check init]: a dialog whose OK runs check (its
+    value closes the dialog; an error is shown in it, the dialog stays),
+    init run as it opens: the value, or None if cancelled (Zotero too) *)
+
 val setup : unit -> unit

@@ -137,6 +137,7 @@ let main () : unit Fut.or_error =
   (* A folder on disk, Dropbox; a GitHub repository *)
   App_folder.setup ();
   App_github.setup ();
+  App_zotero.setup ();
   (* The links of the project restored; the main file, the run button *)
   let* () = App_start.links () in
   ok ()
