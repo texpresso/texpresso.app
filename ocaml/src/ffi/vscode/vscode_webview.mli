@@ -33,6 +33,10 @@ type said =
   | Page
   | Done
   | Failed of string
+  | Answer of { qid : int; fields : Jstr.t list option }
+  (** the answer to {!query} (None: no engine to ask, or the run ended) *)
+  | Converged  (** the passes at the end of the document settled *)
+  | Passes  (** they run again: the bibliography changed *)
   | Other
 
 val start_worker : app:string -> engine:string -> bundle:Jv.t -> (said -> unit) ->
@@ -48,6 +52,17 @@ val send_files : worker -> version:int -> Jv.t -> unit
 
 val start : worker -> Jstr.t -> unit
 (** A run of the main file *)
+
+val query : worker -> qid:int -> kind:int -> path:Jstr.t -> line:int -> column:int -> arg:Jstr.t -> flag:int -> unit
+(** A question to the engine about a place (tex_query in rmain.c, see
+    worker.ml), answered by [Answer] (maybe later: the run goes to the
+    place) *)
+
+val converge : worker -> bool -> unit
+(** The passes at the end of the document on (until they settle) or off *)
+
+val bibliography : worker -> bool -> unit
+(** Whether the passes turn on by themselves when the bibliography changes *)
 
 val drawn : worker -> unit
 val cursor : worker -> Jstr.t -> int -> unit

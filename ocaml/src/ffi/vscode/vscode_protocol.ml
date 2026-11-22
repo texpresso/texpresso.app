@@ -22,6 +22,36 @@ type editor = { selection : selection; offset : int; selected : Jstr.t; read_onl
 (* A file of the folder: the text of a document, or the contents of another *)
 type file = Text of Jstr.t | Bytes of Brr.Tarray.uint8
 
+(* A frame of the stack of a glyph (Tags.stack): its kind (text, the glyph
+   itself; macro, a call it was made in; input, a place reading the file of
+   the calls), its file (of the folder, as the engine has it, or of the
+   distribution: dist), line from 1, column in code points from 0; file
+   None: not known *)
+type frame = { kind : string; file : Jstr.t option; dist : bool; line : int; column : int }
+
+(* The frames, innermost first, and the one a click on the glyph goes to *)
+type stack = { frames : frame list; target : int option }
+
+(* A question of the extension to the view *)
+type question =
+  | Query of { kind : int; path : Jstr.t; line : int; column : int; arg : Jstr.t; flag : int }
+  (* to the engine (tex_query in engine/src/rmain.c, worker.ml): kind 0
+     complete, 1 prefix, 2 environments, 3 definition *)
+  | Caret_stack (* the stack of the glyph of the caret of the editor *)
+  | Bundle_file of Jstr.t (* a file of the distribution *)
+  | Packages (* the names of the packages and classes of the distribution *)
+
+type answer =
+  | Fields of Jstr.t list option (* None: no engine *)
+  | Stack of (stack, string) result (* Error: why none *)
+  | Data of Brr.Tarray.uint8 option
+  | Names of Jstr.t list
+
+(* When the passes at the end of the document run by themselves (the
+   setting texpresso.passes): once, then when the bibliography changes, or
+   whenever typing pauses too *)
+type passes = Once | Bibliography | Idle
+
 type to_view =
   | Init of { main : Jstr.t; files : (Jstr.t * file) list; app : Jstr.t; bundle : Jv.t; engine : string }
   (* app: the address of media/app/ in the webview; bundle: that of the
@@ -30,6 +60,9 @@ type to_view =
   | Editor of editor option (* None: no file of the folder shown *)
   | Count_cache (* (tests) how many files are kept: told as a status *)
   | Provided of { id : int; file : (Jstr.t * file) option } (* the answer to Need *)
+  | Ask of { id : int; question : question } (* answered by Reply *)
+  | Passes of passes
+  | Run_passes (* the passes now *)
 
 type to_extension =
   | Loaded
@@ -46,10 +79,14 @@ type to_extension =
   | Edit of action
   | Focus
   | Open_uri of Jstr.t
-  | Need of { id : int; paths : Jstr.t list }
+  | Need of { id : int; paths : Jstr.t list; in_bundle : bool }
   (* a file of the folder the engine looks up: the first of the paths
      there, if any (the folder is not listed: its files are read as they
-     are needed) *)
+     are needed); in_bundle: the distribution has one of them (it comes
+     before the directories of TEXINPUTS after its default entry) *)
+  | Reply of { id : int; answer : answer }
+  | Stack_clicked of (stack, string) result (* Ctrl-click on the pages *)
+  | Passes_running of bool
 
 (* ---------------------------------------------------------------- *)
 
@@ -77,6 +114,47 @@ let files_of o =
   List.map (fun k -> Jv.to_jstr k, file_of (Jv.get o (Jv.to_string k)))
     (Jv.to_list Fun.id (Jv.call (Jv.get Jv.global "Object") "keys" [| o |]))
 
+let frame_js (f : frame) =
+  obj [| "kind", str f.kind; "file", Jv.of_option ~none:Jv.null jstr f.file; "dist", Jv.of_bool f.dist;
+         "line", int f.line; "column", int f.column |]
+let frame_of o : frame =
+  { kind = get_str o "kind"; file = opt Jv.to_jstr o "file"; dist = Jv.to_bool (Jv.get o "dist");
+    line = get_int o "line"; column = get_int o "column" }
+let stack_js = function
+  | Ok s -> obj [| "frames", list frame_js s.frames; "target", Jv.of_option ~none:Jv.null int s.target |]
+  | Error reason -> obj [| "reason", str reason |]
+let stack_of o =
+  match opt Jv.to_string o "reason" with
+  | Some r -> Error r
+  | None -> Ok { frames = to_list frame_of o "frames"; target = opt Jv.to_int o "target" }
+let question_js = function
+  | Query q -> obj [| "q", str "query"; "kind", int q.kind; "path", jstr q.path; "line", int q.line;
+                      "column", int q.column; "arg", jstr q.arg; "flag", int q.flag |]
+  | Caret_stack -> obj [| "q", str "caretStack" |]
+  | Bundle_file name -> obj [| "q", str "bundleFile"; "name", jstr name |]
+  | Packages -> obj [| "q", str "packages" |]
+let question_of o =
+  match get_str o "q" with
+  | "query" -> Some (Query { kind = get_int o "kind"; path = get_jstr o "path"; line = get_int o "line";
+                             column = get_int o "column"; arg = get_jstr o "arg"; flag = get_int o "flag" })
+  | "caretStack" -> Some Caret_stack
+  | "bundleFile" -> Some (Bundle_file (get_jstr o "name"))
+  | "packages" -> Some Packages
+  | _ -> None
+let answer_js = function
+  | Fields f -> obj [| "a", str "fields"; "fields", Jv.of_option ~none:Jv.null (list jstr) f |]
+  | Stack s -> obj [| "a", str "stack"; "stack", stack_js s |]
+  | Data d -> obj [| "a", str "data"; "data", Jv.of_option ~none:Jv.null Brr.Tarray.to_jv d |]
+  | Names l -> obj [| "a", str "names"; "names", list jstr l |]
+let answer_of o =
+  match get_str o "a" with
+  | "fields" -> Fields (opt (Jv.to_list Jv.to_jstr) o "fields")
+  | "stack" -> Stack (stack_of (Jv.get o "stack"))
+  | "data" -> Data (opt Brr.Tarray.of_jv o "data")
+  | _ -> Names (to_list Jv.to_jstr o "names")
+let passes_name = function Once -> "once" | Bibliography -> "bibliography" | Idle -> "idle"
+let passes_of = function "once" -> Once | "idle" -> Idle | _ -> Bibliography
+
 let selection_js (s : selection) = obj [| "path", jstr s.path; "anchor", pos_js s.anchor; "head", pos_js s.head |]
 let selection_of o : selection = { path = get_jstr o "path"; anchor = pos_of (Jv.get o "anchor"); head = pos_of (Jv.get o "head") }
 
@@ -92,6 +170,9 @@ let encode_to_view = function
   | Provided { id; file = None } -> obj [| "type", str "provided"; "id", int id |]
   | Provided { id; file = Some (path, f) } ->
     obj [| "type", str "provided"; "id", int id; "path", jstr path; "file", file_js f |]
+  | Ask { id; question } -> obj [| "type", str "ask"; "id", int id; "question", question_js question |]
+  | Passes p -> obj [| "type", str "passes"; "mode", str (passes_name p) |]
+  | Run_passes -> obj [| "type", str "runPasses" |]
 
 let decode_to_view m =
   match get_str m "type" with
@@ -108,6 +189,9 @@ let decode_to_view m =
   | "provided" ->
     Some (Provided { id = get_int m "id";
                      file = Option.map (fun path -> path, file_of (Jv.get m "file")) (opt Jv.to_jstr m "path") })
+  | "ask" -> Option.map (fun question -> Ask { id = get_int m "id"; question }) (question_of (Jv.get m "question"))
+  | "passes" -> Some (Passes (passes_of (get_str m "mode")))
+  | "runPasses" -> Some Run_passes
   | _ -> None
   | exception Jv.Error _ -> None
 
@@ -145,7 +229,11 @@ let encode_to_extension = function
   | Edit a -> obj [| "type", str "edit"; "action", str (action_name a) |]
   | Focus -> obj [| "type", str "focus" |]
   | Open_uri uri -> obj [| "type", str "openUri"; "uri", jstr uri |]
-  | Need { id; paths } -> obj [| "type", str "need"; "id", int id; "paths", list jstr paths |]
+  | Need { id; paths; in_bundle } ->
+    obj [| "type", str "need"; "id", int id; "paths", list jstr paths; "inBundle", Jv.of_bool in_bundle |]
+  | Reply { id; answer } -> obj [| "type", str "reply"; "id", int id; "answer", answer_js answer |]
+  | Stack_clicked s -> obj [| "type", str "stackClicked"; "stack", stack_js s |]
+  | Passes_running on -> obj [| "type", str "passesRunning"; "on", Jv.of_bool on |]
 
 let decode_to_extension m =
   match get_str m "type" with
@@ -162,7 +250,11 @@ let decode_to_extension m =
                    anchor = (match opt pos_of m "anchor" with Some p -> Place p | None -> Editor);
                    head = pos_of (Jv.get m "head"); by = by_of (get_str m "by") })
   | "openFile" -> Some (Open_file (get_jstr m "file"))
-  | "need" -> Some (Need { id = get_int m "id"; paths = to_list Jv.to_jstr m "paths" })
+  | "need" -> Some (Need { id = get_int m "id"; paths = to_list Jv.to_jstr m "paths";
+                           in_bundle = Jv.to_bool (Jv.get m "inBundle") })
+  | "reply" -> Some (Reply { id = get_int m "id"; answer = answer_of (Jv.get m "answer") })
+  | "stackClicked" -> Some (Stack_clicked (stack_of (Jv.get m "stack")))
+  | "passesRunning" -> Some (Passes_running (Jv.to_bool (Jv.get m "on")))
   | "replaceSelection" ->
     Some (Replace_selection (get_jstr m "text", if get_str m "kind" = "cut" then `Cut else `Paste))
   | "edit" -> Option.map (fun a -> Edit a) (action_of (get_str m "action"))

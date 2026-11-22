@@ -3,150 +3,17 @@
 
    (A port of ui/complete.js.) *)
 
-let v = Jstr.v
 let guard = Fut_result.guard
 let ( let* ) = Fut_result.( let* )
 let ok = Fut_result.ok
 let text = Json_value.text
-let opt' o k = if Json_value.is_none o then Json_value.undefined else Json_value.get' o k
-let opt = Json_value.field
+open Latex_complete
 
-
-(* The commands whose arguments are completed, by kind *)
-let arguments = [
-  "environment", [ "begin"; "end" ];
-  "package", [ "usepackage"; "RequirePackage" ];
-  "class", [ "documentclass"; "LoadClass" ];
-  "label", [ "ref"; "eqref"; "pageref"; "cref"; "Cref"; "cpageref"; "Cpageref"; "autoref"; "Autoref";
-             "nameref"; "vref"; "Vref"; "labelcref"; "crefrange" ];
-  "citation", [ "cite"; "citep"; "citet"; "citealt"; "citealp"; "citeauthor"; "citeyear"; "nocite";
-                "Cite"; "Citep"; "Citet"; "parencite"; "textcite"; "autocite"; "footcite" ];
-]
-let kind_of command = List.find_map (fun (kind, names) -> if List.exists (String.equal command) names then Some kind else None) arguments
-
-(* UTF-16 units of a string *)
-let code = Js.Str.code_at
-let is_delimiter c = c = Char.code '{' || c = Char.code '}' || c = Char.code ',' || c = Char.code '\\' || c = Char.code '%'
-let is_letter c = (c >= Char.code 'a' && c <= Char.code 'z') || (c >= Char.code 'A' && c <= Char.code 'Z')
-
-type argument = { kind : string; command : Jstr.t; start : int }
-
-(* The argument of a command of [arguments] before column col of the line
-   (start: the name being typed, after the brace or the comma of a list) *)
-let argument_context text col =
-  let i = ref col in
-  while !i > 0 && not (is_delimiter (code text (!i - 1))) && col - !i < 200 do decr i done;
-  let start = ref !i in
-  while !start < col && (code text !start = Char.code ' ' || code text !start = Char.code '\t') do incr start done;
-  let j = ref !i in
-  (* the elements before, in a list *)
-  while code text (!j - 1) = Char.code ',' do
-    decr j;
-    while !j > 0 && not (is_delimiter (code text (!j - 1))) do decr j done
-  done;
-  if code text (!j - 1) <> Char.code '{' then None
-  else begin
-    decr j;
-    (* the options, the star *)
-    let continue = ref true in
-    while !continue && code text (!j - 1) = Char.code ']' do
-      let open_ = Js.last_index_of ~from:(!j - 1) text (v "[") in
-      if open_ < 0 then continue := false else j := open_
-    done;
-    if code text (!j - 1) = Char.code '*' then decr j;
-    let end_ = !j in
-    while !j > 0 && is_letter (code text (!j - 1)) do decr j done;
-    if code text (!j - 1) <> Char.code '\\' then None
-    else
-      let command = Js.Str.slice text !j end_ in
-      Option.map (fun kind -> { kind; command; start = !start }) (kind_of (Jstr.to_string command))
-  end
-
-let index = Brr.Regexp.Result.start_index
-let whole m = Option.value (Js.group m 0) ~default:Jstr.empty
-let set_last_index = Brr.Regexp.set_last_index
-
-(* The matches of a regular expression (flag g) from offset from, while f
-   says to go on *)
-let rec scan re s f =
-  match Js.exec re s with
-  | Some m -> if f m then scan re s f
-  | None -> ()
-
-(* The environment open at offset end of text (of the \begin{NAME} and
-   \end{NAME} before it, out of the comments) *)
-let open_environment text end_ =
-  let stack = ref [] in
-  let re = Js.re ~flags:"g" {|%[^\n]*|\\\\|\\(begin|end)\{([^}\n]*)\}|} in
-  set_last_index re 0;
-  scan re text (fun m ->
-      if index m >= end_ then false
-      else begin
-        (match Js.group m 1 with
-         | Some kind when index m + Js.Str.length (whole m) <= end_ ->
-           if Js.Str.equal kind (v "begin") then stack := Option.get (Js.group m 2) :: !stack
-           else (match !stack with _ :: rest -> stack := rest | [] -> ())
-         | _ -> ());
-        true
-      end);
-  match !stack with top :: _ -> Some top | [] -> None
-
-let base path = Jstr.slice ~start:(Js.last_index_of path (v "/") + 1) path
-
-(* An item of an answer: groups of 5 fields (name, kind, path, line, text) *)
-type item = { name : Jstr.t; ikind : Jstr.t; path : Jstr.t; line : float; itext : Jstr.t }
-
-let items ?(from = 0) fields =
-  let rec skip i l = if i = 0 then l else match l with [] -> [] | _ :: l -> skip (i - 1) l in
-  let rec go acc = function
-    | name :: ikind :: path :: line :: itext :: rest ->
-      go ({ name; ikind; path; line = Js.number line; itext } :: acc) rest
-    | _ -> List.rev acc in
-  go [] (skip from fields)
+let v = Jstr.v
 
 (* Where an item is defined, for its hint *)
 let where_of it =
   Some { (Hints.defined_in it.path) with primitive = Jstr.equal it.ikind (v "primitive") }
-
-let bundle_re = Js.re {|^bundle:\/\/|}
-
-(* Where an item is defined, for its detail: "file.tex:12", "format" *)
-let place it =
-  if not (Jstr.is_empty it.path) then Jstr.concat [ base (Js.replace bundle_re ~by:"" it.path); v ":"; v (Js.num_str it.line) ]
-  else if Jstr.equal it.ikind (v "macro") then v "format"
-  else Jstr.empty
-
-(* The groups of a macro's text at the top level ({1.2}{3}{Title}...) *)
-let groups t =
-  let n = Js.Str.length t and out = ref [] and i = ref 0 in
-  let scan = { Latex_scan.code = code t; length = n } in
-  while !i < n do
-    if code t !i = Char.code '{' then begin
-      let j = match Latex_scan.group_end ~comments:false scan !i ~open_:'{' ~close:'}' with
-        | Some e -> e - 1 | None -> n in
-      out := Js.replace (Js.re ~flags:"g" "[{}]") ~by:"" (Js.Str.slice t (!i + 1) j) :: !out;
-      i := j
-    end;
-    incr i
-  done;
-  List.rev !out
-
-(* The detail of a label (its number and page) or a citation (its text),
-   from the macro \r@NAME or \b@KEY *)
-let label_detail kind t =
-  let g = groups t in
-  let nth i = match List.nth_opt g i with Some s -> s | None -> Jstr.empty in
-  if kind = "label" then
-    Jstr.concat [ v "label "; (if Jstr.is_empty (nth 0) then v "?" else nth 0);
-                  (if Jstr.is_empty (nth 1) then Jstr.empty else Jstr.append (v ", page ") (nth 1));
-                  (if Jstr.is_empty (nth 2) then Jstr.empty else Jstr.append (v ", ") (nth 2)) ]
-  else
-    let joined = Jstr.concat ~sep:(v " ") (List.filter (fun s -> not (Jstr.is_empty s)) g) in
-    Jstr.append (v "citation ") (if Jstr.is_empty joined then t else joined)
-
-let types kind = match Jstr.to_string kind with
-  | "macro" -> "function" | "primitive" -> "keyword" | _ -> "keyword"
-let max_options = 5000 (* (as the engine: more were left out) *)
 
 (* How often documents use each package, class, environment and command
    (vendor/usage/usage.json, from a sample of arXiv): the options are ranked
@@ -163,112 +30,9 @@ let usage = Hints.shared (fun () ->
              Fut.map (Result.map Json_value.of_json) (Brr_io.Fetch.Body.json (Brr_io.Fetch.Response.as_body r))
            else ok Json_value.null)))
 
-(* Whether offset pos of text is in math: in $…$, \[…\], \(…\), a math
-   environment, out of \text{…} and the like (as vendor/usage/build.sh
-   counts them), read from the start of the paragraph (math has no blank
-   line) *)
-let math_environments =
-  List.concat_map (fun e -> [ e; e ^ "*" ])
-    [ "equation"; "align"; "gather"; "multline"; "flalign"; "alignat"; "eqnarray"; "math"; "displaymath"; "dmath"; "IEEEeqnarray" ]
-let text_argument = [ "text"; "textrm"; "textbf"; "textit"; "textsf"; "texttt"; "textup"; "textnormal"; "mbox";
-                      "hbox"; "intertext"; "shortintertext"; "tag" ]
-
-type frame = { mode : [ `Text | `Math ]; depth : int; delimiter : Jstr.t option }
-
-let in_math t pos =
-  let blank = ref 0 in
-  Array.iter (fun m -> blank := index m)
-    (Js.match_all (Js.re ~flags:"g" {|\n[ \t]*\n|}) (Js.Str.slice t 0 pos));
-  let stack = ref [ { mode = `Text; depth = -1; delimiter = None } ] in
-  let depth = ref 0 and pending = ref None in
-  let re = Js.re ~flags:"g" {|%[^\n]*|\\(?:(begin|end)\s*\{([^{}\s]*)\}|([A-Za-z]+)|([^]))|(\$\$?)|([{}])|} in
-  set_last_index re !blank;
-  let push f = stack := f :: !stack and pop () = match !stack with _ :: rest -> stack := rest | [] -> () in
-  let is m i s = match Js.group m i with Some x -> Js.Str.equal x (v s) | None -> false in
-  scan re t (fun m ->
-      if index m + Js.Str.length (whole m) > pos then false
-      else begin
-        let top = List.hd !stack in
-        let mode = top.mode in
-        let closes s = match top.delimiter with Some d -> Js.Str.equal d s | None -> false in
-        if is m 6 "{" then begin
-          incr depth;
-          Option.iter (fun p -> push { mode = p; depth = !depth; delimiter = None }) !pending
-        end else if is m 6 "}" then begin
-          if List.length !stack > 1 && top.depth = !depth then pop ();
-          decr depth
-        end;
-        pending := None;
-        let env () = Option.value (Js.group m 2) ~default:(v "undefined") in
-        if is m 1 "begin" then begin
-          if List.exists (String.equal (Jstr.to_string (env ()))) math_environments && mode = `Text then
-            push { mode = `Math; depth = -1; delimiter = Some (Jstr.append (v "env:") (env ())) }
-        end else if is m 1 "end" then begin
-          if closes (Jstr.append (v "env:") (env ())) then pop ()
-        end else begin
-          match Js.group m 3, Js.group m 4, Js.group m 5 with
-          | Some cs, _, _ ->
-            let cs = Jstr.to_string cs in
-            if List.exists (String.equal cs) text_argument && mode = `Math then pending := Some `Text
-            else if cs = "ensuremath" && mode = `Text then pending := Some `Math
-          | None, Some symbol, _ when is m 4 "(" || is m 4 "[" -> push { mode = `Math; depth = -1; delimiter = Some symbol }
-          | None, Some _, _ when is m 4 ")" || is m 4 "]" ->
-            if closes (v (if is m 4 ")" then "(" else "[")) then pop ()
-          | None, _, Some dollar ->
-            if closes dollar then pop ()
-            else if mode = `Text then push { mode = `Math; depth = -1; delimiter = Some dollar }
-          | _ -> ()
-        end;
-        true
-      end);
-  (List.hd !stack).mode = `Math
-
-(* The command before offset end of text at its level of braces, in the
-   same math or text (as vendor/usage/build.sh reads it): a name,
-   begin{ENV}, end{ENV} or None *)
-let previous_command t end_ =
-  let re = Js.re ~flags:"g" {|%[^\n]*|\\(?:(begin|end)\s*\{([^{}\s]*)\}|([A-Za-z]+)|([()[\]])|[^])|([{}])|\$|} in
-  set_last_index re (Int.max 0 (end_ - 4000));
-  let depth = ref 0 in
-  let last = Js.Ints.create 16 in
-  Js.Ints.replace last 0 None;
-  scan re t (fun m ->
-      if index m >= end_ || index m + Js.Str.length (whole m) > end_ then false
-      else begin
-        let g i = Js.group m i in
-        (match g 5 with
-         | Some b when Js.Str.equal b (v "{") -> incr depth; Js.Ints.replace last !depth None
-         | Some _ ->
-           Js.Ints.remove last !depth;
-           decr depth;
-           if not (Js.Ints.mem last !depth) then Js.Ints.replace last !depth None
-         | None ->
-           match g 1, g 3, g 4 with
-           | Some kind, _, _ when not (Jstr.is_empty kind) ->
-             Js.Ints.replace last !depth (Some (Jstr.concat [ kind; v "{"; Option.value (g 2) ~default:(v "undefined"); v "}" ]))
-           | _, Some cs, _ when not (Jstr.is_empty cs) -> Js.Ints.replace last !depth (Some cs)
-           | _, _, Some s when not (Jstr.is_empty s) -> Js.Ints.replace last !depth None (* (into or out of math) *)
-           | _ -> if Js.Str.equal (whole m) (v "$") then Js.Ints.replace last !depth None);
-        true
-      end);
-  Option.join (Js.Ints.find_opt last !depth)
-
-type context = { math : bool; preamble : bool; environment : Jstr.t option; previous : Jstr.t option }
-
-let package_path_re = Js.re ~flags:"i" {|\.(sty|cls)$|}
-
 (* Where the cursor is, for the ranking: in math, in the preamble (or a
    package), the innermost environment, the command before *)
-let context_at state end_ path =
-  let head = Cm.Text.slice_string (Cm.State.doc state) 0 end_ in
-  let environment = open_environment head end_ in
-  let len = Js.Str.length head in
-  let has s = Js.Str.index_of head (v s) 0 >= 0 in
-  { (* (in math: a paragraph back at most) *)
-    math = in_math (Js.Str.slice_from head (Int.max 0 (len - 20000))) (Int.min end_ 20000);
-    preamble = Js.test package_path_re path || (has "\\documentclass" && not (has "\\begin{document}"));
-    environment = (match environment with Some e when Js.Str.equal e (v "document") -> None | e -> e);
-    previous = previous_command head end_ }
+let context_at state end_ path = context_of (Cm.Text.slice_string (Cm.State.doc state) 0 end_) path
 
 (* How many times the document uses each command (\name) and environment
    (begin{name}): counted again every 2 s at most as it is edited *)
@@ -278,47 +42,10 @@ let uses_of doc =
   let d, time, counts = !own_uses in
   if (match d with Some d -> Cm.Text.equal d doc || now () -. time < 2000. | None -> false) then counts
   else begin
-    let counts = Js.Tbl.create 256 in
-    let t = Cm.Text.to_string doc in
-    Array.iter (fun m ->
-        let key = match Js.group m 1 with Some e -> Jstr.concat [ v "begin{"; e; v "}" ] | None -> Option.get (Js.group m 2) in
-        Js.Tbl.replace counts key (1 + Option.value (Js.Tbl.find_opt counts key) ~default:0))
-      (Js.match_all (Js.re ~flags:"g" {|\\(?:begin\s*\{([^{}\s]+)\}|([A-Za-z@]+))|}) t);
+    let counts = count_uses (Cm.Text.to_string doc) in
     own_uses := (Some doc, now (), counts);
     counts
   end
-
-let num x = if Json_value.is_none x then None else Some (Json_value.as_float x)
-let key = function Some s -> s | None -> v "null"
-
-let share table kind name =
-  let documents = Json_value.number (opt table "documents") in
-  let documents = if documents = 0. || Float.is_nan documents then 1. else documents in
-  Option.value (num (opt' (opt table kind) name)) ~default:0. /. documents
-let round = Js.round
-let boost table kind name = round (12.5 *. Float.log10 (1. +. 99. *. share table kind name))
-
-(* The boost of a command or environment (kind) where the cursor is: its
-   share of the documents using it there (in math, the preamble, the body:
-   0 to 25), how much more it is used in the environment or after the
-   command before (its lift: up to 70), how many times this document uses
-   it (up to 20) *)
-let rank table ctx uses kind name =
-  let commands = kind = "commands" in
-  let base = if commands then (if ctx.math then "math" else if ctx.preamble then "preamble" else "commands")
-    else if ctx.math then "mathEnvironments" else "environments" in
-  let lift = Option.value ~default:1.
-      (num (opt' (opt (opt' (opt table "inEnvironment") (key ctx.environment)) kind) name)) in
-  let lift = if commands then Float.max lift (Option.value ~default:1. (num (opt' (opt' (opt table "after") (key ctx.previous)) name)))
-    else lift in
-  let own = Option.value (Js.Tbl.find_opt uses (if commands then name else Jstr.concat [ v "begin{"; name; v "}" ])) ~default:0 in
-  Float.min 98. (boost table base name +. Float.min 70. (round (8. *. Float.log2 lift))
-                 +. Float.min 20. (round (5. *. Float.log2 (1. +. float own))))
-
-let control_before_re = Js.re {|\\[^\s\\{}[\]()$&#^_%~]*$|}
-let name_end_re = Js.re {|[{},\\%\s]|}
-let valid_argument_re = Js.re {|^[^{},\\%\s]*$|}
-let valid_command_re = Js.re ~flags:"u" {|^[\p{L}@_:]*$|}
 
 let hint_info f = Some (fun () ->
     guard (fun () ->

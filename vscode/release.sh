@@ -10,7 +10,7 @@
 # (the view, the extension and the worker, release profile), then pack.sh.
 # The package is made in build/vsix/CHECKOUT/ (build is shared by the
 # worktrees) from a copy holding only what the extension needs: media/,
-# the icon, the licence, MARKETPLACE.md as its README, and package.json
+# the icon, the licence, MARKETPLACE.md as its README, CHANGELOG.md, and package.json
 # without the settings of the tests (test.sh). vsce from nixpkgs.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -27,6 +27,7 @@ mkdir -p "$STAGE"
 cp -r "$HERE/media" "$STAGE/"
 cp "$HERE/icon.png" "$HERE/LICENSE" "$STAGE/"
 cp "$HERE/MARKETPLACE.md" "$STAGE/README.md"
+cp "$HERE/CHANGELOG.md" "$STAGE/"
 printf '**/*.map\n' > "$STAGE/.vscodeignore"
 node -e '
 const fs = require("fs");
