@@ -316,13 +316,15 @@ module Page = struct
         if Js.truthy data then f data (event data);
         Jv.undefined))
 
-  type error = { message : Jstr.t; stack : Jstr.t; event : raw }
+  type error = { not_loaded : bool; message : Jstr.t; stack : Jstr.t; event : raw }
 
   let on_error w f =
     Jv.set (Brr_webworkers.Worker.to_jv w) "onerror" (Jv.callback ~arity:1 (fun ev ->
         let message = Jv.get ev "message" and error = Jv.get ev "error" in
         let stack = if Jv.is_none error then Jv.undefined else Jv.get error "stack" in
-        f { message = (if Jv.is_none message then Jstr.empty else text message);
+        (* (a script that did not load: an Event, not an ErrorEvent) *)
+        f { not_loaded = Jv.is_none (Jv.get ev "filename") && Jv.is_none message;
+            message = (if Jv.is_none message then Jstr.empty else text message);
             stack = (if not (Jv.is_none stack) then text stack
                      else Jstr.concat [ text (Jv.get ev "filename"); Jstr.v ":"; text (Jv.get ev "lineno"); Jstr.v ":";
                                         text (Jv.get ev "colno") ]);
