@@ -41,12 +41,17 @@ let set_passes on =
   show_passes ();
   post_message (M.Converge on)
 let passes () = !passes_on
-(* Resolved when the passes settle next (the worker's Converged) *)
+(* Resolved when the passes settle next (the worker's Converged): true;
+   false when the worker is started again (restarted: no Converged) *)
 let settle_waiters = ref []
 let settled () =
   let f, set = Fut.create () in
   settle_waiters := set :: !settle_waiters;
   f
+let settle settled_ =
+  let waiters = !settle_waiters in
+  settle_waiters := [];
+  List.iter (fun set -> set settled_) waiters
 
 let passes_mode () = Jstr.to_string (Settings.get (settings ()) Settings.passes)
 let send_passes_mode () = post_message (M.Bibliography (String.equal (passes_mode ()) "bibliography"))
@@ -398,7 +403,10 @@ let export_pdf ?(download = true) () : export option Fut.t =
     set_disabled button true;
     let low_power () = Settings.get (settings ()) Settings.low_power in
     let made : exported option Fut.t =
-      Fut.map (function Ok x -> x | Error _ -> None) (Fut_result.guard (fun () ->
+      Fut.map (function
+          | Ok x -> x
+          | Error e -> notify_error (Jstr.append (v "No PDF: ") (Js_error.message e)); None)
+        (Fut_result.guard (fun () ->
           if !busy || !dirty || Timer.pending debounce || low_power () then notify (v "The PDF, once compiled…");
           (* In low power mode, the whole document (a stop at the pages shown
              may have been said before the worker heard it: asked again) *)
@@ -418,9 +426,11 @@ let export_pdf ?(download = true) () : export option Fut.t =
               let settled = settled () in
               notify (v "The PDF, once the passes settle…");
               set_passes true;
-              let* () = Fut.map Result.ok settled in
-              let* () = Fut.map Result.ok (idle ()) in
-              whole ()
+              let* settled = Fut.map Result.ok settled in
+              if not settled then Fut.return (Error (Js_error.v (v "the engine was restarted")))
+              else
+                let* () = Fut.map Result.ok (idle ()) in
+                whole ()
             end in
           match !worker with
           | Some w when dvi.length <> 0 ->
@@ -539,11 +549,7 @@ let on_worker_message data (event : P.event) =
       set_status "ok" (v "Ready");
       if not !live then ignore (compile ())
     | Done -> on_done ()
-    | Converged ->
-      passes_on := false; show_passes ();
-      let waiters = !settle_waiters in
-      settle_waiters := [];
-      List.iter (fun set -> set ()) waiters
+    | Converged -> passes_on := false; show_passes (); settle true
     | Passes -> passes_on := true; show_passes ()
     | Outputs { id; put; remove; all } -> if current_run id then App_outputs.got_outputs ~all ~put ~remove
     | Exported { pdf; log; message } -> Option.iter (fun f -> f { pdf; log; message }) !exported
@@ -607,6 +613,7 @@ let set_param k value params =
 let start_worker () =
   ready := false;
   Option.iter (fun f -> f { pdf = None; log = Jstr.empty; message = Some (v "the engine was restarted") }) !exported;
+  settle false;
   let params = Uri.Params.to_assoc (Uri.query_params (Window.location G.window)) in
   let params = set_param (v "bundle") (Jstr.v (bundle ()).name) params in
   let engine = engine () in
