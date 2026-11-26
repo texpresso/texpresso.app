@@ -41,6 +41,12 @@ let set_passes on =
   show_passes ();
   post_message (M.Converge on)
 let passes () = !passes_on
+(* Resolved when the passes settle next (the worker's Converged) *)
+let settle_waiters = ref []
+let settled () =
+  let f, set = Fut.create () in
+  settle_waiters := set :: !settle_waiters;
+  f
 
 let passes_mode () = Jstr.to_string (Settings.get (settings ()) Settings.passes)
 let send_passes_mode () = post_message (M.Bibliography (String.equal (passes_mode ()) "bibliography"))
@@ -401,6 +407,21 @@ let export_pdf ?(download = true) () : export option Fut.t =
           let rec whole () =
             if !shown_at >= 0 then begin want_whole (); let* () = Fut.map Result.ok (idle ()) in whole () end else ok () in
           let* () = whole () in
+          (* The passes until they settle, as LaTeX would be run again
+             (contents, references, bibliography): an edit does not run them
+             by themselves (the setting passes), the preview may show a
+             single run. The worker says Converged once no other pass is
+             needed, at once if none is. *)
+          let* () =
+            if Option.is_none !worker then ok ()
+            else begin
+              let settled = settled () in
+              notify (v "The PDF, once the passes settle…");
+              set_passes true;
+              let* () = Fut.map Result.ok settled in
+              let* () = Fut.map Result.ok (idle ()) in
+              whole ()
+            end in
           match !worker with
           | Some w when dvi.length <> 0 ->
             notify (v "Making the PDF…");
@@ -518,7 +539,11 @@ let on_worker_message data (event : P.event) =
       set_status "ok" (v "Ready");
       if not !live then ignore (compile ())
     | Done -> on_done ()
-    | Converged -> passes_on := false; show_passes ()
+    | Converged ->
+      passes_on := false; show_passes ();
+      let waiters = !settle_waiters in
+      settle_waiters := [];
+      List.iter (fun set -> set ()) waiters
     | Passes -> passes_on := true; show_passes ()
     | Outputs { id; put; remove; all } -> if current_run id then App_outputs.got_outputs ~all ~put ~remove
     | Exported { pdf; log; message } -> Option.iter (fun f -> f { pdf; log; message }) !exported
