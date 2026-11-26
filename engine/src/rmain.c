@@ -220,8 +220,8 @@ typedef struct {
   // Position of output streams
   int pdocument, pstdout, plogfile, pdiag;
 
-  // Pages shipped out, errors seen
-  int pages, errors;
+  // Pages shipped out, errors seen, warnings posted (MAX_PROBLEMS)
+  int pages, errors, problems;
 
   // The entries of the log of the clock (see truncate_clock)
   int clock_log;
@@ -279,6 +279,9 @@ struct
 
   // Errors of the compartment placed in the diagnostics
   int errors;
+
+  // Warnings posted in the diagnostics (MAX_PROBLEMS)
+  int problems;
 
   // First step at which a read to a .aux file was attempted.  Used to guess
   // when all packages are loaded and where document contents begin.
@@ -2859,6 +2862,13 @@ static void post_pending_error(void)
   outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
 }
 
+// The warnings a run reports, at most: a big document can have thousands
+// (an undefined citation each, on the first pass), too many for the page
+// to show. The errors are all reported (TeX stops after 100). The page
+// learns it from the first record of the diagnostics ('L', see tex_start),
+// and keeps as many of the warnings of the log.
+enum { MAX_PROBLEMS = 300 };
+
 void ttstub_diag_finish(ttbc_diagnostic_t *diag)
 {
   if (diag_kind == DIAG_NONE)
@@ -2872,8 +2882,9 @@ void ttstub_diag_finish(ttbc_diagnostic_t *diag)
     pending_len = diag_len;
     pending = true;
   }
-  else
+  else if (state.problems < MAX_PROBLEMS)
   {
+    state.problems += 1;
     outbuf_putc(&state.bdiag, CHAN_DIAG, 'W');
     outbuf_write(&state.bdiag, CHAN_DIAG, diag_buf, diag_len);
     outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
@@ -3179,6 +3190,7 @@ static void *outside_save(void)
   s->pdiag = state.bdiag.offset;
   s->pages = state.pages;
   s->errors = state.errors;
+  s->problems = state.problems;
   s->clock_log = input_clock_log_len;
   s->handle_top = handle_top;
   memcpy(s->handles, handles, handle_top * sizeof(handle_t));
@@ -3204,6 +3216,7 @@ static void outside_restore(void *saved)
   pending = false;
   state.pages = s->pages;
   state.errors = s->errors;
+  state.problems = s->problems;
   clock_log_restored = s->clock_log;
 
   memcpy(handles, s->handles, s->handle_top * sizeof(handle_t));
@@ -4539,6 +4552,17 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
   for (int chan = CHAN_DVI; chan <= CHAN_PROGRESS; chan++)
     if (chan != CHAN_UNUSED)
       post_output(chan, 0, NULL, 0, NULL, 0);
+
+  // The diagnostics start with the most warnings reported ('L'): before the
+  // first checkpoint, kept by every restart of the run
+  state.bdiag.offset = 0;
+  state.bdiag.bufpos = 0;
+  state.problems = 0;
+  {
+    int n = snprintf(scratch_buf, sizeof scratch_buf, "L%d", MAX_PROBLEMS);
+    outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n);
+    outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
+  }
 
   // The first checkpoint is the state before the run: a backtrack to it
   // restarts the run

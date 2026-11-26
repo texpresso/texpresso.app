@@ -231,9 +231,13 @@ let finish () = Problem_track.finish track
 
 let update () =
   let progress = progress () in
+  (* (at most the warnings the engine reports: a big document can have
+     thousands, the log is read up to them, and one more to tell) *)
+  let limit = Diagnostics.limit (Output.data diag) in
   Problem_track.update track ~progress ~diag:(Diagnostics.parse_diagnostics (Output.data diag))
-    ~log:(Diagnostics.parse_log (decode (Output.data log)));
-  let collected = Diagnostics.order (Problem_track.shown track ~progress)
+    ~log:(Diagnostics.parse_log ?limit:(Option.map succ limit) (decode (Output.data log)));
+  let shown, left = Diagnostics.cap limit (Problem_track.shown track ~progress) in
+  let collected = Diagnostics.order shown
       (match !fatal_message with Some m when not (Jstr.is_empty m) -> Some m | _ -> None) in
   problems := List.map (fun (i, (p : Diagnostics.problem)) ->
       i, { p with file = Option.map App_engine.project_file p.file }) collected;
@@ -244,15 +248,17 @@ let update () =
   El.set_children count [];
   let badge cls text = El.append_children count [ el_of "span" ~cls ~text:(v (text ^ " ")) ] in
   if errors > 0 then badge "e" (num errors ^ " ✕");
-  if warnings > 0 then badge "w" (num warnings ^ " ⚠");
+  if warnings > 0 then badge "w" (num warnings ^ (if left then "+" else "") ^ " ⚠");
   (* The rows that stay are kept as they are *)
   let list = el "problems" in
-  let rows = ref (List.map (fun li -> Option.value ~default:Jstr.empty (Dom.data li "key"), li) (El.children ~only_els:true list)) in
+  let rows = Js.Strings.create 64 in
+  List.iter (fun li -> Option.iter (fun k -> Js.Strings.replace rows (Jstr.to_string k) li) (Dom.data li "key"))
+    (El.children ~only_els:true list);
   El.set_children list (List.map (fun (p : Diagnostics.problem) ->
       let key = Jstr.v (key p) in
-      match List.find_opt (fun (k, _) -> Js.Str.equal k key) !rows with
-      | Some (_, row) ->
-        rows := List.filter (fun (k, _) -> not (Js.Str.equal k key)) !rows;
+      match Js.Strings.find_opt rows (Jstr.to_string key) with
+      | Some row ->
+        Js.Strings.remove rows (Jstr.to_string key);
         (* (its severity, which may have changed) *)
         List.iter (fun sev -> El.set_class (v (severity_name sev)) (sev = p.severity) row)
           Diagnostics.[ Error; Warning; Info ];
@@ -282,4 +288,9 @@ let update () =
          | _ -> ());
         li) all);
   if List.is_empty all then set_jstr "innerHTML" (v "<li class=\"empty\">No problems</li>") list;
+  (match limit with
+   | Some l when left ->
+     El.append_children list [ el_of "li" ~cls:"empty"
+                                 ~text:(v (Printf.sprintf "More warnings: the first %d only (the log has them all)" l)) ]
+   | _ -> ());
   App_engine.show_fix ()

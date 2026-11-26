@@ -7,6 +7,15 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A very big document could bring the page down.** Thousands of
+  warnings (an undefined citation each on the first pass: 7000 in a test
+  document of 7000 pages) were all shown, each update of the problems
+  matching every row with every other one: tasks of a second, the page
+  blocked. The engine now reports at most MAX_PROBLEMS warnings (300, in
+  rmain.c; the errors all) and says so first in its diagnostics; the page
+  reads the log up to as many, shows "300+ ⚠" and a last row saying the
+  log has them all. Rows are matched by their key (a table). The pages
+  were not the problem: an element each, drawn only when visible.
 - **Documents that need reruns were exported wrong.** The PDF was that of
   a single run: ?? for references and page numbers, a table of contents
   out of date (or that of the document before, in a project changed),
