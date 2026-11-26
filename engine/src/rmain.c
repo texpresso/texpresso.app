@@ -3280,6 +3280,40 @@ static size_t memory_limit;
 // dropped
 enum { SNAPSHOT_MIN = MARK_COUNT + 2 };
 
+static void memory_pressure(void);
+
+// The limit, and the pressure past it by an eighth (in a 32-bit size_t:
+// under 4 GB, the pressure too)
+enum { MEMORY_MAX_MB = 3584, PRESSURE_MAX_MB = 3840 };
+static void memory_set_limit(uint64_t limit)
+{
+  uint64_t max = (uint64_t)MEMORY_MAX_MB << 20;
+  if (limit > max)
+    limit = max;
+  uint64_t pressure = limit + limit / 8;
+  if (pressure > (uint64_t)PRESSURE_MAX_MB << 20)
+    pressure = (uint64_t)PRESSURE_MAX_MB << 20;
+  memory_limit = (size_t)limit;
+  retcon_trail_set_pressure(memory_limit ? (size_t)pressure : 0, memory_limit ? memory_pressure : NULL);
+}
+
+// The history released, the memory still near the limit (over three
+// quarters of it): what the run itself holds, not its history (a very big
+// document). Released again and again, at each snapshot or allocation, it
+// would not go on: the limit grows by a factor (1.61: 1400 MB, 2254, 3584,
+// as much as the memory of the engine allows), for the rest of the run
+// (the host gives the runs after it that limit: tex_memory_limit).
+static void memory_grow(void)
+{
+  size_t after = retcon_trail_footprint();
+  if (!memory_limit || after <= memory_limit / 4 * 3 || memory_limit >= (size_t)MEMORY_MAX_MB << 20)
+    return;
+  size_t before = memory_limit;
+  memory_set_limit((uint64_t)memory_limit * 161 / 100);
+  fprintf(stderr, "Memory: %zu MB with the history released, limit raised from %zu MB to %zu MB\n",
+          after >> 20, before >> 20, memory_limit >> 20);
+}
+
 // Between two snapshots, one long step (a Lua function, a font loaded)
 // can allocate past what the memory has: past the limit by an eighth, the
 // history is released as the program allocates (retcon_trail_set_pressure),
@@ -3292,20 +3326,20 @@ static void memory_pressure(void)
   state.rebased = true;
   fprintf(stderr, "Memory: %zu MB over the limit of %zu MB during step %u, history released (%zu MB)\n",
           before >> 20, memory_limit >> 20, state.cycle, retcon_trail_footprint() >> 20);
+  memory_grow();
 }
 
 EMSCRIPTEN_KEEPALIVE
 void tex_set_memory_limit(size_t megabytes)
 {
-  // (in a 32-bit size_t: under 4 GB, the pressure too)
-  uint64_t limit = (uint64_t)megabytes << 20, max = (uint64_t)3584 << 20;
-  if (limit > max)
-    limit = max;
-  uint64_t pressure = limit + limit / 8;
-  if (pressure > (uint64_t)3840 << 20)
-    pressure = (uint64_t)3840 << 20;
-  memory_limit = (size_t)limit;
-  retcon_trail_set_pressure(memory_limit ? (size_t)pressure : 0, memory_limit ? memory_pressure : NULL);
+  memory_set_limit((uint64_t)megabytes << 20);
+}
+
+// The limit now, in MB (grown: memory_grow)
+EMSCRIPTEN_KEEPALIVE
+size_t tex_memory_limit(void)
+{
+  return memory_limit >> 20;
 }
 
 // The memory in use, in MB (see retcon_trail_footprint)
@@ -3433,6 +3467,7 @@ static void snapshot_push(void)
     }
     fprintf(stderr, "Memory: %zu MB over the limit of %zu MB, history released at step %u (%zu MB)\n",
             before >> 20, memory_limit >> 20, state.cycle, retcon_trail_footprint() >> 20);
+    memory_grow();
   }
 
   int mark = state.snapshot_mark;

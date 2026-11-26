@@ -37,6 +37,10 @@ let note_file what =
   Queue.push what recent_files;
   if Queue.length recent_files > 8 then ignore (Queue.pop recent_files)
 let memory_samples : string Queue.t = Queue.create ()
+(* The memory limit of the engine as it grew (a document holding more than
+   the limit: tex_memory_limit, memory_grow in rmain.c), in MB: each run is
+   a new instance, given it *)
+let memory_grown_mb = ref 0
 let now () = Brr.Performance.now_ms Brr.G.performance
 let date_now = Js_date.now
 let post = Msg.post
@@ -582,6 +586,7 @@ let main bundles default_bundle =
   let last_sample = ref 0. in
   let poll s reason cycle =
     answer_pending s;
+    Option.iter (fun l -> if l > !memory_grown_mb then memory_grown_mb := l) (M.tex_memory_limit s.m);
     (* (the memory, every 2 s at most) *)
     let t = now () in
     if t -. !last_sample > 2000. then begin
@@ -1003,9 +1008,9 @@ let main bundles default_bundle =
       M.tex_set_converge m !converge_on;
       M.tex_set_converge_bibliography m !converge_bibliography;
       Option.iter (fun (path, offset) -> set_cursor s path offset) !cursor;
-      M.tex_set_memory_limit m (match param "memlimit" with
+      M.tex_set_memory_limit m (max !memory_grown_mb (match param "memlimit" with
           | Some l -> Option.value (int_of_string_opt l) ~default:memory_limit_mb (* (tests) *)
-          | None -> memory_limit_mb + ballast_mb);
+          | None -> memory_limit_mb + ballast_mb));
       Queue.clear stderr_tail;
       Queue.clear memory_events;
       Queue.clear recent_files;
