@@ -7,6 +7,15 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A document holding more than the memory limit got stuck.** Past the
+  limit (1400 MB, 2400 with 8 GB of memory), the engine releases the
+  history of the run (its snapshots); a run that holds that much itself
+  (a report: a document of more than 1.4 GB) was under it no more after,
+  and released it again at each step, slower and slower, then not going
+  on. Now when the history released leaves more than three quarters of
+  the limit in use, the limit grows by 1.61 (1400, 2254, 3584 MB at
+  most), and the worker gives the runs after it that limit. Test:
+  `tests/ab/memgrow.mjs` (a limit of 128 MB: 6 releases, not 2029).
 - **A very big document could bring the page down.** Thousands of
   warnings (an undefined citation each on the first pass: 7000 in a test
   document of 7000 pages) were all shown, each update of the problems
