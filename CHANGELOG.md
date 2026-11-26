@@ -7,6 +7,13 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Documents that need reruns were exported wrong.** The PDF was that of
+  a single run: ?? for references and page numbers, a table of contents
+  out of date (or that of the document before, in a project changed),
+  while the preview could show it right after its passes. The export now
+  runs the passes until they settle (as LaTeX run again), then makes the
+  PDF; with XeTeX and LuaTeX. A restart of the engine meanwhile cancels the
+  export, and says so.
 - **After a ligature, the caret was one character off (XeTeX).** In
   "office" (o, ffi, c, e), a click on c put the caret at the i, and the
   caret at e showed on the c: the glyphs of a word were matched to its

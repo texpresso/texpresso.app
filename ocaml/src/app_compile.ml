@@ -41,6 +41,17 @@ let set_passes on =
   show_passes ();
   post_message (M.Converge on)
 let passes () = !passes_on
+(* Resolved when the passes settle next (the worker's Converged): true;
+   false when the worker is started again (restarted: no Converged) *)
+let settle_waiters = ref []
+let settled () =
+  let f, set = Fut.create () in
+  settle_waiters := set :: !settle_waiters;
+  f
+let settle settled_ =
+  let waiters = !settle_waiters in
+  settle_waiters := [];
+  List.iter (fun set -> set settled_) waiters
 
 let passes_mode () = Jstr.to_string (Settings.get (settings ()) Settings.passes)
 let send_passes_mode () = post_message (M.Bibliography (String.equal (passes_mode ()) "bibliography"))
@@ -104,6 +115,9 @@ let send_power () =
 let want_whole () =
   post_message M.Whole;
   if !shown_at >= 0 then going_on ()
+(* While an export waits for the passes: each pass the whole document (in
+   low power mode, a pass would stop at the pages shown, and never settle) *)
+let whole_passes = ref false
 let drawn_page () =
   waiting_draw := -1;
   post_message M.Drawn
@@ -337,12 +351,14 @@ let on_done () =
 let on_shown page =
   busy := false;
   shown_at := page;
+  if !whole_passes then want_whole () else begin
   App_runs.render_outputs ();
   Fut.await (schedule_render ()) (fun () ->
       let error = Option.is_some (App_engine.first_error ()) in
       report ~error (Jstr.concat [ v (Printf.sprintf "%d page(s) in %s; low power: the next ones as you scroll" (page + 1) (ms_text ()));
                                    tex_error_suffix ", with errors: " ]);
       notify_idle ())
+  end
 
 (* The engine seems to loop, it waits for a change. *)
 let on_paused () =
@@ -392,7 +408,10 @@ let export_pdf ?(download = true) () : export option Fut.t =
     set_disabled button true;
     let low_power () = Settings.get (settings ()) Settings.low_power in
     let made : exported option Fut.t =
-      Fut.map (function Ok x -> x | Error _ -> None) (Fut_result.guard (fun () ->
+      Fut.map (function
+          | Ok x -> x
+          | Error e -> notify_error (Jstr.append (v "No PDF: ") (Js_error.message e)); None)
+        (Fut_result.guard (fun () ->
           if !busy || !dirty || Timer.pending debounce || low_power () then notify (v "The PDF, once compiled…");
           (* In low power mode, the whole document (a stop at the pages shown
              may have been said before the worker heard it: asked again) *)
@@ -401,6 +420,24 @@ let export_pdf ?(download = true) () : export option Fut.t =
           let rec whole () =
             if !shown_at >= 0 then begin want_whole (); let* () = Fut.map Result.ok (idle ()) in whole () end else ok () in
           let* () = whole () in
+          (* The passes until they settle, as LaTeX would be run again
+             (contents, references, bibliography): an edit does not run them
+             by themselves (the setting passes), the preview may show a
+             single run. The worker says Converged once no other pass is
+             needed, at once if none is. *)
+          let* () =
+            if Option.is_none !worker then ok ()
+            else begin
+              let settled = settled () in
+              notify (v "The PDF, once the passes settle…");
+              whole_passes := true;
+              set_passes true;
+              let* settled = Fut.map Result.ok (Fut.map (fun s -> whole_passes := false; s) settled) in
+              if not settled then Fut.return (Error (Js_error.v (v "the engine was restarted")))
+              else
+                let* () = Fut.map Result.ok (idle ()) in
+                whole ()
+            end in
           match !worker with
           | Some w when dvi.length <> 0 ->
             notify (v "Making the PDF…");
@@ -518,7 +555,7 @@ let on_worker_message data (event : P.event) =
       set_status "ok" (v "Ready");
       if not !live then ignore (compile ())
     | Done -> on_done ()
-    | Converged -> passes_on := false; show_passes ()
+    | Converged -> passes_on := false; show_passes (); settle true
     | Passes -> passes_on := true; show_passes ()
     | Outputs { id; put; remove; all } -> if current_run id then App_outputs.got_outputs ~all ~put ~remove
     | Exported { pdf; log; message } -> Option.iter (fun f -> f { pdf; log; message }) !exported
@@ -582,6 +619,7 @@ let set_param k value params =
 let start_worker () =
   ready := false;
   Option.iter (fun f -> f { pdf = None; log = Jstr.empty; message = Some (v "the engine was restarted") }) !exported;
+  settle false;
   let params = Uri.Params.to_assoc (Uri.query_params (Window.location G.window)) in
   let params = set_param (v "bundle") (Jstr.v (bundle ()).name) params in
   let engine = engine () in
