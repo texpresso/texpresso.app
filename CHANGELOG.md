@@ -7,6 +7,12 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A main file in a folder of the project** (latex/main.tex, as in a
+  folder uploaded) did not find the files next to it: a package of the
+  document, "File `style.sty' not found". TeX now runs in the folder of the
+  main file, as LaTeX does: the files next to it are found, ../ reaches the
+  others, and the .aux, .toc and .bbl are written there; with XeTeX and
+  LuaTeX.
 - **After a ligature, the caret was one character off (XeTeX).** In
   "office" (o, ffi, c, e), a click on c put the caret at the i, and the
   caret at e showed on the c: the glyphs of a word were matched to its

@@ -843,6 +843,63 @@ static void host_fatal(const char *message) {}
 
 #endif
 
+// The working directory of TeX: that of the main file, as LaTeX runs
+// there ("latex/" for latex/main.tex, "" at the root of the user files).
+// The files TeX names are looked up there first, then as before (from the
+// root: the files of the host, the bundle), and written there.
+static char tex_root[PATH_MAX];
+
+// [path] in the working directory, its "." and ".." resolved, in buf;
+// [path] itself when it is not relative to it (absolute, the caches and
+// fonts of LuaTeX, the working directory at the root) or would be above the
+// root of the user files
+static const char *root_path(const char *path, char *buf, size_t cap)
+{
+  if (!tex_root[0] || path[0] == '/' || strncmp(path, "luatex-cache", 12) == 0 ||
+      strstr(path, "://") != NULL)
+    return path;
+  // (segments: those of the root, then of the path; ".." drops the last)
+  size_t len = 0;
+  const char *parts[2] = {tex_root, path};
+  for (int k = 0; k < 2; k++)
+  {
+    const char *p = parts[k];
+    while (*p)
+    {
+      const char *end = strchr(p, '/');
+      if (!end)
+        end = p + strlen(p);
+      size_t n = end - p;
+      if (n == 0 || (n == 1 && p[0] == '.'))
+        ;
+      else if (n == 2 && p[0] == '.' && p[1] == '.')
+      {
+        if (len == 0)
+          return path;
+        while (len > 0 && buf[len - 1] != '/')
+          len--;
+        if (len > 0)
+          len--;
+      }
+      else
+      {
+        if (len + (len > 0) + n + 1 > cap)
+          return path;
+        if (len > 0)
+          buf[len++] = '/';
+        memcpy(buf + len, p, n);
+        len += n;
+      }
+      p = *end ? end + 1 : end;
+    }
+  }
+  // (a directory: the path itself)
+  if (len == 0)
+    return path;
+  buf[len] = '\0';
+  return buf;
+}
+
 static struct vfs_entry *try_lookup(const char *prefix, const char *path, const char **exts)
 {
   exts += 1;
@@ -863,6 +920,23 @@ static struct vfs_entry *try_lookup(const char *prefix, const char *path, const 
 static struct vfs_entry *open_reader_exts(const char *path, const char **exts0)
 {
   struct vfs_entry *entry;
+
+  // In the working directory first (missing there, then from the root: a
+  // file added there later invalidates the run from this lookup)
+  static bool in_root = false;
+  if (!in_root)
+  {
+    char buf[PATH_MAX];
+    const char *rooted = root_path(path, buf, sizeof(buf));
+    if (rooted != path)
+    {
+      in_root = true;
+      entry = open_reader_exts(rooted, exts0);
+      in_root = false;
+      if (entry)
+        return entry;
+    }
+  }
 
   // Files are relative to the working directory, the root of user files:
   // "./name" is "name" (so that edits of "name" invalidate it)
@@ -1286,6 +1360,8 @@ ssize_t ttstub_get_last_input_abspath(char *buffer, size_t len)
 // A file written by TeX: a new version of its entry
 static handle_t *open_output(const char *path)
 {
+  char buf[PATH_MAX];
+  path = root_path(path, buf, sizeof(buf));
   struct xcell *cell = xtable_find(&state.vfs, MK_KEY(path));
   if (xcell_key_get(cell->key) == NULL)
     cell->key.key = strdup(path);
@@ -1824,7 +1900,8 @@ static int latexminted(const char *cmd)
       ttstub_output_close((void *)o);
       // minted looked it up, missing, just before asking for it: not a
       // stale read for converge, which would run another pass for it
-      struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(name))->value;
+      char buf[PATH_MAX];
+      struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(root_path(name, buf, sizeof(buf))))->value;
       if (e)
         e->generated = true;
     }
@@ -3794,7 +3871,8 @@ static const unsigned char *vfs_contents(struct vfs_entry *e, size_t *len,
 // An .aux file written by TeX (never looked up elsewhere)
 static struct vfs_entry *aux_entry(const char *path)
 {
-  struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(path))->value;
+  char buf[PATH_MAX];
+  struct vfs_entry *e = xtable_find(&state.vfs, MK_KEY(root_path(path, buf, sizeof(buf))))->value;
   return e && e->output ? e : NULL;
 }
 
@@ -4053,6 +4131,8 @@ int bibtex_output_close(void *handle) { return 0; }
 // NO_CYCLE if it read nothing else.
 static unsigned int install_base(const char *path, const unsigned char *data, size_t len)
 {
+  char buf[PATH_MAX];
+  path = root_path(path, buf, sizeof(buf));
   struct xcell *cell = xtable_find(&state.vfs, MK_KEY(path));
   struct vfs_entry *e = cell->value;
   if (e == NULL)
@@ -4441,6 +4521,13 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
   // TeX's \jobname: the name of the main file, without folder nor .tex
   {
     const char *base = strrchr(jobname, '/');
+    // (TeX in the directory of the main file)
+    tex_root[0] = '\0';
+    if (base && jobname[0] != '/' && (size_t)(base - jobname) < sizeof(tex_root))
+    {
+      memcpy(tex_root, jobname, base - jobname);
+      tex_root[base - jobname] = '\0';
+    }
     base = base ? base + 1 : jobname;
     free(bib.aux_name);
     bib.aux_name = strdup(base);
