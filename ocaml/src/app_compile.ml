@@ -115,6 +115,9 @@ let send_power () =
 let want_whole () =
   post_message M.Whole;
   if !shown_at >= 0 then going_on ()
+(* While an export waits for the passes: each pass the whole document (in
+   low power mode, a pass would stop at the pages shown, and never settle) *)
+let whole_passes = ref false
 let drawn_page () =
   waiting_draw := -1;
   post_message M.Drawn
@@ -348,12 +351,14 @@ let on_done () =
 let on_shown page =
   busy := false;
   shown_at := page;
+  if !whole_passes then want_whole () else begin
   App_runs.render_outputs ();
   Fut.await (schedule_render ()) (fun () ->
       let error = Option.is_some (App_engine.first_error ()) in
       report ~error (Jstr.concat [ v (Printf.sprintf "%d page(s) in %s; low power: the next ones as you scroll" (page + 1) (ms_text ()));
                                    tex_error_suffix ", with errors: " ]);
       notify_idle ())
+  end
 
 (* The engine seems to loop, it waits for a change. *)
 let on_paused () =
@@ -425,8 +430,9 @@ let export_pdf ?(download = true) () : export option Fut.t =
             else begin
               let settled = settled () in
               notify (v "The PDF, once the passes settle…");
+              whole_passes := true;
               set_passes true;
-              let* settled = Fut.map Result.ok settled in
+              let* settled = Fut.map Result.ok (Fut.map (fun s -> whole_passes := false; s) settled) in
               if not settled then Fut.return (Error (Js_error.v (v "the engine was restarted")))
               else
                 let* () = Fut.map Result.ok (idle ()) in
