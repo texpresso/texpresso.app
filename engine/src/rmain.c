@@ -2503,6 +2503,8 @@ none:
 // its file (of the project or bundle://), the line, the column (in bytes
 // from 1) and the text of the line; none if the error is not known (any
 // more). (The macros of the format have no places: not there.)
+static const input_clock_call *call_at(uint32_t c); // (the input clock, below)
+
 static void query_trace(int i)
 {
   if (i < 0 || i >= input_clock_error_count)
@@ -2513,8 +2515,8 @@ static void query_trace(int i)
   tags[n++] = err->guilty;
   for (; c > 0 && c < (uint32_t)input_clock_call_count && n < 65; )
   {
-    tags[n++] = input_clock_calls[c].tag;
-    uint32_t parent = input_clock_calls[c].parent;
+    tags[n++] = call_at(c)->tag;
+    uint32_t parent = call_at(c)->parent;
     c = parent < c ? parent : 0;
   }
   tags[n++] = err->raised;
@@ -3070,6 +3072,37 @@ static struct { int log, files, calls; size_t names; uint32_t end; } clock_poste
 // The length of the log in the snapshot restored (outside_restore)
 static int clock_log_restored;
 
+// The contexts of the macro calls (retcon_clock.h): numbered by the
+// compartment when something keeps one, and given here as they are; the
+// first input_clock_call_count are those of now (a backtrack restores the
+// count: the next numbered replace the rest). In chunks, never moved.
+enum { CALLS_CHUNK = 1 << 16 };
+static input_clock_call **calls_chunks;
+static size_t calls_chunk_count;
+
+void ttstub_input_clock_call(uint32_t id, uint32_t parent, uint32_t tag)
+{
+  size_t k = id / CALLS_CHUNK;
+  if (k >= calls_chunk_count)
+  {
+    calls_chunks = realloc(calls_chunks, (k + 1) * sizeof *calls_chunks);
+    if (!calls_chunks)
+      abort();
+    for (; calls_chunk_count <= k; calls_chunk_count++)
+      if (!(calls_chunks[calls_chunk_count] = malloc(CALLS_CHUNK * sizeof **calls_chunks)))
+        abort();
+  }
+  calls_chunks[k][id % CALLS_CHUNK] = (input_clock_call){parent, tag};
+  // (one posted before a backtrack, numbered again)
+  if (clock_posted.calls > (int)id)
+    clock_posted.calls = id;
+}
+
+static const input_clock_call *call_at(uint32_t c)
+{
+  return &calls_chunks[c / CALLS_CHUNK][c % CALLS_CHUNK];
+}
+
 static void put_u32(unsigned char *p, uint32_t v)
 {
   p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24;
@@ -3090,9 +3123,16 @@ static uint32_t text_version;
 // bytes read before are in it too: an edit is past what the engine read
 // (or it rolls back before it, the entry cut there), so it does not move
 // them.
+// The outputs of the clock, a message each: up to 64 KB, the rest of a
+// step in the next (each a message to the page: not one per KB)
+enum { CLOCK_POST_BYTES = 65536 };
+static unsigned char *clock_post_buf;
+
 static void post_clock(void)
 {
-  unsigned char buf[20 * 64];
+  if (!clock_post_buf && !(clock_post_buf = malloc(CLOCK_POST_BYTES)))
+    abort();
+  unsigned char *buf = clock_post_buf;
   if (clock_posted.log > 0 && clock_posted.log <= input_clock_log_len)
   {
     int last = clock_posted.log - 1;
@@ -3103,8 +3143,8 @@ static void post_clock(void)
   while (clock_posted.log < input_clock_log_len)
   {
     int n = input_clock_log_len - clock_posted.log;
-    if (n > 64)
-      n = 64;
+    if (n > CLOCK_POST_BYTES / 20)
+      n = CLOCK_POST_BYTES / 20;
     for (int i = 0; i < n; i++)
     {
       input_clock_entry *e = &input_clock_log[clock_posted.log + i];
@@ -3128,11 +3168,11 @@ static void post_clock(void)
   while (clock_posted.calls < input_clock_call_count)
   {
     int n = input_clock_call_count - clock_posted.calls;
-    if (n > 128)
-      n = 128;
+    if (n > CLOCK_POST_BYTES / 8)
+      n = CLOCK_POST_BYTES / 8;
     for (int i = 0; i < n; i++)
     {
-      input_clock_call *c = &input_clock_calls[clock_posted.calls + i];
+      const input_clock_call *c = call_at(clock_posted.calls + i);
       put_u32(buf + 8 * i, c->parent);
       put_u32(buf + 8 * i + 4, c->tag);
     }
@@ -4818,7 +4858,8 @@ static int drive(void)
       }
       else
       {
-        fprintf(stderr, "# Finished in %d steps (history %d)\n", state.cycle, r);
+        fprintf(stderr, "# Finished in %d steps (history %d); %d contexts, %d leaves\n", state.cycle, r,
+                input_clock_call_count, input_clock_leaf_count);
         // Rerun if auxiliary files changed (the passes on), otherwise wait
         // for a change that invalidates part of the run, or the passes
         // turned on
