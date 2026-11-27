@@ -101,7 +101,8 @@ type t = {
   log : output;
   terminal : output;
   diag : output;
-  (** outputs(): [{ log, terminal, diag }] *)
+  dvi_output : output;
+  (** outputs(): [{ log, terminal, diag, dvi }] *)
   preview_at : Jstr.t -> int -> int option;
   (** previewAt(path, line): null for a falsy path *)
   pages_showing : Jstr.t -> int -> int -> int list;

@@ -61,7 +61,7 @@ let console_api () : Console_api.t =
   start_sharing = (fun () -> Fut_result.guard App_sharing.start_sharing);
   stop_sharing = (fun () -> Fut_result.guard App_sharing.stop_sharing);
   dvi = (fun () -> Output.data App.dvi);
-  log = output App.log; terminal = output App.terminal; diag = output App.diag;
+  log = output App.log; terminal = output App.terminal; diag = output App.diag; dvi_output = output App.dvi;
   preview_at = App_index.preview_at;
   pages_showing = App_index.pages_showing;
   show_in_preview = App_tags.show_in_preview;
