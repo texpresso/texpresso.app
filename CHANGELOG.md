@@ -7,6 +7,17 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The pages past a rerun were blank.** When a pass ran again from the
+  start (the Stacks project: page 5000 viewed, the first pass done), the
+  output was cut back to where the run was, and a page further on, not
+  drawn yet, stayed blank until the run reached it. The preview keeps the
+  output before the cut (the longest), and draws the pages past the end
+  of the new one from it, again from the new one once it has them. Test:
+  `tests/ab/passview.mjs` (the book, measures only).
+- **Where the engine is, in the status.** Its details (the tooltip, a
+  click on the mark) say while a run goes on: the pages, the file and
+  line the engine has reached, and how far the cursor is from it ("the
+  cursor 2880 lines further"), what the preview waits for.
 - **A very long document froze the page while it compiled.** With the
   Stacks project (one book of 30 MB of TeX, 7600 pages), the page was
   blocked all the time, tasks of 2.7 s at 3400 pages and growing, 1.5 GB

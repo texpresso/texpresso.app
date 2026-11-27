@@ -24,6 +24,7 @@ type drawn = {
   missing : Pdfobj.ref_key list;
   colors : string option;
   layout : Xdv.result option;  (** that of the drawing, for an override of the same bytes *)
+  earlier : bool;  (** from the output before a rollback: drawn again from the output *)
 }
 
 (** A page: its placeholder, its canvas when near the viewport. *)

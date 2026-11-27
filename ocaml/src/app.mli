@@ -214,6 +214,9 @@ val set_status : string -> Jstr.t -> unit
     second, errors after a moment, success at once); the details are its
     tooltip *)
 
+val set_status_detail : Jstr.t -> unit
+(** The details of the status alone, its mark as it is *)
+
 val notify : ?is_error:bool -> Jstr.t -> unit
 (** A message about what the user did: shown for a while, then faded out *)
 
