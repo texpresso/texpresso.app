@@ -3298,15 +3298,14 @@ static const struct retcon_trail_outside outside = {
 // snapshot_merge_one): they stay spread over the run, and an edit anywhere
 // restarts close to it. The first one, and the latest ones taken for marks
 // (the cursor, \begin{document}), are kept.
-// Over [memory_limit] bytes (0: none), at a snapshot, the history of the run
-// (the trail and the blocks kept for backtracks) shrinks: snapshots are
-// merged, chosen as above, until it is under the limit again (merging two
-// snapshots costs what the second alone would), down to SNAPSHOT_MIN; the
-// snapshots taken next are kept as before, up to SNAPSHOT_MAX. Still over the
-// limit, the history is released, the snapshot becoming the first: the run
-// goes on with the memory of a run without backtracking, and a change before
-// that snapshot restarts the run from scratch (TEX_RESTART), the host seeding
-// the outputs written so far.
+// Over [memory_limit] bytes (0: none), at a snapshot or during a step (past
+// it by an eighth), see memory_relieve: snapshots closer than
+// MERGE_FLOOR_MS are merged, chosen as above; then the limit is raised (the
+// host gives the runs after it that limit: tex_memory_limit); at the
+// maximum, the oldest snapshots are dropped; at last the history is
+// released: the run goes on with the memory of a run without backtracking,
+// and a change before restarts the run from scratch (TEX_RESTART), the host
+// seeding the outputs written so far.
 static size_t memory_limit;
 // The snapshots kept at least: two besides those of the marks, which are not
 // dropped
@@ -3329,21 +3328,38 @@ static void memory_set_limit(uint64_t limit)
   retcon_trail_set_pressure(memory_limit ? (size_t)pressure : 0, memory_limit ? memory_pressure : NULL);
 }
 
-// The history released, the memory still near the limit (over three
-// quarters of it): what the run itself holds, not its history (a very big
-// document). Released again and again, at each snapshot or allocation, it
-// would not go on: the limit grows by a factor (1.61: 1400 MB, 2254, 3584,
-// as much as the memory of the engine allows), for the rest of the run
-// (the host gives the runs after it that limit: tex_memory_limit).
-static void memory_grow(void)
+// The oldest snapshot dropped: the history starts at the next one (an edit
+// before restarts the run)
+static void snapshot_drop_first(void)
 {
-  size_t after = retcon_trail_footprint();
-  if (!memory_limit || after <= memory_limit / 4 * 3 || memory_limit >= (size_t)MEMORY_MAX_MB << 20)
-    return;
-  size_t before = memory_limit;
-  memory_set_limit((uint64_t)memory_limit * 161 / 100);
-  fprintf(stderr, "Memory: %zu MB with the history released, limit raised from %zu MB to %zu MB\n",
-          after >> 20, before >> 20, memory_limit >> 20);
+  size_t history = retcon_trail_history();
+  retcon_trail_drop(0);
+  // (what the drop freed is no longer in the histories of those after)
+  size_t freed = history > retcon_trail_history() ? history - retcon_trail_history() : 0;
+  for (int i = 0; i < state.snapshot_count; i++)
+    state.snapshots[i]->history -= freed < state.snapshots[i]->history ? freed : state.snapshots[i]->history;
+  state.rebased = true;
+}
+
+// Over the limit, the history shortened from its start: the oldest
+// snapshots dropped (what only they needed in the trail freed), down to
+// three quarters of the limit (each drop rewrites the trail: not at every
+// step), the latest kept, the cursor's among them unless it is the oldest.
+// An edit before the first one kept restarts the run (rebased). True if
+// under the limit then.
+static bool history_trim(const char *when)
+{
+  size_t before = retcon_trail_footprint(), target = memory_limit / 4 * 3;
+  int dropped = 0;
+  while (retcon_trail_footprint() > target && state.snapshot_count > 1)
+  {
+    snapshot_drop_first();
+    dropped++;
+  }
+  if (dropped)
+    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB %s, %d oldest snapshots dropped, history from step %u (%zu MB)\n",
+            before >> 20, memory_limit >> 20, when, dropped, state.snapshots[0]->cycle, retcon_trail_footprint() >> 20);
+  return retcon_trail_footprint() <= memory_limit;
 }
 
 // Between two snapshots, one long step (a Lua function, a font loaded)
@@ -3351,14 +3367,10 @@ static void memory_grow(void)
 // history is released as the program allocates (retcon_trail_set_pressure),
 // as at a snapshot over the limit; the snapshot taken next becomes the
 // first.
+static void memory_relieve(const char *when);
 static void memory_pressure(void)
 {
-  size_t before = retcon_trail_footprint();
-  retcon_trail_release(0);
-  state.rebased = true;
-  fprintf(stderr, "Memory: %zu MB over the limit of %zu MB during step %u, history released (%zu MB)\n",
-          before >> 20, memory_limit >> 20, state.cycle, retcon_trail_footprint() >> 20);
-  memory_grow();
+  memory_relieve("during a step");
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -3367,7 +3379,7 @@ void tex_set_memory_limit(size_t megabytes)
   memory_set_limit((uint64_t)megabytes << 20);
 }
 
-// The limit now, in MB (grown: memory_grow)
+// The limit now, in MB (raised: memory_raise)
 EMSCRIPTEN_KEEPALIVE
 size_t tex_memory_limit(void)
 {
@@ -3434,13 +3446,17 @@ static size_t snapshot_growth(int i)
 // little, the smallest gap). The snapshots of a preamble, between which Lua
 // and TeX rewrite the data of the format and of the packages, cost much more
 // than those of the pages.
-static bool snapshot_merge_one(void)
+static bool snapshot_merge_one(long floor_ms)
 {
   int victim = -1;
   double best = INFINITY;
   for (int i = 1; i < state.snapshot_count; i++)
   {
     if (state.snapshots[i]->mark >= 0)
+      continue;
+    // (the gap it would leave, in work: not over floor_ms, if any)
+    long next_work = i + 1 < state.snapshot_count ? state.snapshots[i + 1]->run_work : state.run_work;
+    if (floor_ms > 0 && next_work - state.snapshots[i - 1]->run_work > floor_ms)
       continue;
     unsigned int next = i + 1 < state.snapshot_count ? state.snapshots[i + 1]->cycle : state.cycle;
     size_t a = snapshot_growth(i - 1), b = snapshot_growth(i);
@@ -3469,6 +3485,102 @@ extern struct lua_State *Luas;
 void lua_gcyoung(struct lua_State *L);
 #endif
 
+// The memory of the engine, for wasm its whole heap (at most 4 GB, never
+// shrinking: what is freed is reused): the footprint of the trail counts
+// neither the arena's shadow nor its free runs of slabs too short for what
+// is cut next (in the Stacks project, about 600 MB and 770 MB). Past
+// HEAP_HIGH_MB, the history goes (memory_relieve), whatever the footprint:
+// what it frees is reused before the heap grows again. 0 natively: no such
+// limit.
+enum { HEAP_HIGH_MB = 3584 };
+static size_t heap_size(void)
+{
+#ifdef __EMSCRIPTEN__
+  return (size_t)__builtin_wasm_memory_size(0) << 16;
+#else
+  return 0;
+#endif
+}
+// (the heap at the last relief it caused: again only once it grew past)
+static size_t heap_relieved;
+static bool heap_high(void)
+{
+  size_t heap = heap_size(), high = (size_t)HEAP_HIGH_MB << 20;
+  return heap > high && heap > heap_relieved + (64 << 20);
+}
+
+// Snapshots closer than this (in work) are merged to free memory: farther
+// apart, a merge frees little (the trail holds what changed since the
+// oldest snapshot, whatever their number), and an edit there would restart
+// far back
+enum { MERGE_FLOOR_MS = 5000 };
+
+// The raise of the limit (1.61, up to MEMORY_MAX_MB), false at the maximum
+static bool memory_raise(void)
+{
+  if (!memory_limit || memory_limit >= (size_t)MEMORY_MAX_MB << 20)
+    return false;
+  // (room in the heap for the history it lets grow)
+  size_t heap = heap_size(), grow = memory_limit * 61 / 100;
+  if (heap && heap + grow > (size_t)HEAP_HIGH_MB << 20)
+    return false;
+  size_t before = memory_limit;
+  memory_set_limit((uint64_t)memory_limit * 161 / 100);
+  fprintf(stderr, "Memory: limit raised from %zu MB to %zu MB (%zu MB in use)\n",
+          before >> 20, memory_limit >> 20, retcon_trail_footprint() >> 20);
+  return true;
+}
+
+// Over the limit: the snapshots closer than MERGE_FLOOR_MS merged; then a
+// higher limit; at the maximum, the oldest snapshots dropped (history_trim);
+// at last the history released, the run going on without it (an edit before
+// restarts it, the host seeding the outputs written so far)
+static void memory_relieve(const char *when)
+{
+  size_t before = retcon_trail_footprint();
+  int merged = 0;
+  // (down to 7/8 of it: not a merge at each snapshot)
+  while (retcon_trail_footprint() > memory_limit - memory_limit / 8 && state.snapshot_count > SNAPSHOT_MIN &&
+         snapshot_merge_one(MERGE_FLOOR_MS))
+    merged++;
+  if (merged)
+    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB %s, %d snapshots merged, %d kept (%zu MB)\n",
+            before >> 20, memory_limit >> 20, when, merged, state.snapshot_count, retcon_trail_footprint() >> 20);
+  bool high = heap_high();
+  if (high)
+    heap_relieved = heap_size();
+  while (!high && retcon_trail_footprint() > memory_limit && memory_raise())
+    ;
+  if (!high && (retcon_trail_footprint() <= memory_limit || history_trim(when)))
+    return;
+  if (high && state.snapshot_count > 1)
+  {
+    // (the heap near its end: the oldest half of the snapshots goes, the
+    // latest stay; the next half when it grew again)
+    size_t footprint = retcon_trail_footprint();
+    int drop = state.snapshot_count / 2;
+    for (int k = 0; k < drop; k++)
+      snapshot_drop_first();
+    fprintf(stderr, "Memory: heap of %zu MB, %d oldest snapshots dropped, history from step %u (%zu MB, was %zu MB)\n",
+            heap_size() >> 20, drop, state.snapshots[0]->cycle, retcon_trail_footprint() >> 20, footprint >> 20);
+    return;
+  }
+  before = retcon_trail_footprint();
+  retcon_trail_release(0);
+  state.rebased = true;
+  // (no backtrack reads the format again)
+  bool reading = false;
+  for (int i = 0; i < handle_top; i++)
+    reading |= handles[i].kind == H_FORMAT;
+  if (!reading && state.format.data)
+  {
+    free(state.format.data);
+    state.format.data = NULL;
+  }
+  fprintf(stderr, "Memory: %zu MB over the limit of %zu MB %s, history released at step %u (%zu MB)\n",
+          before >> 20, memory_limit >> 20, when, state.cycle, retcon_trail_footprint() >> 20);
+}
+
 static void snapshot_push(void)
 {
 #ifdef RETCON_LUATEX
@@ -3478,29 +3590,8 @@ static void snapshot_push(void)
   if (Luas)
     lua_gcyoung(Luas);
 #endif
-  size_t before = memory_limit && state.snapshot_count > 0 ? retcon_trail_footprint() : 0;
-  int merged = 0;
-  while (before > memory_limit && retcon_trail_footprint() > memory_limit &&
-         state.snapshot_count > SNAPSHOT_MIN && snapshot_merge_one())
-    merged++;
-  // (merging all it can does not bring it under the limit)
-  if (before > memory_limit && retcon_trail_footprint() > memory_limit)
-  {
-    retcon_trail_release(0);
-    state.rebased = true;
-    // (no backtrack reads the format again)
-    bool reading = false;
-    for (int i = 0; i < handle_top; i++)
-      reading |= handles[i].kind == H_FORMAT;
-    if (!reading && state.format.data)
-    {
-      free(state.format.data);
-      state.format.data = NULL;
-    }
-    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB, history released at step %u (%zu MB)\n",
-            before >> 20, memory_limit >> 20, state.cycle, retcon_trail_footprint() >> 20);
-    memory_grow();
-  }
+  if (memory_limit && state.snapshot_count > 0 && retcon_trail_footprint() > memory_limit)
+    memory_relieve("at a snapshot");
 
   int mark = state.snapshot_mark;
   state.snapshot_mark = -1;
@@ -3512,13 +3603,10 @@ static void snapshot_push(void)
   // (room for the one taken)
   while (state.snapshot_count >= SNAPSHOT_MAX)
   {
-    bool dropped = snapshot_merge_one();
+    bool dropped = snapshot_merge_one(0);
     assert(dropped);
     (void)dropped;
   }
-  if (merged)
-    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB, %d snapshots merged, %d kept (%zu MB)\n",
-            before >> 20, memory_limit >> 20, merged, state.snapshot_count, retcon_trail_footprint() >> 20);
   state.taking_mark = mark;
   retcon_trail_checkpoint();
   state.taking_mark = -1;
@@ -4680,6 +4768,8 @@ static int drive(void)
     int elapsed = elapsed_ms();
     state.work_ms += elapsed;
     state.run_work += elapsed;
+    if (heap_high() && retcon_trail_depth() > 0)
+      memory_relieve("with the heap at its end");
     post_pending_error();
 #ifdef RETCON_LUATEX
     post_errors();
