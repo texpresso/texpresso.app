@@ -223,6 +223,9 @@ typedef struct {
   // Pages shipped out, errors seen, warnings posted (MAX_PROBLEMS)
   int pages, errors, problems;
 
+  // The work of the run up to it, in ms (see snapshot_spacing)
+  long run_work;
+
   // The entries of the log of the clock (see truncate_clock)
   int clock_log;
 
@@ -293,6 +296,10 @@ struct
   int snapshot_mark, taking_mark;
   // The time the steps took since the last snapshot (see observe)
   int work_ms;
+  // The work of the run, in ms: the steps since its start (restored with a
+  // snapshot); the pages in view, -1 if unknown (tex_set_view)
+  long run_work;
+  int view_first, view_last;
 
   // Earliest step that read input changed by tex_set_file (NO_CYCLE if none)
   unsigned int invalid_cycle;
@@ -318,7 +325,7 @@ struct
 
   // Take a snapshot when reaching this step (testing)
   unsigned int snapshot_at;
-} state = { .invalid_cycle = UINT_MAX, .snapshot_at = UINT_MAX, .snapshot_mark = -1,
+} state = { .view_first = -1, .view_last = -1, .invalid_cycle = UINT_MAX, .snapshot_at = UINT_MAX, .snapshot_mark = -1,
             .taking_mark = -1, .step_limit = 1000 };
 
 enum { NO_CYCLE = UINT_MAX };
@@ -1175,6 +1182,28 @@ static int snapshot_work_ms(void)
   return ms;
 }
 
+// The work between two snapshots, in ms: SNAPSHOT_WORK_MS, more in a long
+// run. The snapshots kept (SNAPSHOT_MAX) spread over the run as it grows
+// (snapshot_merge_one): those taken closer are merged away, and each merge
+// rewrites the trail after it (the Stacks project, 7600 pages: a snapshot a
+// page, 40% of the time). Where the user works, they stay close: the pages
+// in view (snapshot_at_page) and the line before the cursor (MARK_CURSOR).
+static int snapshot_spacing(void)
+{
+  long spread = state.run_work / SNAPSHOT_MAX;
+  int floor = snapshot_work_ms();
+  return spread > floor ? (spread < INT_MAX ? (int)spread : INT_MAX) : floor;
+}
+
+// A snapshot at the start of page [page] (from 0): in view or near it,
+// always (an edit there restarts from its page); elsewhere, spaced
+static bool snapshot_at_page(int page)
+{
+  if (state.view_first >= 0 && page >= state.view_first - 1 && page <= state.view_last + 2)
+    return true;
+  return state.work_ms >= snapshot_spacing();
+}
+
 // The engine reads the text of [h] from its position: the read is tracked
 // for the invalidation, and the marks are checked
 static void observe(handle_t *h, size_t n)
@@ -1205,7 +1234,7 @@ static void observe(handle_t *h, size_t n)
   // after it restarts from there. Edits are only in the files of the
   // project, not in those of the bundle, nor in those TeX writes.
   if (h->text && strncmp(e->path, "bundle://", 9) != 0 &&
-      state.work_ms >= snapshot_work_ms() && !state.want_snapshot)
+      state.work_ms >= snapshot_spacing() && !state.want_snapshot)
     request_snapshot();
 }
 
@@ -1770,7 +1799,8 @@ int ttstub_output_flush(ttbc_output_handle_t *handle)
   {
     state.pages += 1;
     state.page_done = true;
-    request_snapshot();
+    if (snapshot_at_page(state.pages))
+      request_snapshot();
   }
   return 0;
 }
@@ -3191,6 +3221,7 @@ static void *outside_save(void)
   s->pages = state.pages;
   s->errors = state.errors;
   s->problems = state.problems;
+  s->run_work = state.run_work;
   s->clock_log = input_clock_log_len;
   s->handle_top = handle_top;
   memcpy(s->handles, handles, handle_top * sizeof(handle_t));
@@ -3217,6 +3248,7 @@ static void outside_restore(void *saved)
   state.pages = s->pages;
   state.errors = s->errors;
   state.problems = s->problems;
+  state.run_work = s->run_work;
   clock_log_restored = s->clock_log;
 
   memcpy(handles, s->handles, s->handle_top * sizeof(handle_t));
@@ -3785,6 +3817,15 @@ EMSCRIPTEN_KEEPALIVE
 void tex_set_version(uint32_t version)
 {
   text_version = version;
+}
+
+// The pages in view (from 0; -1, -1: unknown): snapshots at each of them
+// and around (see snapshot_at_page)
+EMSCRIPTEN_KEEPALIVE
+void tex_set_view(int first, int last)
+{
+  state.view_first = first;
+  state.view_last = last;
 }
 
 // Position of the user cursor: a snapshot is taken just before reading the
@@ -4593,6 +4634,7 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
   state.bdiag.offset = 0;
   state.bdiag.bufpos = 0;
   state.problems = 0;
+  state.run_work = 0;
   {
     int n = snprintf(scratch_buf, sizeof scratch_buf, "L%d", MAX_PROBLEMS);
     outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n);
@@ -4637,6 +4679,7 @@ static int drive(void)
     int r = run_engine();
     int elapsed = elapsed_ms();
     state.work_ms += elapsed;
+    state.run_work += elapsed;
     post_pending_error();
 #ifdef RETCON_LUATEX
     post_errors();

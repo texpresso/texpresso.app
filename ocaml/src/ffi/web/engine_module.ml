@@ -199,6 +199,8 @@ let device_memory_gb () =
   let d = Jv.get (Jv.get Jv.global "navigator") "deviceMemory" in
   if Jv.is_none d then None else Some (Jv.to_float d)
 let tex_set_memory_limit m mb = ignore (call m "_tex_set_memory_limit" [| Jv.of_int mb |])
+let tex_set_view m first last =
+  if has m "_tex_set_view" then ignore (call m "_tex_set_view" [| Jv.of_int first; Jv.of_int last |])
 let tex_memory_limit m =
   if not (has m "_tex_memory_limit") then None else Some (Jv.to_int (call m "_tex_memory_limit" [||]))
 let tex_set_converge m on =

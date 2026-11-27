@@ -165,6 +165,10 @@ let typing_idle_ms = 300.
 (* The page shown by the UI (index), whose display comes first, and the last
    page in the viewport (infinity: the space after the pages too) *)
 let view = ref (-1.) and view_last = ref Float.infinity
+(* (to the engine: the snapshots stay close in view, see snapshot_at_page) *)
+let set_engine_view m =
+  if !view < 0. then M.tex_set_view m (-1) (-1)
+  else M.tex_set_view m (int_of_float !view) (if Float.is_finite !view_last then int_of_float !view_last else 1_000_000_000)
 (* The passes at the end of the document (see converge in rmain.c): on
    until they settle, as the page asks; the times they settled in the engine
    running (its count), to tell the page *)
@@ -1008,6 +1012,7 @@ let main bundles default_bundle =
       M.tex_set_converge m !converge_on;
       M.tex_set_converge_bibliography m !converge_bibliography;
       Option.iter (fun (path, offset) -> set_cursor s path offset) !cursor;
+      set_engine_view m;
       M.tex_set_memory_limit m (max !memory_grown_mb (match param "memlimit" with
           | Some l -> Option.value (int_of_string_opt l) ~default:memory_limit_mb (* (tests) *)
           | None -> memory_limit_mb + ballast_mb));
@@ -1121,6 +1126,7 @@ let main bundles default_bundle =
     | View { page; last } ->
       view := page;
       view_last := last;
+      Option.iter (fun s -> set_engine_view s.m) !session;
       Option.iter (fun s -> Option.iter (fun f -> f ()) s.recheck) !session
     (* Low power mode: the engine stops after the pages shown *)
     | Power low ->
