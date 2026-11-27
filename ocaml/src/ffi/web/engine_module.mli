@@ -217,6 +217,10 @@ val tex_memory : t -> int
 val tex_set_memory_limit : t -> int -> unit
 (** In MB. *)
 
+val tex_set_view : t -> int -> int -> unit
+(** [tex_set_view first last]: the pages in view (from 0; -1, -1 unknown),
+    where snapshots stay close (nothing with an engine without it). *)
+
 val tex_memory_limit : t -> int option
 (** The limit now, in MB: grown past the one set when the run holds more
     (None: an engine without it). *)

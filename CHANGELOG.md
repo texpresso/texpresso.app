@@ -7,6 +7,21 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Long documents compile 40% faster: fewer snapshots.** The engine took
+  a snapshot at the end of every page; it keeps 32, so in a long document
+  nearly each one was merged away soon after, every merge rewriting the
+  trail after it (the Stacks project, 7600 pages: 40% of the time in the
+  snapshots). Now a snapshot of a page, or of a file of the project read,
+  waits for the work since the last one to reach max(SNAPSHOT_WORK_MS,
+  the work of the run / 32): as close as before in a short document,
+  spread in a long one as merging would leave them. Where the user works
+  they stay close: each page in view and the two around it
+  (`tex_set_view`, from the worker), and the line before the cursor (as
+  before). The work of the run is restored with a snapshot. The book:
+  first pass 151 s → 94 s natively, 205 s → 115 s in the browser; an
+  edit at the cursor as fast as before (≈ 0.6 s); the first edit at a
+  page the run passed long ago, slow before as after (no snapshot kept
+  near it: 68 s, now 45 s). Test: `tests/ab/editlatency.mjs`.
 - **The pages past a rerun were blank.** When a pass ran again from the
   start (the Stacks project: page 5000 viewed, the first pass done), the
   output was cut back to where the run was, and a page further on, not
