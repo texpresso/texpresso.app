@@ -20,7 +20,8 @@ let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8) =
   | Some a -> Uint8.equal a b
 
 type drawn = { bytes : Tarray.uint8; drawn_pixels : pixels; missing : Pdfobj.ref_key list; colors : string option;
-               layout : Xdv.result option }
+               layout : Xdv.result option;
+               earlier : bool (* from the output before a rollback: drawn again from the output *) }
 
 type page = {
   el : El.t;
@@ -75,6 +76,10 @@ type t = {
   mutable recolor : recolor option; (* the colors of dark pages, None: as printed *)
   mutable wheel_time : float;
   mutable override : override option;
+  (* A rerun that rolled back (a pass again from the start): the output
+     before it, longer, the pages past the output now drawn from it until
+     the run reaches them again *)
+  mutable earlier : (Tarray.uint8 * Xdv.doc) option;
   mutable mark_index : int option; (* the page of the mark *)
   mutable hidden : bool;
   mutable scroll_place : (int * float) option; (* the page at the top, how far down *)
@@ -244,8 +249,11 @@ and draw_visible t : unit Fut.or_error =
   let n_doc = Array.length doc_pages in
   (* Nearest pages first *)
   let over_index = Option.map (fun o -> o.index) t.override in
+  let earlier i = match t.earlier with
+    | Some (b, d) when i >= n_doc && i < Array.length d.pages -> Some (b, d)
+    | _ -> None in
   let order =
-    List.filter (fun i -> i < n_doc || (match over_index with Some j -> j = i | None -> false)) t.visible
+    List.filter (fun i -> i < n_doc || Option.is_some (earlier i) || (match over_index with Some j -> j = i | None -> false)) t.visible
     |> List.stable_sort (fun a b -> Int.compare (abs (a - t.current)) (abs (b - t.current))) in
   let rec go = function
     | [] -> finish (); Fut.return (Ok ())
@@ -270,7 +278,11 @@ and draw_visible t : unit Fut.or_error =
                 Ok next)
               layout
           | o -> Fut.return (Ok o) in
-        let page_bytes = match o with None -> page_bytes bytes doc_pages.(i) | Some o -> o.page_bytes in
+        let source = match o with Some o -> Some (o.obytes, o.odoc) | None -> earlier i in
+        let page_bytes = match o, source with
+          | Some o, _ -> o.page_bytes
+          | None, Some (b, d) -> page_bytes b d.pages.(i)
+          | None, None -> page_bytes bytes doc_pages.(i) in
         let pixels = pixels_of page in
         (* (drawn again when objects it referred to are defined since: pgf's
            resources, at the end of a LuaTeX document) *)
@@ -278,7 +290,8 @@ and draw_visible t : unit Fut.or_error =
         let defined = function Pdfobj.Num_ref n -> Pdfobj.Objects.mem objects (Some n) | Text_ref _ -> false in
         let up_to_date = match page.drawn with
           | Some d ->
-            same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes
+            d.earlier = Option.is_some (earlier i) && Option.is_none o
+            && same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes
             && Option.equal String.equal d.colors (key t.recolor) && not (List.exists defined d.missing)
           | None -> false in
         if up_to_date then begin
@@ -299,7 +312,7 @@ and draw_visible t : unit Fut.or_error =
               c in
           let render =
             try Render.render_page ~zoom:(Render.Zoom t.scale) ~pixels:(pixels.pw, pixels.ph)
-                  ?source:(Option.map (fun o -> o.obytes, o.odoc) o) ?recolor:t.recolor t.viewer i (Brr_canvas.Canvas.of_el canvas)
+                  ?source ?recolor:t.recolor t.viewer i (Brr_canvas.Canvas.of_el canvas)
             with e -> Fut.return (Error e) in
           Fut.bind render (fun result ->
               guard (fun () ->
@@ -309,7 +322,8 @@ and draw_visible t : unit Fut.or_error =
                       page.links <- [||];
                       Console.error [ Jstr.v (Printf.sprintf "renderer: page %d:" (i + 1)); Render.error_value e ];
                       None, [] in
-                  page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels; missing; colors = key t.recolor; layout };
+                  page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels; missing; colors = key t.recolor; layout;
+                                       earlier = Option.is_some (earlier i) && Option.is_none o };
                   if (match t.pending with Some p -> p = i | None -> false) then show_page t i;
                   match o with
                   | Some o ->
@@ -430,11 +444,19 @@ let set_single t single =
    the last update. *)
 let update ?changed_from t (bytes : Tarray.uint8) =
   t.bytes <- bytes;
+  let before = t.viewer.bytes, t.viewer.doc in
   match Render.update ?changed_from t.viewer bytes with
   | exception err ->
     Console.error [ Jstr.v "renderer: invalid output:"; Render.error_value err ];
     schedule t
   | () ->
+    let pages (_, (d : Xdv.doc)) = Array.length d.pages in
+    let n = Array.length (doc_pages t) in
+    (* (the longest output before, until this one is as long) *)
+    (match t.earlier with
+     | Some e when pages e > pages before -> ()
+     | _ -> if pages before > n then t.earlier <- Some before);
+    (match t.earlier with Some e when n >= pages e -> t.earlier <- None | _ -> ());
     let resized = ref false in
     Array.iteri (fun i (doc_page : Xdv.page) ->
         let page = match page t i with
@@ -459,6 +481,7 @@ let update ?changed_from t (bytes : Tarray.uint8) =
 
 (* Pages the output no longer has (the document is complete) *)
 let trim t =
+  t.earlier <- None;
   let n = Array.length (doc_pages t) in
   while count t > n do
     let page = Dynarray.pop_last t.pages in
@@ -596,7 +619,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
     container; viewer; on_page; on_zoom; on_link; on_draw; mode = Fit_width; scale = 1.;
     pages = Dynarray.create (); bytes = Tarray.create Tarray.Uint8 0; visible = []; current = -1; last = -1.;
     rendering = None; again = false; single = false; pending = None; recolor = None; wheel_time = 0.;
-    override = None; mark_index = None; hidden = false; scroll_place = None;
+    override = None; earlier = None; mark_index = None; hidden = false; scroll_place = None;
     observer = Observers.none; pixel_observer = Observers.none; resize_observer = Observers.none;
     observe = ignore;
   } in

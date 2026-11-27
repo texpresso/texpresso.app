@@ -146,6 +146,46 @@ let rec trim_when_quiet () =
   else if not (!busy || !dirty || Timer.pending debounce || !stopping || dvi_version_now () <> !finished || !drawn_version <> !finished) then
     Preview.trim (preview ())
 
+(* Where the engine is in the source, and the cursor from there, in the
+   status while it runs (twice a second at most): its line counted on from
+   the last one (it reads forward, mostly) *)
+let progress_at = ref 0. and counted = ref None
+let line_at bytes offset =
+  let from, line = match !counted with
+    | Some (b, o, l) when b == bytes && o <= offset -> o, l
+    | _ -> 0, 1 in
+  let line = ref line and stop = Int.min offset (Tarray.length bytes) in
+  for k = from to stop - 1 do if Js.byte bytes k = 10 then incr line done;
+  counted := Some (bytes, stop, !line);
+  !line
+let show_progress () =
+  if !busy && now () -. !progress_at > 500. then begin
+    progress_at := now ();
+    let doc = (Preview.viewer (preview ())).doc in
+    let page = Array.length doc.pages in
+    (* (the last tag of the output: runs [first, end) of its last page) *)
+    let last_tag = if page = 0 then 0 else Array.fold_left Int.max 0 doc.pages.(page - 1).tags.runs - 1 in
+    let at = match App_index.tag_index () with
+      | Some tags when last_tag > 0 ->
+        let i = Tags.entry_of tags last_tag in
+        if i < 0 then None
+        else
+          let e = Tags.entry tags i in
+          Option.bind (Tags.file_of tags e) (fun file ->
+              Option.map (fun bytes -> file, line_at bytes (e.offset + last_tag - e.clock)) (App_index.text_of file))
+      | _ -> None in
+    let where = match at, App_tags.cursor_line () with
+      | Some (file, line), Some (cfile, cline) when Js.Str.equal file cfile ->
+        Printf.sprintf ", at %s:%d; the cursor %s" (Jstr.to_string file) line
+          (if cline > line then Printf.sprintf "%d lines further" (cline - line)
+           else if cline < line then Printf.sprintf "%d lines before" (line - cline) else "on this line")
+      | Some (file, line), Some (cfile, cline) ->
+        Printf.sprintf ", at %s:%d; the cursor in %s:%d" (Jstr.to_string file) line (Jstr.to_string cfile) cline
+      | Some (file, line), None -> Printf.sprintf ", at %s:%d" (Jstr.to_string file) line
+      | None, _ -> "" in
+    set_status_detail (v (Printf.sprintf "Compiling: page %d%s" page where))
+  end
+
 let schedule_render ?(delay = 16.) () =
   match !render_request with
   | Some r -> r
@@ -166,6 +206,7 @@ let schedule_render ?(delay = 16.) () =
             if version = !finished then trim_when_quiet ();
             if !App_slides.follow_pending then App_slides.follow ();
             if App_tags.show_cursor () then ignore (App_tags.mark_cursor ());
+            show_progress ();
             set ()))
         delay);
     r
