@@ -7,6 +7,30 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The contexts of the macro calls left the engine's memory.** Each
+  macro call made a context (where its name was read, in the context of
+  its caller), interned in a table of the compartment with a hash, both
+  doubling: in the Stacks project 41.6 million contexts, the table and
+  its hash grew to blocks of 512 MB, then 1 GB, copied whole and logged
+  in the history, and the wasm heap (4 GB at most) ran out near page
+  6500 ("retcon_trail: out of memory"). Now (engines'
+  `input-clock.patch`, `luatex-input-clock.patch`):
+  - a context is numbered only when something keeps it (a glyph, a
+    leaf, an error, a call made in it): the call's level of the input
+    stack holds it pending until then;
+  - the numbers go out as they are given (`ttstub_input_clock_call`):
+    the driver keeps them, in chunks outside the compartment, posts them
+    and walks them for the traces of errors; a backtrack restores their
+    count;
+  - a fixed cache of 256K slots replaces the hash: a call made again (a
+    loop) gets its number back, a miss numbers it again, as good;
+  - the leaves (characters made in a call, for `\aftergroup` and the
+    TFM characters' tags) are a table of their own, in chunks.
+
+  The book: 22.5 million contexts instead of 41.6 (180 MB posted instead
+  of 333), 2.7 million leaves; big100 (LuaTeX) 117,000 instead of
+  137,000. The stacks are those of before (the stack scenarios, the
+  traces of the corpus: the same depths).
 - **Over the memory limit, the history thinned, not released.** At the
   limit (2400 MB with 8 GB), the engine merged snapshots down to the
   minimum, then released the history: an edit before the end restarted
@@ -20,6 +44,10 @@ wrong or new, and its consequences. Known problems are in
   the oldest half of the snapshots goes. The book: edits at page 6000,
   and in a file it inputs there, restart just before them (0.4–1.3 s to
   the pages in view).
+- **The clock's outputs in messages of 64 KB.** The engine posted the
+  calls by 1 KB (128) and the log by 1,280 bytes (64 entries), a message
+  to the page each: hundreds of thousands for the book. Now up to 64 KB
+  each, about one per step.
 - **Long documents compile 40% faster: fewer snapshots.** The engine took
   a snapshot at the end of every page; it keeps 32, so in a long document
   nearly each one was merged away soon after, every merge rewriting the
