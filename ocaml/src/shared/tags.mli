@@ -63,18 +63,38 @@ type page_tags = Xdv.page_tags = { runs : int array; contexts : int array }
 type t = private {
   resolve : Jstr.t -> Jstr.t;
   edits : Edits.t option;
-  mutable log : entry array;
+  mutable clock : Brr.Tarray.uint8;  (** the log: entries of 20 bytes, read when used ({!entry}) *)
+  mutable n_log : int;
+  oldest : int Dynarray.t;
   mutable files : Jstr.t array;  (** by serial *)
-  mutable calls : call array;
+  mutable call_bytes : Brr.Tarray.uint8;  (** the calls: 8 bytes each ({!call}) *)
+  mutable n_calls : int;
   mutable end_ : int;  (** the end of the clock: past the last entry, unknown (inf) *)
+  mutable serial : int;  (** the updates that changed the log or the calls *)
+  changes : (int * int * int) Dynarray.t;
 }
+
+(** The entry i of the log (of n_log) *)
+val entry : t -> int -> entry
+
+(** The call c (of n_calls) *)
+val call : t -> int -> call
+
+(** [changed_since t serial]: the first entry of the log and the first
+    call changed (read again, or added) by the updates after serial
+    (max_int: none). *)
+val changed_since : t -> int -> int * int
 
 (** [create ?resolve ?edits ()]: resolve name, the path of a file of the
     clock; edits, those of the texts sent, to move the places read before. *)
 val create : ?resolve:(Jstr.t -> Jstr.t) -> ?edits:Edits.t -> unit -> t
 
-(** [update t clock files calls]: the bytes of the channels. *)
-val update : t -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> unit
+(** [update t clock files calls]: the bytes of the channels; clock_from,
+    files_from, calls_from: the first offset of each that changed since the
+    last update (default 0: all), the entries before it kept. *)
+val update :
+  ?clock_from:int -> ?files_from:int -> ?calls_from:int ->
+  t -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> unit
 
 (** No entry. *)
 val empty : t -> bool

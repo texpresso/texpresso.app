@@ -7,6 +7,21 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A very long document froze the page while it compiled.** With the
+  Stacks project (one book of 30 MB of TeX, 7600 pages), the page was
+  blocked all the time, tasks of 2.7 s at 3400 pages and growing, 1.5 GB
+  of the heap live then (6.8 GB for the tab), the first pass not
+  finished after minutes. Three things grew with the output at each of
+  its updates: the caret looked for in every page when not on those near
+  it (the cursor in the preamble: all the pages laid out again, their
+  glyphs kept), now only in the pages that show its line by their tags;
+  the log of the clock and the calls read again whole and copied in
+  records (millions of them), now read from their bytes when used, the
+  updates telling from where they changed; the outline comparing them
+  whole with those of its last scan, now told from which entry and which
+  call they changed. Now: tasks of 100 ms at most, 32 MB live, the first
+  pass done in 210 s. Test: `tests/ab/stacks.mjs` (measures only; the
+  book, not in the repository, unzipped into `build/stacks/`).
 - **A document holding more than the memory limit got stuck.** Past the
   limit (1400 MB, 2400 with 8 GB of memory), the engine releases the
   history of the run (its snapshots); a run that holds that much itself

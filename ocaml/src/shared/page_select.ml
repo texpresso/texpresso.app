@@ -184,7 +184,11 @@ let mark_now t scroll =
         let result =
           if exact caret then `Caret caret
           else
-            let rest = List.filter (fun i -> not (List.exists (Int.equal i) order)) (List.init count Fun.id) in
+            (* elsewhere: the pages showing the line (or the one before, see
+               Tags.caret), by their tags; not all of them, laid out again
+               at each output of a long document *)
+            let showing = Page_index.pages_showing t.index path (Int.max 0 (head.line - 1)) head.line in
+            let rest = List.filter (fun i -> i < count && not (List.exists (Int.equal i) order)) showing in
             match missing rest with
             | _ :: _ as l -> `Missing l
             | [] ->

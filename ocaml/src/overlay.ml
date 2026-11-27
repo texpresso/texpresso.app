@@ -149,7 +149,7 @@ let drawn ?source t index (page : Xdv.result) =
         let tag = g.tag in
         let i = Tags.entry_of tags tag in
         let off =
-          if i >= 0 && (let e = tags.log.(i) in e.file >= 0 && e.file < Array.length tags.files && Js.Str.equal tags.files.(e.file) path)
+          if i >= 0 && (let e = Tags.entry tags i in e.file >= 0 && e.file < Array.length tags.files && Js.Str.equal tags.files.(e.file) path)
              && tag < Tags.entry_end tags i
           then Tags.offset_of ~target:version tags i tag
           else -1 in

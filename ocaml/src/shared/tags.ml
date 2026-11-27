@@ -111,54 +111,102 @@ let hint_distance (hint : hint) page g =
 type t = {
   resolve : Jstr.t -> Jstr.t;
   edits : Edits.t option;
-  mutable log : entry array;
+  mutable clock : Brr.Tarray.uint8; (* the log: entries of 20 bytes, read when used *)
+  mutable n_log : int;
+  oldest : int Dynarray.t; (* b: the oldest version of the entries before (b + 1) * block *)
   mutable files : Jstr.t array;
-  mutable calls : call array;
+  mutable call_bytes : Brr.Tarray.uint8; (* the calls: 8 bytes each *)
+  mutable n_calls : int;
   mutable end_ : int; (* the end of the clock: past the last entry, unknown (inf) *)
+  mutable serial : int; (* the updates that changed the log or the calls *)
+  changes : (int * int * int) Dynarray.t; (* serial, first entry and first call changed *)
 }
 
-let update t clock files calls =
-  let n = Brr.Tarray.length clock / 20 in
-  let oldest = ref inf in
-  t.log <- Array.init n (fun k ->
-      let i = 20 * k in
-      let e = { clock = u32 clock i; file = i32 clock (i + 4); offset = u32 clock (i + 8);
-                parent = u32 clock (i + 12); version = u32 clock (i + 16) } in
-      if e.version < !oldest then oldest := e.version;
-      e);
-  t.files <-
-    (if Brr.Tarray.length files = 0 then [||]
-     else
-       let names = Array.of_list (Jstr.cuts ~sep:(Jstr.v "\000") (Js.decode files)) in
-       Array.map t.resolve (Array.sub names 0 (Array.length names - 1)));
-  t.calls <- Array.init (Brr.Tarray.length calls / 8) (fun k ->
-      { parent = u32 calls (8 * k); tag = u32 calls (8 * k + 4) });
+(* The first entry and the first call changed by the updates after serial
+   (max_int: none). The oldest changes merged, the latest 64 kept apart. *)
+let changed_since t serial =
+  Dynarray.fold_left (fun (e, c) (s, e', c') -> if s > serial then Int.min e e', Int.min c c' else e, c)
+    (max_int, max_int) t.changes
+
+let record_change t entry call =
+  t.serial <- t.serial + 1;
+  if Dynarray.length t.changes >= 64 then begin
+    let c = t.changes in
+    let _, e0, c0 = Dynarray.get c 0 and s1, e1, c1 = Dynarray.get c 1 in
+    Dynarray.set c 1 (s1, Int.min e0 e1, Int.min c0 c1);
+    Dynarray.blit ~src:c ~src_pos:1 ~dst:c ~dst_pos:0 ~len:(Dynarray.length c - 1);
+    Dynarray.remove_last c
+  end;
+  Dynarray.add_last t.changes (t.serial, entry, call)
+
+let block = 1024
+
+let entry t i =
+  let b = t.clock and o = 20 * i in
+  { clock = u32 b o; file = i32 b (o + 4); offset = u32 b (o + 8); parent = u32 b (o + 12); version = u32 b (o + 16) }
+let entry_clock t i = u32 t.clock (20 * i)
+let entry_file t i = i32 t.clock (20 * i + 4)
+let call t c = let o = 8 * c in { parent = u32 t.call_bytes o; tag = u32 t.call_bytes (o + 4) }
+
+(* The oldest version of the entries [from, to_) *)
+let oldest_in t from to_ =
+  let m = ref inf in
+  for k = from to to_ - 1 do m := Int.min !m (u32 t.clock (20 * k + 16)) done;
+  !m
+
+(* How many records of size bytes are the same: those before the offset
+   from *)
+let kept before n size from = Int.max 0 (Int.min before (Int.min n (from / size)))
+
+let update ?(clock_from = 0) ?(files_from = 0) ?(calls_from = 0) t clock files calls =
+  let n = Brr.Tarray.length clock / 20 and n_calls = Brr.Tarray.length calls / 8 in
+  let keep = kept t.n_log n 20 clock_from and keep_calls = kept t.n_calls n_calls 8 calls_from in
+  if keep < t.n_log || keep < n || keep_calls < t.n_calls || keep_calls < n_calls then
+    record_change t keep keep_calls;
+  t.clock <- clock; t.n_log <- n;
+  t.call_bytes <- calls; t.n_calls <- n_calls;
+  (* (the blocks of entries kept, those added) *)
+  Dynarray.truncate t.oldest (keep / block);
+  while (Dynarray.length t.oldest + 1) * block <= n do
+    let b = Dynarray.length t.oldest in
+    let before = if b > 0 then Dynarray.get t.oldest (b - 1) else inf in
+    Dynarray.add_last t.oldest (Int.min before (oldest_in t (b * block) ((b + 1) * block)))
+  done;
+  if files_from < max_int then
+    t.files <-
+      (if Brr.Tarray.length files = 0 then [||]
+       else
+         let names = Array.of_list (Jstr.cuts ~sep:(Jstr.v "\000") (Js.decode files)) in
+         Array.map t.resolve (Array.sub names 0 (Array.length names - 1)));
   t.end_ <- inf;
   (* (the entries posted later are read in the versions from the engine's
      now on) *)
   match t.edits with
-  | Some edits when Array.length t.log > 0 -> Edits.prune edits !oldest
+  | Some edits when n > 0 ->
+    let blocks = Dynarray.length t.oldest in
+    let before = if blocks > 0 then Dynarray.get t.oldest (blocks - 1) else inf in
+    Edits.prune edits (Int.min before (oldest_in t (blocks * block) n))
   | _ -> ()
 
 let create ?(resolve = Fun.id) ?edits () =
   let empty = Brr.Tarray.create Brr.Tarray.Uint8 0 in
-  let t = { resolve; edits; log = [||]; files = [||]; calls = [||]; end_ = inf } in
+  let t = { resolve; edits; clock = empty; n_log = 0; oldest = Dynarray.create (); files = [||]; call_bytes = empty; n_calls = 0; serial = 0; changes = Dynarray.create (); end_ = inf } in
   update t empty empty empty;
   t
 
-let empty t = Array.length t.log = 0
+let empty t = t.n_log = 0
 
-let entry_end t i = if i + 1 < Array.length t.log then t.log.(i + 1).clock else t.end_
+let entry_end t i = if i + 1 < t.n_log then entry_clock t (i + 1) else t.end_
 
 (* The file of the entry i, or None (undefined) *)
 let file_of t (e : entry) = if e.file >= 0 && e.file < Array.length t.files then Some t.files.(e.file) else None
 
 (* The entry of the log for tag *)
 let entry_of t tag =
-  let lo = ref 0 and hi = ref (Array.length t.log) in
+  let lo = ref 0 and hi = ref t.n_log in
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
-    if (Array.unsafe_get t.log mid).clock <= tag then lo := mid + 1 else hi := mid
+    if entry_clock t mid <= tag then lo := mid + 1 else hi := mid
   done;
   !lo - 1
 
@@ -166,7 +214,7 @@ let entry_of t tag =
    last sent by default): -1 if an edit replaced it. A character of a line
    is at the offset of the line plus its column. *)
 let offset_of ?(target = inf) t i tag =
-  let e = Array.unsafe_get t.log i in (* (i: from entry_of) *)
+  let e = entry t i in (* (i: from entry_of) *)
   let b = e.offset + (tag - e.clock) in
   match t.edits, file_of t e with
   | Some edits, Some file -> Edits.forward ~target edits file e.version b
@@ -175,7 +223,7 @@ let offset_of ?(target = inf) t i tag =
 (* The offset in the text of the entry i of an offset of the text last
    sent: that of the first byte from it on that it has *)
 let offset_in t i offset =
-  let e = t.log.(i) in
+  let e = entry t i in
   match t.edits, file_of t e with
   | Some edits, Some file -> Edits.backward edits file e.version offset
   | _ -> offset
@@ -197,7 +245,7 @@ let place t tag text_of =
     let i = entry_of t tag in
     if i < 0 then None
     else
-      match file_of t t.log.(i) with
+      match file_of t (entry t i) with
       | None -> None
       | Some file ->
         match text_of file with
@@ -207,14 +255,14 @@ let place t tag text_of =
 (* The contexts of the macro calls from c outwards, while f is None: the
    first Some *)
 let rec outward t c f =
-  if c > 0 && c < Array.length t.calls then
-    match f t.calls.(c) with None -> outward t t.calls.(c).parent f | found -> found
+  if c > 0 && c < t.n_calls then
+    match f (call t c) with None -> outward t (call t c).parent f | found -> found
   else None
 
 (* Whether one of the macro calls from c outwards has p *)
 let rec exists_outward t c p =
-  c > 0 && c < Array.length t.calls
-  && (let call = Array.unsafe_get t.calls c in p call || exists_outward t call.parent p)
+  c > 0 && c < t.n_calls
+  && (let call = call t c in p call || exists_outward t call.parent p)
 
 (* The place of a glyph: of its tag, or of the innermost macro call made in
    the project (the text made by macros of the distribution) *)
@@ -227,14 +275,14 @@ let rec exists_outward t c p =
    is read (LaTeX looks for a [date] after it). Without a file in common,
    the clock. *)
 let read_before t p c =
-  let file i = t.log.(i).file in
+  let file i = entry_file t i in
   let ci = entry_of t c in
   let rec lift p depth =
     let i = entry_of t p in
     if i < 0 || ci < 0 || file ci < 0 || depth > 64 then None
     else if file i = file ci then Some p
     else
-      let parent = t.log.(i).parent in
+      let parent = (entry t i).parent in
       if parent <= 0 || parent >= p then None else lift parent (depth + 1) in
   Option.value (lift p 0) ~default:p <= c
 
@@ -244,8 +292,8 @@ let read_before t p c =
    is placed at that call instead, and so on outwards (the text of an
    argument, or of a file read in a call, is read after it) *)
 let rec out_of_definitions t tag c =
-  if c > 0 && c < Array.length t.calls && read_before t tag t.calls.(c).tag
-  then out_of_definitions t t.calls.(c).tag t.calls.(c).parent
+  if c > 0 && c < t.n_calls && read_before t tag (call t c).tag
+  then out_of_definitions t (call t c).tag (call t c).parent
   else tag, c
 
 let place_of_glyph ?shown t (g : glyph) text_of =
@@ -269,7 +317,7 @@ let place_of_glyph ?shown t (g : glyph) text_of =
         let i = entry_of t tag in
         if i < 0 then None
         else
-          let parent = t.log.(i).parent in
+          let parent = (entry t i).parent in
           if parent <= 0 || parent >= tag then None
           else match shown_at parent with Some _ as found -> found | None -> read_from parent (depth + 1) in
     match shown_at g.tag with
@@ -316,8 +364,10 @@ let stretches t file line0 column0 line1 column1 text_of =
     let within = Js.Ints.create 8 in (* version → p0, p1 in the text of that version *)
     let version = ref (-1) and q0 = ref 0 and q1 = ref 0 in (* those of the entry before *)
     let out = ref [] in
-    Array.iteri (fun i (e : entry) ->
-        if e.file >= 0 && e.file < Array.length t.files && Js.Str.equal (Array.unsafe_get t.files e.file) file then begin
+    for i = 0 to t.n_log - 1 do
+      let f = entry_file t i in
+      if f >= 0 && f < Array.length t.files && Js.Str.equal (Array.unsafe_get t.files f) file then begin
+          let e = entry t i in
           let end_ = entry_end t i in
           (* (in the text the entry was read in) *)
           if e.version <> !version then begin
@@ -333,8 +383,8 @@ let stretches t file line0 column0 line1 column1 text_of =
           let from = Int.max e.clock (at q0) and to_ = Int.min end_ (at q1) in
           if from < to_ || (from = to_ && from >= e.clock && from < end_) then
             out := { lo = e.clock; hi = end_; from; to_ } :: !out
-        end)
-      t.log;
+        end
+    done;
     List.rev !out
 
 (* The tag standing for a glyph in the stretch [lo, hi): its own, or that
@@ -343,8 +393,8 @@ let effective t (g : glyph) lo hi =
   if g.tag >= lo && g.tag < hi then g.tag
   else
     let rec up c =
-      if c > 0 && c < Array.length t.calls then
-        let call = t.calls.(c) in
+      if c > 0 && c < t.n_calls then
+        let call = call t c in
         if call.tag >= lo && call.tag < hi then call.tag else up call.parent
       else -1 in
     up g.context
@@ -510,7 +560,7 @@ let caret_at ?hint ?(behind = false) t pages file line column text_of =
 let offset_in_entry t i tag file =
   if i < 0 then -1
   else
-    let e = Array.unsafe_get t.log i in
+    let e = entry t i in
     if e.file >= 0 && e.file < Array.length t.files && Js.Str.equal (Array.unsafe_get t.files e.file) file then begin
       let b = e.offset + (tag - e.clock) in
       match t.edits with Some edits -> Edits.forward edits file e.version b | None -> b
@@ -521,9 +571,8 @@ let offset_in_file t tag file = offset_in_entry t (entry_of t tag) tag file
 
 (* entry_of, trying the entry hint first (that of a glyph before) *)
 let entry_near t tag hint =
-  let log = t.log in
-  if hint >= 0 && (Array.unsafe_get log hint).clock <= tag
-     && (hint + 1 = Array.length log || (Array.unsafe_get log (hint + 1)).clock > tag) then hint
+  if hint >= 0 && hint < t.n_log && entry_clock t hint <= tag
+     && (hint + 1 = t.n_log || entry_clock t (hint + 1) > tag) then hint
   else entry_of t tag
 
 (* The glyph of file nearest to offset there, on pages: before it rather
@@ -693,14 +742,14 @@ type frame = { kind : frame_kind; tag : int; file : Jstr.t option; offset : int;
 
 let frame t kind tag text_of =
   let i = if tag > 0 then entry_of t tag else -1 in
-  let file, offset = if i < 0 then None, -1 else file_of t t.log.(i), offset_of t i tag in
+  let file, offset = if i < 0 then None, -1 else file_of t (entry t i), offset_of t i tag in
   { kind; tag; file; offset; at = place t tag text_of }
 
 let stack t (g : glyph) text_of =
   let calls =
     let rec go c depth acc =
-      if depth > 256 || c <= 0 || c >= Array.length t.calls then List.rev acc
-      else go t.calls.(c).parent (depth + 1) (frame t Call t.calls.(c).tag text_of :: acc) in
+      if depth > 256 || c <= 0 || c >= t.n_calls then List.rev acc
+      else go (call t c).parent (depth + 1) (frame t Call (call t c).tag text_of :: acc) in
     go g.context 0 [] in
   let own = frame t Glyph g.tag text_of in
   let last = List.fold_left (fun last (f : frame) -> if f.tag > 0 then f.tag else last) g.tag calls in
@@ -710,7 +759,7 @@ let stack t (g : glyph) text_of =
       let i = entry_of t tag in
       if i < 0 then List.rev acc
       else
-        let parent = t.log.(i).parent in
+        let parent = (entry t i).parent in
         if parent <= 0 || parent >= tag then List.rev acc
         else inputs parent (depth + 1) (frame t Input parent text_of :: acc) in
   (own :: calls) @ inputs last 0 []
