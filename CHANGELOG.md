@@ -7,6 +7,19 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Over the memory limit, the history thinned, not released.** At the
+  limit (2400 MB with 8 GB), the engine merged snapshots down to the
+  minimum, then released the history: an edit before the end restarted
+  the run from scratch (the book, page 6000: 113 s to the pages in
+  view). Now snapshots are merged only while some are closer than 5 s of
+  work (farther apart, a merge frees little: the trail holds what
+  changed since the oldest); then the limit is raised (×1.61, up to
+  3584 MB, while the heap has room); then the oldest snapshots are
+  dropped; the history goes only as a last resort. In wasm the heap
+  itself (4 GB at most, never shrinking) is watched too: past 3584 MB,
+  the oldest half of the snapshots goes. The book: edits at page 6000,
+  and in a file it inputs there, restart just before them (0.4–1.3 s to
+  the pages in view).
 - **Long documents compile 40% faster: fewer snapshots.** The engine took
   a snapshot at the end of every page; it keeps 32, so in a long document
   nearly each one was merged away soon after, every merge rewriting the
