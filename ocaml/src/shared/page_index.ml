@@ -23,8 +23,12 @@ let index t =
     let version = (t.clock.version, t.files.version, t.calls.version) in
     let a, b, c = version and a', b', c' = t.version in
     if a <> a' || b <> b' || c <> c' then begin
+      (* (what changed since the last update: the entries before kept; all
+         read with tags just set) *)
+      let from o = let c = Output.take_changed o in if a' < 0 then 0 else if Float.is_finite c then int_of_float c else max_int in
+      let clock_from = from t.clock and files_from = from t.files and calls_from = from t.calls in
       t.version <- version;
-      Tags.update tags (Output.data t.clock) (Output.data t.files) (Output.data t.calls)
+      Tags.update ~clock_from ~files_from ~calls_from tags (Output.data t.clock) (Output.data t.files) (Output.data t.calls)
     end;
     if Tags.empty tags then None else Some tags
 
