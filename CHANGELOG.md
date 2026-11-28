@@ -5,7 +5,7 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased
+## 2026-11-29: release-0.4
 
 - **The pages of the run before a rollback are mapped to the source.**
   While the run had not reached them again (the preview draws them from

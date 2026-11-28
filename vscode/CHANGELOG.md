@@ -2,13 +2,17 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
-## Unreleased (0.1.0)
+## 2026-11-29: 0.1.4 (the engine of texpresso.app release-0.4)
 
 - **A document in a folder below the workspace's** (latex/main.tex): the
   engine runs in the directory of the document, as LaTeX does, so the
   files next to it are found (a package of the document: style.sty was not
   found), and the .aux and .bbl are written there. Files of the workspace
   outside that directory are found by ../ paths, as with LaTeX.
+- **The engine of texpresso.app release-0.4**: long documents compile
+  about 40% faster (fewer snapshots), a document holding more than the
+  memory limit no longer gets stuck, at most 300 warnings are reported,
+  and a very long document no longer freezes the view while it compiles.
 - **The engine of texpresso.app of 2026-11-20**: completion answered as
   the run reads the place asked about (it goes back there if it has passed
   it: an answer may come later, VS Code shows "Loading..." meanwhile), and
