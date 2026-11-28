@@ -120,6 +120,9 @@ type t = {
   mutable end_ : int; (* the end of the clock: past the last entry, unknown (inf) *)
   mutable serial : int; (* the updates that changed the log or the calls *)
   changes : (int * int * int) Dynarray.t; (* serial, first entry and first call changed *)
+  page_last : (page_tags * int) option Dynarray.t; (* by page: its last tag (last_tag), while the page is the same *)
+  by_file : int Dynarray.t Dynarray.t; (* by file: its entries of the log, in order *)
+  mutable indexed : int; (* the entries in by_file *)
 }
 
 (* The first entry and the first call changed by the updates after serial
@@ -165,6 +168,19 @@ let update ?(clock_from = 0) ?(files_from = 0) ?(calls_from = 0) t clock files c
     record_change t keep keep_calls;
   t.clock <- clock; t.n_log <- n;
   t.call_bytes <- calls; t.n_calls <- n_calls;
+  (* (the entries by file: those kept, those added) *)
+  if keep < t.indexed then begin
+    Dynarray.iter (fun l -> while not (Dynarray.is_empty l) && Dynarray.get_last l >= keep do ignore (Dynarray.pop_last l) done) t.by_file;
+    t.indexed <- keep
+  end;
+  for i = t.indexed to n - 1 do
+    let f = entry_file t i in
+    if f >= 0 then begin
+      while Dynarray.length t.by_file <= f do Dynarray.add_last t.by_file (Dynarray.create ()) done;
+      Dynarray.add_last (Dynarray.get t.by_file f) i
+    end
+  done;
+  t.indexed <- n;
   (* (the blocks of entries kept, those added) *)
   Dynarray.truncate t.oldest (keep / block);
   while (Dynarray.length t.oldest + 1) * block <= n do
@@ -190,7 +206,8 @@ let update ?(clock_from = 0) ?(files_from = 0) ?(calls_from = 0) t clock files c
 
 let create ?(resolve = Fun.id) ?edits () =
   let empty = Brr.Tarray.create Brr.Tarray.Uint8 0 in
-  let t = { resolve; edits; clock = empty; n_log = 0; oldest = Dynarray.create (); files = [||]; call_bytes = empty; n_calls = 0; serial = 0; changes = Dynarray.create (); end_ = inf } in
+  let t = { resolve; edits; clock = empty; n_log = 0; oldest = Dynarray.create (); files = [||]; call_bytes = empty; n_calls = 0; serial = 0; changes = Dynarray.create (); end_ = inf;
+            page_last = Dynarray.create (); by_file = Dynarray.create (); indexed = 0 } in
   update t empty empty empty;
   t
 
@@ -364,9 +381,13 @@ let stretches t file line0 column0 line1 column1 text_of =
     let within = Js.Ints.create 8 in (* version → p0, p1 in the text of that version *)
     let version = ref (-1) and q0 = ref 0 and q1 = ref 0 in (* those of the entry before *)
     let out = ref [] in
-    for i = 0 to t.n_log - 1 do
-      let f = entry_file t i in
-      if f >= 0 && f < Array.length t.files && Js.Str.equal (Array.unsafe_get t.files f) file then begin
+    (* (the entries of the file: by_file, of each of its numbers) *)
+    let entries = ref [] in
+    Array.iteri (fun f name ->
+        if Js.Str.equal name file && f < Dynarray.length t.by_file then
+          entries := Dynarray.to_list (Dynarray.get t.by_file f) :: !entries) t.files;
+    let entries = match !entries with [ l ] -> l | ls -> List.sort Int.compare (List.concat ls) in
+    List.iter (fun i -> begin
           let e = entry t i in
           let end_ = entry_end t i in
           (* (in the text the entry was read in) *)
@@ -383,8 +404,7 @@ let stretches t file line0 column0 line1 column1 text_of =
           let from = Int.max e.clock (at q0) and to_ = Int.min end_ (at q1) in
           if from < to_ || (from = to_ && from >= e.clock && from < end_) then
             out := { lo = e.clock; hi = end_; from; to_ } :: !out
-        end
-    done;
+        end) entries;
     List.rev !out
 
 (* The tag standing for a glyph in the stretch [lo, hi): its own, or that
@@ -676,30 +696,72 @@ let caret ?hint t pages file line column text_of =
            | _ -> found)
         | _ -> found
 
-(* The pages showing lines line0 to line1 of file: those with a tag of
-   them, or a macro call made in them *)
+(* The last tag of a page: of its glyphs and of the calls around them. Each
+   was read before the page was shipped out (its line in the clock before),
+   so a page whose last tag is before a place cannot show it. Kept by page
+   while the page is the same (the pages before a change stay, and so do
+   the calls their contexts name) *)
+let last_tag t index (p : page_tags) =
+  match if index < Dynarray.length t.page_last then Dynarray.get t.page_last index else None with
+  | Some (p', last) when p' == p -> last
+  | _ ->
+    let last = ref 0 in
+    let i = ref 0 in
+    while !i < Array.length p.runs do
+      last := Int.max !last p.runs.(!i + 1);
+      i := !i + 2
+    done;
+    Array.iter (fun c0 -> ignore (exists_outward t c0 (fun call -> last := Int.max !last (call.tag + 1); false))) p.contexts;
+    while Dynarray.length t.page_last <= index do Dynarray.add_last t.page_last None done;
+    Dynarray.set t.page_last index (Some (p, !last));
+    !last
+
+(* Whether a page shows the places of stretches iv (from first): a tag of
+   them, or a macro call made in them (not when the page is before them:
+   see last_tag) *)
+let shows t iv first index page =
+  match page with
+  | Some ({ runs; contexts } as p) when last_tag t index p > first ->
+    let hit lo hi = List.exists (fun s -> lo < s.to_ && s.from < hi) iv in
+    let hit_call call = hit call.tag (call.tag + 1) in
+    let found = ref false in
+    let i = ref 0 in
+    while not !found && !i < Array.length runs do
+      found := hit runs.(!i) runs.(!i + 1);
+      i := !i + 2
+    done;
+    Array.iter (fun c0 -> if not !found then found := exists_outward t c0 hit_call) contexts;
+    !found
+  | _ -> false
+
+let first_of iv = List.fold_left (fun m s -> Int.min m s.from) max_int iv
+
+(* The pages showing lines line0 to line1 of file *)
 let pages_of t (pages : page_tags option array) file line0 line1 text_of =
   let iv = stretches t file line0 0 (line1 + 1) 0 text_of in
   if List.is_empty iv then []
   else begin
-    let hit lo hi = List.exists (fun s -> lo < s.to_ && s.from < hi) iv in
-    let hit_call call = hit call.tag (call.tag + 1) in
+    let first = first_of iv in
     let out = ref [] in
-    Array.iteri (fun index page ->
-        let { runs; contexts } = match page with Some p -> p | None -> { runs = [||]; contexts = [||] } in
-        let found = ref false in
-        let i = ref 0 in
-        while not !found && !i < Array.length runs do
-          found := hit runs.(!i) runs.(!i + 1);
-          i := !i + 2
-        done;
-        Array.iter (fun c0 ->
-            if not !found then
-              found := exists_outward t c0 hit_call)
-          contexts;
-        if !found then out := index :: !out)
-      pages;
+    Array.iteri (fun index page -> if shows t iv first index page then out := index :: !out) pages;
     List.rev !out
+  end
+
+(* The page showing line of file nearest to current (the lower of two as
+   near), searched outwards from it *)
+let page_near t (pages : page_tags option array) file line current text_of =
+  let iv = stretches t file line 0 (line + 1) 0 text_of in
+  if List.is_empty iv then None
+  else begin
+    let first = first_of iv and n = Array.length pages in
+    let current = Int.max 0 current in
+    let at i = i >= 0 && i < n && shows t iv first i pages.(i) in
+    let rec go d =
+      if current - d < 0 && current + d >= n then None
+      else if at (current - d) then Some (current - d)
+      else if d > 0 && at (current + d) then Some (current + d)
+      else go (d + 1) in
+    go 0
   end
 
 (* The rectangles of the glyphs from line0, column0 to line1, column1 of

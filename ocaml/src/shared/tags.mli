@@ -72,6 +72,10 @@ type t = private {
   mutable end_ : int;  (** the end of the clock: past the last entry, unknown (inf) *)
   mutable serial : int;  (** the updates that changed the log or the calls *)
   changes : (int * int * int) Dynarray.t;
+  page_last : (page_tags * int) option Dynarray.t;
+  (** by page: its last tag, while the page is the same (pages_of) *)
+  by_file : int Dynarray.t Dynarray.t;  (** by file: its entries of the log, in order *)
+  mutable indexed : int;  (** the entries in by_file *)
 }
 
 (** The entry i of the log (of n_log) *)
@@ -167,6 +171,10 @@ val caret :
 (** [pages_of t pages file line0 line1 text_of]: the indices of the pages
     (of the scanner) showing lines line0 to line1 of file: those with a tag
     of them, or a macro call made in them. *)
+val page_near :
+  t -> page_tags option array -> Jstr.t -> int -> int -> (Jstr.t -> Brr.Tarray.uint8 option) -> int option
+(** The page showing line of file nearest to current (as pages_of) *)
+
 val pages_of :
   t -> page_tags option array -> Jstr.t -> int -> int -> (Jstr.t -> Brr.Tarray.uint8 option) -> int list
 

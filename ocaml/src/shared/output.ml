@@ -7,12 +7,19 @@ type t = {
   mutable version : int; (* incremented by every change *)
   separator : int option; (* of lines, for outputs that keep what they showed *)
   mutable kept : Tarray.uint8;
+  mutable shared : int; (* the bytes of [bytes] seen by a snapshot: they stay *)
 }
 
 let empty () = Tarray.create Tarray.Uint8 0
-let create ?separator () = { bytes = empty (); length = 0; changed = 0.; version = 0; separator; kept = empty () }
+let create ?separator () = { bytes = empty (); length = 0; changed = 0.; version = 0; separator; kept = empty (); shared = 0 }
 
 let data t = Tarray.sub ~start:0 ~stop:t.length t.bytes
+
+(* The bytes written so far, unchanged by later writes: a write over them
+   (after a rollback) goes to a new buffer, the bytes before it copied *)
+let snapshot t =
+  t.shared <- Int.max t.shared t.length;
+  data t
 
 (* The output, then the lines kept after it *)
 let shown t =
@@ -47,10 +54,12 @@ let write t offset (chunk : Tarray.uint8) =
     t.version <- t.version + 1;
     t.changed <- Float.min t.changed (float offset);
     let end_ = offset + n in
-    if end_ > Tarray.byte_length t.bytes then begin
-      let grown = Tarray.create Tarray.Uint8 (Int.max end_ (Tarray.byte_length t.bytes * 2)) in
-      Tarray.set_tarray grown ~dst:0 (Tarray.sub ~start:0 ~stop:t.length t.bytes);
-      t.bytes <- grown
+    if end_ > Tarray.byte_length t.bytes || offset < t.shared then begin
+      let keep = Int.min offset t.length in
+      let grown = Tarray.create Tarray.Uint8 (Int.max end_ (Tarray.byte_length t.bytes * (if end_ > Tarray.byte_length t.bytes then 2 else 1))) in
+      Tarray.set_tarray grown ~dst:0 (Tarray.sub ~start:0 ~stop:(if offset < t.shared then keep else t.length) t.bytes);
+      t.bytes <- grown;
+      t.shared <- 0
     end;
     Tarray.set_tarray t.bytes ~dst:offset chunk;
     t.length <- Int.max t.length end_
