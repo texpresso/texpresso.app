@@ -76,8 +76,8 @@ let pages_showing t (path : Jstr.t) line0 line1 =
     Tags.pages_of tags pages path line0 line1 t.text_of
 
 let page_at t ~current path line =
-  match pages_showing t path line line with
-  | [] -> None
-  | first :: rest ->
-    let current = Int.max 0 current in
-    Some (List.fold_left (fun a b -> if abs (b - current) < abs (a - current) then b else a) first rest)
+  match index t with
+  | None -> None
+  | Some tags ->
+    let pages = Array.map (fun (p : Xdv.page) -> Some p.tags) (t.viewer ()).doc.pages in
+    Tags.page_near tags pages path line current t.text_of

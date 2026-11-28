@@ -147,17 +147,26 @@ let rec trim_when_quiet () =
     Preview.trim (preview ())
 
 (* Where the engine is in the source, and the cursor from there, in the
-   status while it runs (twice a second at most): its line counted on from
-   the last one (it reads forward, mostly) *)
+   status while it runs (twice a second at most): its line counted from
+   the last one, forward or back (after a rollback: not from the start) *)
 let progress_at = ref 0. and counted = ref None
 let line_at bytes offset =
-  let from, line = match !counted with
-    | Some (b, o, l) when b == bytes && o <= offset -> o, l
-    | _ -> 0, 1 in
-  let line = ref line and stop = Int.min offset (Tarray.length bytes) in
-  for k = from to stop - 1 do if Js.byte bytes k = 10 then incr line done;
-  counted := Some (bytes, stop, !line);
-  !line
+  let stop = Int.min offset (Tarray.length bytes) in
+  let line = match !counted with
+    | Some (b, o, l) when b == bytes && o <= stop ->
+      let line = ref l in
+      for k = o to stop - 1 do if Js.byte bytes k = 10 then incr line done;
+      !line
+    | Some (b, o, l) when b == bytes ->
+      let line = ref l in
+      for k = stop to o - 1 do if Js.byte bytes k = 10 then decr line done;
+      !line
+    | _ ->
+      let line = ref 1 in
+      for k = 0 to stop - 1 do if Js.byte bytes k = 10 then incr line done;
+      !line in
+  counted := Some (bytes, stop, line);
+  line
 let show_progress () =
   if !busy && now () -. !progress_at > 500. then begin
     progress_at := now ();
@@ -194,7 +203,7 @@ let schedule_render ?(delay = 16.) () =
     render_request := Some r;
     ignore (set_timeout (fun () ->
         render_request := None;
-        let version = dvi_version_now () and bytes = Tarray.slice (Output.data dvi) in
+        let version = dvi_version_now () and bytes = Output.snapshot dvi in
         Weak_map.replace text_version_of bytes !dvi_version;
         let p = preview () in
         let changed = Output.take_changed dvi in

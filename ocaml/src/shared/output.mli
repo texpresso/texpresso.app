@@ -13,6 +13,7 @@ type t = private {
   mutable version : int;    (** incremented by every change *)
   separator : int option;   (** of lines, for outputs that keep what they showed *)
   mutable kept : Brr.Tarray.uint8;
+  mutable shared : int;  (** the bytes seen by a snapshot: they stay *)
 }
 
 (** An empty output; [separator]: the byte ending the lines (or records)
@@ -21,6 +22,10 @@ val create : ?separator:int -> unit -> t
 
 (** The bytes written so far (a view, valid until the next write). *)
 val data : t -> Brr.Tarray.uint8
+
+(** The bytes written so far, a view that later writes leave unchanged (a
+    write over them goes to a new buffer). *)
+val snapshot : t -> Brr.Tarray.uint8
 
 (** The bytes written, then the lines kept from before a rollback. *)
 val shown : t -> Brr.Tarray.uint8

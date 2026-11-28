@@ -7,6 +7,26 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Typing late in a long document was slower than early.** In a small
+  file input at page 6000 of the Stacks project, 1 s from the engine
+  receiving a keystroke to the output of the pages in view, against
+  0.19 s at page 50: the engine's work was the same, but the page's main
+  thread was busy with work proportional to the document, and the engine
+  waited for it (the draw of the page viewed) and its messages queued:
+  - the cursor's mark looked for the pages showing its line in every
+    page, walking the calls of each (17 s of 25 over 8 keys): now a page
+    whose last tag is before the line is skipped (each tag was read
+    before its page was shipped out; cached by page), and the page
+    nearest the one viewed is searched outwards from it;
+  - the stretches of a line went through the whole clock log (840,000
+    entries), comparing file names: now an index of the entries by file;
+  - each render copied the whole DVI (90 MB at page 6000): now the
+    output gives views that later writes leave alone, a write over them
+    (a rollback) moving to a new buffer, once;
+  - the line of the status' progress was counted again from the start
+    of the file after each rollback: now back from the last one.
+
+  Now 136 ms late, 115 ms early. Test: `tests/ab/inputtyping.mjs`.
 - **The contexts of the macro calls left the engine's memory.** Each
   macro call made a context (where its name was read, in the context of
   its caller), interned in a table of the compartment with a hash, both
