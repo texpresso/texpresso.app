@@ -209,7 +209,7 @@ let schedule_render ?(delay = 16.) () =
         let changed = Output.take_changed dvi in
         (* (infinity: nothing changed) *)
         let changed_from = if Float.is_integer changed then Some (int_of_float changed) else Some max_int in
-        Fut.await (Preview.update ?changed_from p bytes) (fun _ ->
+        Fut.await (Preview.update ?changed_from ~from:dvi.from p bytes) (fun _ ->
             (* ... and not when a later update overtook this one *)
             if Preview.bytes p == bytes then drawn_version := version;
             if version = !finished then trim_when_quiet ();

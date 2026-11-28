@@ -216,7 +216,7 @@ let mode_of v =
 
 (* The output: the pages of the viewer's document, the bytes of a page *)
 let doc_pages t = t.viewer.doc.pages
-let page_bytes bytes (p : Xdv.page) = Tarray.sub ~start:p.start ~stop:p.end_ bytes
+let page_bytes (p : Xdv.page) = Tarray.sub ~start:p.start ~stop:p.end_ p.data
 
 let show_page t index =
   t.pending <- None;
@@ -323,7 +323,7 @@ and draw_visible t : unit Fut.or_error =
       | Some page ->
         let o = match t.override with Some o when o.index = i -> Some o | _ -> None in
         let* o = match o with
-          | Some o when i < n_doc && not (same_bytes o.base (page_bytes bytes doc_pages.(i))) ->
+          | Some o when i < n_doc && not (same_bytes o.base (page_bytes doc_pages.(i))) ->
             (* laid out without drawing: the overlay is made again on it *)
             let viewer = t.viewer in
             let source_bytes = viewer.bytes and source_doc = viewer.doc in
@@ -341,8 +341,8 @@ and draw_visible t : unit Fut.or_error =
         let source = match o with Some o -> Some (o.obytes, o.odoc) | None -> earlier i in
         let page_bytes = match o, source with
           | Some o, _ -> o.page_bytes
-          | None, Some (b, d) -> page_bytes b d.pages.(i)
-          | None, None -> page_bytes bytes doc_pages.(i) in
+          | None, Some (_, d) -> page_bytes d.pages.(i)
+          | None, None -> page_bytes doc_pages.(i) in
         let pixels = pixels_of page in
         (* (drawn again when objects it referred to are defined since: pgf's
            resources, at the end of a LuaTeX document) *)
@@ -393,13 +393,13 @@ and draw_visible t : unit Fut.or_error =
                   | None ->
                     (* the layout is that of the output now if the page did not change *)
                     let now = t.viewer.doc.pages in
-                    let current = i < Array.length now && same_bytes (Some page_bytes) (page_bytes_of t.viewer.bytes now.(i)) in
+                    let current = i < Array.length now && same_bytes (Some page_bytes) (page_bytes_of now.(i)) in
                     t.on_draw i (if current then layout else None);
                     if t.again && t.bytes != bytes
                     then Fut.return (Ok ()) (* newer output *)
                     else go rest))
         end
-  and page_bytes_of b p = page_bytes b p
+  and page_bytes_of p = page_bytes p
   and finish () =
     (* (a slide that could not be drawn: shown all the same) *)
     Option.iter (show_page t) t.pending;
@@ -547,10 +547,10 @@ let set_single t single =
 (* The XDV changed: lay out the pages, then draw the visible ones.
    changed_from (None: unknown) is the first offset that changed since
    the last update. *)
-let update ?changed_from t (bytes : Tarray.uint8) =
+let update ?changed_from ?from t (bytes : Tarray.uint8) =
   t.bytes <- bytes;
   let before = t.viewer.bytes, t.viewer.doc in
-  match Render.update ?changed_from t.viewer bytes with
+  match Render.update ?changed_from ?from t.viewer bytes with
   | exception err ->
     Console.error [ Jstr.v "renderer: invalid output:"; Render.error_value err ];
     schedule t

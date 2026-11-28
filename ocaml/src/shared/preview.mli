@@ -148,8 +148,8 @@ val set_single : t -> bool -> unit
 
 (** [update ?changed_from t bytes]: the XDV changed: lay out the pages,
     then draw the visible ones. changed_from (None: unknown) is the first
-    offset that changed since the last update. *)
-val update : ?changed_from:int -> t -> Brr.Tarray.uint8 -> unit Fut.or_error
+    offset that changed since the last update. from: see Xdv.update. *)
+val update : ?changed_from:int -> ?from:int -> t -> Brr.Tarray.uint8 -> unit Fut.or_error
 
 (** Drop the pages the output no longer has (the document is complete). *)
 val trim : t -> unit

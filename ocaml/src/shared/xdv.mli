@@ -29,10 +29,12 @@ type page_tags = { runs : int array; contexts : int array }
     the \count0-9 of its BOP; colors, the state of the color stacks at its
     beginning (they persist across pages); size, in bp (the last one
     specified, letter by default); dests, the names of its destinations
-    (hyperref); link, the arguments of a link started on a previous page. *)
+    (hyperref); link, the arguments of a link started on a previous page;
+    data, the bytes it was read from (at the same offsets: those of the
+    output before a rollback for a page before it, see Output.snapshot). *)
 type page = {
   start : int; end_ : int; counts : int array; colors : Color.t; size : size;
-  dests : Jstr.t list; link : string option; tags : page_tags;
+  dests : Jstr.t list; link : string option; tags : page_tags; data : bytes;
 }
 
 (** The document scanned so far: the preamble (version 0 and default
@@ -52,10 +54,16 @@ type scanner
 
 val create_scanner : unit -> scanner
 
-(** [update ?changed_from scanner bytes]: the document of the bytes now.
-    changed_from: the offset of the first byte that may differ from those
-    of the last update (by default, found by comparing them). *)
-val update : ?changed_from:int -> scanner -> bytes -> doc
+(** [update ?changed_from ?from scanner bytes]: the document of the bytes
+    now. changed_from: the offset of the first byte that may differ from
+    those of the last update (by default, found by comparing them). from
+    (default 0): the bytes before are not those of the output (zeros, see
+    Output.snapshot); the pages after it read from now on from these. *)
+val update : ?changed_from:int -> ?from:int -> scanner -> bytes -> doc
+
+(** [rescan scanner changed_from]: the offset an update rereads the bytes
+    from after a change at changed_from (those before: not read). *)
+val rescan : scanner -> int -> int
 
 (** Size of a DVI unit in big points (1/72 in). *)
 val unit_in_bp : doc -> float
@@ -97,13 +105,13 @@ type result = {
   pdests : (Jstr.t * dest) list; ptagged : tagged array;
 }
 
-(** [interpret_page bytes doc index metrics]: interpret one page. metrics
+(** [interpret_page doc index metrics]: interpret one page (its data). metrics
     def: the metrics of a TFM font, or None if unknown (characters then
     have zero width). Not draw: items empty (a layout: the rest is the
     same). vf: the virtual font of a TFM font, if it has one (Fonts.vf):
     its characters drawn as their packets say (without: nothing drawn for
     them). Raises on malformed DVI (see error_message). *)
-val interpret_page : ?draw:bool -> ?vf:(string -> Vf.t option) -> bytes -> doc -> int ->
+val interpret_page : ?draw:bool -> ?vf:(string -> Vf.t option) -> doc -> int ->
   (Fonts.def -> Fonts.metrics option) -> result
 
 (** The message of an error of the scan or the interpretation, if it is
