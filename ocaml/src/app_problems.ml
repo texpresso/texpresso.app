@@ -229,6 +229,11 @@ let track = Problem_track.create ()
 let has_stale () = Problem_track.has_stale track
 let finish () = Problem_track.finish track
 
+(* The rows of the list, its last line, and the badges, as last shown: the
+   list is left alone when they are the same (rebuilt, its rows were laid
+   out again at every output) *)
+let shown_rows = ref [] and shown_last = ref None and shown_count = ref (-1, -1, false)
+
 let update () =
   let progress = progress () in
   (* (at most the warnings the engine reports: a big document can have
@@ -244,25 +249,30 @@ let update () =
   let all = List.map snd !problems in
   let errors = List.length (List.filter (fun (p : Diagnostics.problem) -> p.severity = Error) all) in
   let warnings = List.length all - errors in
-  let count = el "problem-count" in
-  El.set_children count [];
-  let badge cls text = El.append_children count [ el_of "span" ~cls ~text:(v (text ^ " ")) ] in
-  if errors > 0 then badge "e" (num errors ^ " ✕");
-  if warnings > 0 then badge "w" (num warnings ^ (if left then "+" else "") ^ " ⚠");
+  if !shown_count <> (errors, warnings, left) then begin
+    shown_count := (errors, warnings, left);
+    let count = el "problem-count" in
+    El.set_children count [];
+    let badge cls text = El.append_children count [ el_of "span" ~cls ~text:(v (text ^ " ")) ] in
+    if errors > 0 then badge "e" (num errors ^ " ✕");
+    if warnings > 0 then badge "w" (num warnings ^ (if left then "+" else "") ^ " ⚠")
+  end;
   (* The rows that stay are kept as they are *)
   let list = el "problems" in
   let rows = Js.Strings.create 64 in
   List.iter (fun li -> Option.iter (fun k -> Js.Strings.replace rows (Jstr.to_string k) li) (Dom.data li "key"))
     (El.children ~only_els:true list);
-  El.set_children list (List.map (fun (p : Diagnostics.problem) ->
+  let rows_now = List.map (fun (p : Diagnostics.problem) ->
       let key = Jstr.v (key p) in
       match Js.Strings.find_opt rows (Jstr.to_string key) with
       | Some row ->
         Js.Strings.remove rows (Jstr.to_string key);
         (* (its severity, which may have changed) *)
-        List.iter (fun sev -> El.set_class (v (severity_name sev)) (sev = p.severity) row)
-          Diagnostics.[ Error; Warning; Info ];
-        Option.iter (fun s -> Dom.set_text s (v (icon p.severity))) (Dom.query row ".sev");
+        if not (El.class' (v (severity_name p.severity)) row) then begin
+          List.iter (fun sev -> El.set_class (v (severity_name sev)) (sev = p.severity) row)
+            Diagnostics.[ Error; Warning; Info ];
+          Option.iter (fun s -> Dom.set_text s (v (icon p.severity))) (Dom.query row ".sev")
+        end;
         row
       | None ->
         let li = Dom.el "li" in
@@ -286,11 +296,15 @@ let update () =
            set_jstr "title" (v "Show in the editor") li;
            Dom.on' li Ev.click (fun _ -> show_problem p f)
          | _ -> ());
-        li) all);
-  if List.is_empty all then set_jstr "innerHTML" (v "<li class=\"empty\">No problems</li>") list;
-  (match limit with
-   | Some l when left ->
-     El.append_children list [ el_of "li" ~cls:"empty"
-                                 ~text:(v (Printf.sprintf "More warnings: the first %d only (the log has them all)" l)) ]
-   | _ -> ());
+        li) all in
+  let last = if List.is_empty all then Some "No problems" else match limit with
+    | Some l when left -> Some (Printf.sprintf "More warnings: the first %d only (the log has them all)" l)
+    | _ -> None in
+  let same = List.length rows_now = List.length !shown_rows && List.for_all2 ( == ) rows_now !shown_rows in
+  if not same || last <> !shown_last then begin
+    shown_rows := rows_now;
+    shown_last := last;
+    El.set_children list rows_now;
+    Option.iter (fun text -> El.append_children list [ el_of "li" ~cls:"empty" ~text:(v text) ]) last
+  end;
   App_engine.show_fix ()

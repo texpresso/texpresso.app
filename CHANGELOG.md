@@ -27,6 +27,13 @@ wrong or new, and its consequences. Known problems are in
     of the file after each rollback: now back from the last one.
 
   Now 136 ms late, 115 ms early. Test: `tests/ab/inputtyping.mjs`.
+- **Less work on the page at each output.** The suggestion of the other
+  engine decoded the whole main file (30 MB in the Stacks project) for a
+  `% !TEX program` in its first 20 lines, and searched the whole log, at
+  each update of the problems: now the first lines only, and the log once
+  per version. The problem list was put back whole at each update (its 300
+  rows laid out again, their icons replaced): now left as it is when its
+  rows are the same.
 - **The contexts of the macro calls left the engine's memory.** Each
   macro call made a context (where its name was read, in the context of
   its caller), interned in a table of the compartment with a hash, both
