@@ -112,6 +112,12 @@ let set_status state text =
     else show ()
   end
 
+(* The details of the status alone, the mark as it is (its delay going on) *)
+let set_status_detail text =
+  let status = el "status" in
+  El.set_at (v "title") (Some text) status;
+  El.set_at (v "aria-label") (Some text) status
+
 (* Messages about what the user did: shown for a while, then faded out *)
 let notice_timer = Timer.create ()
 let notify ?(is_error = false) text =

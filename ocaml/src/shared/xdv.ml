@@ -389,6 +389,7 @@ type page_tags = { runs : int array; contexts : int array }
 type page = {
   start : int; end_ : int; counts : int array; colors : Color.t; size : size;
   dests : Jstr.t list; link : string option; tags : page_tags;
+  data : bytes; (* the output it was read from, at the same offsets *)
 }
 
 type doc = {
@@ -564,14 +565,30 @@ let scan s pos state =
         specials;
       Dynarray.add_last s.pages { start; end_ = r.pos; counts; colors = page_colors; size = !page_size;
                                   dests = List.rev !dests; link = page_link;
-                                  tags = { runs = Array.sub !runs 0 !n_runs; contexts = Dynarray.to_array contexts } };
+                                  tags = { runs = Array.sub !runs 0 !n_runs; contexts = Dynarray.to_array contexts };
+                                  data = bytes };
       Dynarray.add_last s.states { scolors = Color.clone colors; ssize = !size; sfont = !font;
                                    sforms = List.length s.store.forms; slink = !link };
       pages ()
     end in
   pages ()
 
-let update ?changed_from s bytes =
+(* The pages kept after a change at changed_from: those before it, up to
+   one ending outside of a form (texpresso's rewind_scan) *)
+let kept s changed_from =
+  let k = ref (Dynarray.length s.pages) in
+  while !k > 0 && (Dynarray.get s.pages (!k - 1)).end_ > changed_from do decr k done;
+  while !k > 0 && (Dynarray.get s.states (!k - 1)).sforms <> 0 do decr k done;
+  !k
+
+let rescan s changed_from =
+  match s.header with
+  | Some h when changed_from >= h.hend ->
+    let k = kept s changed_from in
+    if k > 0 then (Dynarray.get s.pages (k - 1)).end_ else h.hend
+  | _ -> 0
+
+let update ?changed_from ?(from = 0) s bytes =
   let changed_from = match changed_from with Some c -> c | None -> common_prefix s.bytes bytes in
   let changed_from = Int.min changed_from (Int.min (Brr.Tarray.length bytes) (Brr.Tarray.length s.bytes)) in
   s.bytes <- bytes;
@@ -579,17 +596,29 @@ let update ?changed_from s bytes =
    | Some h when changed_from >= h.hend -> ()
    | _ -> reset s; s.bytes <- bytes);
   s.complete <- false;
-  (* Keep the pages before the change, and resume after one of them ending
-     outside of a form (texpresso's rewind_scan) *)
-  let k = ref (Dynarray.length s.pages) in
-  while !k > 0 && (Dynarray.get s.pages (!k - 1)).end_ > changed_from do decr k done;
-  while !k > 0 && (Dynarray.get s.states (!k - 1)).sforms <> 0 do decr k done;
-  Dynarray.truncate s.pages !k; Dynarray.truncate s.states !k;
-  let resume = if !k > 0 then (Dynarray.get s.pages (!k - 1)).end_
+  (* Keep the pages before the change, and resume after the last *)
+  let k = kept s changed_from in
+  Dynarray.truncate s.pages k; Dynarray.truncate s.states k;
+  (* The pages kept from [from] read from these bytes: their older ones
+     can go. (The pages read from a buffer come before those of the
+     buffers after it: from the first of them, until one reads from this
+     one already.) *)
+  let lo = ref 0 and hi = ref k in
+  while !lo < !hi do
+    let mid = (!lo + !hi) / 2 in
+    if (Dynarray.get s.pages mid).start < from then lo := mid + 1 else hi := mid
+  done;
+  let buffer = Brr.Tarray.buffer bytes in
+  let i = ref !lo in
+  while !i < k && not (Brr.Tarray.buffer (Dynarray.get s.pages !i).data == buffer) do
+    Dynarray.set s.pages !i { (Dynarray.get s.pages !i) with data = bytes };
+    incr i
+  done;
+  let resume = if k > 0 then (Dynarray.get s.pages (k - 1)).end_
     else match s.header with Some h -> h.hend | None -> 0 in
   rewind s resume;
   (try
-     scan s resume (if !k > 0 then Some (Dynarray.get s.states (!k - 1)) else None);
+     scan s resume (if k > 0 then Some (Dynarray.get s.states (k - 1)) else None);
      s.complete <- true
    with Truncated -> ());
   (* Forms not terminated in the available part of the document *)
@@ -1247,8 +1276,9 @@ type result = {
 (* Interpret one page. metrics def: the metrics of a TFM font, or None if
    unknown (characters then have zero width). Not draw: no items (a
    layout). *)
-let interpret_page ?(draw = true) ?vf bytes (doc : doc) page_index metrics =
+let interpret_page ?(draw = true) ?vf (doc : doc) page_index metrics =
   let page = doc.pages.(page_index) in
+  let bytes = page.data in
   let width = page.size.width and height = page.size.height in
   let colors = Color.clone page.colors in
   let it = create_interp ?vf bytes doc metrics colors in

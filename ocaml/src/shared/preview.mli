@@ -24,6 +24,7 @@ type drawn = {
   missing : Pdfobj.ref_key list;
   colors : string option;
   layout : Xdv.result option;  (** that of the drawing, for an override of the same bytes *)
+  earlier : bool;  (** from the output before a rollback: drawn again from the output *)
 }
 
 (** A page: its placeholder, its canvas when near the viewport. *)
@@ -34,6 +35,7 @@ type page = {
   mutable pixels : pixels option;
   mutable drawn : drawn option;
   mutable links : Xdv.link array;
+  mutable attached : bool;  (** in the document: near the viewport, or a slide *)
 }
 
 (** The colors of dark pages (Color.dark_palette): css → css, and its key. *)
@@ -90,6 +92,9 @@ val override : t -> override option
 (** The page of the mark. *)
 val mark_index : t -> int option
 
+(** The boxes of the mark of the cursor *)
+val mark_count : t -> int
+
 (** Once the drawing going on, if any, is done. *)
 val rendered : t -> unit Fut.t
 
@@ -143,8 +148,8 @@ val set_single : t -> bool -> unit
 
 (** [update ?changed_from t bytes]: the XDV changed: lay out the pages,
     then draw the visible ones. changed_from (None: unknown) is the first
-    offset that changed since the last update. *)
-val update : ?changed_from:int -> t -> Brr.Tarray.uint8 -> unit Fut.or_error
+    offset that changed since the last update. from: see Xdv.update. *)
+val update : ?changed_from:int -> ?from:int -> t -> Brr.Tarray.uint8 -> unit Fut.or_error
 
 (** Drop the pages the output no longer has (the document is complete). *)
 val trim : t -> unit

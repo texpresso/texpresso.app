@@ -189,6 +189,8 @@ let setup () =
         page_report := Some (G.request_animation_frame (fun _ -> page_report := None; show_downloads ())));
   let viewer = Render.create load in
   the_viewer := Some viewer;
+  (* (a rollback copies the output from where the viewer reads it again) *)
+  Output.set_rescan App.dvi (Xdv.rescan viewer.scanner);
   Dom.on' (el "detach") Ev.click (fun _ -> Detach.toggle ());
   focus_preview_window := Detach.focus;
   detach_preview := (fun on -> if on then Detach.detach () else Detach.attach ());

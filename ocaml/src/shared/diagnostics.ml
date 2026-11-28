@@ -28,7 +28,8 @@ let parse_diagnostics (bytes : Brr.Tarray.uint8) =
   let text = Js.decode bytes in
   let problems = ref [] in
   Jstr.cuts ~sep:(Jstr.v "\000") text |> List.iter (fun record ->
-    if not (Jstr.is_empty record) then begin
+    (* (the limit of the engine: not a problem) *)
+    if not (Jstr.is_empty record) && not (Js.Str.equal (Js.char_at record 0) (Jstr.v "L")) then begin
       let severity =
         if Js.Str.equal (Js.char_at record 0) (Jstr.v "E") then Error else Warning in
       let text = ref (Jstr.slice ~start:1 record) in
@@ -60,6 +61,26 @@ let parse_diagnostics (bytes : Brr.Tarray.uint8) =
     end);
   List.rev !problems
 
+(* The first record, "L" and the number *)
+let limit (bytes : Brr.Tarray.uint8) =
+  let n = min (Brr.Tarray.length bytes) 16 in
+  let head = Js.decode (Brr.Tarray.sub ~stop:n bytes) in
+  if Jstr.is_empty head || not (Js.Str.equal (Js.char_at head 0) (Jstr.v "L")) then None
+  else
+    let num = List.hd (Jstr.cuts ~sep:(Jstr.v "\000") (Jstr.slice ~start:1 head)) in
+    match int_of_string_opt (Jstr.to_string num) with Some l when l > 0 -> Some l | _ -> None
+
+let cap limit problems =
+  match limit with
+  | None -> problems, false
+  | Some limit ->
+    let others = ref 0 and left = ref false in
+    let kept = List.filter (fun p ->
+        if p.severity = Error then true
+        else if !others < limit then (incr others; true)
+        else (left := true; false)) problems in
+    kept, !left
+
 let warning_start =
   Js.re {|^(?:(LaTeX|Package|Class|Module)\s*(\S*)\s+Warning:|LaTeX Font Warning:|(Overfull|Underfull) \\[hv]box)|}
 
@@ -76,8 +97,9 @@ let on_input_line_re = Js.re {|\s*on input line \d+\.?|}
 let parens_re = Js.re ~flags:"g" {|\((?:"([^"]+)"|([^\s()"]+))|\)|}
 let spaces_re = Js.re ~flags:"g" {|\s+|}
 (* Warnings of the log text *)
-let parse_log log =
-  let problems = ref [] in
+let parse_log ?limit log =
+  let problems = ref [] and count = ref 0 in
+  let full () = match limit with Some l -> !count >= l | None -> false in
   let lines = Array.of_list (Jstr.cuts ~sep:Jstr.nl log) in
   let stack = ref [] in (* files open at the current position, innermost first *)
   (* Update the file stack with the parentheses of a line (outside warnings) *)
@@ -104,7 +126,7 @@ let parse_log log =
   let current_file () = List.find_map Fun.id !stack in
   let n = Array.length lines in
   let i = ref 0 in
-  while !i < n do
+  while !i < n && not (full ()) do
     let text = lines.(!i) in
     (match Js.exec warning_start text with
      | None -> scan_files text
@@ -137,6 +159,7 @@ let parse_log log =
            (Js.replace latex_warning_re ~by:"" !message);
        message := Jstr.trim (Js.replace spaces_re ~by:" "
                                (Js.replace on_input_line_re ~by:"" !message));
+       incr count;
        problems := { severity = !severity; file = current_file (); line = !line; column = None;
                      message = !message; error = None; of_log = true } :: !problems);
     incr i
@@ -149,7 +172,10 @@ let field_text of_log = function
   | None -> if of_log then "undefined" else "null"
 
 (* Errors first, then warnings and bad boxes, in order of position *)
-let rec collect_problems diag log fatal = order (parse_diagnostics diag @ parse_log log) fatal
+let rec collect_problems diag log fatal =
+  let limit = limit diag in
+  (* (one more than kept: whether some are left out) *)
+  order (fst (cap limit (parse_diagnostics diag @ parse_log ?limit:(Option.map succ limit) log))) fatal
 
 and order problems fatal =
   let problems =

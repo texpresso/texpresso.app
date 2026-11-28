@@ -28,10 +28,24 @@ let needs = function
 let needs_luatex = needs "luatex" and needs_xetex = needs "xetex"
 let error_block_re = lazy (Js.re ~flags:"gm" {|^! .*(?:\n.+){0,8}|})
 
+(* The bytes of the first 20 lines of a file (64 KB at most): where its
+   magic comment is, not the whole file decoded *)
+let head_bytes data =
+  let n = Int.min (Brr.Tarray.length data) 65536 in
+  let rec go k lines =
+    if k >= n then k
+    else if Js.byte data k = 10 then (if lines = 1 then k else go (k + 1) (lines - 1))
+    else go (k + 1) lines in
+  Brr.Tarray.sub ~start:0 ~stop:(go 0 20) data
+
 let fix_dismissed = ref false
 let set_jstr k x e = El.set_prop (El.Prop.jstr (v k)) x e
 
 type suggestion = { engine : Jstr.t; why : Jstr.t }
+
+(* The engine the errors of the log ask for, by engine: kept while the log
+   is the same (version of the output) *)
+let log_needs : (int * Jstr.t * suggestion option) ref = ref (-1, Jstr.empty, None)
 
 let suggestion () =
   let engine = App.engine () in
@@ -40,21 +54,26 @@ let suggestion () =
   else begin
     let magic = match main () with
       | Some main when not (Jstr.is_empty main) ->
-        Option.bind (file main) (fun data -> Option.map (fun e -> main, e) (magic_engine (decode data)))
+        Option.bind (file main) (fun data -> Option.map (fun e -> main, e) (magic_engine (decode (head_bytes data))))
       | _ -> None in
     match magic with
     | Some (main, e) when Js.Str.equal e other ->
       Some { engine = other; why = Jstr.append main (v " asks for it (% !TEX program)") }
     | _ ->
-      let re = Lazy.force (if Js.Str.equal other (v "luatex") then needs_luatex else needs_xetex) in
-      List.find_map (fun block ->
-          let block = Option.get (Js.group block 0) in
-          Option.map (fun m ->
-              { engine = other;
-                why = Jstr.concat [ Jstr.trim (Option.get (Js.group m 0)); v " in an error, which ";
-                                    engine_title engine; v " does not know" ] })
-            (Js.exec re block))
-        (Array.to_list (Js.match_all (Lazy.force error_block_re) (decode (log_shown ()))))
+      match !log_needs with
+      | version, e, found when version = App.log.version && Js.Str.equal e other -> found
+      | _ ->
+        let re = Lazy.force (if Js.Str.equal other (v "luatex") then needs_luatex else needs_xetex) in
+        let found = List.find_map (fun block ->
+            let block = Option.get (Js.group block 0) in
+            Option.map (fun m ->
+                { engine = other;
+                  why = Jstr.concat [ Jstr.trim (Option.get (Js.group m 0)); v " in an error, which ";
+                                      engine_title engine; v " does not know" ] })
+              (Js.exec re block))
+            (Array.to_list (Js.match_all (Lazy.force error_block_re) (decode (log_shown ())))) in
+        log_needs := (App.log.version, other, found);
+        found
   end
 
 let rec show_fix () =

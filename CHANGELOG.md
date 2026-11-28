@@ -7,6 +7,167 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The pages of the run before a rollback are mapped to the source.**
+  While the run had not reached them again (the preview draws them from
+  the output before, e.g. during the second round of the passes in a long
+  document), a click on one did nothing and the cursor's mark was not
+  on it: their glyphs were looked for in the output now, their tags in
+  its clock. Now, at a rollback, the tags and the document of the output
+  then are kept for its pages after the cut (Page_index.keep_earlier,
+  until the run reaches their end), and a click, the mark, the stack
+  (Ctrl-click) and the text cursor use them for those pages. The channels
+  of the clock are copied once, up to the cut (Output.snapshot), at the
+  first rollback only while they are kept. Not for a selection dragged
+  across pages. Test: tests/ab/earliertags.mjs.
+- **A rollback no longer copies the output before it.** After the engine
+  rolled back, its next write went to a new buffer with every byte before
+  it copied (the preview keeps the old one, for the pages it draws): late
+  in the Stacks project, most of the DVI per keystroke. Now the new buffer has
+  only the bytes the scanner reads again (from the end of the last page
+  kept), the others are zeros, and each page keeps the buffer it was read
+  from (Xdv.page data). A buffer with more bytes no longer used than used
+  has its used ones copied forward, and the pages moved to the new one, so
+  that it can go; the export and the tests get the bytes in one buffer
+  (copied once). The overlay's edited page no longer copies those before
+  it either. The book, typing at page 6000: 57 ms from the patch to the
+  output in view (63 before), 48 ms at page 50.
+- **The preview keeps only the pages near the viewport in the document.**
+  Each frame laid out the whole column (7,710 pages in the Stacks
+  project: 12–15 ms), because the boxes of the cursor's mark, made again
+  at each output, changed the column's overflow. Now the pages within a
+  screen of the viewport only are in the document, placed from their
+  sizes (a spacer gives the column its extent; no intersection observer
+  per page), and the mark's boxes are kept and moved. Slides are laid out
+  as before. The book, typing in a file input at page 6000: layout
+  2.3 s → 0.07 s of 8 s, 63 ms from the patch to the output in view
+  (136 before), 48 ms at page 50.
+- **Typing late in a long document was slower than early.** In a small
+  file input at page 6000 of the Stacks project, 1 s from the engine
+  receiving a keystroke to the output of the pages in view, against
+  0.19 s at page 50: the engine's work was the same, but the page's main
+  thread was busy with work proportional to the document, and the engine
+  waited for it (the draw of the page viewed) and its messages queued:
+  - the cursor's mark looked for the pages showing its line in every
+    page, walking the calls of each (17 s of 25 over 8 keys): now a page
+    whose last tag is before the line is skipped (each tag was read
+    before its page was shipped out; cached by page), and the page
+    nearest the one viewed is searched outwards from it;
+  - the stretches of a line went through the whole clock log (840,000
+    entries), comparing file names: now an index of the entries by file;
+  - each render copied the whole DVI (90 MB at page 6000): now the
+    output gives views that later writes leave alone, a write over them
+    (a rollback) moving to a new buffer, once;
+  - the line of the status' progress was counted again from the start
+    of the file after each rollback: now back from the last one.
+
+  Now 136 ms late, 115 ms early. Test: `tests/ab/inputtyping.mjs`.
+- **Less work on the page at each output.** The suggestion of the other
+  engine decoded the whole main file (30 MB in the Stacks project) for a
+  `% !TEX program` in its first 20 lines, and searched the whole log, at
+  each update of the problems: now the first lines only, and the log once
+  per version. The problem list was put back whole at each update (its 300
+  rows laid out again, their icons replaced): now left as it is when its
+  rows are the same.
+- **The contexts of the macro calls left the engine's memory.** Each
+  macro call made a context (where its name was read, in the context of
+  its caller), interned in a table of the compartment with a hash, both
+  doubling: in the Stacks project 41.6 million contexts, the table and
+  its hash grew to blocks of 512 MB, then 1 GB, copied whole and logged
+  in the history, and the wasm heap (4 GB at most) ran out near page
+  6500 ("retcon_trail: out of memory"). Now (engines'
+  `input-clock.patch`, `luatex-input-clock.patch`):
+  - a context is numbered only when something keeps it (a glyph, a
+    leaf, an error, a call made in it): the call's level of the input
+    stack holds it pending until then;
+  - the numbers go out as they are given (`ttstub_input_clock_call`):
+    the driver keeps them, in chunks outside the compartment, posts them
+    and walks them for the traces of errors; a backtrack restores their
+    count;
+  - a fixed cache of 256K slots replaces the hash: a call made again (a
+    loop) gets its number back, a miss numbers it again, as good;
+  - the leaves (characters made in a call, for `\aftergroup` and the
+    TFM characters' tags) are a table of their own, in chunks.
+
+  The book: 22.5 million contexts instead of 41.6 (180 MB posted instead
+  of 333), 2.7 million leaves; big100 (LuaTeX) 117,000 instead of
+  137,000. The stacks are those of before (the stack scenarios, the
+  traces of the corpus: the same depths).
+- **Over the memory limit, the history thinned, not released.** At the
+  limit (2400 MB with 8 GB), the engine merged snapshots down to the
+  minimum, then released the history: an edit before the end restarted
+  the run from scratch (the book, page 6000: 113 s to the pages in
+  view). Now snapshots are merged only while some are closer than 5 s of
+  work (farther apart, a merge frees little: the trail holds what
+  changed since the oldest); then the limit is raised (×1.61, up to
+  3584 MB, while the heap has room); then the oldest snapshots are
+  dropped; the history goes only as a last resort. In wasm the heap
+  itself (4 GB at most, never shrinking) is watched too: past 3584 MB,
+  the oldest half of the snapshots goes. The book: edits at page 6000,
+  and in a file it inputs there, restart just before them (0.4–1.3 s to
+  the pages in view).
+- **The clock's outputs in messages of 64 KB.** The engine posted the
+  calls by 1 KB (128) and the log by 1,280 bytes (64 entries), a message
+  to the page each: hundreds of thousands for the book. Now up to 64 KB
+  each, about one per step.
+- **Long documents compile 40% faster: fewer snapshots.** The engine took
+  a snapshot at the end of every page; it keeps 32, so in a long document
+  nearly each one was merged away soon after, every merge rewriting the
+  trail after it (the Stacks project, 7600 pages: 40% of the time in the
+  snapshots). Now a snapshot of a page, or of a file of the project read,
+  waits for the work since the last one to reach max(SNAPSHOT_WORK_MS,
+  the work of the run / 32): as close as before in a short document,
+  spread in a long one as merging would leave them. Where the user works
+  they stay close: each page in view and the two around it
+  (`tex_set_view`, from the worker), and the line before the cursor (as
+  before). The work of the run is restored with a snapshot. The book:
+  first pass 151 s → 94 s natively, 205 s → 115 s in the browser; an
+  edit at the cursor as fast as before (≈ 0.6 s); the first edit at a
+  page the run passed long ago, slow before as after (no snapshot kept
+  near it: 68 s, now 45 s). Test: `tests/ab/editlatency.mjs`.
+- **The pages past a rerun were blank.** When a pass ran again from the
+  start (the Stacks project: page 5000 viewed, the first pass done), the
+  output was cut back to where the run was, and a page further on, not
+  drawn yet, stayed blank until the run reached it. The preview keeps the
+  output before the cut (the longest), and draws the pages past the end
+  of the new one from it, again from the new one once it has them. Test:
+  `tests/ab/passview.mjs` (the book, measures only).
+- **Where the engine is, in the status.** Its details (the tooltip, a
+  click on the mark) say while a run goes on: the pages, the file and
+  line the engine has reached, and how far the cursor is from it ("the
+  cursor 2880 lines further"), what the preview waits for.
+- **A very long document froze the page while it compiled.** With the
+  Stacks project (one book of 30 MB of TeX, 7600 pages), the page was
+  blocked all the time, tasks of 2.7 s at 3400 pages and growing, 1.5 GB
+  of the heap live then (6.8 GB for the tab), the first pass not
+  finished after minutes. Three things grew with the output at each of
+  its updates: the caret looked for in every page when not on those near
+  it (the cursor in the preamble: all the pages laid out again, their
+  glyphs kept), now only in the pages that show its line by their tags;
+  the log of the clock and the calls read again whole and copied in
+  records (millions of them), now read from their bytes when used, the
+  updates telling from where they changed; the outline comparing them
+  whole with those of its last scan, now told from which entry and which
+  call they changed. Now: tasks of 100 ms at most, 32 MB live, the first
+  pass done in 210 s. Test: `tests/ab/stacks.mjs` (measures only; the
+  book, not in the repository, unzipped into `build/stacks/`).
+- **A document holding more than the memory limit got stuck.** Past the
+  limit (1400 MB, 2400 with 8 GB of memory), the engine releases the
+  history of the run (its snapshots); a run that holds that much itself
+  (a report: a document of more than 1.4 GB) was under it no more after,
+  and released it again at each step, slower and slower, then not going
+  on. Now when the history released leaves more than three quarters of
+  the limit in use, the limit grows by 1.61 (1400, 2254, 3584 MB at
+  most), and the worker gives the runs after it that limit. Test:
+  `tests/ab/memgrow.mjs` (a limit of 128 MB: 6 releases, not 2029).
+- **A very big document could bring the page down.** Thousands of
+  warnings (an undefined citation each on the first pass: 7000 in a test
+  document of 7000 pages) were all shown, each update of the problems
+  matching every row with every other one: tasks of a second, the page
+  blocked. The engine now reports at most MAX_PROBLEMS warnings (300, in
+  rmain.c; the errors all) and says so first in its diagnostics; the page
+  reads the log up to as many, shows "300+ ⚠" and a last row saying the
+  log has them all. Rows are matched by their key (a table). The pages
+  were not the problem: an element each, drawn only when visible.
 - **Documents that need reruns were exported wrong.** The PDF was that of
   a single run: ?? for references and page numbers, a table of contents
   out of date (or that of the document before, in a project changed),

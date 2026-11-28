@@ -54,7 +54,7 @@ let xdv_rect (r : Tags.rect) : Xdv.rect = { x0 = r.x0; x1 = r.x1; y0 = r.y0; y1 
 let pos (p : Tags.place) = { E.line = p.line; column = p.column }
 
 let go_to_source t (index_, x, y) =
-  match index t with
+  match Page_index.tags_of t.index index_ with
   | None -> ()
   | Some tags ->
     ignore (Fut.map (fun glyphs ->
@@ -65,14 +65,17 @@ let go_to_source t (index_, x, y) =
 
 (* Ctrl-click: the stack of the glyph nearest the point (see Tags.stack) *)
 let show_stack t x y =
-  match t.on_stack, index t, point_at t x y with
-  | Some on_stack, Some tags, Some (index_, bx, by) ->
-    ignore (Fut.map (fun glyphs ->
-        Option.iter (fun g ->
-            on_stack (Tags.stack tags g (text_of t)) (Tags.place_of_glyph ~shown:t.shown tags g (text_of t)) x y)
-          (Tags.nearest glyphs bx by))
-        (Page_index.page_glyphs t.index index_));
-    true
+  match t.on_stack, point_at t x y with
+  | Some on_stack, Some (index_, bx, by) ->
+    (match Page_index.tags_of t.index index_ with
+     | None -> false
+     | Some tags ->
+       ignore (Fut.map (fun glyphs ->
+           Option.iter (fun g ->
+               on_stack (Tags.stack tags g (text_of t)) (Tags.place_of_glyph ~shown:t.shown tags g (text_of t)) x y)
+             (Tags.nearest glyphs bx by))
+           (Page_index.page_glyphs t.index index_));
+       true)
   | _ -> false
 
 let to_source t x y =
@@ -84,16 +87,19 @@ let to_source t x y =
    project. With caret, between two characters (as a click places the
    caret), otherwise of the character there *)
 let caret_at ?(caret = true) t point : (Tags.place * Jstr.t) option Fut.t =
-  match point, index t with
-  | Some (page, x, y), Some tags ->
-    Fut.map (fun glyphs ->
-        match Tags.source_at ~caret ~shown:t.shown tags glyphs x y (text_of t) with
-        | Some found ->
-          t.hint <- Some { page; x; y };
-          Some (found, t.resolve found.file)
-        | None -> None)
-      (Page_index.page_glyphs t.index page)
-  | _ -> Fut.return None
+  match point with
+  | Some (page, x, y) ->
+    (match Page_index.tags_of t.index page with
+     | None -> Fut.return None
+     | Some tags ->
+       Fut.map (fun glyphs ->
+           match Tags.source_at ~caret ~shown:t.shown tags glyphs x y (text_of t) with
+           | Some found ->
+             t.hint <- Some { page; x; y };
+             Some (found, t.resolve found.file)
+           | None -> None)
+         (Page_index.page_glyphs t.index page))
+  | None -> Fut.return None
 
 let is_drag t d = match t.drag with Some x -> x == d | None -> false
 
@@ -114,12 +120,12 @@ let select_to t d ((head, head_path) : Tags.place * Jstr.t) =
    space away (words of a line make one area). Links keep the hand (an
    inline style of the preview), the rest the arrow *)
 let rec over_text t x y =
-  match index t with
+  match point_at t x y with
   | None -> false
-  | Some tags ->
-    match point_at t x y with
+  | Some (page, px, py) ->
+    match Page_index.tags_of t.index page with
     | None -> false
-    | Some (page, px, py) ->
+    | Some tags ->
       Page_index.current_glyphs t.index;
       match Page_index.glyphs_now t.index page with
       | None ->
@@ -175,8 +181,16 @@ let mark_now t scroll =
       let missing l = List.filter (fun i -> not (Page_index.has_glyphs t.index i)) l in
       let glyphs i = Option.get (Page_index.glyphs_now t.index i) in
       let pages_of l = List.map (fun i -> { Tags.index = i; glyphs = glyphs i }) l in
-      let caret_of l = Tags.caret ?hint:t.hint tags (pages_of l) path head.line head.column (text_of t) in
       let exact = function Some (c : Tags.caret) -> c.exact | None -> false in
+      (* (the pages of the output before with its tags, see Page_index.tags_of) *)
+      let caret_of l =
+        let now, before = List.partition (fun i -> not (Page_index.earlier_page t.index i)) l in
+        let caret tags l = if List.is_empty l then None else Tags.caret ?hint:t.hint tags (pages_of l) path head.line head.column (text_of t) in
+        let c = caret tags now in
+        if exact c || List.is_empty before then c
+        else match Option.bind (Page_index.tags_of t.index (List.hd before)) (fun tags -> caret tags before) with
+          | Some _ as b when exact b || Option.is_none c -> b
+          | _ -> c in
       match missing order with
       | _ :: _ as l -> Some l
       | [] ->
@@ -184,7 +198,11 @@ let mark_now t scroll =
         let result =
           if exact caret then `Caret caret
           else
-            let rest = List.filter (fun i -> not (List.exists (Int.equal i) order)) (List.init count Fun.id) in
+            (* elsewhere: the pages showing the line (or the one before, see
+               Tags.caret), by their tags; not all of them, laid out again
+               at each output of a long document *)
+            let showing = Page_index.pages_showing t.index path (Int.max 0 (head.line - 1)) head.line in
+            let rest = List.filter (fun i -> i < count && not (List.exists (Int.equal i) order)) showing in
             match missing rest with
             | _ :: _ as l -> `Missing l
             | [] ->
@@ -202,6 +220,7 @@ let mark_now t scroll =
               if not (Int.equal anchor.line head.line && Int.equal anchor.column head.column) then begin
                 let a, b = if anchor.line < head.line || (anchor.line = head.line && anchor.column < head.column)
                   then anchor, head else head, anchor in
+                let tags = Option.value (Page_index.tags_of t.index caret.page) ~default:tags in
                 let selected = Tags.range_rects tags (glyphs caret.page) path a.line a.column b.line b.column (text_of t) in
                 if not (List.is_empty selected) then (rects := selected; kind := "selection")
               end;
@@ -246,7 +265,7 @@ let explain t =
     p "stale (the engine has not the edits): %b" (t.stale ());
     p "pending (a run): %b" (t.pending ());
     p "mark: %s, %d boxes" (match Preview.mark_index preview with Some i -> p "page %d" (i + 1) | None -> "none")
-      (List.length (Dom.query_all (Preview.container preview) ".cursor-mark")) ] in
+      (Preview.mark_count preview) ] in
   common @
   match index t, t.editor.selection () with
   | None, _ -> [ "no tags (index)" ]

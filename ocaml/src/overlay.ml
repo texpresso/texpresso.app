@@ -149,7 +149,7 @@ let drawn ?source t index (page : Xdv.result) =
         let tag = g.tag in
         let i = Tags.entry_of tags tag in
         let off =
-          if i >= 0 && (let e = tags.log.(i) in e.file >= 0 && e.file < Array.length tags.files && Js.Str.equal tags.files.(e.file) path)
+          if i >= 0 && (let e = Tags.entry tags i in e.file >= 0 && e.file < Array.length tags.files && Js.Str.equal tags.files.(e.file) path)
              && tag < Tags.entry_end tags i
           then Tags.offset_of ~target:version tags i tag
           else -1 in
@@ -160,8 +160,10 @@ let drawn ?source t index (page : Xdv.result) =
                     n = !n; off; ch } :: !glyphs;
         incr n)
       page.ptagged;
+    (* (the bytes of the page, see Xdv.page) *)
+    let bytes = if index < Array.length source_doc.pages then source_doc.pages.(index).data else source_bytes in
     Js.Ints.replace t.records index
-      { bytes = source_bytes; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
+      { bytes; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
   | _ -> Js.Ints.remove t.records index
 
 (* How much the glyphs of a page are the characters of the text at their
@@ -577,9 +579,11 @@ and edit ?narrow t index record base_doc changes now =
           from - start, to_ - start, of_list add) cuts in
       let page_bytes =
         try Uint8.splice (Brr.Tarray.sub ~start ~stop:end_ record.bytes) edits with Invalid_argument _ -> raise (Cannot_edit "the edit of the page failed") in
-      let bytes = Uint8.concat [ Brr.Tarray.sub ~stop:start record.bytes; page_bytes ] in
+      (* (the page alone at its offset: those before read from theirs) *)
+      let bytes = Brr.Tarray.create Brr.Tarray.Uint8 (start + Brr.Tarray.length page_bytes) in
+      Brr.Tarray.set_tarray bytes ~dst:start page_bytes;
       let doc = { record.rdoc with pages = Array.init (index + 1) (fun i ->
-          if i = index then { page with end_ = start + Brr.Tarray.length page_bytes } else pages.(i)) } in
+          if i = index then { page with end_ = start + Brr.Tarray.length page_bytes; data = bytes } else pages.(i)) } in
       (* The caret at head (in the text now): (pos, index, after), a glyph
          of the page edited and the side of it, or None *)
       let inverse = Cm.Changes.invert changes base_doc in
