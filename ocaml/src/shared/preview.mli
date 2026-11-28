@@ -35,6 +35,7 @@ type page = {
   mutable pixels : pixels option;
   mutable drawn : drawn option;
   mutable links : Xdv.link array;
+  mutable attached : bool;  (** in the document: near the viewport, or a slide *)
 }
 
 (** The colors of dark pages (Color.dark_palette): css → css, and its key. *)
@@ -90,6 +91,9 @@ val override : t -> override option
 
 (** The page of the mark. *)
 val mark_index : t -> int option
+
+(** The boxes of the mark of the cursor *)
+val mark_count : t -> int
 
 (** Once the drawing going on, if any, is done. *)
 val rendered : t -> unit Fut.t

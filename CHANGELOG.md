@@ -7,6 +7,16 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The preview keeps only the pages near the viewport in the document.**
+  Each frame laid out the whole column (7,710 pages in the Stacks
+  project: 12–15 ms), because the boxes of the cursor's mark, made again
+  at each output, changed the column's overflow. Now the pages within a
+  screen of the viewport only are in the document, placed from their
+  sizes (a spacer gives the column its extent; no intersection observer
+  per page), and the mark's boxes are kept and moved. Slides are laid out
+  as before. The book, typing in a file input at page 6000: layout
+  2.3 s → 0.07 s of 8 s, 63 ms from the patch to the output in view
+  (136 before), 48 ms at page 50.
 - **Typing late in a long document was slower than early.** In a small
   file input at page 6000 of the Stacks project, 1 s from the engine
   receiving a keystroke to the output of the pages in view, against
