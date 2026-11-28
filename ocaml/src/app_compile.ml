@@ -580,6 +580,11 @@ let on_worker_message data (event : P.event) =
     (match List.find_map (fun (c, o) -> if Int.equal c channel then Some o else None) channels with
      | None -> ()
      | Some output ->
+       (* (a rollback, the XDV truncated before the clock: the tags of the
+          pages that the preview keeps drawing from the output before, see
+          Page_index.keep_earlier) *)
+       if output == clock_out && Tarray.byte_length chunk = 0 then
+         Page_index.keep_earlier App_index.index ~cut:dvi.length;
        Output.write output offset chunk;
        (* The engine rolled back: it has the changes *)
        if output == clock_out && Tarray.byte_length chunk = 0 then changes_untaken := false;

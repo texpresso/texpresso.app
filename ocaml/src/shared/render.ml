@@ -492,9 +492,10 @@ let all_defs (doc : Xdv.doc) = Js.Ints.fold (fun _ d acc -> d :: acc) doc.fonts 
 let metrics v def = Fonts.metrics v.fonts def
 
 (* The page interpreted, without drawing *)
-let layout v index =
-  Fut.map (fun () -> try Ok (Xdv.interpret_page ~draw:false v.doc index (metrics v)) with e -> Stdlib.Error e)
-    (Fonts.prepare_metrics v.fonts (all_defs v.doc))
+let layout ?doc v index =
+  let doc = Option.value doc ~default:v.doc in
+  Fut.map (fun () -> try Ok (Xdv.interpret_page ~draw:false doc index (metrics v)) with e -> Stdlib.Error e)
+    (Fonts.prepare_metrics v.fonts (all_defs doc))
 
 (* The page of a destination (hyperref), or -1 *)
 let dest_page v name =

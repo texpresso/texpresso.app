@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **The pages of the run before a rollback are mapped to the source.**
+  While the run had not reached them again (the preview draws them from
+  the output before, e.g. during the second round of the passes in a long
+  document), a click on one did nothing and the cursor's mark was not
+  on it: their glyphs were looked for in the output now, their tags in
+  its clock. Now, at a rollback, the tags and the document of the output
+  then are kept for its pages after the cut (Page_index.keep_earlier,
+  until the run reaches their end), and a click, the mark, the stack
+  (Ctrl-click) and the text cursor use them for those pages. The channels
+  of the clock are copied once, up to the cut (Output.snapshot), at the
+  first rollback only while they are kept. Not for a selection dragged
+  across pages. Test: tests/ab/earliertags.mjs.
 - **A rollback no longer copies the output before it.** After the engine
   rolled back, its next write went to a new buffer with every byte before
   it copied (the preview keeps the old one, for the pages it draws): late

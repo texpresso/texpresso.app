@@ -33,8 +33,9 @@ val update : ?changed_from:int -> ?from:int -> viewer -> Brr.Tarray.uint8 -> uni
 (** The pages complete. *)
 val page_count : viewer -> int
 
-(** The page (from 0) interpreted, without drawing. *)
-val layout : viewer -> int -> (Xdv.result, exn) result Fut.t
+(** The page (from 0) interpreted, without drawing; of doc (default: the
+    output now). *)
+val layout : ?doc:Xdv.doc -> viewer -> int -> (Xdv.result, exn) result Fut.t
 
 (** The page of a destination (hyperref), or -1. *)
 val dest_page : viewer -> Jstr.t -> int
