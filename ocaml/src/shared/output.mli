@@ -14,6 +14,10 @@ type t = private {
   separator : int option;   (** of lines, for outputs that keep what they showed *)
   mutable kept : Brr.Tarray.uint8;
   mutable shared : int;  (** the bytes seen by a snapshot: they stay *)
+  mutable from : int;    (** the bytes before: in older buffers *)
+  mutable extent : int;
+  mutable older : (int * Brr.Tarray.uint8 * int) list;
+  mutable rescan : int -> int;
 }
 
 (** An empty output; [separator]: the byte ending the lines (or records)
@@ -24,8 +28,16 @@ val create : ?separator:int -> unit -> t
 val data : t -> Brr.Tarray.uint8
 
 (** The bytes written so far, a view that later writes leave unchanged (a
-    write over them goes to a new buffer). *)
+    write over them goes to a new buffer). Only the bytes from where a
+    reader rereads after a change (see set_rescan) are copied to the new
+    buffer, the others are zeros in it: a reader keeps the buffers of the
+    bytes it read (Xdv.page). *)
 val snapshot : t -> Brr.Tarray.uint8
+
+(** [set_rescan t f]: f offset, the offset from which the reader of the
+    snapshots (Xdv.update) reads them again after a change at offset (by
+    default 0: the new buffer has all the bytes). *)
+val set_rescan : t -> (int -> int) -> unit
 
 (** The bytes written, then the lines kept from before a rollback. *)
 val shown : t -> Brr.Tarray.uint8

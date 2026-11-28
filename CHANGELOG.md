@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A rollback no longer copies the output before it.** After the engine
+  rolled back, its next write went to a new buffer with every byte before
+  it copied (the preview keeps the old one, for the pages it draws): late
+  in the Stacks project, most of the DVI per keystroke. Now the new buffer has
+  only the bytes the scanner reads again (from the end of the last page
+  kept), the others are zeros, and each page keeps the buffer it was read
+  from (Xdv.page data). A buffer with more bytes no longer used than used
+  has its used ones copied forward, and the pages moved to the new one, so
+  that it can go; the export and the tests get the bytes in one buffer
+  (copied once). The overlay's edited page no longer copies those before
+  it either. The book, typing at page 6000: 57 ms from the patch to the
+  output in view (63 before), 48 ms at page 50.
 - **The preview keeps only the pages near the viewport in the document.**
   Each frame laid out the whole column (7,710 pages in the Stacks
   project: 12–15 ms), because the boxes of the cursor's mark, made again
