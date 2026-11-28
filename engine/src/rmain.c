@@ -220,8 +220,11 @@ typedef struct {
   // Position of output streams
   int pdocument, pstdout, plogfile, pdiag;
 
-  // Pages shipped out, errors seen
-  int pages, errors;
+  // Pages shipped out, errors seen, warnings posted (MAX_PROBLEMS)
+  int pages, errors, problems;
+
+  // The work of the run up to it, in ms (see snapshot_spacing)
+  long run_work;
 
   // The entries of the log of the clock (see truncate_clock)
   int clock_log;
@@ -280,6 +283,9 @@ struct
   // Errors of the compartment placed in the diagnostics
   int errors;
 
+  // Warnings posted in the diagnostics (MAX_PROBLEMS)
+  int problems;
+
   // First step at which a read to a .aux file was attempted.  Used to guess
   // when all packages are loaded and where document contents begin.
   uint32_t aux_file_cycle;
@@ -290,6 +296,10 @@ struct
   int snapshot_mark, taking_mark;
   // The time the steps took since the last snapshot (see observe)
   int work_ms;
+  // The work of the run, in ms: the steps since its start (restored with a
+  // snapshot); the pages in view, -1 if unknown (tex_set_view)
+  long run_work;
+  int view_first, view_last;
 
   // Earliest step that read input changed by tex_set_file (NO_CYCLE if none)
   unsigned int invalid_cycle;
@@ -315,7 +325,7 @@ struct
 
   // Take a snapshot when reaching this step (testing)
   unsigned int snapshot_at;
-} state = { .invalid_cycle = UINT_MAX, .snapshot_at = UINT_MAX, .snapshot_mark = -1,
+} state = { .view_first = -1, .view_last = -1, .invalid_cycle = UINT_MAX, .snapshot_at = UINT_MAX, .snapshot_mark = -1,
             .taking_mark = -1, .step_limit = 1000 };
 
 enum { NO_CYCLE = UINT_MAX };
@@ -1172,6 +1182,28 @@ static int snapshot_work_ms(void)
   return ms;
 }
 
+// The work between two snapshots, in ms: SNAPSHOT_WORK_MS, more in a long
+// run. The snapshots kept (SNAPSHOT_MAX) spread over the run as it grows
+// (snapshot_merge_one): those taken closer are merged away, and each merge
+// rewrites the trail after it (the Stacks project, 7600 pages: a snapshot a
+// page, 40% of the time). Where the user works, they stay close: the pages
+// in view (snapshot_at_page) and the line before the cursor (MARK_CURSOR).
+static int snapshot_spacing(void)
+{
+  long spread = state.run_work / SNAPSHOT_MAX;
+  int floor = snapshot_work_ms();
+  return spread > floor ? (spread < INT_MAX ? (int)spread : INT_MAX) : floor;
+}
+
+// A snapshot at the start of page [page] (from 0): in view or near it,
+// always (an edit there restarts from its page); elsewhere, spaced
+static bool snapshot_at_page(int page)
+{
+  if (state.view_first >= 0 && page >= state.view_first - 1 && page <= state.view_last + 2)
+    return true;
+  return state.work_ms >= snapshot_spacing();
+}
+
 // The engine reads the text of [h] from its position: the read is tracked
 // for the invalidation, and the marks are checked
 static void observe(handle_t *h, size_t n)
@@ -1202,7 +1234,7 @@ static void observe(handle_t *h, size_t n)
   // after it restarts from there. Edits are only in the files of the
   // project, not in those of the bundle, nor in those TeX writes.
   if (h->text && strncmp(e->path, "bundle://", 9) != 0 &&
-      state.work_ms >= snapshot_work_ms() && !state.want_snapshot)
+      state.work_ms >= snapshot_spacing() && !state.want_snapshot)
     request_snapshot();
 }
 
@@ -1767,7 +1799,8 @@ int ttstub_output_flush(ttbc_output_handle_t *handle)
   {
     state.pages += 1;
     state.page_done = true;
-    request_snapshot();
+    if (snapshot_at_page(state.pages))
+      request_snapshot();
   }
   return 0;
 }
@@ -2470,6 +2503,8 @@ none:
 // its file (of the project or bundle://), the line, the column (in bytes
 // from 1) and the text of the line; none if the error is not known (any
 // more). (The macros of the format have no places: not there.)
+static const input_clock_call *call_at(uint32_t c); // (the input clock, below)
+
 static void query_trace(int i)
 {
   if (i < 0 || i >= input_clock_error_count)
@@ -2480,8 +2515,8 @@ static void query_trace(int i)
   tags[n++] = err->guilty;
   for (; c > 0 && c < (uint32_t)input_clock_call_count && n < 65; )
   {
-    tags[n++] = input_clock_calls[c].tag;
-    uint32_t parent = input_clock_calls[c].parent;
+    tags[n++] = call_at(c)->tag;
+    uint32_t parent = call_at(c)->parent;
     c = parent < c ? parent : 0;
   }
   tags[n++] = err->raised;
@@ -2859,6 +2894,13 @@ static void post_pending_error(void)
   outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
 }
 
+// The warnings a run reports, at most: a big document can have thousands
+// (an undefined citation each, on the first pass), too many for the page
+// to show. The errors are all reported (TeX stops after 100). The page
+// learns it from the first record of the diagnostics ('L', see tex_start),
+// and keeps as many of the warnings of the log.
+enum { MAX_PROBLEMS = 300 };
+
 void ttstub_diag_finish(ttbc_diagnostic_t *diag)
 {
   if (diag_kind == DIAG_NONE)
@@ -2872,8 +2914,9 @@ void ttstub_diag_finish(ttbc_diagnostic_t *diag)
     pending_len = diag_len;
     pending = true;
   }
-  else
+  else if (state.problems < MAX_PROBLEMS)
   {
+    state.problems += 1;
     outbuf_putc(&state.bdiag, CHAN_DIAG, 'W');
     outbuf_write(&state.bdiag, CHAN_DIAG, diag_buf, diag_len);
     outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
@@ -3029,6 +3072,37 @@ static struct { int log, files, calls; size_t names; uint32_t end; } clock_poste
 // The length of the log in the snapshot restored (outside_restore)
 static int clock_log_restored;
 
+// The contexts of the macro calls (retcon_clock.h): numbered by the
+// compartment when something keeps one, and given here as they are; the
+// first input_clock_call_count are those of now (a backtrack restores the
+// count: the next numbered replace the rest). In chunks, never moved.
+enum { CALLS_CHUNK = 1 << 16 };
+static input_clock_call **calls_chunks;
+static size_t calls_chunk_count;
+
+void ttstub_input_clock_call(uint32_t id, uint32_t parent, uint32_t tag)
+{
+  size_t k = id / CALLS_CHUNK;
+  if (k >= calls_chunk_count)
+  {
+    calls_chunks = realloc(calls_chunks, (k + 1) * sizeof *calls_chunks);
+    if (!calls_chunks)
+      abort();
+    for (; calls_chunk_count <= k; calls_chunk_count++)
+      if (!(calls_chunks[calls_chunk_count] = malloc(CALLS_CHUNK * sizeof **calls_chunks)))
+        abort();
+  }
+  calls_chunks[k][id % CALLS_CHUNK] = (input_clock_call){parent, tag};
+  // (one posted before a backtrack, numbered again)
+  if (clock_posted.calls > (int)id)
+    clock_posted.calls = id;
+}
+
+static const input_clock_call *call_at(uint32_t c)
+{
+  return &calls_chunks[c / CALLS_CHUNK][c % CALLS_CHUNK];
+}
+
 static void put_u32(unsigned char *p, uint32_t v)
 {
   p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24;
@@ -3049,9 +3123,16 @@ static uint32_t text_version;
 // bytes read before are in it too: an edit is past what the engine read
 // (or it rolls back before it, the entry cut there), so it does not move
 // them.
+// The outputs of the clock, a message each: up to 64 KB, the rest of a
+// step in the next (each a message to the page: not one per KB)
+enum { CLOCK_POST_BYTES = 65536 };
+static unsigned char *clock_post_buf;
+
 static void post_clock(void)
 {
-  unsigned char buf[20 * 64];
+  if (!clock_post_buf && !(clock_post_buf = malloc(CLOCK_POST_BYTES)))
+    abort();
+  unsigned char *buf = clock_post_buf;
   if (clock_posted.log > 0 && clock_posted.log <= input_clock_log_len)
   {
     int last = clock_posted.log - 1;
@@ -3062,8 +3143,8 @@ static void post_clock(void)
   while (clock_posted.log < input_clock_log_len)
   {
     int n = input_clock_log_len - clock_posted.log;
-    if (n > 64)
-      n = 64;
+    if (n > CLOCK_POST_BYTES / 20)
+      n = CLOCK_POST_BYTES / 20;
     for (int i = 0; i < n; i++)
     {
       input_clock_entry *e = &input_clock_log[clock_posted.log + i];
@@ -3087,11 +3168,11 @@ static void post_clock(void)
   while (clock_posted.calls < input_clock_call_count)
   {
     int n = input_clock_call_count - clock_posted.calls;
-    if (n > 128)
-      n = 128;
+    if (n > CLOCK_POST_BYTES / 8)
+      n = CLOCK_POST_BYTES / 8;
     for (int i = 0; i < n; i++)
     {
-      input_clock_call *c = &input_clock_calls[clock_posted.calls + i];
+      const input_clock_call *c = call_at(clock_posted.calls + i);
       put_u32(buf + 8 * i, c->parent);
       put_u32(buf + 8 * i + 4, c->tag);
     }
@@ -3179,6 +3260,8 @@ static void *outside_save(void)
   s->pdiag = state.bdiag.offset;
   s->pages = state.pages;
   s->errors = state.errors;
+  s->problems = state.problems;
+  s->run_work = state.run_work;
   s->clock_log = input_clock_log_len;
   s->handle_top = handle_top;
   memcpy(s->handles, handles, handle_top * sizeof(handle_t));
@@ -3204,6 +3287,8 @@ static void outside_restore(void *saved)
   pending = false;
   state.pages = s->pages;
   state.errors = s->errors;
+  state.problems = s->problems;
+  state.run_work = s->run_work;
   clock_log_restored = s->clock_log;
 
   memcpy(handles, s->handles, s->handle_top * sizeof(handle_t));
@@ -3253,46 +3338,92 @@ static const struct retcon_trail_outside outside = {
 // snapshot_merge_one): they stay spread over the run, and an edit anywhere
 // restarts close to it. The first one, and the latest ones taken for marks
 // (the cursor, \begin{document}), are kept.
-// Over [memory_limit] bytes (0: none), at a snapshot, the history of the run
-// (the trail and the blocks kept for backtracks) shrinks: snapshots are
-// merged, chosen as above, until it is under the limit again (merging two
-// snapshots costs what the second alone would), down to SNAPSHOT_MIN; the
-// snapshots taken next are kept as before, up to SNAPSHOT_MAX. Still over the
-// limit, the history is released, the snapshot becoming the first: the run
-// goes on with the memory of a run without backtracking, and a change before
-// that snapshot restarts the run from scratch (TEX_RESTART), the host seeding
-// the outputs written so far.
+// Over [memory_limit] bytes (0: none), at a snapshot or during a step (past
+// it by an eighth), see memory_relieve: snapshots closer than
+// MERGE_FLOOR_MS are merged, chosen as above; then the limit is raised (the
+// host gives the runs after it that limit: tex_memory_limit); at the
+// maximum, the oldest snapshots are dropped; at last the history is
+// released: the run goes on with the memory of a run without backtracking,
+// and a change before restarts the run from scratch (TEX_RESTART), the host
+// seeding the outputs written so far.
 static size_t memory_limit;
 // The snapshots kept at least: two besides those of the marks, which are not
 // dropped
 enum { SNAPSHOT_MIN = MARK_COUNT + 2 };
+
+static void memory_pressure(void);
+
+// The limit, and the pressure past it by an eighth (in a 32-bit size_t:
+// under 4 GB, the pressure too)
+enum { MEMORY_MAX_MB = 3584, PRESSURE_MAX_MB = 3840 };
+static void memory_set_limit(uint64_t limit)
+{
+  uint64_t max = (uint64_t)MEMORY_MAX_MB << 20;
+  if (limit > max)
+    limit = max;
+  uint64_t pressure = limit + limit / 8;
+  if (pressure > (uint64_t)PRESSURE_MAX_MB << 20)
+    pressure = (uint64_t)PRESSURE_MAX_MB << 20;
+  memory_limit = (size_t)limit;
+  retcon_trail_set_pressure(memory_limit ? (size_t)pressure : 0, memory_limit ? memory_pressure : NULL);
+}
+
+// The oldest snapshot dropped: the history starts at the next one (an edit
+// before restarts the run)
+static void snapshot_drop_first(void)
+{
+  size_t history = retcon_trail_history();
+  retcon_trail_drop(0);
+  // (what the drop freed is no longer in the histories of those after)
+  size_t freed = history > retcon_trail_history() ? history - retcon_trail_history() : 0;
+  for (int i = 0; i < state.snapshot_count; i++)
+    state.snapshots[i]->history -= freed < state.snapshots[i]->history ? freed : state.snapshots[i]->history;
+  state.rebased = true;
+}
+
+// Over the limit, the history shortened from its start: the oldest
+// snapshots dropped (what only they needed in the trail freed), down to
+// three quarters of the limit (each drop rewrites the trail: not at every
+// step), the latest kept, the cursor's among them unless it is the oldest.
+// An edit before the first one kept restarts the run (rebased). True if
+// under the limit then.
+static bool history_trim(const char *when)
+{
+  size_t before = retcon_trail_footprint(), target = memory_limit / 4 * 3;
+  int dropped = 0;
+  while (retcon_trail_footprint() > target && state.snapshot_count > 1)
+  {
+    snapshot_drop_first();
+    dropped++;
+  }
+  if (dropped)
+    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB %s, %d oldest snapshots dropped, history from step %u (%zu MB)\n",
+            before >> 20, memory_limit >> 20, when, dropped, state.snapshots[0]->cycle, retcon_trail_footprint() >> 20);
+  return retcon_trail_footprint() <= memory_limit;
+}
 
 // Between two snapshots, one long step (a Lua function, a font loaded)
 // can allocate past what the memory has: past the limit by an eighth, the
 // history is released as the program allocates (retcon_trail_set_pressure),
 // as at a snapshot over the limit; the snapshot taken next becomes the
 // first.
+static void memory_relieve(const char *when);
 static void memory_pressure(void)
 {
-  size_t before = retcon_trail_footprint();
-  retcon_trail_release(0);
-  state.rebased = true;
-  fprintf(stderr, "Memory: %zu MB over the limit of %zu MB during step %u, history released (%zu MB)\n",
-          before >> 20, memory_limit >> 20, state.cycle, retcon_trail_footprint() >> 20);
+  memory_relieve("during a step");
 }
 
 EMSCRIPTEN_KEEPALIVE
 void tex_set_memory_limit(size_t megabytes)
 {
-  // (in a 32-bit size_t: under 4 GB, the pressure too)
-  uint64_t limit = (uint64_t)megabytes << 20, max = (uint64_t)3584 << 20;
-  if (limit > max)
-    limit = max;
-  uint64_t pressure = limit + limit / 8;
-  if (pressure > (uint64_t)3840 << 20)
-    pressure = (uint64_t)3840 << 20;
-  memory_limit = (size_t)limit;
-  retcon_trail_set_pressure(memory_limit ? (size_t)pressure : 0, memory_limit ? memory_pressure : NULL);
+  memory_set_limit((uint64_t)megabytes << 20);
+}
+
+// The limit now, in MB (raised: memory_raise)
+EMSCRIPTEN_KEEPALIVE
+size_t tex_memory_limit(void)
+{
+  return memory_limit >> 20;
 }
 
 // The memory in use, in MB (see retcon_trail_footprint)
@@ -3355,13 +3486,17 @@ static size_t snapshot_growth(int i)
 // little, the smallest gap). The snapshots of a preamble, between which Lua
 // and TeX rewrite the data of the format and of the packages, cost much more
 // than those of the pages.
-static bool snapshot_merge_one(void)
+static bool snapshot_merge_one(long floor_ms)
 {
   int victim = -1;
   double best = INFINITY;
   for (int i = 1; i < state.snapshot_count; i++)
   {
     if (state.snapshots[i]->mark >= 0)
+      continue;
+    // (the gap it would leave, in work: not over floor_ms, if any)
+    long next_work = i + 1 < state.snapshot_count ? state.snapshots[i + 1]->run_work : state.run_work;
+    if (floor_ms > 0 && next_work - state.snapshots[i - 1]->run_work > floor_ms)
       continue;
     unsigned int next = i + 1 < state.snapshot_count ? state.snapshots[i + 1]->cycle : state.cycle;
     size_t a = snapshot_growth(i - 1), b = snapshot_growth(i);
@@ -3390,6 +3525,102 @@ extern struct lua_State *Luas;
 void lua_gcyoung(struct lua_State *L);
 #endif
 
+// The memory of the engine, for wasm its whole heap (at most 4 GB, never
+// shrinking: what is freed is reused): the footprint of the trail counts
+// neither the arena's shadow nor its free runs of slabs too short for what
+// is cut next (in the Stacks project, about 600 MB and 770 MB). Past
+// HEAP_HIGH_MB, the history goes (memory_relieve), whatever the footprint:
+// what it frees is reused before the heap grows again. 0 natively: no such
+// limit.
+enum { HEAP_HIGH_MB = 3584 };
+static size_t heap_size(void)
+{
+#ifdef __EMSCRIPTEN__
+  return (size_t)__builtin_wasm_memory_size(0) << 16;
+#else
+  return 0;
+#endif
+}
+// (the heap at the last relief it caused: again only once it grew past)
+static size_t heap_relieved;
+static bool heap_high(void)
+{
+  size_t heap = heap_size(), high = (size_t)HEAP_HIGH_MB << 20;
+  return heap > high && heap > heap_relieved + (64 << 20);
+}
+
+// Snapshots closer than this (in work) are merged to free memory: farther
+// apart, a merge frees little (the trail holds what changed since the
+// oldest snapshot, whatever their number), and an edit there would restart
+// far back
+enum { MERGE_FLOOR_MS = 5000 };
+
+// The raise of the limit (1.61, up to MEMORY_MAX_MB), false at the maximum
+static bool memory_raise(void)
+{
+  if (!memory_limit || memory_limit >= (size_t)MEMORY_MAX_MB << 20)
+    return false;
+  // (room in the heap for the history it lets grow)
+  size_t heap = heap_size(), grow = memory_limit * 61 / 100;
+  if (heap && heap + grow > (size_t)HEAP_HIGH_MB << 20)
+    return false;
+  size_t before = memory_limit;
+  memory_set_limit((uint64_t)memory_limit * 161 / 100);
+  fprintf(stderr, "Memory: limit raised from %zu MB to %zu MB (%zu MB in use)\n",
+          before >> 20, memory_limit >> 20, retcon_trail_footprint() >> 20);
+  return true;
+}
+
+// Over the limit: the snapshots closer than MERGE_FLOOR_MS merged; then a
+// higher limit; at the maximum, the oldest snapshots dropped (history_trim);
+// at last the history released, the run going on without it (an edit before
+// restarts it, the host seeding the outputs written so far)
+static void memory_relieve(const char *when)
+{
+  size_t before = retcon_trail_footprint();
+  int merged = 0;
+  // (down to 7/8 of it: not a merge at each snapshot)
+  while (retcon_trail_footprint() > memory_limit - memory_limit / 8 && state.snapshot_count > SNAPSHOT_MIN &&
+         snapshot_merge_one(MERGE_FLOOR_MS))
+    merged++;
+  if (merged)
+    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB %s, %d snapshots merged, %d kept (%zu MB)\n",
+            before >> 20, memory_limit >> 20, when, merged, state.snapshot_count, retcon_trail_footprint() >> 20);
+  bool high = heap_high();
+  if (high)
+    heap_relieved = heap_size();
+  while (!high && retcon_trail_footprint() > memory_limit && memory_raise())
+    ;
+  if (!high && (retcon_trail_footprint() <= memory_limit || history_trim(when)))
+    return;
+  if (high && state.snapshot_count > 1)
+  {
+    // (the heap near its end: the oldest half of the snapshots goes, the
+    // latest stay; the next half when it grew again)
+    size_t footprint = retcon_trail_footprint();
+    int drop = state.snapshot_count / 2;
+    for (int k = 0; k < drop; k++)
+      snapshot_drop_first();
+    fprintf(stderr, "Memory: heap of %zu MB, %d oldest snapshots dropped, history from step %u (%zu MB, was %zu MB)\n",
+            heap_size() >> 20, drop, state.snapshots[0]->cycle, retcon_trail_footprint() >> 20, footprint >> 20);
+    return;
+  }
+  before = retcon_trail_footprint();
+  retcon_trail_release(0);
+  state.rebased = true;
+  // (no backtrack reads the format again)
+  bool reading = false;
+  for (int i = 0; i < handle_top; i++)
+    reading |= handles[i].kind == H_FORMAT;
+  if (!reading && state.format.data)
+  {
+    free(state.format.data);
+    state.format.data = NULL;
+  }
+  fprintf(stderr, "Memory: %zu MB over the limit of %zu MB %s, history released at step %u (%zu MB)\n",
+          before >> 20, memory_limit >> 20, when, state.cycle, retcon_trail_footprint() >> 20);
+}
+
 static void snapshot_push(void)
 {
 #ifdef RETCON_LUATEX
@@ -3399,28 +3630,8 @@ static void snapshot_push(void)
   if (Luas)
     lua_gcyoung(Luas);
 #endif
-  size_t before = memory_limit && state.snapshot_count > 0 ? retcon_trail_footprint() : 0;
-  int merged = 0;
-  while (before > memory_limit && retcon_trail_footprint() > memory_limit &&
-         state.snapshot_count > SNAPSHOT_MIN && snapshot_merge_one())
-    merged++;
-  // (merging all it can does not bring it under the limit)
-  if (before > memory_limit && retcon_trail_footprint() > memory_limit)
-  {
-    retcon_trail_release(0);
-    state.rebased = true;
-    // (no backtrack reads the format again)
-    bool reading = false;
-    for (int i = 0; i < handle_top; i++)
-      reading |= handles[i].kind == H_FORMAT;
-    if (!reading && state.format.data)
-    {
-      free(state.format.data);
-      state.format.data = NULL;
-    }
-    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB, history released at step %u (%zu MB)\n",
-            before >> 20, memory_limit >> 20, state.cycle, retcon_trail_footprint() >> 20);
-  }
+  if (memory_limit && state.snapshot_count > 0 && retcon_trail_footprint() > memory_limit)
+    memory_relieve("at a snapshot");
 
   int mark = state.snapshot_mark;
   state.snapshot_mark = -1;
@@ -3432,13 +3643,10 @@ static void snapshot_push(void)
   // (room for the one taken)
   while (state.snapshot_count >= SNAPSHOT_MAX)
   {
-    bool dropped = snapshot_merge_one();
+    bool dropped = snapshot_merge_one(0);
     assert(dropped);
     (void)dropped;
   }
-  if (merged)
-    fprintf(stderr, "Memory: %zu MB over the limit of %zu MB, %d snapshots merged, %d kept (%zu MB)\n",
-            before >> 20, memory_limit >> 20, merged, state.snapshot_count, retcon_trail_footprint() >> 20);
   state.taking_mark = mark;
   retcon_trail_checkpoint();
   state.taking_mark = -1;
@@ -3737,6 +3945,15 @@ EMSCRIPTEN_KEEPALIVE
 void tex_set_version(uint32_t version)
 {
   text_version = version;
+}
+
+// The pages in view (from 0; -1, -1: unknown): snapshots at each of them
+// and around (see snapshot_at_page)
+EMSCRIPTEN_KEEPALIVE
+void tex_set_view(int first, int last)
+{
+  state.view_first = first;
+  state.view_last = last;
 }
 
 // Position of the user cursor: a snapshot is taken just before reading the
@@ -4540,6 +4757,18 @@ int tex_start(void *format_data, size_t format_length, const char *jobname, size
     if (chan != CHAN_UNUSED)
       post_output(chan, 0, NULL, 0, NULL, 0);
 
+  // The diagnostics start with the most warnings reported ('L'): before the
+  // first checkpoint, kept by every restart of the run
+  state.bdiag.offset = 0;
+  state.bdiag.bufpos = 0;
+  state.problems = 0;
+  state.run_work = 0;
+  {
+    int n = snprintf(scratch_buf, sizeof scratch_buf, "L%d", MAX_PROBLEMS);
+    outbuf_write(&state.bdiag, CHAN_DIAG, scratch_buf, n);
+    outbuf_putc(&state.bdiag, CHAN_DIAG, 0);
+  }
+
   // The first checkpoint is the state before the run: a backtrack to it
   // restarts the run
   retcon_trail_attach(&outside);
@@ -4578,6 +4807,9 @@ static int drive(void)
     int r = run_engine();
     int elapsed = elapsed_ms();
     state.work_ms += elapsed;
+    state.run_work += elapsed;
+    if (heap_high() && retcon_trail_depth() > 0)
+      memory_relieve("with the heap at its end");
     post_pending_error();
 #ifdef RETCON_LUATEX
     post_errors();
@@ -4626,7 +4858,8 @@ static int drive(void)
       }
       else
       {
-        fprintf(stderr, "# Finished in %d steps (history %d)\n", state.cycle, r);
+        fprintf(stderr, "# Finished in %d steps (history %d); %d contexts, %d leaves\n", state.cycle, r,
+                input_clock_call_count, input_clock_leaf_count);
         // Rerun if auxiliary files changed (the passes on), otherwise wait
         // for a change that invalidates part of the run, or the passes
         // turned on

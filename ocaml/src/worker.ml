@@ -37,6 +37,10 @@ let note_file what =
   Queue.push what recent_files;
   if Queue.length recent_files > 8 then ignore (Queue.pop recent_files)
 let memory_samples : string Queue.t = Queue.create ()
+(* The memory limit of the engine as it grew (a document holding more than
+   the limit: tex_memory_limit, memory_grow in rmain.c), in MB: each run is
+   a new instance, given it *)
+let memory_grown_mb = ref 0
 let now () = Brr.Performance.now_ms Brr.G.performance
 let date_now = Js_date.now
 let post = Msg.post
@@ -161,6 +165,10 @@ let typing_idle_ms = 300.
 (* The page shown by the UI (index), whose display comes first, and the last
    page in the viewport (infinity: the space after the pages too) *)
 let view = ref (-1.) and view_last = ref Float.infinity
+(* (to the engine: the snapshots stay close in view, see snapshot_at_page) *)
+let set_engine_view m =
+  if !view < 0. then M.tex_set_view m (-1) (-1)
+  else M.tex_set_view m (int_of_float !view) (if Float.is_finite !view_last then int_of_float !view_last else 1_000_000_000)
 (* The passes at the end of the document (see converge in rmain.c): on
    until they settle, as the page asks; the times they settled in the engine
    running (its count), to tell the page *)
@@ -582,6 +590,7 @@ let main bundles default_bundle =
   let last_sample = ref 0. in
   let poll s reason cycle =
     answer_pending s;
+    Option.iter (fun l -> if l > !memory_grown_mb then memory_grown_mb := l) (M.tex_memory_limit s.m);
     (* (the memory, every 2 s at most) *)
     let t = now () in
     if t -. !last_sample > 2000. then begin
@@ -1003,9 +1012,10 @@ let main bundles default_bundle =
       M.tex_set_converge m !converge_on;
       M.tex_set_converge_bibliography m !converge_bibliography;
       Option.iter (fun (path, offset) -> set_cursor s path offset) !cursor;
-      M.tex_set_memory_limit m (match param "memlimit" with
+      set_engine_view m;
+      M.tex_set_memory_limit m (max !memory_grown_mb (match param "memlimit" with
           | Some l -> Option.value (int_of_string_opt l) ~default:memory_limit_mb (* (tests) *)
-          | None -> memory_limit_mb + ballast_mb);
+          | None -> memory_limit_mb + ballast_mb));
       Queue.clear stderr_tail;
       Queue.clear memory_events;
       Queue.clear recent_files;
@@ -1116,6 +1126,7 @@ let main bundles default_bundle =
     | View { page; last } ->
       view := page;
       view_last := last;
+      Option.iter (fun s -> set_engine_view s.m) !session;
       Option.iter (fun s -> Option.iter (fun f -> f ()) s.recheck) !session
     (* Low power mode: the engine stops after the pages shown *)
     | Power low ->

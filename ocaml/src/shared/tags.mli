@@ -63,18 +63,42 @@ type page_tags = Xdv.page_tags = { runs : int array; contexts : int array }
 type t = private {
   resolve : Jstr.t -> Jstr.t;
   edits : Edits.t option;
-  mutable log : entry array;
+  mutable clock : Brr.Tarray.uint8;  (** the log: entries of 20 bytes, read when used ({!entry}) *)
+  mutable n_log : int;
+  oldest : int Dynarray.t;
   mutable files : Jstr.t array;  (** by serial *)
-  mutable calls : call array;
+  mutable call_bytes : Brr.Tarray.uint8;  (** the calls: 8 bytes each ({!call}) *)
+  mutable n_calls : int;
   mutable end_ : int;  (** the end of the clock: past the last entry, unknown (inf) *)
+  mutable serial : int;  (** the updates that changed the log or the calls *)
+  changes : (int * int * int) Dynarray.t;
+  page_last : (page_tags * int) option Dynarray.t;
+  (** by page: its last tag, while the page is the same (pages_of) *)
+  by_file : int Dynarray.t Dynarray.t;  (** by file: its entries of the log, in order *)
+  mutable indexed : int;  (** the entries in by_file *)
 }
+
+(** The entry i of the log (of n_log) *)
+val entry : t -> int -> entry
+
+(** The call c (of n_calls) *)
+val call : t -> int -> call
+
+(** [changed_since t serial]: the first entry of the log and the first
+    call changed (read again, or added) by the updates after serial
+    (max_int: none). *)
+val changed_since : t -> int -> int * int
 
 (** [create ?resolve ?edits ()]: resolve name, the path of a file of the
     clock; edits, those of the texts sent, to move the places read before. *)
 val create : ?resolve:(Jstr.t -> Jstr.t) -> ?edits:Edits.t -> unit -> t
 
-(** [update t clock files calls]: the bytes of the channels. *)
-val update : t -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> unit
+(** [update t clock files calls]: the bytes of the channels; clock_from,
+    files_from, calls_from: the first offset of each that changed since the
+    last update (default 0: all), the entries before it kept. *)
+val update :
+  ?clock_from:int -> ?files_from:int -> ?calls_from:int ->
+  t -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> unit
 
 (** No entry. *)
 val empty : t -> bool
@@ -147,6 +171,10 @@ val caret :
 (** [pages_of t pages file line0 line1 text_of]: the indices of the pages
     (of the scanner) showing lines line0 to line1 of file: those with a tag
     of them, or a macro call made in them. *)
+val page_near :
+  t -> page_tags option array -> Jstr.t -> int -> int -> (Jstr.t -> Brr.Tarray.uint8 option) -> int option
+(** The page showing line of file nearest to current (as pages_of) *)
+
 val pages_of :
   t -> page_tags option array -> Jstr.t -> int -> int -> (Jstr.t -> Brr.Tarray.uint8 option) -> int list
 

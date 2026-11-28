@@ -20,7 +20,8 @@ let same_bytes (a : Tarray.uint8 option) (b : Tarray.uint8) =
   | Some a -> Uint8.equal a b
 
 type drawn = { bytes : Tarray.uint8; drawn_pixels : pixels; missing : Pdfobj.ref_key list; colors : string option;
-               layout : Xdv.result option }
+               layout : Xdv.result option;
+               earlier : bool (* from the output before a rollback: drawn again from the output *) }
 
 type page = {
   el : El.t;
@@ -29,6 +30,7 @@ type page = {
   mutable pixels : pixels option;
   mutable drawn : drawn option;
   mutable links : Xdv.link array;
+  mutable attached : bool; (* in the document (see mount) *)
 }
 
 (* The colors of dark pages (Color.dark_palette): css → css, and its key *)
@@ -50,6 +52,13 @@ type override = {
 }
 
 type mode = Fit_width | Fit_page | Scale of float
+
+(* The column of pages (but slides, single): the pages near the viewport
+   only are in the document (mount), placed there from their sizes, the
+   extent of the column given by a spacer; the browser lays out a few pages,
+   not thousands. The top of each page in the container (its padding box),
+   its size, in px; the padding, which is the gap between pages too. *)
+type geo = { tops : float array; widths : float array; heights : float array; pad : float; height : float; width : float }
 
 type t = {
   container : El.t;
@@ -75,6 +84,10 @@ type t = {
   mutable recolor : recolor option; (* the colors of dark pages, None: as printed *)
   mutable wheel_time : float;
   mutable override : override option;
+  (* A rerun that rolled back (a pass again from the start): the output
+     before it, longer, the pages past the output now drawn from it until
+     the run reaches them again *)
+  mutable earlier : (Tarray.uint8 * Xdv.doc) option;
   mutable mark_index : int option; (* the page of the mark *)
   mutable hidden : bool;
   mutable scroll_place : (int * float) option; (* the page at the top, how far down *)
@@ -82,6 +95,11 @@ type t = {
   mutable pixel_observer : Observers.t;
   mutable resize_observer : Observers.t;
   mutable observe : unit -> unit;
+  spacer : El.t;
+  mutable geo : geo option;
+  mutable mounted : int list; (* the pages in the document, in order (not single) *)
+  mutable cursor_marks : El.t list; (* the boxes of the mark of the cursor *)
+  mutable cursor_kind : string option;
 }
 
 let guard f = match Js_error.catch f with Ok r -> r | Error e -> Fut.return (Error e)
@@ -101,12 +119,62 @@ module P = struct
 end
 let num e p = El.prop p e
 let set_num e p x = El.set_prop p x e
-let offset_top e = num e P.offset_top
-let offset_height e = num e P.offset_height
 let set_hidden e h = El.set_prop El.Prop.hidden h e
 let page t i = if i >= 0 && i < Dynarray.length t.pages then Some (Dynarray.get t.pages i) else None
 let laid_out t i = Option.map (fun p -> Option.is_some p.size) (page t i)
 let count t = Dynarray.length t.pages
+
+let geometry t =
+  match t.geo with
+  | Some g when Array.length g.tops = count t -> g
+  | _ ->
+    let pad = Js_number.parse_float (El.computed_style (Jstr.v "padding-top") t.container) in
+    let pad = if Float.is_nan pad then gap else pad in
+    let n = count t in
+    let px x = x *. css_px_per_bp *. t.scale in
+    let size i = (Dynarray.get t.pages i).size in
+    let widths = Array.init n (fun i -> match size i with Some (w, _) -> px w | None -> 0.) in
+    let heights = Array.init n (fun i -> match size i with Some (_, h) -> px h | None -> 0.) in
+    let tops = Array.make n pad and y = ref pad in
+    for i = 0 to n - 1 do
+      tops.(i) <- !y;
+      y := !y +. heights.(i) +. pad
+    done;
+    let g = { tops; widths; heights; pad; height = Float.max 0. (!y -. 2. *. pad);
+              width = Array.fold_left Float.max 0. widths } in
+    t.geo <- Some g;
+    g
+
+(* The top of page i in the container, and its height *)
+let top_of t i page = if t.single then num page.el P.offset_top else (geometry t).tops.(i)
+let height_of t i page = if t.single then num page.el P.offset_height else (geometry t).heights.(i)
+
+(* (styles set only when they change: each change is work for the browser) *)
+let set_style el k x = if not (Jstr.equal (El.inline_style (Jstr.v k) el) (Jstr.v x)) then Dom.style el k x
+
+let size_spacer t =
+  let g = geometry t in
+  set_style t.spacer "width" (Dom.px g.width);
+  set_style t.spacer "height" (Dom.px g.height)
+
+(* A page placed in the column: centered, or at its start when wider *)
+let position t g i page =
+  let cw = num t.container P.client_width in
+  set_style page.el "top" (Dom.px g.tops.(i));
+  set_style page.el "left" (Dom.px (g.pad +. Float.max 0. ((cw -. 2. *. g.pad -. g.widths.(i)) /. 2.)))
+
+let attach t page =
+  if not page.attached then begin
+    page.attached <- true;
+    El.append_children t.container [ page.el ];
+    Observers.observe_device_pixels t.pixel_observer page.el (* Safari: estimated (see pixels_of) *)
+  end
+let detach t page =
+  if page.attached then begin
+    page.attached <- false;
+    Observers.unobserve t.pixel_observer page.el;
+    El.remove page.el
+  end
 let add_visible t i = if not (List.exists (Int.equal i) t.visible) then t.visible <- t.visible @ [ i ]
 let remove_visible t i = t.visible <- List.filter (( <> ) i) t.visible
 let key (recolor : recolor option) = Option.map snd recolor
@@ -148,11 +216,12 @@ let mode_of v =
 
 (* The output: the pages of the viewer's document, the bytes of a page *)
 let doc_pages t = t.viewer.doc.pages
-let page_bytes bytes (p : Xdv.page) = Tarray.sub ~start:p.start ~stop:p.end_ bytes
+let page_bytes (p : Xdv.page) = Tarray.sub ~start:p.start ~stop:p.end_ p.data
 
 let show_page t index =
   t.pending <- None;
-  Dynarray.iteri (fun i page -> set_hidden page.el (i <> index)) t.pages
+  Dynarray.iteri (fun i page -> set_hidden page.el (i <> index)) t.pages;
+  t.visible <- [ index ]
 
 (* The page at the middle of the viewport *)
 let track_page t =
@@ -167,24 +236,20 @@ let track_page t =
     let middle = scroll_top +. client_height /. 2. in
     (* Hidden, or just shown (see create): the place stays *)
     if client_height <> 0. && not t.hidden then begin
-      let current = ref (if n > 0 then 0 else -1) in
-      Dynarray.iteri (fun i p -> if offset_top p.el <= middle then current := i) t.pages;
-      t.current <- !current;
+      let g = geometry t in
+      (* (the first page whose top is past y, by bisection) *)
+      let rec after y a b = if a >= b then a else let m = (a + b) / 2 in if g.tops.(m) <= y then after y (m + 1) b else after y a m in
+      let current = if n > 0 then Int.max 0 (after middle 0 n - 1) else -1 in
+      t.current <- current;
       let bottom = scroll_top +. client_height in
-      let last = ref !current in
-      while !last + 1 < n && offset_top (Dynarray.get t.pages (!last + 1)).el < bottom do incr last done;
-      t.last <- (match page t (n - 1) with
-          | Some e when not (offset_top e.el +. offset_height e.el < bottom) -> float !last
-          | _ -> Float.infinity);
+      let last = Int.max current (after (bottom -. 0.001) 0 n - 1) in
+      t.last <- (if n > 0 && not (g.tops.(n - 1) +. g.heights.(n - 1) < bottom) then float last else Float.infinity);
       (* The page at the top, and how far down it: where to come back *)
-      let rec top i =
-        if i < n then
-          let el = (Dynarray.get t.pages i).el in
-          if offset_top el +. offset_height el > scroll_top then
-            t.scroll_place <- Some (i, if offset_height el <> 0. then (scroll_top -. offset_top el) /. offset_height el else 0.)
-          else top (i + 1) in
-      top 0;
-      t.on_page !current n
+      let rec ends a b = if a >= b then a else let m = (a + b) / 2 in if g.tops.(m) +. g.heights.(m) <= scroll_top then ends (m + 1) b else ends a m in
+      let i = ends 0 n in
+      if i < n then
+        t.scroll_place <- Some (i, if g.heights.(i) <> 0. then (scroll_top -. g.tops.(i)) /. g.heights.(i) else 0.);
+      t.on_page current n
     end
   end
 
@@ -244,8 +309,11 @@ and draw_visible t : unit Fut.or_error =
   let n_doc = Array.length doc_pages in
   (* Nearest pages first *)
   let over_index = Option.map (fun o -> o.index) t.override in
+  let earlier i = match t.earlier with
+    | Some (b, d) when i >= n_doc && i < Array.length d.pages -> Some (b, d)
+    | _ -> None in
   let order =
-    List.filter (fun i -> i < n_doc || (match over_index with Some j -> j = i | None -> false)) t.visible
+    List.filter (fun i -> i < n_doc || Option.is_some (earlier i) || (match over_index with Some j -> j = i | None -> false)) t.visible
     |> List.stable_sort (fun a b -> Int.compare (abs (a - t.current)) (abs (b - t.current))) in
   let rec go = function
     | [] -> finish (); Fut.return (Ok ())
@@ -255,7 +323,7 @@ and draw_visible t : unit Fut.or_error =
       | Some page ->
         let o = match t.override with Some o when o.index = i -> Some o | _ -> None in
         let* o = match o with
-          | Some o when i < n_doc && not (same_bytes o.base (page_bytes bytes doc_pages.(i))) ->
+          | Some o when i < n_doc && not (same_bytes o.base (page_bytes doc_pages.(i))) ->
             (* laid out without drawing: the overlay is made again on it *)
             let viewer = t.viewer in
             let source_bytes = viewer.bytes and source_doc = viewer.doc in
@@ -270,7 +338,11 @@ and draw_visible t : unit Fut.or_error =
                 Ok next)
               layout
           | o -> Fut.return (Ok o) in
-        let page_bytes = match o with None -> page_bytes bytes doc_pages.(i) | Some o -> o.page_bytes in
+        let source = match o with Some o -> Some (o.obytes, o.odoc) | None -> earlier i in
+        let page_bytes = match o, source with
+          | Some o, _ -> o.page_bytes
+          | None, Some (_, d) -> page_bytes d.pages.(i)
+          | None, None -> page_bytes doc_pages.(i) in
         let pixels = pixels_of page in
         (* (drawn again when objects it referred to are defined since: pgf's
            resources, at the end of a LuaTeX document) *)
@@ -278,7 +350,8 @@ and draw_visible t : unit Fut.or_error =
         let defined = function Pdfobj.Num_ref n -> Pdfobj.Objects.mem objects (Some n) | Text_ref _ -> false in
         let up_to_date = match page.drawn with
           | Some d ->
-            same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes
+            d.earlier = Option.is_some (earlier i) && Option.is_none o
+            && same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes
             && Option.equal String.equal d.colors (key t.recolor) && not (List.exists defined d.missing)
           | None -> false in
         if up_to_date then begin
@@ -299,7 +372,7 @@ and draw_visible t : unit Fut.or_error =
               c in
           let render =
             try Render.render_page ~zoom:(Render.Zoom t.scale) ~pixels:(pixels.pw, pixels.ph)
-                  ?source:(Option.map (fun o -> o.obytes, o.odoc) o) ?recolor:t.recolor t.viewer i (Brr_canvas.Canvas.of_el canvas)
+                  ?source ?recolor:t.recolor t.viewer i (Brr_canvas.Canvas.of_el canvas)
             with e -> Fut.return (Error e) in
           Fut.bind render (fun result ->
               guard (fun () ->
@@ -309,7 +382,8 @@ and draw_visible t : unit Fut.or_error =
                       page.links <- [||];
                       Console.error [ Jstr.v (Printf.sprintf "renderer: page %d:" (i + 1)); Render.error_value e ];
                       None, [] in
-                  page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels; missing; colors = key t.recolor; layout };
+                  page.drawn <- Some { bytes = Tarray.slice page_bytes; drawn_pixels = pixels; missing; colors = key t.recolor; layout;
+                                       earlier = Option.is_some (earlier i) && Option.is_none o };
                   if (match t.pending with Some p -> p = i | None -> false) then show_page t i;
                   match o with
                   | Some o ->
@@ -319,13 +393,13 @@ and draw_visible t : unit Fut.or_error =
                   | None ->
                     (* the layout is that of the output now if the page did not change *)
                     let now = t.viewer.doc.pages in
-                    let current = i < Array.length now && same_bytes (Some page_bytes) (page_bytes_of t.viewer.bytes now.(i)) in
+                    let current = i < Array.length now && same_bytes (Some page_bytes) (page_bytes_of now.(i)) in
                     t.on_draw i (if current then layout else None);
                     if t.again && t.bytes != bytes
                     then Fut.return (Ok ()) (* newer output *)
                     else go rest))
         end
-  and page_bytes_of b p = page_bytes b p
+  and page_bytes_of p = page_bytes p
   and finish () =
     (* (a slide that could not be drawn: shown all the same) *)
     Option.iter (show_page t) t.pending;
@@ -340,6 +414,31 @@ and draw_visible t : unit Fut.or_error =
       t.pages in
   go order
 
+(* The pages within a screen of the viewport (not single): in the
+   document, placed, and drawn (visible); the others out of it. Hidden (no
+   height), as they were. *)
+and mount t =
+  if not t.single then begin
+    let c = t.container in
+    let ch = num c P.client_height in
+    if ch > 0. then begin
+      let g = geometry t in
+      let st = num c P.scroll_top in
+      let lo = st -. ch and hi = st +. 2. *. ch and n = Array.length g.tops in
+      let rec first a b = if a >= b then a else let m = (a + b) / 2 in if g.tops.(m) +. g.heights.(m) < lo then first (m + 1) b else first a m in
+      let wanted = ref [] and i = ref (first 0 n) in
+      while !i < n && g.tops.(!i) <= hi do wanted := !i :: !wanted; incr i done;
+      let wanted = List.rev !wanted in
+      List.iter (fun j -> if not (List.exists (Int.equal j) wanted) then Option.iter (detach t) (page t j)) t.mounted;
+      List.iter (fun j -> Option.iter (fun p -> attach t p; position t g j p) (page t j)) wanted;
+      t.mounted <- wanted;
+      if not (List.equal Int.equal wanted t.visible) then begin
+        t.visible <- wanted;
+        ignore (schedule t)
+      end
+    end
+  end
+
 (* Set the sizes of the placeholders, keeping the point at the top of the
    viewport (or under the pointer: anchor, an event or { clientX, clientY })
    in place. *)
@@ -347,12 +446,13 @@ and relayout ?anchor t =
   let c = t.container in
   let client_x () = fst (Option.get anchor) and client_y () = snd (Option.get anchor) in
   let y = if Option.is_none anchor then 0. else client_y () -. (Dom.rect c).top in
-  let rec find = function
-    | [] -> None
-    | page :: rest ->
-      let top = offset_top page.el -. num c P.scroll_top and h = offset_height page.el in
-      if top +. h > y then Some (page, if h <> 0. then (y -. top) /. h else 0.) else find rest in
-  let anchored = find (Dynarray.to_list t.pages) in
+  let rec find i =
+    if i >= count t then None
+    else
+      let page = Dynarray.get t.pages i in
+      let top = top_of t i page -. num c P.scroll_top and h = height_of t i page in
+      if top +. h > y then Some (i, if h <> 0. then (y -. top) /. h else 0.) else find (i + 1) in
+  let anchored = find 0 in
   let x =
     if Option.is_none anchor then None
     else
@@ -361,13 +461,17 @@ and relayout ?anchor t =
   t.scale <- resolve_scale t;
   Dynarray.iter (fun page ->
       Option.iter (fun (w, h) ->
-          Dom.style page.el "width" (Dom.px (w *. css_px_per_bp *. t.scale));
-          Dom.style page.el "height" (Dom.px (h *. css_px_per_bp *. t.scale)))
+          set_style page.el "width" (Dom.px (w *. css_px_per_bp *. t.scale));
+          set_style page.el "height" (Dom.px (h *. css_px_per_bp *. t.scale)))
         page.size)
     t.pages;
-  Option.iter (fun (page, fraction) ->
-      set_num c P.scroll_top (offset_top page.el +. fraction *. offset_height page.el -. y))
+  t.geo <- None;
+  if not t.single then size_spacer t;
+  Option.iter (fun (i, fraction) ->
+      let page = Dynarray.get t.pages i in
+      set_num c P.scroll_top (top_of t i page +. fraction *. height_of t i page -. y))
     anchored;
+  mount t;
   Option.iter (fun x ->
       set_num c P.scroll_left (x *. num c P.scroll_width -. (client_x () -. (Dom.rect c).left)))
     x;
@@ -411,16 +515,31 @@ let goto t index =
     if t.single then begin
       show_only t index;
       set_num t.container P.scroll_top 0.
-    end else set_num t.container P.scroll_top (offset_top page.el -. gap)
+    end else begin
+      set_num t.container P.scroll_top (top_of t index page -. gap);
+      mount t
+    end
 
 (* One page at a time, or all of them *)
 let set_single t single =
   if single <> t.single then begin
     t.single <- single;
     El.set_class (Jstr.v "single") single t.container;
-    if single then show_only t (Int.max 0 t.current)
-    else begin
-      Dynarray.iter (fun page -> set_hidden page.el false) t.pages;
+    set_hidden t.spacer single;
+    if single then begin
+      (* (all the pages in the document, in order, one shown) *)
+      Dynarray.iter (fun page -> detach t page) t.pages;
+      Dynarray.iter (fun page ->
+          List.iter (fun k -> El.set_inline_style (Jstr.v k) Jstr.empty page.el) [ "top"; "left" ];
+          attach t page)
+        t.pages;
+      t.mounted <- [];
+      show_only t (Int.max 0 t.current)
+    end else begin
+      Dynarray.iter (fun page -> set_hidden page.el false; detach t page) t.pages;
+      t.visible <- [];
+      t.geo <- None;
+      size_spacer t;
       goto t t.current
     end
   end
@@ -428,13 +547,21 @@ let set_single t single =
 (* The XDV changed: lay out the pages, then draw the visible ones.
    changed_from (None: unknown) is the first offset that changed since
    the last update. *)
-let update ?changed_from t (bytes : Tarray.uint8) =
+let update ?changed_from ?from t (bytes : Tarray.uint8) =
   t.bytes <- bytes;
-  match Render.update ?changed_from t.viewer bytes with
+  let before = t.viewer.bytes, t.viewer.doc in
+  match Render.update ?changed_from ?from t.viewer bytes with
   | exception err ->
     Console.error [ Jstr.v "renderer: invalid output:"; Render.error_value err ];
     schedule t
   | () ->
+    let pages (_, (d : Xdv.doc)) = Array.length d.pages in
+    let n = Array.length (doc_pages t) in
+    (* (the longest output before, until this one is as long) *)
+    (match t.earlier with
+     | Some e when pages e > pages before -> ()
+     | _ -> if pages before > n then t.earlier <- Some before);
+    (match t.earlier with Some e when n >= pages e -> t.earlier <- None | _ -> ());
     let resized = ref false in
     Array.iteri (fun i (doc_page : Xdv.page) ->
         let page = match page t i with
@@ -442,12 +569,13 @@ let update ?changed_from t (bytes : Tarray.uint8) =
           | None ->
             let el = Dom.el ~cls:"page" "div" in
             El.set_at data_index (Some (Jstr.of_int i)) el;
-            set_hidden el (t.single && i <> t.current);
-            El.append_children t.container [ el ];
-            Observers.observe t.observer el;
-            Observers.observe_device_pixels t.pixel_observer el; (* Safari: estimated (see pixels_of) *)
-            let page = { el; canvas = None; size = None; pixels = None; drawn = None; links = [||] } in
+            let page = { el; canvas = None; size = None; pixels = None; drawn = None; links = [||]; attached = false } in
             Dynarray.add_last t.pages page;
+            (* (in the document when near the viewport: see mount) *)
+            if t.single then begin
+              set_hidden el (i <> t.current);
+              attach t page
+            end;
             page in
         let size = doc_page.size.width, doc_page.size.height in
         if not (match page.size with Some (w, h) -> w = fst size && h = snd size | None -> false) then begin
@@ -459,29 +587,32 @@ let update ?changed_from t (bytes : Tarray.uint8) =
 
 (* Pages the output no longer has (the document is complete) *)
 let trim t =
+  t.earlier <- None;
   let n = Array.length (doc_pages t) in
   while count t > n do
     let page = Dynarray.pop_last t.pages in
-    Observers.unobserve t.observer page.el;
-    Observers.unobserve t.pixel_observer page.el;
-    El.remove page.el;
+    detach t page;
+    t.mounted <- List.filter (( <> ) (count t)) t.mounted;
     remove_visible t (count t)
   done;
   if t.single && t.current >= count t then goto t (count t - 1);
-  track_page t
+  if not t.single then size_spacer t;
+  track_page t;
+  mount t
 
 (* The page under a client position, and the point there in bp *)
 let point_at t client_x client_y =
-  let rec go index =
-    if index >= count t then None
+  (* (among the pages in the document) *)
+  let at index =
+    let { el; size; attached; _ } = Dynarray.get t.pages index in
+    if not attached then None
     else
-      let { el; size; _ } = Dynarray.get t.pages index in
       let r = Dom.rect el in
       match size with
       | Some (w, h) when not (client_y < r.top || client_y > r.bottom || client_x < r.left || client_x > r.right) ->
         Some (index, (client_x -. r.left) /. r.width *. w, (client_y -. r.top) /. r.height *. h)
-      | _ -> go (index + 1) in
-  go 0
+      | _ -> None in
+  List.find_map at (if t.single then List.init (count t) Fun.id else t.mounted)
 
 (* The link under a client position, among those of drawn pages *)
 let link_at t client_x client_y =
@@ -505,8 +636,9 @@ let goto_point t index y =
   | Some page ->
     if t.single then goto t index
     else
-      let k = match page.size with Some (_, h) -> offset_height page.el /. h | None -> 0. in
-      set_num t.container P.scroll_top (Float.max 0. (offset_top page.el +. y *. k -. gap))
+      let k = match page.size with Some (_, h) -> height_of t index page /. h | None -> 0. in
+      set_num t.container P.scroll_top (Float.max 0. (top_of t index page +. y *. k -. gap));
+      mount t
 
 (* Boxes over rectangles of a page (in bp), replacing those of this class *)
 let place ?(pad_x = 1.5) t page rects class_name =
@@ -529,15 +661,17 @@ let place ?(pad_x = 1.5) t page rects class_name =
 
 (* Scroll when rectangles of a page are less than margin inside the
    viewport: they come at a third of its height *)
-let reveal t page rects margin =
+let reveal t index page rects margin =
   if not (List.is_empty rects) then begin
     let c = t.container in
-    let k = offset_height page.el /. snd (Option.get page.size) in
-    let top = offset_top page.el +. List.fold_left (fun m (r : Xdv.rect) -> Float.min m r.y0) Float.infinity rects *. k in
-    let bottom = offset_top page.el +. List.fold_left (fun m (r : Xdv.rect) -> Float.max m r.y1) Float.neg_infinity rects *. k in
+    let k = height_of t index page /. snd (Option.get page.size) and page_top = top_of t index page in
+    let top = page_top +. List.fold_left (fun m (r : Xdv.rect) -> Float.min m r.y0) Float.infinity rects *. k in
+    let bottom = page_top +. List.fold_left (fun m (r : Xdv.rect) -> Float.max m r.y1) Float.neg_infinity rects *. k in
     let scroll_top = num c P.scroll_top and client_height = num c P.client_height in
-    if top < scroll_top +. margin || bottom > scroll_top +. client_height -. margin then
-      set_num c P.scroll_top (Float.max 0. ((top +. bottom) /. 2. -. client_height /. 3.))
+    if top < scroll_top +. margin || bottom > scroll_top +. client_height -. margin then begin
+      set_num c P.scroll_top (Float.max 0. ((top +. bottom) /. 2. -. client_height /. 3.));
+      mount t
+    end
   end
 
 (* Show rectangles of a page (in bp), scrolling them into view if needed.
@@ -549,23 +683,52 @@ let highlight t index rects =
     List.iter (fun div -> Dom.on' div (Ev.Type.void (Jstr.v "animationend")) (fun _ -> El.remove div))
       (place t (Some page) rects "highlight");
     (* Scroll when the rectangles are not well inside the viewport *)
-    reveal t page rects (num t.container P.client_height /. 6.)
+    reveal t index page rects (num t.container P.client_height /. 6.)
   | _ -> ()
 
 (* A lasting mark on rectangles of a page (the place of the cursor), or none
    (index None). With scroll, the preview scrolls if it is not on screen:
    focus, the rectangles to show (the caret of a selection), or rects. A
    caret is a rectangle of no width. *)
+(* The boxes of the mark of the cursor: those there kept, and moved (made
+   again at each output, they changed the overflow of the column, which the
+   browser laid out again) *)
+let place_marks t page rects kind =
+  if not (Option.equal String.equal kind t.cursor_kind) then begin
+    List.iter El.remove t.cursor_marks;
+    t.cursor_marks <- [];
+    t.cursor_kind <- kind
+  end;
+  let pad_x = match kind with Some "caret" -> 0. | _ -> 1.5 and pad = 1.5 in (* bp *)
+  let rec go olds rects acc =
+    match rects, page with
+    | [], _ | _, None -> List.iter El.remove olds; List.rev acc
+    | (r : Xdv.rect) :: rest, Some page ->
+      let div, olds = match olds with
+        | d :: ds -> d, ds
+        | [] ->
+          let d = Dom.el ~cls:"cursor-mark" "div" in
+          Option.iter (fun k -> El.set_class (Jstr.v k) true d) kind;
+          d, [] in
+      if not (match El.parent div with Some p -> p == page.el | None -> false) then El.append_children page.el [ div ];
+      let width, height = Option.get page.size in
+      let pct x = Js.num_str (x *. 100.) ^ "%" in
+      set_style div "left" (pct ((r.x0 -. pad_x) /. width));
+      set_style div "top" (pct ((r.y0 -. pad) /. height));
+      set_style div "width" (pct ((r.x1 -. r.x0 +. 2. *. pad_x) /. width));
+      set_style div "height" (pct ((Float.max (r.y1 -. r.y0) 6. +. 2. *. pad) /. height));
+      go olds rest (div :: acc) in
+  t.cursor_marks <- go t.cursor_marks rects []
+
 let mark ?(scroll = false) ?kind ?focus t index rects =
   match Option.bind index (page t) with
   | Some ({ size = Some _; _ } as page) ->
     t.mark_index <- index;
-    List.iter (fun div -> Option.iter (fun k -> El.set_class (Jstr.v k) true div) kind)
-      (place ~pad_x:(match kind with Some "caret" -> 0. | _ -> 1.5) t (Some page) rects "cursor-mark");
-    if scroll && not t.single then reveal t page (Option.value focus ~default:rects) 0.
+    place_marks t (Some page) rects kind;
+    if scroll && not t.single then reveal t (Option.get index) page (Option.value focus ~default:rects) 0.
   | _ ->
     t.mark_index <- None;
-    ignore (place t None [] "cursor-mark")
+    place_marks t None [] t.cursor_kind
 
 let set_override t override =
   if Option.is_none override && Option.is_none t.override then None
@@ -596,10 +759,12 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
     container; viewer; on_page; on_zoom; on_link; on_draw; mode = Fit_width; scale = 1.;
     pages = Dynarray.create (); bytes = Tarray.create Tarray.Uint8 0; visible = []; current = -1; last = -1.;
     rendering = None; again = false; single = false; pending = None; recolor = None; wheel_time = 0.;
-    override = None; mark_index = None; hidden = false; scroll_place = None;
+    override = None; earlier = None; mark_index = None; hidden = false; scroll_place = None;
     observer = Observers.none; pixel_observer = Observers.none; resize_observer = Observers.none;
     observe = ignore;
+    spacer = Dom.el ~cls:"pages-extent" "div"; geo = None; mounted = []; cursor_marks = []; cursor_kind = None;
   } in
+  El.append_children container [ t.spacer ];
   let index_of target = match El.at data_index target with Some i -> Js.number i | None -> Float.nan in
   let page_of target = let i = index_of target in if Float.is_integer i then page t (int_of_float i) else None in
   let ignore_schedule () = ignore (schedule t) in
@@ -608,13 +773,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
      moves to another window: see moved) *)
   let observe () =
     let win = window_of container in
-    (* Pages within a screen of the viewport are drawn *)
-    t.observer <- Observers.intersection win ~root:container ~root_margin:"100% 0px" (fun entries ->
-        List.iter (fun (target, intersecting) ->
-            let i = int_of_float (index_of target) in
-            if intersecting then add_visible t i else remove_visible t i)
-          entries;
-        ignore_schedule ());
+    (* (the pages within a screen of the viewport are drawn: see mount) *)
 
     (* The size of the pages in device pixels, as they are displayed: their
        canvas has this size, so that it is not resampled (which blurs it when
@@ -656,26 +815,30 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
                   height := num container P.client_height;
                   if !height <> 0. then begin
                     (match t.mode with Fit_width | Fit_page -> relayout t | Scale _ -> ());
+                    (* (the column placed again: its width, its padding in fullscreen) *)
+                    if not t.single then begin
+                      t.geo <- None;
+                      size_spacer t
+                    end;
                     if t.hidden then begin
                       t.hidden <- false;
                       Option.iter (fun (index, fraction) ->
                           Option.iter (fun page ->
-                              set_num container P.scroll_top (offset_top page.el +. fraction *. offset_height page.el))
+                              set_num container P.scroll_top (top_of t index page +. fraction *. height_of t index page))
                             (page t index))
                         t.scroll_place;
                       track_page t
-                    end
+                    end;
+                    Dynarray.iteri (fun i page -> if page.attached && not t.single then position t (geometry t) i page) t.pages;
+                    mount t
                   end
                 end));
     Observers.observe t.resize_observer container;
-    Dynarray.iter (fun page ->
-        Observers.observe t.observer page.el;
-        Observers.observe_device_pixels t.pixel_observer page.el)
-      t.pages in
+    Dynarray.iter (fun page -> if page.attached then Observers.observe_device_pixels t.pixel_observer page.el) t.pages in
   t.observe <- observe;
   observe ();
 
-  Dom.on' ~opts:(Ev.listen_opts ~passive:true ()) container Ev.scroll (fun _ -> track_page t);
+  Dom.on' ~opts:(Ev.listen_opts ~passive:true ()) container Ev.scroll (fun _ -> track_page t; mount t);
 
   let client e = let e = Ev.as_type e in Ev.Mouse.client_x e, Ev.Mouse.client_y e in
   (* Links: a pointer over them, followed on a double-click (a click puts
@@ -764,7 +927,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
    observers of that window, its devicePixelRatio *)
 let moved t =
   List.iter Observers.disconnect [ t.observer; t.pixel_observer; t.resize_observer ];
-  t.visible <- [];
+  t.visible <- (if t.single then [ Int.max 0 t.current ] else []);
   Dynarray.iter (fun page -> page.pixels <- None) t.pages;
   t.observe ();
   ignore (schedule ~resized:true t)
@@ -779,4 +942,5 @@ let current t = t.current
 let last t = t.last
 let override t = t.override
 let mark_index t = t.mark_index
+let mark_count t = List.length t.cursor_marks
 let rendered t = match t.rendering with Some f -> Fut.map ignore f | None -> Fut.return ()

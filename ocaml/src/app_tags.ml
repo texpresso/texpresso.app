@@ -147,6 +147,15 @@ let e_pos doc pos = let line, column = place_of doc pos in { E.line; column }
 let from_preview = ref false
 let opening_from_preview () = !from_preview
 
+(* The file and line (from 1) of the cursor, if a file is open *)
+let cursor_line () =
+  match open_path () with
+  | Some path when source_shown () ->
+    let state = editor_state () in
+    let doc = Cm.State.doc state in
+    Some (path, (Cm.Text.line_at doc (Cm.Selection.head (Cm.Selection.main (Cm.State.selection state)))).number)
+  | _ -> None
+
 let cm_editor : E.t = {
   selection = (fun () ->
       match open_path () with

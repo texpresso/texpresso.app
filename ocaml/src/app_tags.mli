@@ -45,6 +45,9 @@ val opening_from_preview : unit -> bool
     does not follow its cursor (the place clicked is on screen) *)
 
 val show_cursor : unit -> bool
+
+(** The file and line (from 1) of the cursor, if a file is open *)
+val cursor_line : unit -> (Jstr.t * int) option
 (** Whether the place of the cursor is shown in the preview: unless turned
     off, with the tags *)
 

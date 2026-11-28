@@ -74,6 +74,7 @@ type t = {
   log : output;
   terminal : output;
   diag : output;
+  dvi_output : output;
   preview_at : Jstr.t -> int -> int option;
   pages_showing : Jstr.t -> int -> int -> int list;
   show_in_preview : unit -> bool;
@@ -203,7 +204,7 @@ let register a =
           match Collab_protocol.Share.of_jv share with Some s -> Jv.of_jstr (a.share_link s) | None -> share);
       "dvi", thunk (fun () -> Brr.Tarray.to_jv (a.dvi ()));
       "outputs", thunk (fun () -> Jv.obj [| "log", output_js a.log; "terminal", output_js a.terminal;
-                                          "diag", output_js a.diag |]);
+                                          "diag", output_js a.diag; "dvi", output_js a.dvi_output |]);
       "previewAt", Jv.callback ~arity:2 (fun path line ->
           Js.nullable Jv.of_int (if Js.truthy path then a.preview_at (Jv.to_jstr path) (Jv.to_int line) else None));
       "pagesShowing", Jv.callback ~arity:3 (fun path l0 l1 ->

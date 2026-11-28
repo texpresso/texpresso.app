@@ -219,6 +219,8 @@ let page_html ~view ~src ~data =
     background: #8a8a8a; touch-action: pan-x pan-y; }
   #pages:focus { outline: none; }
   #pages .page { flex: none; position: relative; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.3); user-select: none; }
+  #pages:not(.single) > .page { position: absolute; }
+  #pages .pages-extent { flex: none; visibility: hidden; pointer-events: none; }
   #pages .page canvas { display: block; width: 100%% !important; height: 100%% !important; }
   #pages.over-text { cursor: text; }
   #pages .highlight { position: absolute; pointer-events: none; border-radius: 2px;

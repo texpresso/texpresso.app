@@ -15,15 +15,14 @@ type entry = {
 }
 
 type t = {
-  mutable calls : Tags.call array option; (* the calls scanned *)
-  mutable log : Tags.entry array option;  (* the log of the clock then *)
+  mutable seen : (Tags.t * int) option;  (* the tags scanned, their serial then *)
   mutable scanned : int;                  (* how many *)
   mutable found : found list;             (* in order: shown, the call at which it is shown *)
   lines : (Brr.Tarray.uint8, int array) Weak_map.t; (* bytes → the offsets of their lines *)
 }
 
 let create () =
-  { calls = None; log = None; scanned = 0; found = [];
+  { seen = None; scanned = 0; found = [];
     lines = Weak_map.create () }
 
 (* The line of tag in a file of the project *)
@@ -39,7 +38,7 @@ let at (tags : Tags.t) tag text_of =
     let i = Tags.entry_of tags tag in
     if i < 0 then None
     else
-      match Tags.file_of tags tags.log.(i) with
+      match Tags.file_of tags (Tags.entry tags i) with
       | None -> None
       | Some file ->
         match text_of file with
@@ -86,72 +85,46 @@ let name_at tags tag text_of =
       else if Option.is_some (level name) && name <> "frame" then Some name
       else None
 
-(* The first position of the clock whose text may have changed since the
-   last scan: that of the first entry of the log that differs (read again
-   after a backtrack), or inf *)
-let changed_from t (log : Tags.entry array) =
-  match t.log with
-  | None -> Tags.inf
-  | Some old when old == log -> Tags.inf
-  | Some old ->
-    let same (a : Tags.entry) (b : Tags.entry) =
-      a.clock = b.clock && a.file = b.file && a.offset = b.offset && a.version = b.version in
-    let k = ref 0 in
-    while !k < Array.length log && !k < Array.length old && same log.(!k) old.(!k) do incr k done;
-    let clock (a : Tags.entry array) = if !k < Array.length a then a.(!k).clock else Tags.inf in
-    Int.min (clock log) (clock old)
-
 (* The calls new since the last scan (all of them, after a backtrack) *)
 let scan t (tags : Tags.t) text_of =
-  let calls = tags.calls in
   (* After a backtrack: the calls before it are the same (a prefix), the
      scan goes on from the first that changed. A position of the clock read
      again names other text: a call there is another one (\par of a line
-     inserted before \section has its tag) *)
-  let changed = changed_from t tags.log in
-  let n = ref (match t.calls with Some _ -> Int.min t.scanned (Array.length calls) | None -> 0) in
-  (match t.calls with
-   | Some old ->
-     let same i = calls.(i).parent = old.(i).parent && calls.(i).tag = old.(i).tag in
-     if !n > 1 && not (same (!n - 1)) then begin
-       let lo = ref 1 and hi = ref (!n - 1) in
-       while !lo < !hi do
-         let mid = (!lo + !hi) lsr 1 in
-         if same mid then lo := mid + 1 else hi := mid
-       done;
-       n := !lo
-     end
-   | None -> ());
-  if changed <> Tags.inf then begin
-    let i = ref 1 in
-    while !i < !n do
-      if calls.(!i).tag >= changed then n := !i else incr i
-    done
-  end;
+     inserted before \section has its tag), from the entry before the first
+     one read again *)
+  let n = ref 0 and changed = ref Tags.inf in
+  (match t.seen with
+   | Some (seen, serial) when seen == tags ->
+     let entry, call = Tags.changed_since tags serial in
+     n := Int.min t.scanned (Int.min call tags.n_calls);
+     if entry < max_int then
+       changed := (let k = Int.min entry tags.n_log - 1 in if k < 0 then 0 else (Tags.entry tags k).clock)
+   | _ -> ());
+  (* (the calls in the order of their tags: from the end) *)
+  while !n > 1 && (Tags.call tags (!n - 1)).tag >= !changed do decr n done;
   if !n < t.scanned then begin
     t.scanned <- !n;
     let n = !n in
     t.found <- List.filter (fun f -> f.call < n) t.found
   end;
-  t.calls <- Some calls;
-  t.log <- Some tags.log;
+  t.seen <- Some (tags, tags.serial);
   let added = ref [] in
-  for i = Int.max 1 t.scanned to Array.length calls - 1 do
-    match name_at tags calls.(i).tag text_of with
+  for i = Int.max 1 t.scanned to tags.n_calls - 1 do
+    match name_at tags (Tags.call tags i).tag text_of with
     | None -> ()
     | Some kind ->
       (* In the body of a macro of the project: shown at its call *)
       let shown = ref i in
-      let p = ref calls.(!shown).parent in
-      while !p > 0 && !p < !shown && calls.(!shown).tag < calls.(!p).tag
-            && Option.is_some (at tags calls.(!p).tag text_of) do
+      let p = ref (Tags.call tags !shown).parent in
+      while !p > 0 && !p < !shown && (Tags.call tags !shown).tag < (Tags.call tags !p).tag
+            && Option.is_some (at tags (Tags.call tags !p).tag text_of) do
         shown := !p;
-        p := calls.(!shown).parent
+        p := (Tags.call tags !shown).parent
       done;
       added := { call = i; shown = !shown; kind } :: !added
   done;
   t.found <- t.found @ List.rev !added;
-  t.scanned <- Array.length calls
+  t.scanned <- tags.n_calls
 
 (* The line (from 1) of the byte offset of data *)
 let line_of t data offset =
@@ -214,13 +187,12 @@ let title_of text kind =
 
 let entries t tags text_of =
   scan t tags text_of;
-  let calls = Option.get t.calls in
   let out = ref [] and seen = Js.Ints.create 16 in
   List.iter (fun { shown; kind; _ } ->
       (* (a macro making two sections: shown once, the first) *)
       if not (Js.Ints.mem seen shown) then begin
         Js.Ints.add seen shown ();
-        match at tags calls.(shown).tag text_of with
+        match at tags (Tags.call tags shown).tag text_of with
         | None -> ()
         | Some p ->
           let text = Js.decode (Brr.Tarray.sub ~start:p.start

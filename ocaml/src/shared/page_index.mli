@@ -22,6 +22,25 @@ val index : t -> Tags.t option
 
 val text_of : t -> Jstr.t -> Brr.Tarray.uint8 option
 
+(** {1 The output before a rollback}
+
+    While the preview draws the pages after the new end from the output
+    before (Preview.update), their glyphs and their tags are those of
+    that output. *)
+
+val keep_earlier : t -> cut:int -> unit
+(** [keep_earlier t ~cut]: the engine rolled back, the XDV to offset cut,
+    the clock about to: the tags now are kept for the pages of the output
+    now after the cut, until the run reaches its end (or ends); one copy of
+    the channels up to the cut, by output kept *)
+
+val tags_of : t -> int -> Tags.t option
+
+val earlier_page : t -> int -> bool
+(** A page of the output before (see {!tags_of}) *)
+(** The tags of a page: those of the output before for its pages the
+    output now does not have yet, else {!index} *)
+
 (** {1 The glyphs of the pages}
 
     For the output shown: those laid out ({!page_glyphs}) or drawn

@@ -481,9 +481,9 @@ let create load_file =
 
 (* changed_from: the offset of the first byte that may differ from the
    previous update (by default, found by comparing them) *)
-let update ?changed_from v bytes =
+let update ?changed_from ?from v bytes =
   v.bytes <- bytes;
-  v.doc <- Xdv.update ?changed_from v.scanner bytes
+  v.doc <- Xdv.update ?changed_from ?from v.scanner bytes
 
 let page_count v = Array.length v.doc.pages
 
@@ -492,9 +492,10 @@ let all_defs (doc : Xdv.doc) = Js.Ints.fold (fun _ d acc -> d :: acc) doc.fonts 
 let metrics v def = Fonts.metrics v.fonts def
 
 (* The page interpreted, without drawing *)
-let layout v index =
-  Fut.map (fun () -> try Ok (Xdv.interpret_page ~draw:false v.bytes v.doc index (metrics v)) with e -> Stdlib.Error e)
-    (Fonts.prepare_metrics v.fonts (all_defs v.doc))
+let layout ?doc v index =
+  let doc = Option.value doc ~default:v.doc in
+  Fut.map (fun () -> try Ok (Xdv.interpret_page ~draw:false doc index (metrics v)) with e -> Stdlib.Error e)
+    (Fonts.prepare_metrics v.fonts (all_defs doc))
 
 (* The page of a destination (hyperref), or -1 *)
 let dest_page v name =
@@ -524,11 +525,11 @@ let canvas_size w h =
    for those of the document. *)
 let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
   let fonts = v.fonts and images = v.images in
-  let bytes, doc = match source with Some s -> s | None -> v.bytes, v.doc in
+  let doc = match source with Some (_, d) -> d | None -> v.doc in
   Fut.bind (Fonts.prepare_metrics fonts (all_defs doc)) (fun () ->
       let missing = Pdfobj.Refs.create 4 in
       doc.store.missing <- Some missing;
-      match Xdv.interpret_page ~vf:(Fonts.vf fonts) bytes doc index (Fonts.metrics fonts) with
+      match Xdv.interpret_page ~vf:(Fonts.vf fonts) doc index (Fonts.metrics fonts) with
       | exception e -> Fut.return (Stdlib.Error e)
       | page ->
       let zoom = match zoom with Zoom z -> z | Fit f -> f page.pwidth in
