@@ -250,7 +250,7 @@ let explain t =
     p "stale (the engine has not the edits): %b" (t.stale ());
     p "pending (a run): %b" (t.pending ());
     p "mark: %s, %d boxes" (match Preview.mark_index preview with Some i -> p "page %d" (i + 1) | None -> "none")
-      (List.length (Dom.query_all (Preview.container preview) ".cursor-mark")) ] in
+      (Preview.mark_count preview) ] in
   common @
   match index t, t.editor.selection () with
   | None, _ -> [ "no tags (index)" ]
