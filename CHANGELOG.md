@@ -20,8 +20,15 @@ wrong or new, and its consequences. Known problems are in
   the roots (an array, lowered once): its cost grows with the dictionary,
   not with the distance; warm, 13-20 ms in English (47k roots), 40 ms in
   French (73k), 84 ms in Czech (167k), 140-150 ms in Norwegian (334k), in
-  the spell checker's worker, on a right click only. Not ported: MAP
-  (related characters: a word typed without its accents) and PHONE.
+  the spell checker's worker, on a right click only. Not ported: PHONE.
+- **Words typed without their accents.** The MAP tables of the
+  dictionaries (related characters, mostly accents: es, fr, it, nl, pl,
+  pt-BR, pt-PT, sv, uk) now give suggestions, as Hunspell's mapchars: every
+  combination of the related characters, first in the list. French
+  "evenement": événement (was envenimement…), "deja": déjà (was jade);
+  Polish "zolw": żółw (was none of it), "zrodlo": źródło. Bounded at 2000
+  words checked (worst case 30-65 ms warm). Not in the Czech dictionary
+  (no MAP there).
 
 - **Misspelled words underlined on the pages.** With TeXpresso's spell
   checker (Settings, Spelling), the words the editor would underline are
