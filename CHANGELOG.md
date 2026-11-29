@@ -5,6 +5,16 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **The page count of the bar ("x / y") lagged behind the pages.** It was
+  set when the page at the middle of the viewport was tracked: on a
+  scroll, a resize, the end of a run, or a jump to the caret. Pages that
+  came without one of those (opening a project, an edit whose pages come
+  after the caret's reveal) left the old count until the window was
+  scrolled or touched. Now an output with more pages tracks the page too
+  (Preview.update). Test: tests/ab/pagecount.mjs.
+
 ## 2026-11-29: release-0.4
 
 - **The pages of the run before a rollback are mapped to the source.**
