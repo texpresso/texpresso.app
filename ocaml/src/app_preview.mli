@@ -39,4 +39,8 @@ val page_colors : unit -> unit
 (** The colors of the pages, from the theme (dark pages in a dark theme,
     unless turned off) *)
 
+val on_drawn : (int -> unit) list ref
+(** Called with the index of a page drawn, its glyphs known
+    (App_index.drawn_glyphs): the spelling of the pages *)
+
 val setup : unit -> unit

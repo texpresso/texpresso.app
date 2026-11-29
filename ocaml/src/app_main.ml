@@ -104,6 +104,7 @@ let main () : unit Fut.or_error =
   App_editor_view.setup ();
   App_editor.setup ();
   App_spelling.setup ();
+  App_page_spelling.setup ();
   App_definitions.setup ();
   App_views.setup ();
   (* Changes made outside of the editor *)

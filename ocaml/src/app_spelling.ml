@@ -15,8 +15,10 @@ let spell_mode () =
      | _ -> "browser")
   | _ -> "browser"
 
+let on_recheck : (unit -> unit) list ref = ref []
 let speller = lazy (Spell.speller (fun () ->
-    Cm.View.dispatch_effects (editor ()) [ Cm.Effect.signal (Lazy.force Spell.recheck) ]))
+    Cm.View.dispatch_effects (editor ()) [ Cm.Effect.signal (Lazy.force Spell.recheck) ];
+    List.iter (fun f -> f ()) !on_recheck))
 
 (* The dictionaries there are (of vendor/dictionaries/index.json:
    [{ file, code, name, license... }]), fetched once *)
@@ -79,12 +81,14 @@ let use_spell_languages () =
               notify ~is_error:true ((Jstr.concat [ v "Spelling: could not load "; Jstr.concat ~sep:(v ", ") missing; v "." ])))
           (Spell.use (Lazy.force speller) files)))
 
+let kind_of path =
+  if Jstr.is_empty path then None
+  else
+    let ext = Jstr.to_string (Path.extension path) in
+    List.find_map (fun (e, kind) -> if String.equal e ext then Some kind else None) spell_kinds
+
 let spell_for path =
-  let kind = match path with
-    | Some path when not (Jstr.is_empty path) ->
-      let ext = Jstr.to_string (Path.extension path) in
-      List.find_map (fun (e, kind) -> if String.equal e ext then Some kind else None) spell_kinds
-    | _ -> None in
+  let kind = Option.bind path kind_of in
   let mode = spell_mode () in
   match kind with
   | None -> Cm.Extension.empty
@@ -95,7 +99,8 @@ let spell_for path =
     Spell.custom_spelling (Lazy.force speller) kind
 
 let set_spell () =
-  Cm.View.dispatch_effects (editor ()) [ Cm.View.reconfigure (Lazy.force editor_spell) (spell_for (open_path ())) ]
+  Cm.View.dispatch_effects (editor ()) [ Cm.View.reconfigure (Lazy.force editor_spell) (spell_for (open_path ())) ];
+  List.iter (fun f -> f ()) !on_recheck
 
 
 let setup () =

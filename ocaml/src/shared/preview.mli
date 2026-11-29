@@ -36,6 +36,7 @@ type page = {
   mutable drawn : drawn option;
   mutable links : Xdv.link array;
   mutable attached : bool;  (** in the document: near the viewport, or a slide *)
+  mutable underlines : Brr.El.t list; (** the boxes of the words underlined (see underline) *)
 }
 
 (** The colors of dark pages (Color.dark_palette): css → css, and its key. *)
@@ -188,6 +189,13 @@ val highlight : t -> int -> Xdv.rect list -> unit
     With scroll, the preview scrolls if it is not on screen: focus, the
     rectangles to show (the caret of a selection), or rects. *)
 val mark : ?scroll:bool -> ?kind:string -> ?focus:Xdv.rect list -> t -> int option -> Xdv.rect list -> unit
+
+(** [underline t index rects]: rectangles of a page underlined (the words
+    misspelled), in bp; [] for none. They stay until replaced. *)
+val underline : t -> int -> Xdv.rect list -> unit
+
+(** The rectangles of a page underlined *)
+val underlined : t -> int -> int
 
 val moved : t -> unit
 (** The container moved to another window (the preview detached or back):

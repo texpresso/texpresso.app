@@ -355,27 +355,47 @@ let digit_re = Js.re ~flags:"u" {|[\p{N}_]|}
 
 type word = { from : int; to_ : int; word : Jstr.t }
 
+(* The words of text (at offset) between from and to_ to check, added to
+   words (the last first) *)
+let scan words text offset from to_ =
+  Array.iter (fun m ->
+      let w = Option.get (Js.group m 0) and index = Regexp.Result.start_index m in
+      let a = index + offset in
+      let b = a + Js.Str.length w in
+      if not (b <= from || a >= to_) then begin
+        let before = Js.Str.char_at text (index - 1) and after = Js.Str.char_at text (index + Js.Str.length w) in
+        (* (not: one letter, capitals, a part of a name with digits or _) *)
+        if not (Js.Str.length w < 2 || Js.Str.equal w (Js.Str.upper w) || Js.test digit_re (Jstr.append before after)) then
+          words := { from = a; to_ = b; word = w } :: !words
+      end)
+    (Js.match_all word_re text)
+
+(* The same, out of ranges of text not prose (skip_ranges). With clamp,
+   only the text near from..to_ is read (a word is shorter than margin) *)
+let margin = 100
+let prose ?(clamp = false) words text offset ranges from to_ =
+  let pos = ref 0 in
+  List.iter (fun (a, b) ->
+      let s, e = if clamp then Int.max !pos (from - offset - margin), Int.min a (to_ - offset + margin) else !pos, a in
+      if e > s then scan words (Js.Str.slice text s e) (offset + s) from to_;
+      pos := Int.max !pos b)
+    (ranges @ [ Js.Str.length text, Js.Str.length text ])
+
+let words_in ?ranges kind text from to_ =
+  let words = ref [] in
+  if kind <> "latex" then begin
+    let s = Int.max 0 (from - margin) in
+    scan words (Js.Str.slice text s (Int.min (Js.Str.length text) (to_ + margin))) s from to_
+  end else begin
+    let ranges = match ranges with Some r -> r | None -> skip_ranges text in
+    prose ~clamp:true words text 0 (List.filter (fun (x, y) -> y > from && x < to_) ranges) from to_
+  end;
+  List.rev !words
+
 (* The words of the visible text to check *)
 let words_of view kind =
   let doc = doc_of view and words = ref [] in
-  let scan text offset from to_ =
-    Array.iter (fun m ->
-        let w = Option.get (Js.group m 0) and index = Regexp.Result.start_index m in
-        let a = index + offset in
-        let b = a + Js.Str.length w in
-        if not (b <= from || a >= to_) then begin
-          let before = Js.Str.char_at text (index - 1) and after = Js.Str.char_at text (index + Js.Str.length w) in
-          (* (not: one letter, capitals, a part of a name with digits or _) *)
-          if not (Js.Str.length w < 2 || Js.Str.equal w (Js.Str.upper w) || Js.test digit_re (Jstr.append before after)) then
-            words := { from = a; to_ = b; word = w } :: !words
-        end)
-      (Js.match_all word_re text) in
-  let prose text offset ranges from to_ =
-    let pos = ref 0 in
-    List.iter (fun (a, b) ->
-        if a > !pos then scan (Js.Str.slice text !pos a) (offset + !pos) from to_;
-        pos := Int.max !pos b)
-      (ranges @ [ Js.Str.length text, Js.Str.length text ]) in
+  let scan = scan words and prose = prose words in
   let whole_text = if doc_length doc <= whole then Some (Cm.Text.to_string doc) else None in
   let ranges = match whole_text with Some t when kind = "latex" -> Some (skip_ranges t) | _ -> None in
   List.iter (fun (from, to_) ->

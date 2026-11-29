@@ -7,6 +7,24 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Misspelled words underlined on the pages.** With TeXpresso's spell
+  checker (Settings, Spelling), the words the editor would underline are
+  underlined in the preview too, in every file of the project the pages
+  show, open or not. The words are those of the sources, found and checked
+  as in the editor (the prose: not commands, math, labels...), mapped to
+  the glyphs by their tags: a glyph is underlined when the byte of the
+  source it was read from is in a misspelled word (a ligature, a word cut
+  at the end of a line: both parts). No new output of the engine. The text
+  is that the engine read (App_index.text_of), the offsets of the tags
+  moved to it, so both match whatever was typed since. Only the pages
+  drawn, once the typing stops, one at a time, nearest the page shown
+  first; for each, the offsets of its glyphs by runs (a running head reads
+  far from the text), each read with its lines. A page drawn again with
+  other glyphs loses its marks until checked again. The Stacks project
+  (one 30 MB file): at most 4 ms a page, 2-3 thousand glyphs; typing at
+  page 60 as without. Tests: tests/ab/previewspelling.mjs,
+  tests/ab/bookspelling.mjs (measures, not in all.sh).
+
 - **The page count of the bar ("x / y") lagged behind the pages.** It was
   set when the page at the middle of the viewport was tracked: on a
   scroll, a resize, the end of a run, or a jump to the caret. Pages that

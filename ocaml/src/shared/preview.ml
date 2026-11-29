@@ -31,6 +31,7 @@ type page = {
   mutable drawn : drawn option;
   mutable links : Xdv.link array;
   mutable attached : bool; (* in the document (see mount) *)
+  mutable underlines : El.t list; (* the boxes of the words underlined (see underline) *)
 }
 
 (* The colors of dark pages (Color.dark_palette): css → css, and its key *)
@@ -569,7 +570,7 @@ let update ?changed_from ?from t (bytes : Tarray.uint8) =
           | None ->
             let el = Dom.el ~cls:"page" "div" in
             El.set_at data_index (Some (Jstr.of_int i)) el;
-            let page = { el; canvas = None; size = None; pixels = None; drawn = None; links = [||]; attached = false } in
+            let page = { el; canvas = None; size = None; pixels = None; drawn = None; links = [||]; attached = false; underlines = [] } in
             Dynarray.add_last t.pages page;
             (* (in the document when near the viewport: see mount) *)
             if t.single then begin
@@ -732,6 +733,29 @@ let mark ?(scroll = false) ?kind ?focus t index rects =
   | _ ->
     t.mark_index <- None;
     place_marks t None [] t.cursor_kind
+
+(* Rectangles of a page underlined (misspelled words): its boxes kept, and
+   moved, as those of the mark; in percents of the page, they follow the
+   zoom *)
+let underline t index rects =
+  match page t index with
+  | None -> ()
+  | Some page ->
+    let rec go olds (rects : Xdv.rect list) acc =
+      match rects, page.size with
+      | [], _ | _, None -> List.iter El.remove olds; List.rev acc
+      | r :: rest, Some (width, height) ->
+        let div, olds = match olds with d :: ds -> d, ds | [] -> Dom.el ~cls:"spell-mark" "div", [] in
+        if not (match El.parent div with Some p -> p == page.el | None -> false) then El.append_children page.el [ div ];
+        let pct x = Js.num_str (x *. 100.) ^ "%" in
+        set_style div "left" (pct (r.x0 /. width));
+        set_style div "top" (pct (r.y0 /. height));
+        set_style div "width" (pct ((r.x1 -. r.x0) /. width));
+        set_style div "height" (pct ((r.y1 -. r.y0) /. height));
+        go olds rest (div :: acc) in
+    page.underlines <- go page.underlines rects []
+
+let underlined t index = match page t index with Some p -> List.length p.underlines | None -> 0
 
 let set_override t override =
   if Option.is_none override && Option.is_none t.override then None

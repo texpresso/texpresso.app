@@ -501,6 +501,9 @@
   #pages .cursor-mark.caret { background: none; box-shadow: none; border-radius: 0;
     border-left: 2px solid var(--info); margin-left: -1px; }
   #pages .cursor-mark.selection { box-shadow: none; background: rgba(74, 111, 165, .28); }
+  /* The misspelled words (TeXpresso's spell checker, see app_page_spelling.ml) */
+  #pages .spell-mark { position: absolute; pointer-events: none; min-height: 2px;
+    background: radial-gradient(circle at 50% 0, transparent 35%, #e5484d 36%, #e5484d 55%, transparent 56%) 0 0 / 4px 100% repeat-x; }
 
   /* The preview on the left (or above), the editor on the right (see settings) */
   body.swap #preview { order: 1; }
@@ -934,7 +937,8 @@
       <label><input type="radio" name="spell" value="browser"> By the browser</label>
       <p class="hint">In the languages of the browser's settings.</p>
       <label><input type="radio" name="spell" value="custom"> By TeXpresso</label>
-      <p class="hint">With its dictionaries, in the languages chosen below; right-click a word for suggestions.</p>
+      <p class="hint">With its dictionaries, in the languages chosen below; right-click a word for suggestions.
+        The words are underlined on the pages too.</p>
       <div class="sub-option" id="spell-langs">
         <label><input type="checkbox" name="spellAuto"> The languages of the document (babel, polyglossia)</label>
         <div id="spell-dicts"></div>

@@ -3,6 +3,9 @@
 open Brr
 open App
 
+
+(* Called with a page drawn, its glyphs known *)
+let on_drawn : (int -> unit) list ref = ref []
 let leading_dots = lazy (Js.re {|^(?:\.\/+)+|})
 
 (* The project file with this name, or one whose name differs only by case
@@ -208,6 +211,7 @@ let setup () =
           (* The caret moves with the page drawn *)
           Option.iter (fun page ->
               App_index.drawn_glyphs index page;
+              List.iter (fun f -> f index) !on_drawn;
               if App_tags.show_cursor () && Option.is_some (App_index.tag_index ()) then App_tags.mark_cursor ();
               Overlay.drawn (overlay ()) index page;
               Overlay.update (overlay ()))
