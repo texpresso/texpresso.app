@@ -62,3 +62,23 @@ val suggest : speller -> Jstr.t -> Jstr.t list Fut.t
 
 val add_word : speller -> Jstr.t -> unit
 (** Take the word as right, in this browser. *)
+
+(** {1 Words of other texts} (the preview's, app_page_spelling.ml) *)
+
+val skip_ranges : Jstr.t -> (int * int) list
+(** The ranges of a LaTeX source that are not prose (commands, math,
+    comments, labels...), in order *)
+
+val words_in : ?ranges:(int * int) list -> string -> Jstr.t -> int -> int -> word list
+(** [words_in ?ranges kind text from to_]: the words of text, for [kind]
+    "latex" or "prose", that overlap from..to_ (offsets in text); ranges:
+    [skip_ranges text], if known *)
+
+val check : speller -> Jstr.t list -> unit Fut.t
+(** Have the words checked (once done: {!known}) *)
+
+val known : speller -> Jstr.t -> bool
+(** Whether a word was checked, with the dictionaries in use *)
+
+val wrong : speller -> Jstr.t -> bool
+(** A word checked and misspelled, not added *)
