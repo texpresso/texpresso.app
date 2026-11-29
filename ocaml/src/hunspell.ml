@@ -86,6 +86,13 @@ type t = {
   mutable middle : int;
   mutable end_ : int;
   mutable compounds : bool;
+  (* n-gram suggestions: MAXNGRAMSUGS, MAXDIFF, ONLYMAXDIFF; the affix
+     rules by flag (made when needed) *)
+  mutable max_ngram : int;
+  mutable max_diff : int;
+  mutable only_max_diff : bool;
+  mutable by_flag : ((int, rule list) Hashtbl.t * (int, rule list) Hashtbl.t) option;
+  mutable roots : (Jstr.t * Jstr.t * flags) array option; (* those suggested: lowered, as written, flags *)
 }
 
 let number t flag =
@@ -237,6 +244,10 @@ let parse_aff t text =
           if cmd = "REP" then t.rep <- t.rep @ List.rev !list else t.iconv <- t.iconv @ List.rev !list
         end
       | "FULLSTRIP" -> t.full_strip <- true
+      | ("MAXNGRAMSUGS" | "MAXDIFF") as cmd ->
+        let n = Js.number (Option.value (arg 1) ~default:s_undefined_) in
+        if Float.is_integer n then (if cmd = "MAXDIFF" then t.max_diff <- int_of_float n else t.max_ngram <- int_of_float n)
+      | "ONLYMAXDIFF" -> t.only_max_diff <- true
       | "KEY" -> Option.iter (fun k -> t.key <- k) (arg 1)
       | "TRY" -> t.try_ <- Option.value (arg 1) ~default:Jstr.empty
       | "IGNORE" -> t.ignore <- Some (code_points (Option.value (arg 1) ~default:Jstr.empty))
@@ -313,7 +324,7 @@ let create aff dic =
     full_strip = false; numbers = Tbl.create 256; names = [||]; words = Tbl.create 65536;
     cache = Tbl.create 1024; need_affix = undefined; forbidden = undefined; keep_case = undefined;
     only_in_compound = undefined; no_suggest = undefined; any = undefined; begin_ = undefined; middle = undefined;
-    end_ = undefined; compounds = false;
+    end_ = undefined; compounds = false; max_ngram = 4; max_diff = -1; only_max_diff = false; by_flag = None; roots = None;
   } in
   parse_aff t aff;
   parse_dic t dic;
@@ -492,6 +503,244 @@ let upper_first w =
 let dashes_re = Js.re "^-|-$"
 let default_try = v "esianrtolcdugmphbyfvkwzESIANRTOLCDUGMPHBYFVKWZ"
 
+(* ---------------------------------------------------------------
+   N-gram suggestions (Hunspell's ngsuggest, suggestmgr.cxx): for words
+   further than one edit from those of the dictionary. Every root is scored
+   by the n-grams it shares with the word; the best ones (max_roots) are
+   expanded with the affixes that can match the word, the forms above a
+   threshold kept (max_guesses), then ranked by a similarity (longest common
+   subsequence, n-grams of 2 and 4 weighted). One pass over the roots: its
+   cost grows with the dictionary, not with the distance. *)
+
+let max_roots = 100
+let max_guesses = 200
+
+(* The number of n-grams (1 to n) of s1 found in s2, as Hunspell's ngram:
+   weighted, those missing count against, more at the ends; mode `Longer: a
+   s2 longer than s1 is worse; `Any: any difference of length is.
+   grams.(j).(i): s1's j-gram at i, when s1 is the same for many calls *)
+let grams_of s1 n = Array.init (n + 1) (fun j -> if j = 0 then [||] else Array.init (Int.max 0 (len s1 - j + 1)) (fun i -> slice ~start:i ~stop:(i + j) s1))
+
+let ngram ?grams ?(weighted = false) ?(lowering = false) mode n s1 s2 =
+  let l2 = len s2 and l1 = len s1 in
+  if l2 = 0 then 0
+  else begin
+    let t = if lowering then lower s2 else s2 in
+    let grams = match grams with Some g -> g | None -> grams_of s1 n in
+    let score = ref 0 and j = ref 1 and stop = ref false in
+    while not !stop && !j <= n do
+      let ns = ref 0 in
+      for i = 0 to l1 - !j do
+        if index_of t grams.(!j).(i) >= 0 then incr ns
+        else if weighted then begin
+          decr ns;
+          if i = 0 || i = l1 - !j then decr ns
+        end
+      done;
+      score := !score + !ns;
+      if !ns < 2 && not weighted then stop := true;
+      incr j
+    done;
+    let d = match mode with `Longer -> l2 - l1 - 2 | `Any -> abs (l2 - l1) - 2 | `None -> 0 in
+    !score - Int.max 0 d
+  end
+
+(* The length of the common start (the first character of s2 may be a
+   capital) *)
+let left_common s1 s2 =
+  let a = ch s1 0 and b = ch s2 0 in
+  if Jstr.is_empty a || not (Js.Str.equal a b || Js.Str.equal a (lower b)) then 0
+  else begin
+    let n = Int.min (len s1) (len s2) in
+    let i = ref 1 in
+    while !i < n && Js.Str.code_at s1 !i = Js.Str.code_at s2 !i do incr i done;
+    !i
+  end
+
+(* The characters at the same places (s2 in lower case); and whether two
+   differ, swapped *)
+let common_positions s1 s2 =
+  let t = lower s2 in
+  let n = Int.min (len s1) (len t) in
+  let num = ref 0 and diffs = ref [] in
+  for i = 0 to n - 1 do
+    if Js.Str.code_at s1 i = Js.Str.code_at t i then incr num else diffs := i :: !diffs
+  done;
+  let swap = match !diffs with
+    | [ b; a ] when len s1 = len t ->
+      Js.Str.code_at s1 a = Js.Str.code_at t b && Js.Str.code_at s1 b = Js.Str.code_at t a
+    | _ -> false in
+  !num, swap
+
+(* The length of the longest common subsequence *)
+let lcs s1 s2 =
+  let m = len s1 and n = len s2 in
+  let prev = Array.make (n + 1) 0 and cur = Array.make (n + 1) 0 in
+  for i = 1 to m do
+    let c = Js.Str.code_at s1 (i - 1) in
+    for j = 1 to n do
+      cur.(j) <- (if c = Js.Str.code_at s2 (j - 1) then prev.(j - 1) + 1 else Int.max prev.(j) cur.(j - 1))
+    done;
+    Array.blit cur 0 prev 0 (n + 1)
+  done;
+  prev.(n)
+
+(* The affix rules by flag: (prefixes, suffixes) *)
+let rules_by_flag t =
+  match t.by_flag with
+  | Some b -> b
+  | None ->
+    let index table =
+      let h = Hashtbl.create 256 in
+      Tbl.iter (fun _ rules -> List.iter (fun r ->
+          Hashtbl.replace h r.flag ((match Hashtbl.find_opt h r.flag with Some l -> l | None -> []) @ [ r ])) rules) table;
+      h in
+    let b = index t.prefixes, index t.suffixes in
+    t.by_flag <- Some b;
+    b
+
+(* A rule applied to a word: its prefix or suffix stripped (if the word has
+   it), added, if the condition holds *)
+let apply t ~prefix rule word =
+  let n = len word and k = len rule.strip in
+  if not ((n > k || (n = 0 && t.full_strip)) && rule.cond word) then None
+  else if prefix then
+    (if k = 0 || Js.Str.equal (slice ~stop:k word) rule.strip then Some (rule.add ^^ slice ~start:k word) else None)
+  else if k = 0 || Js.Str.equal (slice ~start:(n - k) word) rule.strip then Some (slice ~stop:(n - k) word ^^ rule.add)
+  else None
+
+(* The forms of a root (Hunspell's expand_rootword): itself (unless it needs
+   an affix), with its suffixes, then prefixes across them, then its
+   prefixes; only the affixes the word bad has (at its end, its start) *)
+let expand t root (flags : flags) bad =
+  let prefixes, suffixes = rules_by_flag t in
+  let lb = len bad in
+  let fits ~prefix r =
+    let k = len r.add in
+    k = 0 || (lb > k && Js.Str.equal r.add (if prefix then slice ~stop:k bad else slice ~start:(lb - k) bad)) in
+  let blocked r = has r.cont t.need_affix || has r.cont t.only_in_compound in
+  let forms = ref [] in
+  if not (has flags t.need_affix || has flags t.only_in_compound) then forms := [ root, false ];
+  Array.iter (fun f ->
+      List.iter (fun r ->
+          if fits ~prefix:false r && not (blocked r) then
+            Option.iter (fun w -> forms := (w, r.cross) :: !forms) (apply t ~prefix:false r root))
+        (Option.value (Hashtbl.find_opt suffixes f) ~default:[]))
+    flags;
+  let suffixed = List.rev !forms in
+  let crossed = ref [] in
+  List.iter (fun (w, cross) ->
+      if cross then
+        Array.iter (fun f ->
+            List.iter (fun r ->
+                if r.cross && fits ~prefix:true r then
+                  Option.iter (fun w -> crossed := w :: !crossed) (apply t ~prefix:true r w))
+              (Option.value (Hashtbl.find_opt prefixes f) ~default:[]))
+          flags)
+    suffixed;
+  let prefixed = ref [] in
+  Array.iter (fun f ->
+      List.iter (fun r ->
+          if fits ~prefix:true r && not (blocked r) then
+            Option.iter (fun w -> prefixed := w :: !prefixed) (apply t ~prefix:true r root))
+        (Option.value (Hashtbl.find_opt prefixes f) ~default:[]))
+    flags;
+  List.map fst suffixed @ List.rev !crossed @ List.rev !prefixed
+
+(* The best of a bounded list: (score, x) kept, the lowest replaced *)
+let keep_best size =
+  let scores = Array.init size (fun i -> -100 * (i + 1)) and items = Array.make size None in
+  let low = ref (size - 1) in
+  let add score x =
+    if score > scores.(!low) then begin
+      scores.(!low) <- score;
+      items.(!low) <- Some x;
+      for j = 0 to size - 1 do if scores.(j) < scores.(!low) then low := j done
+    end in
+  let sorted () =
+    let l = ref [] in
+    Array.iteri (fun i x -> Option.iter (fun x -> l := (scores.(i), x) :: !l) x) items;
+    List.stable_sort (fun (a, _) (b, _) -> compare b a) (List.rev !l) in
+  add, sorted
+
+(* word: in lower case; the suggestions, best first *)
+let ngram_suggest t word =
+  let n = len word in
+  if n = 0 || t.max_ngram = 0 then []
+  else begin
+    let grams3 = grams_of word 3 in
+    (* The roots most like the word (the scan of the roots: an array, lowered
+       once) *)
+    let all = match t.roots with
+      | Some a -> a
+      | None ->
+        let l = ref [] in
+        Tbl.iter (fun root sets ->
+            List.iter (fun (flags : flags) ->
+                if not (has flags t.forbidden || has flags t.no_suggest || has flags t.only_in_compound) then
+                  l := (lower root, root, flags) :: !l)
+              sets)
+          t.words;
+        let a = Array.of_list (List.rev !l) in
+        t.roots <- Some a;
+        a in
+    let add_root, roots = keep_best max_roots in
+    Array.iter (fun (lowered, root, flags) ->
+        add_root (ngram ~grams:grams3 `Longer 3 word lowered + left_common word root) (root, flags))
+      all;
+    (* The least score of a suggestion: that of the word with one character
+       in four replaced, three ways *)
+    let thresh =
+      let s = ref 0 in
+      for sp = 1 to 3 do
+        let mw = Jstr.concat (List.mapi (fun k c -> if k >= sp && (k - sp) mod 4 = 0 then v "*" else c) (code_points word)) in
+        s := !s + ngram ~lowering:true `Any n word mw
+      done;
+      !s / 3 - 1 in
+    (* Their forms that may be the word *)
+    let gramsn = grams_of word n in
+    let add_guess, guesses = keep_best max_guesses in
+    List.iter (fun (_, (root, flags)) ->
+        List.iter (fun form ->
+            let sc = ngram ~grams:gramsn ~lowering:true `Any n word form + left_common word form in
+            if sc > thresh then add_guess sc form)
+          (expand t root flags word))
+      (roots ());
+    (* Ranked by their similarity to the word *)
+    let fact = if t.max_diff >= 0 then float (10 - t.max_diff) /. 5. else 1. in
+    let exact = ref false in
+    let ranked = List.filter_map (fun (_, g) ->
+        if !exact then None
+        else begin
+          let gl = lower g in
+          let l = len gl in
+          let c = lcs word gl in
+          if n = l && n = c then (exact := true; Some (2000, g)) (* the case only differs *)
+          else begin
+            let re = ngram ~weighted:true ~lowering:true `Any 2 word gl + ngram ~weighted:true ~lowering:true `Any 2 gl word in
+            let num, swap = common_positions word gl in
+            Some ((2 * c) - abs (n - l) + left_common word gl + (if num > 0 then 1 else 0) + (if swap then 10 else 0)
+                  + ngram ~lowering:true `Any 4 word gl + re
+                  + (if float re < float (n + l) *. fact then -1000 else 0), g)
+          end
+        end)
+        (guesses ()) in
+    let ranked = List.stable_sort (fun (a, _) (b, _) -> compare b a) ranked in
+    (* The best ones: only the excellent if there are, at most max_ngram,
+       not a suggestion already made with affixes *)
+    let out = ref [] and same = ref false in
+    List.iter (fun (score, g) ->
+        if List.length !out < t.max_ngram && (not !same || score > 1000) then begin
+          let skip =
+            if score > 1000 then (same := true; false)
+            else if score < -100 then (same := true; not (List.is_empty !out) || t.only_max_diff)
+            else false in
+          if not skip && not (List.exists (fun w -> index_of g w >= 0) !out) && check t g then out := !out @ [ g ]
+        end)
+      ranked;
+    !out
+  end
+
 let suggest t word =
   let word = convert t word in
   let out = Dynarray.create () and seen = Tbl.create 256 in
@@ -576,6 +825,10 @@ let suggest t word =
       (Dynarray.to_list out) in
   let scored = List.mapi (fun i w -> w, score w +. float i *. 0.001) kept in
   let sorted = List.stable_sort (fun (_, a) (_, b) -> compare a b) scored in
-  List.filteri (fun i _ -> i < max_suggestions) (List.map fst sorted)
+  match List.filteri (fun i _ -> i < max_suggestions) (List.map fst sorted) with
+  | [] ->
+    (* (nothing one edit away: the words most like it) *)
+    List.map recase (List.filter (fun w -> not (mem w) && good t w) (ngram_suggest t base))
+  | l -> l
 
 (* The class of hunspell.js: new Hunspell(aff, dic), check, suggest *)
