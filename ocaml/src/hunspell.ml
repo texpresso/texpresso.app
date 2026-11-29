@@ -59,6 +59,9 @@ type rule = {
   cond : Jstr.t -> bool;
 }
 
+(* The roots and the affixes by their text without accents, in lower case *)
+type unaccented = { u_roots : Jstr.t list Tbl.t; u_prefixes : rule list Tbl.t; u_suffixes : rule list Tbl.t }
+
 type t = {
   mutable flag_type : string;
   mutable aliases : Jstr.t list array option; (* AF: the flag sets by number *)
@@ -68,6 +71,7 @@ type t = {
   mutable max_suffix : int;
   mutable rep : (Jstr.t * Jstr.t) list;
   mutable map : Jstr.t array list;          (* MAP: related characters (or strings, in parentheses) *)
+  mutable unaccented : unaccented option;  (* made when needed *)
   mutable iconv : (Jstr.t * Jstr.t) list;
   mutable key : Jstr.t;
   mutable try_ : Jstr.t;
@@ -334,7 +338,7 @@ let parse_dic t text =
 let create aff dic =
   let t = {
     flag_type = "char"; aliases = None; prefixes = Tbl.create 64; suffixes = Tbl.create 256; max_prefix = 0; max_suffix = 0;
-    rep = []; map = []; iconv = []; key = v "qwertyuiop|asdfghjkl|zxcvbnm"; try_ = Jstr.empty; ignore = None; compound_min = 3;
+    rep = []; map = []; unaccented = None; iconv = []; key = v "qwertyuiop|asdfghjkl|zxcvbnm"; try_ = Jstr.empty; ignore = None; compound_min = 3;
     full_strip = false; numbers = Tbl.create 256; names = [||]; words = Tbl.create 65536;
     cache = Tbl.create 1024; need_affix = undefined; forbidden = undefined; keep_case = undefined;
     only_in_compound = undefined; no_suggest = undefined; any = undefined; begin_ = undefined; middle = undefined;
@@ -763,6 +767,7 @@ let ngram_suggest t word =
 let max_map = 2000
 
 let map_related t word f =
+  let map = t.map in
   let n = len word and budget = ref max_map in
   let same_case a b = Js.Str.equal (lower a) a = Js.Str.equal (lower b) b in
   let rec go wn acc =
@@ -778,10 +783,59 @@ let map_related t word f =
                 Array.iter (fun r -> if same_case r k then go (wn + l) (r :: acc)) group
               end)
             group)
-        t.map;
+        map;
       if not !in_map then go (wn + 1) (ch word wn :: acc)
     end in
-  if n >= 2 && not (List.is_empty t.map) then go 0 []
+  if n >= 2 && not (List.is_empty map) then go 0 []
+
+(* The words of the dictionary written as word without its accents (é, ě,
+   ů typed e, e, u; Unicode's decomposition): the word split into a prefix,
+   a stem and a suffix by their texts without accents, the roots of that
+   stem rebuilt with their affixes. Not the combinations of the accents (as
+   MAP): bounded by the affixes that may match. f on each form (to check:
+   the flags are not). *)
+let unaccented_index t =
+  match t.unaccented with
+  | Some u -> u
+  | None ->
+    let key s = lower (Js.Str.base s) in
+    let roots = Tbl.create 65536 in
+    Tbl.iter (fun w _ -> let k = key w in Tbl.replace roots k (w :: Option.value (Tbl.find_opt roots k) ~default:[])) t.words;
+    let index table =
+      let h = Tbl.create 256 in
+      Tbl.iter (fun add rules -> let k = key add in Tbl.replace h k (rules @ Option.value (Tbl.find_opt h k) ~default:[])) table;
+      h in
+    let u = { u_roots = roots; u_prefixes = index t.prefixes; u_suffixes = index t.suffixes } in
+    t.unaccented <- Some u;
+    u
+
+let unaccented t word f =
+  let u = unaccented_index t in
+  let b = lower (Js.Str.base word) in
+  let n = len b in
+  let find tbl k = Option.value (Tbl.find_opt tbl k) ~default:[] in
+  let base_of s = lower (Js.Str.base s) in
+  for j = 0 to Int.min t.max_prefix (n - 1) do
+    let prefixes = (if j = 0 then [ None ] else []) @ List.map Option.some (find u.u_prefixes (slice ~stop:j b)) in
+    for k = 0 to Int.min t.max_suffix (n - j - 1) do
+      let suffixes = (if k = 0 then [ None ] else []) @ List.map Option.some (find u.u_suffixes (slice ~start:(n - k) b)) in
+      let middle = slice ~start:j ~stop:(n - k) b in
+      List.iter (fun pre ->
+          List.iter (fun suf ->
+              let crossed = match pre, suf with Some p, Some s -> p.cross && s.cross | _ -> true in
+              if crossed then begin
+                let strip = function Some r -> base_of r.strip | None -> Jstr.empty in
+                let stem = strip pre ^^ middle ^^ strip suf in
+                List.iter (fun root ->
+                    let form = match suf with None -> Some root | Some s -> apply t ~prefix:false s root in
+                    let form = match pre, form with Some p, Some w -> apply t ~prefix:true p w | _, w -> w in
+                    Option.iter (fun w -> if Js.Str.equal (base_of w) b then f w) form)
+                  (find u.u_roots stem)
+              end)
+            suffixes)
+        prefixes
+    done
+  done
 
 let suggest t word =
   let word = convert t word in
@@ -805,7 +859,9 @@ let suggest t word =
   add (upper_first word ^^ lower (slice ~start:1 word));
   (* MAP: related characters (accents) *)
   let mapped = Tbl.create 16 in
-  map_related t base (fun w -> let w = recase w in if not (mem w) then (add w; Tbl.replace mapped w ()));
+  let related w = let w = recase w in if not (mem w) then (add w; Tbl.replace mapped w ()) in
+  unaccented t base related;
+  map_related t base related;
   (* REP: the replacements of the dictionary *)
   List.iter (fun (from, to_) ->
       let i = ref (index_of base from) in

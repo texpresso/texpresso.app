@@ -43,6 +43,9 @@ function texpresso_str_char_at(s, i) { return s.charAt(i); }
 function texpresso_str_code_at(s, i) { var c = s.charCodeAt(i); return c === c ? c : -1; }
 //Provides: texpresso_str_index_of
 function texpresso_str_index_of(s, sub, from) { return s.indexOf(sub, from); }
+//Provides: texpresso_str_base
+function texpresso_str_base(s) { return s.normalize('NFD').replace(/\p{M}/gu, ''); }
+
 //Provides: texpresso_str_lower
 function texpresso_str_lower(s) { return s.toLowerCase(); }
 //Provides: texpresso_str_upper
