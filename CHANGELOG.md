@@ -7,6 +7,22 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Suggestions for words more than one letter off.** TeXpresso's spell
+  checker (hunspell.ml) suggested only words one edit away (a letter
+  changed, added, removed, two swapped): "mispeled" had none. Now, when
+  those give nothing, Hunspell's n-gram suggestions (ngsuggest of
+  suggestmgr.cxx, ported): every root scored by the n-grams it shares
+  with the word, the best hundred expanded with the affixes the word may
+  have, the forms above a threshold ranked by their similarity (longest
+  common subsequence, weighted 2- and 4-grams); at most MAXNGRAMSUGS (4).
+  "mispeled": misspelled, dispelled, misspell, misled; French
+  "developement": développement; Czech "nejspýš": nejspíš. One pass over
+  the roots (an array, lowered once): its cost grows with the dictionary,
+  not with the distance; warm, 13-20 ms in English (47k roots), 40 ms in
+  French (73k), 84 ms in Czech (167k), 140-150 ms in Norwegian (334k), in
+  the spell checker's worker, on a right click only. Not ported: MAP
+  (related characters: a word typed without its accents) and PHONE.
+
 - **Misspelled words underlined on the pages.** With TeXpresso's spell
   checker (Settings, Spelling), the words the editor would underline are
   underlined in the preview too, in every file of the project the pages
