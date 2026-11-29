@@ -35,11 +35,11 @@ val keep_earlier : t -> cut:int -> unit
     the channels up to the cut, by output kept *)
 
 val tags_of : t -> int -> Tags.t option
+(** The tags of a page: those of the output before for its pages the
+    output now does not have yet, else {!index} *)
 
 val earlier_page : t -> int -> bool
 (** A page of the output before (see {!tags_of}) *)
-(** The tags of a page: those of the output before for its pages the
-    output now does not have yet, else {!index} *)
 
 (** {1 The glyphs of the pages}
 

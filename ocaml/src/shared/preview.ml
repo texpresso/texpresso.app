@@ -562,7 +562,7 @@ let update ?changed_from ?from t (bytes : Tarray.uint8) =
      | Some e when pages e > pages before -> ()
      | _ -> if pages before > n then t.earlier <- Some before);
     (match t.earlier with Some e when n >= pages e -> t.earlier <- None | _ -> ());
-    let resized = ref false in
+    let resized = ref false and shown = count t in
     Array.iteri (fun i (doc_page : Xdv.page) ->
         let page = match page t i with
           | Some page -> page
@@ -583,7 +583,10 @@ let update ?changed_from ?from t (bytes : Tarray.uint8) =
           resized := true
         end)
       (doc_pages t);
-    schedule ~resized:!resized t
+    let drawn = schedule ~resized:!resized t in
+    (* (the count of the page bar: new pages do not scroll) *)
+    if count t <> shown then track_page t;
+    drawn
 
 (* Pages the output no longer has (the document is complete) *)
 let trim t =
