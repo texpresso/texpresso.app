@@ -17,10 +17,19 @@ wrong or new, and its consequences. Known problems are in
   at the end of a line: both parts). No new output of the engine. The text
   is that the engine read (App_index.text_of), the offsets of the tags
   moved to it, so both match whatever was typed since. Only the pages
-  drawn, once the typing stops, one at a time, nearest the page shown
-  first; for each, the offsets of its glyphs by runs (a running head reads
-  far from the text), each read with its lines. A page drawn again with
-  other glyphs loses its marks until checked again. The Stacks project
+  drawn; for each, the offsets of its glyphs by runs (a running head reads
+  far from the text), each read with its lines. A page drawn again (an
+  edit) keeps its marks, placed again at once with the words checked
+  before: no flicker while typing. The words not checked yet are checked
+  by the speller's worker once the typing stops, one page at a time,
+  nearest the page shown first. While typing, a long file with characters
+  of several bytes is not encoded again at each keystroke: the bytes of an
+  earlier version are read, the offsets of the tags moved back to it
+  (Edits.backward; the text typed since has no place there, and many
+  glyphs without one keep the marks before). A right click on a word
+  underlined: its suggestions (as in the editor); one taken replaces the
+  word in its file, opened in the editor, where it is now (the changes
+  since the text sent; else the same word nearest). The Stacks project
   (one 30 MB file): at most 4 ms a page, 2-3 thousand glyphs; typing at
   page 60 as without. Tests: tests/ab/previewspelling.mjs,
   tests/ab/bookspelling.mjs (measures, not in all.sh).
