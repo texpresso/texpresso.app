@@ -33,6 +33,8 @@ let s_comma = v ","
 let s_quote = v "'"
 let s_hash = v "#"
 let s_undefined_ = v "undefined"
+let s_open_paren = v "("
+let s_close_paren = v ")"
 
 (* [...s]: the code points *)
 let code_points s = Array.to_list (Js.chars s)
@@ -65,6 +67,7 @@ type t = {
   mutable max_prefix : int;
   mutable max_suffix : int;
   mutable rep : (Jstr.t * Jstr.t) list;
+  mutable map : Jstr.t array list;          (* MAP: related characters (or strings, in parentheses) *)
   mutable iconv : (Jstr.t * Jstr.t) list;
   mutable key : Jstr.t;
   mutable try_ : Jstr.t;
@@ -244,6 +247,17 @@ let parse_aff t text =
           if cmd = "REP" then t.rep <- t.rep @ List.rev !list else t.iconv <- t.iconv @ List.rev !list
         end
       | "FULLSTRIP" -> t.full_strip <- true
+      | "MAP" when List.length f > 2 || not (Float.is_integer (Js.number (Option.value (arg 1) ~default:s_undefined_))) ->
+        (* (a group: its characters, or strings in parentheses) *)
+        let group = ref [] and part = ref None in
+        List.iter (fun c ->
+            match !part with
+            | Some p when Js.Str.equal c s_close_paren -> group := Jstr.concat (List.rev p) :: !group; part := None
+            | Some p -> part := Some (c :: p)
+            | None when Js.Str.equal c s_open_paren -> part := Some []
+            | None -> group := c :: !group)
+          (code_points (Option.value (arg 1) ~default:Jstr.empty));
+        if List.length !group > 1 then t.map <- t.map @ [ Array.of_list (List.rev !group) ]
       | ("MAXNGRAMSUGS" | "MAXDIFF") as cmd ->
         let n = Js.number (Option.value (arg 1) ~default:s_undefined_) in
         if Float.is_integer n then (if cmd = "MAXDIFF" then t.max_diff <- int_of_float n else t.max_ngram <- int_of_float n)
@@ -320,7 +334,7 @@ let parse_dic t text =
 let create aff dic =
   let t = {
     flag_type = "char"; aliases = None; prefixes = Tbl.create 64; suffixes = Tbl.create 256; max_prefix = 0; max_suffix = 0;
-    rep = []; iconv = []; key = v "qwertyuiop|asdfghjkl|zxcvbnm"; try_ = Jstr.empty; ignore = None; compound_min = 3;
+    rep = []; map = []; iconv = []; key = v "qwertyuiop|asdfghjkl|zxcvbnm"; try_ = Jstr.empty; ignore = None; compound_min = 3;
     full_strip = false; numbers = Tbl.create 256; names = [||]; words = Tbl.create 65536;
     cache = Tbl.create 1024; need_affix = undefined; forbidden = undefined; keep_case = undefined;
     only_in_compound = undefined; no_suggest = undefined; any = undefined; begin_ = undefined; middle = undefined;
@@ -741,6 +755,34 @@ let ngram_suggest t word =
     !out
   end
 
+(* MAP (Hunspell's mapchars): the word with its characters replaced by
+   those related to them (accents, in most dictionaries), everywhere, in
+   all their combinations: f on each. Bounded: max_map checks (Hunspell: a
+   quarter of a second). A character is replaced only by those of its case
+   (the suggestions are recased). *)
+let max_map = 2000
+
+let map_related t word f =
+  let n = len word and budget = ref max_map in
+  let same_case a b = Js.Str.equal (lower a) a = Js.Str.equal (lower b) b in
+  let rec go wn acc =
+    if !budget <= 0 then ()
+    else if wn >= n then (decr budget; f (Jstr.concat (List.rev acc)))
+    else begin
+      let in_map = ref false in
+      List.iter (fun group ->
+          Array.iter (fun k ->
+              let l = len k in
+              if Js.Str.equal (slice ~start:wn ~stop:(wn + l) word) k then begin
+                in_map := true;
+                Array.iter (fun r -> if same_case r k then go (wn + l) (r :: acc)) group
+              end)
+            group)
+        t.map;
+      if not !in_map then go (wn + 1) (ch word wn :: acc)
+    end in
+  if n >= 2 && not (List.is_empty t.map) then go 0 []
+
 let suggest t word =
   let word = convert t word in
   let out = Dynarray.create () and seen = Tbl.create 256 in
@@ -761,6 +803,9 @@ let suggest t word =
   (* The case *)
   add lw;
   add (upper_first word ^^ lower (slice ~start:1 word));
+  (* MAP: related characters (accents) *)
+  let mapped = Tbl.create 16 in
+  map_related t base (fun w -> let w = recase w in if not (mem w) then (add w; Tbl.replace mapped w ()));
   (* REP: the replacements of the dictionary *)
   List.iter (fun (from, to_) ->
       let i = ref (index_of base from) in
@@ -814,8 +859,11 @@ let suggest t word =
   done;
   (* Closest first: same first letter, then the length *)
   let first_lower w = lower (ch w 0) in
-  let score w = (if Js.Str.equal (first_lower w) (first_lower word) then 0. else 2.)
-                +. float (abs (len w - len word)) *. 0.5 +. (if index_of w s_space >= 0 then 1.5 else 0.) in
+  (* (those of MAP first, as Hunspell) *)
+  let score w =
+    if Tbl.mem mapped w then -1.
+    else (if Js.Str.equal (first_lower w) (first_lower word) then 0. else 2.)
+         +. float (abs (len w - len word)) *. 0.5 +. (if index_of w s_space >= 0 then 1.5 else 0.) in
   (* (Trod with trod: the lowercase one) *)
   let lowers = Tbl.create 64 in
   Dynarray.iter (fun w -> Tbl.replace lowers w ()) out;
