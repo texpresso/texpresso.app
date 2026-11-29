@@ -99,6 +99,9 @@ module Str : sig
 
   external lower : Jstr.t -> Jstr.t = "texpresso_str_lower"
   external upper : Jstr.t -> Jstr.t = "texpresso_str_upper"
+  external base : Jstr.t -> Jstr.t = "texpresso_str_base"
+  (** [s] without its accents: decomposed (NFD), the combining marks taken out. *)
+
   external append : Jstr.t -> Jstr.t -> Jstr.t = "texpresso_str_append"
 
   val compare : Jstr.t -> Jstr.t -> int

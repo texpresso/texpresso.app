@@ -27,8 +27,13 @@ wrong or new, and its consequences. Known problems are in
   combination of the related characters, first in the list. French
   "evenement": événement (was envenimement…), "deja": déjà (was jade);
   Polish "zolw": żółw (was none of it), "zrodlo": źródło. Bounded at 2000
-  words checked (worst case 30-65 ms warm). Not in the Czech dictionary
-  (no MAP there).
+  words checked (worst case 30-65 ms warm). And in every language, MAP
+  or not: the words of the dictionary written so without their accents
+  (Unicode's decomposition: ě, ů, ä, å are e, u, a, a), found through an
+  index of the roots and affixes without accents (made at the first
+  suggestion: up to 180 ms, Norwegian; then 1-3 ms). Czech
+  "nejdulezitejsi": nejdůležitější, "zluty": žlutý; German "Madchen":
+  Mädchen, "fur": für; Norwegian "forstaelse": forståelse.
 
 - **Misspelled words underlined on the pages.** With TeXpresso's spell
   checker (Settings, Spelling), the words the editor would underline are
