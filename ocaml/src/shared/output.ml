@@ -81,7 +81,16 @@ let truncate t offset =
   if Option.is_some t.separator && offset < t.length then t.kept <- Tarray.slice (shown t);
   t.version <- t.version + 1;
   t.length <- Int.min t.length offset;
-  t.changed <- Float.min t.changed (float offset)
+  t.changed <- Float.min t.changed (float offset);
+  (* (a reader rereads from where the change, at the first offset changed
+     since the last snapshot, makes it: the bytes before, if not in this
+     buffer, come from the older ones; a rollback can go before them) *)
+  let changed = Int.min (int_of_float t.changed) t.length in
+  let lo = Int.min (t.rescan changed) t.length in
+  if lo < t.from then begin
+    copy t t.bytes lo (Int.min t.from t.length);
+    keep_before t lo
+  end
 
 let write t offset (chunk : Tarray.uint8) =
   let n = Tarray.byte_length chunk in
