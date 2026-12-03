@@ -28,8 +28,9 @@ val buttons : event -> int
 (** The buttons pressed (1: the primary one) *)
 
 val on_scrollbar : Brr.El.t -> event -> bool
-(** Whether the event is on the scroll bars of the element (past its client
-    area: they get its pointer events) *)
+(** Whether the event may be on the scroll bars of the element: past its
+    client area, or on the element itself, not on what it holds (overlay
+    scroll bars, over its content, take no room) *)
 
 val detail : event -> int
 (** The number of clicks (mousedown) *)
