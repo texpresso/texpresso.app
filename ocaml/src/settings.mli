@@ -85,6 +85,10 @@ val open_ : Jstr.t list key
 val spell_auto : bool key
 (** the languages of the document *)
 
+val spell_pages : bool key
+(** the misspelled words underlined on the pages too (TeXpresso's spell
+    checker) *)
+
 val spell_langs : Jstr.t list key
 (** the dictionaries chosen *)
 
@@ -94,8 +98,8 @@ val find : t -> 'a key -> 'a option
 (** The value, None if not set (or of another type). *)
 
 val get : t -> 'a key -> 'a
-(** The value, else the default: true for cursor, predict, justify and
-    spell_auto; false for the other flags; "auto"; no topics, no
+(** The value, else the default: true for cursor, predict, justify,
+    spell_auto and spell_pages; false for the other flags; "auto"; no topics, no
     dictionaries. *)
 
 val set : t -> 'a key -> 'a -> unit

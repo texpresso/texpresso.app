@@ -51,6 +51,7 @@ type t = {
   mutable justify : bool option;
   mutable spell : spell option;
   mutable spell_auto : bool option;
+  mutable spell_pages : bool option;
   mutable spell_langs : Jstr.t list option;
   fields : fields;
 }
@@ -121,6 +122,7 @@ let dark_pages = flag "darkPages" false (fun t -> t.dark_pages) (fun t x -> t.da
 let crashes = flag "crashes" false (fun t -> t.crashes) (fun t x -> t.crashes <- x)
 let low_power = flag "lowPower" false (fun t -> t.low_power) (fun t x -> t.low_power <- x)
 let spell_auto = flag "spellAuto" true (fun t -> t.spell_auto) (fun t x -> t.spell_auto <- x)
+let spell_pages = flag "spellPages" true (fun t -> t.spell_pages) (fun t x -> t.spell_pages <- x)
 (* When the passes run by themselves: "once" (when the project opens),
    "bibliography" (and when it changes), "idle" (whenever typing pauses) *)
 let passes = key ~default:(v "bibliography") "passes" string J.of_jstr (fun t -> t.passes) (fun t x -> t.passes <- x)
@@ -136,7 +138,7 @@ let spell_key =
 let ai_key = key "ai" decode_ai encode_ai (fun t -> t.ai) (fun t x -> t.ai <- x)
 
 let keys = [ Any cursor; Any swap; Any vim; Any theme; Any dark_pages; Any crashes; Any low_power; Any passes; Any open_;
-             Any ai_key; Any predict; Any justify; Any spell_key; Any spell_auto; Any spell_langs ]
+             Any ai_key; Any predict; Any justify; Any spell_key; Any spell_auto; Any spell_pages; Any spell_langs ]
 let find_key k = List.find_opt (fun (Any key) -> String.equal key.name (Jstr.to_string k)) keys
 
 (* As o.k = x: a value of another type is kept as it is, the field None *)
@@ -164,7 +166,7 @@ let create ~provider =
   ai.ai_fields.keys <- [ v "enabled"; v "provider"; v "models" ];
   { cursor = None; swap = Some false; vim = Some false; theme = Some (v "auto"); dark_pages = Some true;
     crashes = Some true; low_power = Some false; passes = None; open_ = Some [ v "editor" ]; ai = Some ai;
-    predict = None; justify = None; spell = None; spell_auto = None; spell_langs = None;
+    predict = None; justify = None; spell = None; spell_auto = None; spell_pages = None; spell_langs = None;
     fields = { keys = List.map v [ "cursor"; "swap"; "vim"; "theme"; "darkPages"; "crashes"; "lowPower"; "open"; "ai" ];
                other = [] } }
 
