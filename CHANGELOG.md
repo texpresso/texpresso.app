@@ -7,6 +7,22 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Old versions of the pages flickered while typing.** Typing near the
+  top or the bottom of a page, the page before or after it (or the page
+  itself) showed an older version for a moment, sometimes one from many
+  edits before. Since the big-documents changes, the pages past the
+  output of a run that rolled back are drawn from an output before
+  (Preview.update), and that was the longest one: while typing, the run
+  never gets back to the end, so it stayed the output from before the
+  typing began, and the pages of the edit came back from it at each
+  keystroke. Now each page past the output is drawn from the last output
+  that had it (Render.viewer.earlier: the outputs before, newest first);
+  the tags of the pages (clicks, caret, spelling marks) are those of the
+  output kept by Page_index only for the pages drawn from it, none for
+  the others until the run reaches them. Test: `tests/ab/pageflicker.mjs`
+  (typing at a page break, an engine slower than the keys: pages back to
+  an older picture, 4 in 8 rounds before, none now).
+
 - **Suggestions for words more than one letter off.** TeXpresso's spell
   checker (hunspell.ml) suggested only words one edit away (a letter
   changed, added, removed, two swapped): "mispeled" had none. Now, when

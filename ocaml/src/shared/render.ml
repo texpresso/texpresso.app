@@ -470,6 +470,7 @@ type viewer = {
   mutable partial_redraw : bool;
   drawn : (Canvas.canvas, drawn) Weak_map.t;  (* canvas → drawn *)
   mutable patch : Canvas.canvas option;
+  mutable earlier : (Brr.Tarray.uint8 * Xdv.doc) list; (* newest first, each longer *)
 }
 
 let create load_file =
@@ -477,7 +478,13 @@ let create load_file =
   let bytes = Brr.Tarray.create Brr.Tarray.Uint8 0 in
   { fonts = Fonts.create load_file; images = Images.create load_file; scanner; bytes;
     doc = Xdv.update scanner bytes; partial_redraw = true;
-    drawn = Weak_map.create (); patch = None }
+    drawn = Weak_map.create (); patch = None; earlier = [] }
+
+let set_earlier v l = v.earlier <- l
+
+let earlier_source v index =
+  if index < Array.length v.doc.pages then None
+  else List.find_opt (fun (_, (d : Xdv.doc)) -> index < Array.length d.pages) v.earlier
 
 (* changed_from: the offset of the first byte that may differ from the
    previous update (by default, found by comparing them) *)
