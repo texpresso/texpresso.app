@@ -109,7 +109,7 @@ let copyleft = Js.re "GPL|MPL|EPL|EUPL|CC-BY-SA|OFL"
 let spell_mode () = hooks.spell_mode ()
 let spell_langs_enabled () =
   let custom = not (String.equal (spell_mode ()) "custom") in
-  List.iter (El.set_prop disabled custom) (Dom.query_all (el "spell-langs") "input")
+  List.iter (El.set_prop disabled custom) (Dom.query_all (el "spell-langs") "input" @ Dom.query_all (el "spell-pages") "input")
 
 let spell_langs () = Settings.get (s ()) Settings.spell_langs
 let includes l x = List.exists (Js.Str.equal x) l
@@ -224,6 +224,7 @@ let fill_form () =
   show Settings.vim;
   set_radio_value "spell" (v (spell_mode ()));
   show Settings.spell_auto;
+  show Settings.spell_pages;
   Fut.await (hooks.dictionary_list ()) (fun dicts ->
       let get = Json_value.get and text = Json_value.text and truthy = Json_value.truthy in
       let in_langs d = List.exists (Json_value.equal_jstr (get d "file")) (spell_langs ()) in
@@ -353,13 +354,16 @@ let changed e =
       let vim_changed = differs (Settings.find st Settings.vim) (box Settings.vim) in
       take Settings.vim;
       let spell_auto = Settings.find st Settings.spell_auto and spell_langs = Settings.find st Settings.spell_langs and mode = spell_mode () in
+      let spell_pages = Settings.get st Settings.spell_pages in
       Settings.set_spell st (radio_value "spell");
       take Settings.spell_auto;
+      take Settings.spell_pages;
       Settings.set st Settings.spell_langs (List.map value (Dom.query_all (form ()) "[name=spellLang]:checked"));
       spell_langs_enabled ();
       let spell_changed =
         not (String.equal mode (spell_mode ()) && Option.equal Bool.equal spell_auto (Settings.find st Settings.spell_auto)
-             && Option.equal (List.equal Js.Str.equal) spell_langs (Settings.find st Settings.spell_langs)) in
+             && Option.equal (List.equal Js.Str.equal) spell_langs (Settings.find st Settings.spell_langs)
+             && Bool.equal spell_pages (Settings.get st Settings.spell_pages)) in
       take Settings.crashes;
       let power_changed = differs (Settings.find st Settings.low_power) (box Settings.low_power) in
       take Settings.low_power;

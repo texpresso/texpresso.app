@@ -7,6 +7,12 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Spelling on the pages, a setting.** Settings > Spelling, under "By
+  TeXpresso": "In the preview too" (`spellPages`, on by default). Off, the
+  misspelled words are underlined in the editor only, the pages no longer
+  checked. Disabled when TeXpresso does not check the spelling. Test:
+  `tests/ab/spellingpages.mjs`.
+
 - **Scrolling the preview selected text in the editor.** After a press on
   the pages whose release was missed (released outside the window, the
   focus lost), the drag went on: any move of the mouse over the pages,

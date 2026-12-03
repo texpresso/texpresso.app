@@ -937,8 +937,11 @@
       <label><input type="radio" name="spell" value="browser"> By the browser</label>
       <p class="hint">In the languages of the browser's settings.</p>
       <label><input type="radio" name="spell" value="custom"> By TeXpresso</label>
-      <p class="hint">With its dictionaries, in the languages chosen below; right-click a word for suggestions.
-        The words are underlined on the pages too: right-click one there for suggestions.</p>
+      <p class="hint">With its dictionaries, in the languages chosen below; right-click a word for suggestions.</p>
+      <div class="sub-option" id="spell-pages">
+        <label><input type="checkbox" name="spellPages"> In the preview too</label>
+        <p class="hint">The words underlined on the pages: right-click one there for suggestions.</p>
+      </div>
       <div class="sub-option" id="spell-langs">
         <label><input type="checkbox" name="spellAuto"> The languages of the document (babel, polyglossia)</label>
         <div id="spell-dicts"></div>

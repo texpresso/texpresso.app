@@ -261,7 +261,8 @@ let page_state i =
   while Dynarray.length pages <= i do Dynarray.add_last pages { glyphs = None; checked = None; hits = [] } done;
   Dynarray.get pages i
 
-let active () = String.equal (App_spelling.spell_mode ()) "custom"
+let active () =
+  String.equal (App_spelling.spell_mode ()) "custom" && Settings.get (App.settings ()) Settings.spell_pages
 
 let same_glyphs (a : Tags.glyph array) (b : Tags.glyph array) =
   a == b
