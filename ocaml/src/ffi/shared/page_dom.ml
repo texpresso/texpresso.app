@@ -14,6 +14,12 @@ let stop_propagation e = ignore (Jv.call e "stopPropagation" [||])
 let default_prevented e = Jv.to_bool (Jv.get e "defaultPrevented")
 let client e = Jv.to_float (Jv.get e "clientX"), Jv.to_float (Jv.get e "clientY")
 let button e = Jv.to_int (Jv.get e "button")
+let buttons e = Jv.to_int (Jv.get e "buttons")
+let on_scrollbar el e =
+  let r = Jv.call (Brr.El.to_jv el) "getBoundingClientRect" [||] and x, y = client e in
+  let f o k = Jv.to_float (Jv.get o k) in
+  let el = Brr.El.to_jv el in
+  x -. f r "left" -. f el "clientLeft" >= f el "clientWidth" || y -. f r "top" -. f el "clientTop" >= f el "clientHeight"
 let detail e = Jv.to_int (Jv.get e "detail")
 
 type kind = Mouse | Pen | Touch
