@@ -11,8 +11,10 @@ wrong or new, and its consequences. Known problems are in
   the pages whose release was missed (released outside the window, the
   focus lost), the drag went on: any move of the mouse over the pages,
   as when scrolling with the wheel, selected up to it. A move with no
-  button pressed ends the drag; a press on the scroll bar of the pages
-  starts none. Test: `tests/ab/scrollbarselect.mjs`.
+  button pressed ends the drag; a press on the scroll bars of the pages
+  starts none, overlay ones too (Firefox on GNOME: they take no room, the
+  press selected while the bar stayed). Tests: `tests/ab/scrollbarselect.mjs`,
+  `tests/manual/firefox-scrollbars.sh` (Firefox, OVERLAY=1).
 
 - **Typing in a long document.** Each key did work proportional to the
   whole file (30 MB for the Stacks project): the byte offsets of the

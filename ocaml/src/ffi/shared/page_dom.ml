@@ -19,7 +19,10 @@ let on_scrollbar el e =
   let r = Jv.call (Brr.El.to_jv el) "getBoundingClientRect" [||] and x, y = client e in
   let f o k = Jv.to_float (Jv.get o k) in
   let el = Brr.El.to_jv el in
-  x -. f r "left" -. f el "clientLeft" >= f el "clientWidth" || y -. f r "top" -. f el "clientTop" >= f el "clientHeight"
+  (* (overlay scroll bars take no room: a press on them is the element's
+     own, not that of what it holds) *)
+  Jv.strict_equal (Jv.get e "target") el
+  || x -. f r "left" -. f el "clientLeft" >= f el "clientWidth" || y -. f r "top" -. f el "clientTop" >= f el "clientHeight"
 let detail e = Jv.to_int (Jv.get e "detail")
 
 type kind = Mouse | Pen | Touch
