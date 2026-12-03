@@ -400,7 +400,8 @@ let listen t =
         let x, y = D.client e in
         (* (not to the document, which would close the menu) *)
         if show_stack t x y then (D.prevent_default e; D.stop_propagation e)
-      end else if D.button e = 0 && D.kind e <> D.Touch && not (m.ctrl || m.meta || m.alt) && Option.is_some (index t) then begin
+      end else if D.button e = 0 && D.kind e <> D.Touch && not (m.ctrl || m.meta || m.alt) && Option.is_some (index t)
+                && not (D.on_scrollbar t.pages e) then begin
         let x, y = D.client e in
         match point_at t x y with
         | None -> ()
@@ -430,6 +431,11 @@ let listen t =
       | _ -> ());
   D.on pages "pointermove" (fun e ->
       match t.drag with
+      (* (its release missed: released outside, the focus lost...; or
+         moving with no button pressed would select) *)
+      | Some d when D.same_pointer (D.pointer e) d.pointer && D.kind e = D.Mouse && D.buttons e land 1 = 0 ->
+        t.drag <- None;
+        D.cancel_frame d.frame
       | Some d when D.same_pointer (D.pointer e) d.pointer ->
         let x, y = D.client e in
         if d.moved || Float.hypot (x -. d.x) (y -. d.y) >= 4. then begin

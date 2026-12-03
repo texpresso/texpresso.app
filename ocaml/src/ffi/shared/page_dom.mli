@@ -24,6 +24,13 @@ val client : event -> float * float
 (** The place of a pointer, mouse or touch event, in the viewport *)
 
 val button : event -> int
+val buttons : event -> int
+(** The buttons pressed (1: the primary one) *)
+
+val on_scrollbar : Brr.El.t -> event -> bool
+(** Whether the event is on the scroll bars of the element (past its client
+    area: they get its pointer events) *)
+
 val detail : event -> int
 (** The number of clicks (mousedown) *)
 
