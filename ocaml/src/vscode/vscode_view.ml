@@ -40,6 +40,7 @@ let text_of path =
     match Js.Strings.find_opt encoded path with
     | Some (y, b) when same x y -> Some b
     | _ -> let b = bytes_of x in Js.Strings.replace encoded path (x, b); Some b
+let source path = Option.map Source_text.of_bytes (text_of path)
 
 (* A name TeX was given, as a path of the workspace (chapter → chapter.tex) *)
 let dots = lazy (Js.re {|^(?:\.\/+)+|})
@@ -97,7 +98,7 @@ let stack_of ~bundle_file (frames : Tags.frame list) (target : Tags.place option
         | Some p, _ -> Some p
         | None, Some file ->
           Option.bind (List.find_opt (fun (n, _) -> Js.Str.equal n file) texts)
-            (fun (_, data) -> Tags.place_at file data f.offset)
+            (fun (_, data) -> Tags.place_at file (Source_text.of_bytes data) f.offset)
         | None, None -> None in
       let places = List.map place frames in
       let same (p : Tags.place) (q : Tags.place) = Js.Str.equal p.file q.file && p.line = q.line && p.column = q.column in
@@ -144,7 +145,7 @@ let start ~main ~engine ~bundle ~app =
     | None -> Prefetch.get bundle_files name in
   let viewer = Render.create load in
   let pages = Option.get (Document.find_el_by_id G.document (Jstr.v "pages")) in
-  let index = Page_index.create ~viewer:(fun () -> viewer) ~text_of ~clock:clock_out ~files:files_out ~calls:calls_out () in
+  let index = Page_index.create ~viewer:(fun () -> viewer) ~text_of:source ~clock:clock_out ~files:files_out ~calls:calls_out () in
   Page_index.set_tags index (Tags.create ~resolve:project_file ());
   (* The bar of the pages, above them *)
   let bar_els, bar = Page_bar.make () in
@@ -182,7 +183,7 @@ let start ~main ~engine ~bundle ~app =
   (* The outline, for VS Code's (the sections as TeX ran them) *)
   let tell_outline () =
     let entries = match Page_index.index index with
-      | Some tags -> Outline.entries outline tags text_of
+      | Some tags -> Outline.entries outline tags source
       | None -> [] in
     W.tell (P.Outline (List.map (fun (e : Outline.entry) ->
         { P.level = e.level; kind = e.kind; file = e.file; line = e.line; column = e.column; title = e.title }) entries)) in

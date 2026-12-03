@@ -377,6 +377,14 @@ module Text_chunks : sig
       {!Utf.utf8_length} of the string; past the end: all), in the depth of
       the tree, not the length of the text. *)
 
+  val units_of_utf8 : Text.t -> int -> int
+  (** [units_of_utf8 text b]: the units of the text before its byte b (a
+      character b is in: with it), by the tree *)
+
+  val byte_reader : Text.t -> int -> int
+  (** [byte_reader text]: [byte_at text], keeping the leaf last read (its
+      bytes: read one after the other, as along a line, without the tree) *)
+
   val byte_at : Text.t -> int -> int
   (** [byte_at text off]: the byte off of its UTF-8 (-1 out of it), by the
       tree, the bytes of each leaf kept (a WeakMap). *)

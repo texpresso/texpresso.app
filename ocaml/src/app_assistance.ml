@@ -193,7 +193,7 @@ let source_at index x y =
   | None -> ok `No_tags
   | Some tags ->
     Fut.map (fun glyphs ->
-        match Tags.source_at tags glyphs x y App_index.text_of with
+        match Tags.source_at tags glyphs x y App_index.source with
         | None -> Ok `Nothing
         | Some found ->
           Ok (`Found { Assist_tools.source_path = App_engine.project_file found.file;
@@ -215,7 +215,7 @@ let places_of path line =
       | page :: rest ->
         Fut.bind (App_index.page_glyphs page) (fun glyphs ->
             let rects = List.map (fun (r : Tags.rect) -> { Assist_tools.x0 = r.x0; y0 = r.y0; x1 = r.x1; y1 = r.y1 })
-                (Tags.range_rects tags glyphs path line 0 line length App_index.text_of) in
+                (Tags.range_rects tags glyphs path line 0 line length App_index.source) in
             go ((page, rects) :: acc) rest) in
     go [] (App_index.pages_showing path line line)
 
