@@ -66,7 +66,10 @@ sessions.
 - LuaLaTeX when the main file asks for it (`% !TEX program = lualatex` in
   its first lines, as in the app) and the bundle has a LuaTeX format: the
   page is loaded again with that engine (`pack.sh` packs it then; the page
-  reads only the files of the engine used).
+  reads only the files of the engine used). "TeXpresso: Start (XeLaTeX)"
+  and "Start (LuaLaTeX)" (texpresso.startXelatex, startLualatex) force
+  an engine over the magic comment until the pages are closed (forced);
+  run while the pages are shown, they reload them with it.
 - minted: its sources (`minted/`, highlight.js and its languages) are
   packed; the worker asks the page for those a run needs (the engine
   waits: `host_minted` is a suspending import of JSPI, see `worker.ml`),

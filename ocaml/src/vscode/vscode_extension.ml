@@ -271,9 +271,13 @@ let magic_engine text =
   let lines = String.split_on_char '\n' (Jstr.to_string text) in
   List.find_map program (List.filteri (fun i _ -> i < 20) lines)
 
+(* The engine of a Start command ("lualatex", "xelatex"), for the pages
+   shown, over the one the document asks for; None: the document's *)
+let forced : string option ref = ref None
+
 (* XeLaTeX unless asked for LuaLaTeX, with a bundle that has it *)
 let engine_of (bundle : A.bundle) doc =
-  match magic_engine (A.text doc) with
+  match (match !forced with Some e -> Some e | None -> magic_engine (A.text doc)) with
   | Some ("lualatex" | "luatex") when bundle.luatex -> "luatex", None
   | Some ("lualatex" | "luatex") -> "xetex", Some "LuaLaTeX is not available with the bundle of the extension: XeLaTeX"
   | _ -> "xetex", None
@@ -612,7 +616,17 @@ let passes_mode () = P.passes_of (A.config_string "passes")
 let texinputs_watchers = ref []
 let texinputs_source = ref ""
 
-let show_pages context (bundle : A.bundle) =
+(* The engine of the pages shown chosen again (a Start command) *)
+let rechoose = ref ignore
+
+(* engine: of a Start command; the pages shown restarted with it *)
+let show_pages ?engine context (bundle : A.bundle) =
+  match !panel with
+  | Some p ->
+    (* (whatever the editor: one of the distribution, opened from the pages) *)
+    A.reveal_panel p;
+    if Option.is_some engine then (forced := engine; !rechoose ())
+  | None ->
   match main_editor () with
   | None -> A.error_message "TeXpresso: open a .tex file first"
   | Some editor ->
@@ -620,9 +634,7 @@ let show_pages context (bundle : A.bundle) =
     match A.folder_of (A.uri doc) with
     | None -> A.error_message "TeXpresso: save the file first"
     | Some folder ->
-      match !panel with
-      | Some p -> A.reveal_panel p
-      | None ->
+        forced := engine;
         let main = A.relative (A.uri doc) in
         let note = note folder in
         let media = A.join (A.extension_uri context) "media" in
@@ -647,6 +659,7 @@ let show_pages context (bundle : A.bundle) =
             A.set_html p html
           end in
         choose ();
+        rechoose := choose;
         (* A file read (asked for) sent again when it changes outside the
            editors *)
         let send_file path uri =
@@ -709,6 +722,8 @@ let show_pages context (bundle : A.bundle) =
             drop_asks ();
             panel := None;
             shown := None;
+            forced := None;
+            rechoose := ignore;
             A.set_status (Lazy.force status) None;
             A.set_status (Lazy.force passes_status) None;
             A.set_diagnostics (Lazy.force diagnostics) []);
@@ -818,8 +833,16 @@ let show_pages context (bundle : A.bundle) =
             note ("minted: " ^ text);
             ask_lualatex ()
           end else if test <> "" && pages && !tested = "lualatex" then begin
+            (* (then XeLaTeX from the palette, over the file's LuaLaTeX) *)
+            tested := "forced";
+            note ("lualatex: " ^ text);
+            A.execute_command "texpresso.startXelatex"
+          end else if test <> "" && !tested = "forced" && text = "engine ready: XeLaTeX" then
+            (* (the page again: its pages, not those of the run before) *)
+            tested := "forced ready"
+          else if test <> "" && pages && !tested = "forced ready" then begin
             tested := "done";
-            note ("lualatex: " ^ text)
+            note ("forced xelatex: " ^ text)
           end in
         let heard = function
           | P.Loaded ->
@@ -929,14 +952,16 @@ let show_pages context (bundle : A.bundle) =
 
 let activate context =
   let bundle = A.read_bundle (A.join (A.extension_uri context) "media/app/bundle.json") in
-  let show () = Fut.await bundle (function
-      | Ok b -> show_pages context b
+  let show ?engine () = Fut.await bundle (function
+      | Ok b -> show_pages ?engine context b
       | Error e -> A.error_message ("TeXpresso: no engine in the extension (vscode/pack.sh): " ^ Jstr.to_string (Js_error.message e))) in
   A.subscribe context (A.disposable_of_diagnostics (Lazy.force diagnostics));
   A.subscribe context (A.disposable_of_status (Lazy.force status));
   A.subscribe context (A.disposable_of_output (Lazy.force output));
   A.subscribe context (A.document_symbols ~language:"latex" document_symbols);
-  A.subscribe context (A.command_handler "texpresso.preview" show);
+  A.subscribe context (A.command_handler "texpresso.preview" (fun () -> show ()));
+  A.subscribe context (A.command_handler "texpresso.startXelatex" (fun () -> show ~engine:"xelatex" ()));
+  A.subscribe context (A.command_handler "texpresso.startLualatex" (fun () -> show ~engine:"lualatex" ()));
   A.subscribe context (A.command_handler "texpresso.showStack" show_caret_stack);
   A.subscribe context (A.command_handler "texpresso.runPasses" (fun () ->
       if Option.is_some !panel then post P.Run_passes else A.error_message "TeXpresso: show the pages first"));
