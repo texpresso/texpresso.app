@@ -35,17 +35,21 @@ let usage = Hints.shared (fun () ->
 let context_at state end_ path = context_of (Cm.Text.slice_string (Cm.State.doc state) 0 end_) path
 
 (* How many times the document uses each command (\name) and environment
-   (begin{name}): counted again every 2 s at most as it is edited *)
+   (begin{name}): counted again every 2 s at most as it is edited, once the
+   typing stops (when_idle: the whole text, 30 MB for a book, at a key) *)
 let own_uses = ref (None, 0., Js.Tbl.create 0)
 let now = Js_date.now
+let when_idle : (string -> (unit -> unit) -> unit) ref = ref (fun _ f -> f ())
+let count doc =
+  let counts = count_uses (Cm.Text.to_string doc) in
+  own_uses := (Some doc, now (), counts);
+  counts
 let uses_of doc =
   let d, time, counts = !own_uses in
-  if (match d with Some d -> Cm.Text.equal d doc || now () -. time < 2000. | None -> false) then counts
-  else begin
-    let counts = count_uses (Cm.Text.to_string doc) in
-    own_uses := (Some doc, now (), counts);
-    counts
-  end
+  match d with
+  | None -> count doc
+  | Some d when Cm.Text.equal d doc || now () -. time < 2000. -> counts
+  | Some _ -> !when_idle "uses" (fun () -> ignore (count doc)); counts
 
 let hint_info f = Some (fun () ->
     guard (fun () ->

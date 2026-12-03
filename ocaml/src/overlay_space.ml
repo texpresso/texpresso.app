@@ -37,7 +37,6 @@ let literal_spaces (record : record) (base : text) (g0 : glyph) at =
     record.glyphs;
   let order = List.stable_sort (fun a b -> compare (Float.abs (a -. g0.baseline *. 2.)) (Float.abs (b -. g0.baseline *. 2.)))
       (List.rev !keys) in
-  let bytes = base.tbytes in
   let rec lines_from i = function
     | [] -> None
     | _ when i >= max_lines -> None
@@ -49,7 +48,7 @@ let literal_spaces (record : record) (base : text) (g0 : glyph) at =
         let k = w.off - u.off in
         if k >= 3 then begin
           let spaces = ref true and b = ref (u.off + 1) in
-          while !b < w.off && !spaces do spaces := Js.byte bytes !b = 32; incr b done;
+          while !b < w.off && !spaces do spaces := byte base !b = 32; incr b done;
           if !spaces then begin
             let width = u.x1 -. u.x0 in
             if Float.abs (w.x0 -. u.x0 -. float k *. width) < 0.15 *. width then incr kept else incr made
@@ -60,7 +59,7 @@ let literal_spaces (record : record) (base : text) (g0 : glyph) at =
   match lines_from 0 order with
   | Some kept -> kept
   | None ->
-    let text = Js.Str.slice base.string (Int.max 0 (at - lookback)) at in
+    let text = Cm.Text.slice_string base.doc (Int.max 0 (at - lookback)) at in
     Array.fold_left (fun _ m -> match Js.group m 1 with Some b -> Js.Str.equal b (v "begin") | None -> false)
       false (Js.match_all verbatim_re text)
 
@@ -68,14 +67,13 @@ let literal_spaces (record : record) (base : text) (g0 : glyph) at =
    (its glue stretched or shrunk): the mean of the gaps between glyphs of
    its font one space apart in the text (base), else the font's *)
 let line_space (record : record) (base : text) (g0 : glyph) (font : font) s =
-  let bytes = base.tbytes in
-  let len = Brr.Tarray.length bytes in
+  let len = byte_length base in
   let sum = ref 0. and count = ref 0 in
   let glyphs = record.glyphs in
   for i = 0 to Array.length glyphs - 2 do
     let u = glyphs.(i) and w = glyphs.(i + 1) in
     if u.off >= 0 && u.ch >= 33 && u.ch < 127 && w.off = u.off + 2 && u.off + 1 < len
-       && Js.byte bytes u.off = u.ch && Js.byte bytes (u.off + 1) = 32
+       && byte base u.off = u.ch && byte base (u.off + 1) = 32
        && Float.abs (u.baseline -. g0.baseline) < 0.5 && Float.abs (w.baseline -. g0.baseline) < 0.5
        && Option.equal Fonts.equal_def u.dfont g0.dfont && w.x0 > u.x1 then begin
       sum := !sum +. (w.x0 -. u.x1) /. s;
@@ -115,8 +113,7 @@ let space_factor line i =
    none does (other glue: \hspace, math), the spaces change as much as
    they are wide, and shrink to two thirds at most. *)
 let justify ~font (record : record) base s (edited : place list) cuts =
-  let bytes = base.tbytes in
-  let len = Brr.Tarray.length bytes in
+  let len = byte_length base in
   let glyphs = record.glyphs in
   let on y g = Float.abs (g.baseline -. y) < 0.5 in
   let ends = Floats.create 64 in
@@ -152,7 +149,7 @@ let justify ~font (record : record) base s (edited : place list) cuts =
       for i = 0 to Array.length line - 2 do
         let u = line.(i) and w = line.(i + 1) in
         let space = u.off >= 0 && w.off > u.off && w.off <= len
-                    && (let rec go b = b > u.off && (blank (Js.byte bytes b) || go (b - 1)) in go (w.off - 1)) in
+                    && (let rec go b = b > u.off && (blank (byte base b) || go (b - 1)) in go (w.off - 1)) in
         let start = not w.tagged.word || w.tagged.index = 0 in
         let free = match place_of w with
           | None -> true

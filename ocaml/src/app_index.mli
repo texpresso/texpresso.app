@@ -16,6 +16,11 @@ val text_of : Jstr.t -> Brr.Tarray.uint8 option
 (** The bytes of a file of the project as the engine read them (the text
     last sent) *)
 
+val patched : Jstr.t -> Cm.Text.t -> Cm.Text.t -> (int * int * Brr.Tarray.uint8) list -> unit
+(** [patched path before now edits]: the text before of path sent as now
+    by a patch (its edits: from, to, bytes): the bytes of now made from
+    those of before when asked, not encoded again. *)
+
 (** {1 The glyphs of the pages} (see page_index.mli) *)
 
 val page_glyphs : int -> Tags.glyph array Fut.t

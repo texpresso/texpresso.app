@@ -21,8 +21,12 @@ type glyph = {
 
 type record = { bytes : Brr.Tarray.uint8; rdoc : Xdv.doc; glyphs : glyph array; rpath : Jstr.t; version : int }
 
-(* A text (CodeMirror's Text) as a string and its UTF-8 bytes *)
-type text = { string : Jstr.t; tbytes : Brr.Tarray.uint8; ascii : bool }
+(* A text (CodeMirror's Text), its UTF-8 bytes read by its tree (byte):
+   not made whole, as a string or bytes (30 MB for a book, at each
+   version) *)
+type text = { doc : Cm.Text.t; ascii : bool }
+let byte (x : text) off = Cm.Text_chunks.byte_at x.doc off
+let byte_length (x : text) = Cm.Text_chunks.utf8_length x.doc
 
 type char_ = { space : bool; ccode : int; mutable cadvance : int; units : int }
 

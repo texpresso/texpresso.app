@@ -147,26 +147,11 @@ let rec trim_when_quiet () =
     Preview.trim (preview ())
 
 (* Where the engine is in the source, and the cursor from there, in the
-   status while it runs (twice a second at most): its line counted from
-   the last one, forward or back (after a rollback: not from the start) *)
-let progress_at = ref 0. and counted = ref None
-let line_at bytes offset =
-  let stop = Int.min offset (Tarray.length bytes) in
-  let line = match !counted with
-    | Some (b, o, l) when b == bytes && o <= stop ->
-      let line = ref l in
-      for k = o to stop - 1 do if Js.byte bytes k = 10 then incr line done;
-      !line
-    | Some (b, o, l) when b == bytes ->
-      let line = ref l in
-      for k = stop to o - 1 do if Js.byte bytes k = 10 then decr line done;
-      !line
-    | _ ->
-      let line = ref 1 in
-      for k = 0 to stop - 1 do if Js.byte bytes k = 10 then incr line done;
-      !line in
-  counted := Some (bytes, stop, line);
-  line
+   status while it runs (twice a second at most): its line by the starts of
+   the lines of the text (Tags.line_of: counted once by text, those before
+   an edit kept from the text before) *)
+let progress_at = ref 0.
+let line_at bytes offset = Tags.line_of bytes offset
 let show_progress () =
   if !busy && now () -. !progress_at > 500. then begin
     progress_at := now ();
@@ -402,12 +387,15 @@ let on_shown page =
   busy := false;
   shown_at := page;
   if !whole_passes then want_whole () else begin
-  App_runs.render_outputs ();
-  Fut.await (schedule_render ()) (fun () ->
-      let error = Option.is_some (App_engine.first_error ()) in
-      report ~error (Jstr.concat [ v (Printf.sprintf "%d page(s) in %s; low power: the next ones as you scroll" (page + 1) (ms_text ()));
-                                   tex_error_suffix ", with errors: " ]);
-      notify_idle ())
+  let shown () =
+    let error = Option.is_some (App_engine.first_error ()) in
+    report ~error (Jstr.concat [ v (Printf.sprintf "%d page(s) in %s; low power: the next ones as you scroll" (page + 1) (ms_text ()));
+                                 tex_error_suffix ", with errors: " ]) in
+  (* (the problems once the typing stops, the status with them then) *)
+  App_outline.when_idle "outputs-shown" (fun () ->
+      App_runs.render_outputs ();
+      if not !busy && !shown_at = page then shown ());
+  Fut.await (schedule_render ()) (fun () -> shown (); notify_idle ())
   end
 
 (* The engine seems to loop, it waits for a change. *)

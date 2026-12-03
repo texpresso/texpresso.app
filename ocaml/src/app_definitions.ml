@@ -37,7 +37,8 @@ let document_labels () =
 
 (* Completion (complete.ml): the control sequences the engine has at the
    cursor, the arguments of \begin, \ref, \cite, \usepackage... *)
-let tex_complete = lazy (Complete.tex_completion ~ask ~path:open_path ~labels:document_labels
+let tex_complete = lazy (Complete.when_idle := App_outline.when_idle;
+                         Complete.tex_completion ~ask ~path:open_path ~labels:document_labels
                            ~files:App_preview.bundle_names)
 
 (* Whether the document loads the package at that line of the file open

@@ -4,10 +4,12 @@ open Brr
 open App
 
 (* The problems and the terminal follow the outputs, at most every
-   output_delay ms during a run *)
+   output_delay ms during a run, once the typing stops (when_idle: they read
+   the whole log and terminal, megabytes for a book, at each update) *)
 let output_delay = 250
 let output_timer = Timer.create ()
 let shown_versions = ref ""
+let shown_terminal = ref (-1)
 
 
 let render_outputs () =
@@ -22,6 +24,8 @@ let render_outputs () =
   end;
   App_outline.update ();
   let stdout = el "stdout" in
+  if terminal.version <> !shown_terminal then begin
+  shown_terminal := terminal.version;
   let text = decode (Output.shown terminal) in
   if not (Js.Str.equal (El.prop (El.Prop.jstr (v "textContent")) stdout) text) then begin
     let prop k = El.Prop.float (v k) in
@@ -30,9 +34,11 @@ let render_outputs () =
     Dom.set_text stdout text;
     if at_end then El.set_prop (prop "scrollTop") (f "scrollHeight") stdout
   end
+  end
 
 let schedule_outputs () =
-  if not (Timer.pending output_timer) then Timer.after output_timer ~ms:output_delay render_outputs
+  if not (Timer.pending output_timer) then
+    Timer.after output_timer ~ms:output_delay (fun () -> App_outline.when_idle "outputs" render_outputs)
 
 (* The engine reached the end: forget what it did not write again. The
    problems of the last outputs first: those of a run before that they

@@ -23,25 +23,9 @@ let is_ascii bytes =
   let rec go i = i >= n || (Js.byte bytes i < 0x80 && go (i + 1)) in
   go 0
 
-let utf8_length = Utf.utf8_length
-
-(* UTF-8 offsets of ascending positions of a text *)
+(* UTF-8 offsets of positions of a text (by its tree: not from its start) *)
 let byte_offsets doc positions ascii =
-  if ascii then positions
-  else begin
-    let result = ref [] and chars = ref 0 and bytes = ref 0 and rest = ref positions in
-    if not (List.is_empty !rest) then
-      Cm.Text_chunks.iter doc (fun str ->
-          let len = Jstr.length str in
-          let rec take () = match !rest with
-            | p :: r when p <= !chars + len -> result := (!bytes + utf8_length str (p - !chars)) :: !result; rest := r; take ()
-            | _ -> () in
-          take ();
-          bytes := !bytes + utf8_length str len;
-          chars := !chars + len;
-          not (List.is_empty !rest));
-    List.rev !result @ List.map (fun _ -> !bytes) !rest
-  end
+  if ascii then positions else List.map (Cm.Text_chunks.utf8_offset doc) positions
 
 (* The paths of the sets, once each, in order *)
 let union a b =
@@ -111,6 +95,7 @@ let send_patches () =
           let edits = List.mapi (fun i (_, _, text) -> offsets.(2 * i), offsets.(2 * i + 1), text) ranges in
           let version = next_version () in
           Edits.patch sent_edits path version edits;
+          App_index.patched path sent_text.doc (Cm.State.doc state) edits;
           post_engine
             (Patch { path = Jstr.to_string path; edits; version = Some version });
           sent_text.doc <- Cm.State.doc state;
