@@ -47,10 +47,16 @@ let earlier t =
     else Some e
   | None -> None
 
+(* (only for the pages the preview draws from it: a page drawn from a later
+   output, after another rollback, has no tags until the run reaches it,
+   rather than those of another version of it) *)
 let of_earlier t index =
   match earlier t with
-  | Some e when index >= Array.length (t.viewer ()).doc.pages && index < Array.length e.doc.pages -> Some e
-  | _ -> None
+  | Some e ->
+    (match Render.earlier_source (t.viewer ()) index with
+     | Some (_, d) when d == e.doc -> Some e
+     | _ -> None)
+  | None -> None
 
 let keep_earlier t ~cut =
   match index t with

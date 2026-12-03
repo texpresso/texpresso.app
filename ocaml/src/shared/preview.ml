@@ -85,10 +85,6 @@ type t = {
   mutable recolor : recolor option; (* the colors of dark pages, None: as printed *)
   mutable wheel_time : float;
   mutable override : override option;
-  (* A rerun that rolled back (a pass again from the start): the output
-     before it, longer, the pages past the output now drawn from it until
-     the run reaches them again *)
-  mutable earlier : (Tarray.uint8 * Xdv.doc) option;
   mutable mark_index : int option; (* the page of the mark *)
   mutable hidden : bool;
   mutable scroll_place : (int * float) option; (* the page at the top, how far down *)
@@ -310,9 +306,7 @@ and draw_visible t : unit Fut.or_error =
   let n_doc = Array.length doc_pages in
   (* Nearest pages first *)
   let over_index = Option.map (fun o -> o.index) t.override in
-  let earlier i = match t.earlier with
-    | Some (b, d) when i >= n_doc && i < Array.length d.pages -> Some (b, d)
-    | _ -> None in
+  let earlier i = Render.earlier_source t.viewer i in
   let order =
     List.filter (fun i -> i < n_doc || Option.is_some (earlier i) || (match over_index with Some j -> j = i | None -> false)) t.visible
     |> List.stable_sort (fun a b -> Int.compare (abs (a - t.current)) (abs (b - t.current))) in
@@ -558,11 +552,15 @@ let update ?changed_from ?from t (bytes : Tarray.uint8) =
   | () ->
     let pages (_, (d : Xdv.doc)) = Array.length d.pages in
     let n = Array.length (doc_pages t) in
-    (* (the longest output before, until this one is as long) *)
-    (match t.earlier with
-     | Some e when pages e > pages before -> ()
-     | _ -> if pages before > n then t.earlier <- Some before);
-    (match t.earlier with Some e when n >= pages e -> t.earlier <- None | _ -> ());
+    (* (a rerun that rolled back, a keystroke or a pass again from the
+       start: the pages past the output now drawn from the outputs before,
+       the last version of each, until the run reaches them again; the
+       output before for its pages, those kept for the pages further. Not
+       the longest output before: typing, the run does not reach its end,
+       and the pages of the edit came back as they were many edits ago) *)
+    let kept = t.viewer.earlier in
+    let kept = if pages before > n then before :: List.filter (fun e -> pages e > pages before) kept else kept in
+    Render.set_earlier t.viewer (List.filter (fun e -> pages e > n) kept);
     let resized = ref false and shown = count t in
     Array.iteri (fun i (doc_page : Xdv.page) ->
         let page = match page t i with
@@ -591,7 +589,7 @@ let update ?changed_from ?from t (bytes : Tarray.uint8) =
 
 (* Pages the output no longer has (the document is complete) *)
 let trim t =
-  t.earlier <- None;
+  Render.set_earlier t.viewer [];
   let n = Array.length (doc_pages t) in
   while count t > n do
     let page = Dynarray.pop_last t.pages in
@@ -786,7 +784,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
     container; viewer; on_page; on_zoom; on_link; on_draw; mode = Fit_width; scale = 1.;
     pages = Dynarray.create (); bytes = Tarray.create Tarray.Uint8 0; visible = []; current = -1; last = -1.;
     rendering = None; again = false; single = false; pending = None; recolor = None; wheel_time = 0.;
-    override = None; earlier = None; mark_index = None; hidden = false; scroll_place = None;
+    override = None; mark_index = None; hidden = false; scroll_place = None;
     observer = Observers.none; pixel_observer = Observers.none; resize_observer = Observers.none;
     observe = ignore;
     spacer = Dom.el ~cls:"pages-extent" "div"; geo = None; mounted = []; cursor_marks = []; cursor_kind = None;
