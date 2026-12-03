@@ -7,10 +7,10 @@ type t
 
 val create :
   viewer:(unit -> Render.viewer) ->
-  text_of:(Jstr.t -> Brr.Tarray.uint8 option) ->
+  text_of:(Jstr.t -> Source_text.t option) ->
   clock:Output.t -> files:Output.t -> calls:Output.t -> unit -> t
 (** viewer: the pages shown (the glyphs are forgotten when their output
-    changes); text_of: the bytes of a file of the project as the engine
+    changes); text_of: the text of a file of the project as the engine
     read them; clock, files, calls: the outputs of the engine the tags are
     made of. *)
 
@@ -20,7 +20,7 @@ val set_tags : t -> Tags.t -> unit
 val index : t -> Tags.t option
 (** The tags, up to date with the outputs; None without the clock *)
 
-val text_of : t -> Jstr.t -> Brr.Tarray.uint8 option
+val text_of : t -> Jstr.t -> Source_text.t option
 
 (** {1 The output before a rollback}
 

@@ -20,11 +20,11 @@ let () =
     source_at = (fun pages k x y ->
         let t = Option.get (App_index.tag_index ()) in
         let p = pages.(k mod Array.length pages) in
-        ignore (Tags.source_at t p.glyphs x y App_index.text_of));
+        ignore (Tags.source_at t p.glyphs x y App_index.source));
     caret = (fun pages n file line column ->
         let t = Option.get (App_index.tag_index ()) in
         let pages = Array.to_list (match n with Some n -> Array.sub pages 0 (Int.min n (Array.length pages)) | None -> pages) in
-        ignore (Tags.caret t pages file line column App_index.text_of));
+        ignore (Tags.caret t pages file line column App_index.source));
     parse_log = (fun log -> ignore (Diagnostics.parse_log log));
     make_zip = Zip.make_zip;
     read_zip = (fun b -> Fut.map ignore (Zip.read_zip b));

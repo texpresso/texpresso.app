@@ -126,7 +126,8 @@ let changes_since t path doc =
    loaded yet) *)
 let font t (def : Fonts.def option) : font option = Option.bind def (Fonts.text_font t.viewer.fonts)
 
-let text doc : text = { doc; ascii = Cm.Text_chunks.utf8_length doc = Cm.Text.length doc }
+let text doc : text =
+  { doc; ascii = Cm.Text_chunks.utf8_length doc = Cm.Text.length doc; read = Cm.Text_chunks.byte_reader doc }
 
 let byte_offset x index = if x.ascii then index else Cm.Text_chunks.utf8_offset x.doc index
 

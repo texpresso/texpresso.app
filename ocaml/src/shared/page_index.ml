@@ -1,6 +1,6 @@
 type t = {
   viewer : unit -> Render.viewer;
-  text_of : Jstr.t -> Brr.Tarray.uint8 option;
+  text_of : Jstr.t -> Source_text.t option;
   clock : Output.t; files : Output.t; calls : Output.t;
   mutable tags : Tags.t option;
   mutable version : int * int * int;

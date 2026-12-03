@@ -18,17 +18,15 @@ type t = {
   mutable seen : (Tags.t * int) option;  (* the tags scanned, their serial then *)
   mutable scanned : int;                  (* how many *)
   mutable found : found list;             (* in order: shown, the call at which it is shown *)
-  lines : (Brr.Tarray.uint8, int array) Weak_map.t; (* bytes → the offsets of their lines *)
 }
 
 let create () =
-  { seen = None; scanned = 0; found = [];
-    lines = Weak_map.create () }
+  { seen = None; scanned = 0; found = [] }
 
 (* The line of tag in a file of the project *)
-type at = { file : Jstr.t; data : Brr.Tarray.uint8; start : int; end_ : int; column : int }
+type at = { file : Jstr.t; data : Source_text.t; start : int; end_ : int; column : int }
 
-let get = Js.byte
+let get (d : Source_text.t) i = d.get i
 
 (* The bytes of the line of tag in a file of the project, with the offset
    of the line start and the column of tag (code points), or None *)
@@ -47,7 +45,7 @@ let at (tags : Tags.t) tag text_of =
           let b = Tags.offset_of tags i tag in
           if b < 0 then None
           else begin
-            let n = Brr.Tarray.length data in
+            let n = data.Source_text.length in
             let start = ref (Int.min b n) in
             while !start > 0 && get data (!start - 1) <> nl && get data (!start - 1) <> cr do decr start done;
             let end_ = ref (Int.min b n) in
@@ -66,7 +64,7 @@ let name_at tags tag text_of =
   match at tags tag text_of with
   | None -> None
   | Some p ->
-    let chars = Js.chars (Js.decode (Brr.Tarray.sub ~start:p.start ~stop:p.end_ p.data)) in
+    let chars = Js.chars (Js.decode (p.data.sub p.start p.end_)) in
     let n = Array.length chars in
     let is i s = i >= 0 && i < n && Js.Str.equal chars.(i) (Jstr.v s) in
     (* (on the name or its backslash) *)
@@ -126,18 +124,7 @@ let scan t (tags : Tags.t) text_of =
   t.found <- t.found @ List.rev !added;
   t.scanned <- tags.n_calls
 
-(* The line (from 1) of the byte offset of data *)
-let line_of t data offset =
-  let starts = Weak_map.find_or_add t.lines data (fun data ->
-      let starts = ref [0] in
-      for i = 0 to Brr.Tarray.length data - 1 do if get data i = nl then starts := (i + 1) :: !starts done;
-      Array.of_list (List.rev !starts)) in
-  let lo = ref 0 and hi = ref (Array.length starts) in
-  while !lo < !hi do
-    let mid = (!lo + !hi) lsr 1 in
-    if starts.(mid) <= offset then lo := mid + 1 else hi := mid
-  done;
-  !lo
+
 
 let ch = Js.char_at
 let is c s = Js.Str.equal c (Jstr.v s)
@@ -195,13 +182,12 @@ let entries t tags text_of =
         match at tags (Tags.call tags shown).tag text_of with
         | None -> ()
         | Some p ->
-          let text = Js.decode (Brr.Tarray.sub ~start:p.start
-                                  ~stop:(Int.min (Brr.Tarray.length p.data) (p.end_ + 2000)) p.data) in
+          let text = Js.decode (p.data.sub p.start (Int.min p.data.length (p.end_ + 2000))) in
           let chars = Js.chars text in
           let from = Jstr.length (Jstr.concat (Array.to_list (Array.sub chars 0 (Int.min p.column (Array.length chars))))) in
           let title = title_of (Jstr.slice ~start:from text) kind in
           let entry = { level = (match level kind with Some l -> l | None -> raise Not_found); kind = (if kind = "frametitle" then "frame" else kind);
-                        file = p.file; line = line_of t p.data p.start; column = p.column; title } in
+                        file = p.file; line = p.data.line_of p.start; column = p.column; title } in
           (* \frametitle names the frame before it, if it had no title *)
           match !out with
           | prev :: _ when kind = "frametitle" && prev.kind = "frame" && Jstr.is_empty prev.title

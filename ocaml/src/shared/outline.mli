@@ -28,6 +28,6 @@ type t
 val create : unit -> t
 
 (** [entries t tags text_of]: the entries, in order. text_of path: the
-    bytes of a file of the project as the engine read them, or None (see
+    text of a file of the project as the engine read it, or None (see
     tags.ml). *)
-val entries : t -> Tags.t -> (Jstr.t -> Brr.Tarray.uint8 option) -> entry list
+val entries : t -> Tags.t -> (Jstr.t -> Source_text.t option) -> entry list

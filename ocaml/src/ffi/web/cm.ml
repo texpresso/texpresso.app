@@ -316,7 +316,51 @@ module Text_chunks = struct
       go 0 0 0
     end
 
+  let rec units_of_utf8 (d : Text.t) b =
+    let c = Jv.get d "children" in
+    if Jv.is_null c then (let s = Text.to_string d in Utf.units_of_bytes s (Int.max 0 b))
+    else begin
+      let n = Jv.Jarray.length c in
+      let rec go i units bytes =
+        let ch = Jv.Jarray.get c i in
+        let l = utf8_length ch in
+        if b <= bytes + l || i = n - 1 then units + units_of_utf8 ch (b - bytes)
+        else go (i + 1) (units + Text.length ch + 1) (bytes + l + 1) in
+      go 0 0 0
+    end
+
   let leaf_bytes : (Jv.t, Brr.Tarray.uint8) Weak_map.t Lazy.t = lazy (Weak_map.create ())
+  let leaf_of d = Weak_map.find_or_add (Lazy.force leaf_bytes) d (fun d -> Js.encode (Text.to_string d))
+
+  (* The leaf holding byte off: its bytes and where they start; or the line
+     break between two children (`Break), or none *)
+  let rec leaf_at (d : Text.t) off start =
+    let c = Jv.get d "children" in
+    if Jv.is_null c then `Leaf (leaf_of d, start)
+    else begin
+      let n = Jv.Jarray.length c in
+      let rec go i off start =
+        if i >= n then `Out
+        else
+          let ch = Jv.Jarray.get c i in
+          let l = utf8_length ch in
+          if off < l then leaf_at ch off start
+          else if off = l && i < n - 1 then `Break
+          else go (i + 1) (off - l - 1) (start + l + 1) in
+      go 0 off start
+    end
+
+  let byte_reader (d : Text.t) =
+    let leaf = ref (Brr.Tarray.create Brr.Tarray.Uint8 0) and from = ref 0 in
+    let total = utf8_length d in
+    fun off ->
+      if off < 0 || off >= total then -1
+      else if off >= !from && off < !from + Brr.Tarray.length !leaf then Js.byte !leaf (off - !from)
+      else match leaf_at d off 0 with
+        | `Leaf (b, start) -> leaf := b; from := start; Js.byte b (off - start)
+        | `Break -> 10
+        | `Out -> -1
+
   let rec byte_at (d : Text.t) off =
     let c = Jv.get d "children" in
     if off < 0 then -1

@@ -158,7 +158,7 @@ let rec update ?(done_ = false) () =
       if not done_ && pending then render ()
       else begin
         let t = App_index.tag_index () in
-        let fresh = match t with Some tags -> Outline.entries outline tags App_index.text_of | None -> [] in
+        let fresh = match t with Some tags -> Outline.entries outline tags App_index.source | None -> [] in
         if done_ then outline_done := fresh;
         let entries =
           if not done_ && busy then

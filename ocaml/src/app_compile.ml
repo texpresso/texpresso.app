@@ -151,7 +151,7 @@ let rec trim_when_quiet () =
    the lines of the text (Tags.line_of: counted once by text, those before
    an edit kept from the text before) *)
 let progress_at = ref 0.
-let line_at bytes offset = Tags.line_of bytes offset
+let line_at (text : Source_text.t) offset = text.line_of offset
 let show_progress () =
   if !busy && now () -. !progress_at > 500. then begin
     progress_at := now ();
@@ -166,7 +166,7 @@ let show_progress () =
         else
           let e = Tags.entry tags i in
           Option.bind (Tags.file_of tags e) (fun file ->
-              Option.map (fun bytes -> file, line_at bytes (e.offset + last_tag - e.clock)) (App_index.text_of file))
+              Option.map (fun text -> file, line_at text (e.offset + last_tag - e.clock)) (App_index.source file))
       | _ -> None in
     let where = match at, App_tags.cursor_line () with
       | Some (file, line), Some (cfile, cline) when Js.Str.equal file cfile ->

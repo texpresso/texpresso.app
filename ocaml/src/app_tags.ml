@@ -264,7 +264,7 @@ let show_stack (frames : Tags.frame list) target x y =
           match f.at, f.file with
           | None, Some file ->
             (match List.find_opt (fun (n, _) -> Js.Str.equal n file) texts with
-             | Some (_, data) -> { f with at = Tags.place_at file data f.offset }
+             | Some (_, data) -> { f with at = Tags.place_at file (Source_text.of_bytes data) f.offset }
              | None -> f)
           | _ -> f) frames in
       show_stack_now texts frames target x y)

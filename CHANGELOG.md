@@ -27,6 +27,12 @@ wrong or new, and its consequences. Known problems are in
   edit kept, the outputs and the counting once the typing stops. At page
   3000 of the book: long tasks while typing 0.4 s for 10 keys (3.4 s), the
   main thread idle 63% of the time (none).
+  Then the places of the tags (the caret on the pages, clicks, the
+  outline) read the text of a file edited from the editor's tree
+  (Source_text), not from its bytes made again at each key (a 30 MB copy,
+  and its garbage); and the terminal kept over a rollback is copied from
+  the place rolled back to, not whole. In the release build, an update
+  while typing takes 6 to 12 ms of the main thread.
 
 - **A misspelled word corrected stayed underlined on the pages.** In a
   file with any non-ASCII character, "barx" typed then made "bar" kept

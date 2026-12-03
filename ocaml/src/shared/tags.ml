@@ -24,72 +24,18 @@ let nl = 10
 
 let get = Js.byte
 
-(* The starts of the lines of a text, counted as far as asked: once by
-   text (a text is not changed: a version of a file is another one). The
-   caret and the pages of a line ask for them many times at each update;
-   counted from the start each time, line 300000 of a book took most of the
-   main thread while the engine ran. *)
-type lines = {
-  base : int array; (* of lines 1, 2, ...: its first nbase (shared by the
-                       versions of a text made by patches: not changed) *)
-  nbase : int;
-  more : int Dynarray.t; (* the next ones *)
-  mutable scanned : int;
-}
-let lines : (Brr.Tarray.uint8, lines) Weak_map.t Lazy.t = lazy (Weak_map.create ())
-let lines_of data = Weak_map.find_or_add (Lazy.force lines) data (fun _ ->
-    { base = [| 0 |]; nbase = 1; more = Dynarray.create (); scanned = 0 })
-let count t = t.nbase + Dynarray.length t.more
-let start t k = if k < t.nbase then t.base.(k) else Dynarray.get t.more (k - t.nbase)
-let scan_one t data n =
-  match Uint8.index_of data nl ~from:t.scanned with
-  | -1 -> t.scanned <- n
-  | i -> Dynarray.add_last t.more (i + 1); t.scanned <- i + 1
-
-(* The byte at which line (from 1) of data starts *)
-let line_start data line =
-  if line <= 1 then 0
-  else begin
-    let t = lines_of data in
-    let n = Brr.Tarray.length data in
-    while count t < line && t.scanned < n do scan_one t data n done;
-    if line <= count t then start t (line - 1) else n
-  end
-
-(* (the number of the starts of t at or before offset, of those counted) *)
-let starts_upto t offset =
-  let lo = ref 0 and hi = ref (count t) in
-  while !lo < !hi do
-    let mid = (!lo + !hi) / 2 in
-    if start t mid <= offset then lo := mid + 1 else hi := mid
-  done;
-  !lo
-
-let line_of data offset =
-  let n = Brr.Tarray.length data in
-  let offset = Int.max 0 (Int.min offset n) in
-  let t = lines_of data in
-  while t.scanned <= offset && t.scanned < n do scan_one t data n done;
-  starts_upto t offset
-
-let spliced before now from =
-  match Weak_map.find_opt (Lazy.force lines) before with
-  | None -> ()
-  | Some b ->
-    let k = starts_upto b from in
-    let base =
-      if k <= b.nbase then b.base
-      else Array.append (Array.sub b.base 0 b.nbase) (Array.sub (Dynarray.to_array b.more) 0 (k - b.nbase)) in
-    Weak_map.replace (Lazy.force lines) now
-      { base; nbase = k; more = Dynarray.create (); scanned = Int.min b.scanned from }
+(* A text of the project (Source_text: read in pieces) *)
+let byte (d : Source_text.t) i = d.get i
+let length (d : Source_text.t) = d.length
+let line_start (d : Source_text.t) line = d.line_start line
 
 (* The characters of a line of a text (UTF-8 bytes) *)
 let line_chars data line : Jstr.t array =
   let start = line_start data line in
-  let n = Brr.Tarray.length data in
+  let n = length data in
   let end_ = ref start in
-  while !end_ < n && get data !end_ <> nl && get data !end_ <> 13 do incr end_ done;
-  Js.chars (Js.decode (Brr.Tarray.sub ~start ~stop:!end_ data))
+  while !end_ < n && byte data !end_ <> nl && byte data !end_ <> 13 do incr end_ done;
+  Js.chars (Js.decode (data.Source_text.sub start !end_))
 
 let u32 b i = get b i lor (get b (i + 1) lsl 8) lor (get b (i + 2) lsl 16) lor (get b (i + 3) lsl 24)
 (* signed (file -1: none): already so with the 32-bit ints of js_of_ocaml,
@@ -100,14 +46,14 @@ let i32 b i = let shift = Sys.int_size - 32 in (u32 b i lsl shift) asr shift
    in [from, to_), and the byte column code points after from *)
 let code_points data from to_ =
   let n = ref 0 in
-  for k = from to to_ - 1 do if get data k land 0xc0 <> 0x80 then incr n done;
+  for k = from to to_ - 1 do if byte data k land 0xc0 <> 0x80 then incr n done;
   !n
 
 let byte_at data from column =
-  let n = Brr.Tarray.length data in
+  let n = length data in
   let b = ref from and column = ref column and stop = ref false in
-  while not !stop && !b < n && get data !b <> nl do
-    if get data !b land 0xc0 <> 0x80 then begin
+  while not !stop && !b < n && byte data !b <> nl do
+    if byte data !b land 0xc0 <> 0x80 then begin
       let c = !column in
       decr column;
       if c <= 0 then stop := true
@@ -345,11 +291,9 @@ let offset_in t i offset =
 let place_at file data b =
   if b < 0 then None
   else begin
-    let start = ref (Int.min b (Brr.Tarray.length data)) in
-    while !start > 0 && get data (!start - 1) <> nl && get data (!start - 1) <> 13 do decr start done;
-    let line = ref 1 in
-    for k = 0 to !start - 1 do if get data k = nl then incr line done;
-    Some { file; line = !line; column = code_points data !start b }
+    let start = ref (Int.min b (length data)) in
+    while !start > 0 && byte data (!start - 1) <> nl && byte data (!start - 1) <> 13 do decr start done;
+    Some { file; line = data.Source_text.line_of !start; column = code_points data !start b }
   end
 
 let place t tag text_of =
