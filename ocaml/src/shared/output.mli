@@ -13,6 +13,7 @@ type t = private {
   mutable version : int;    (** incremented by every change *)
   separator : int option;   (** of lines, for outputs that keep what they showed *)
   mutable kept : Brr.Tarray.uint8;
+  mutable kept_from : int;
   mutable shared : int;  (** the bytes seen by a snapshot: they stay *)
   mutable from : int;    (** the bytes before: in older buffers *)
   mutable extent : int;
