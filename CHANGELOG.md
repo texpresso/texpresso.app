@@ -5,7 +5,7 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased
+## 2026-12-03: release-0.5
 
 - **Spelling on the pages, a setting.** Settings > Spelling, under "By
   TeXpresso": "In the preview too" (`spellPages`, on by default). Off, the

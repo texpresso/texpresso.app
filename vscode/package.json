@@ -3,7 +3,7 @@
   "displayName": "TeXpresso",
   "description": "LaTeX compiled as you type, the pages beside the editor (an experiment)",
   "publisher": "texpresso",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "UNLICENSED",
   "repository": {
     "type": "git",

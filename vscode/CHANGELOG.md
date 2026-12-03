@@ -2,8 +2,11 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
-## Unreleased
+## 2026-12-03: 0.1.5 (the engine of texpresso.app release-0.5)
 
+- **Typing in a long document stays smooth**: the pages follow each key
+  without work over the whole file (a book of thousands of pages: no more
+  pauses of a few hundred milliseconds while typing).
 - **The engine from the command palette**: "TeXpresso: Start (XeLaTeX)"
   and "TeXpresso: Start (LuaLaTeX)" show the pages with that engine,
   whatever the file asks for (`% !TEX program`), until the pages are
