@@ -24,15 +24,26 @@ let nl = 10
 
 let get = Js.byte
 
+(* The starts of the lines of a text, counted as far as asked: once by
+   text (a text is not changed: a version of a file is another one). The
+   caret and the pages of a line ask for them many times at each update;
+   counted from the start each time, line 300000 of a book took most of the
+   main thread while the engine ran. *)
+type lines = { starts : int Dynarray.t; (* of lines 1, 2, ... *) mutable scanned : int }
+let lines : (Brr.Tarray.uint8, lines) Weak_map.t Lazy.t = lazy (Weak_map.create ())
+
 (* The byte at which line (from 1) of data starts *)
 let line_start data line =
-  let n = Brr.Tarray.length data in
-  let start = ref 0 and l = ref 1 in
-  while !l < line && !start < n do
-    if get data !start = nl then incr l;
-    incr start
-  done;
-  !start
+  if line <= 1 then 0
+  else begin
+    let t = Weak_map.find_or_add (Lazy.force lines) data (fun _ -> { starts = Dynarray.make 1 0; scanned = 0 }) in
+    let n = Brr.Tarray.length data in
+    while Dynarray.length t.starts < line && t.scanned < n do
+      if get data t.scanned = nl then Dynarray.add_last t.starts (t.scanned + 1);
+      t.scanned <- t.scanned + 1
+    done;
+    if line <= Dynarray.length t.starts then Dynarray.get t.starts (line - 1) else n
+  end
 
 (* The characters of a line of a text (UTF-8 bytes) *)
 let line_chars data line : Jstr.t array =
@@ -108,6 +119,18 @@ let box_distance (g : glyph) x y =
 let hint_distance (hint : hint) page g =
   float (abs (page - hint.page)) *. 1e7 +. box_distance g hint.x hint.y
 
+(* The entries of a file in the log, and where they read it: by the
+   offset they start at (in the text of their version), in buckets of
+   bucket_bytes, for the entries that read a range (stretches) *)
+type file_entries = {
+  entries : int Dynarray.t;           (* in order *)
+  offsets : int Dynarray.t;           (* theirs (kept: the log is rewritten after a rollback) *)
+  versions_of : int Dynarray.t;
+  buckets : int Dynarray.t Dynarray.t; (* by offset / bucket_bytes: the entries starting there, in order *)
+  long : int Dynarray.t;              (* those that read more than long_bytes (whose end is known), in order *)
+  versions : int Js.Ints.t;           (* version → how many *)
+}
+
 type t = {
   resolve : Jstr.t -> Jstr.t;
   edits : Edits.t option;
@@ -121,7 +144,7 @@ type t = {
   mutable serial : int; (* the updates that changed the log or the calls *)
   changes : (int * int * int) Dynarray.t; (* serial, first entry and first call changed *)
   page_last : (page_tags * int) option Dynarray.t; (* by page: its last tag (last_tag), while the page is the same *)
-  by_file : int Dynarray.t Dynarray.t; (* by file: its entries of the log, in order *)
+  by_file : file_entries Dynarray.t; (* by file: its entries of the log *)
   mutable indexed : int; (* the entries in by_file *)
 }
 
@@ -143,6 +166,8 @@ let record_change t entry call =
   Dynarray.add_last t.changes (t.serial, entry, call)
 
 let block = 1024
+let bucket_bytes = 2048
+let long_bytes = 16384
 
 let entry t i =
   let b = t.clock and o = 20 * i in
@@ -170,14 +195,47 @@ let update ?(clock_from = 0) ?(files_from = 0) ?(calls_from = 0) t clock files c
   t.call_bytes <- calls; t.n_calls <- n_calls;
   (* (the entries by file: those kept, those added) *)
   if keep < t.indexed then begin
-    Dynarray.iter (fun l -> while not (Dynarray.is_empty l) && Dynarray.get_last l >= keep do ignore (Dynarray.pop_last l) done) t.by_file;
+    (* (the entries taken out: the last ones of their buckets) *)
+    Dynarray.iter (fun fe ->
+        (* (the last entry kept: its end moves, known again with the next) *)
+        while not (Dynarray.is_empty fe.long) && Dynarray.get_last fe.long >= keep - 1 do ignore (Dynarray.pop_last fe.long) done;
+        while not (Dynarray.is_empty fe.entries) && Dynarray.get_last fe.entries >= keep do
+          ignore (Dynarray.pop_last fe.entries);
+          let offset = Dynarray.pop_last fe.offsets and version = Dynarray.pop_last fe.versions_of in
+          ignore (Dynarray.pop_last (Dynarray.get fe.buckets (offset / bucket_bytes)));
+          match Js.Ints.find_opt fe.versions version with
+          | Some 1 | None -> Js.Ints.remove fe.versions version
+          | Some c -> Js.Ints.replace fe.versions version (c - 1)
+        done)
+      t.by_file;
     t.indexed <- keep
   end;
   for i = t.indexed to n - 1 do
+    (* (the bytes read by the entry before, known now: up to this one) *)
+    if i > 0 then begin
+      let j = i - 1 in
+      let fj = entry_file t j in
+      if fj >= 0 && fj < Dynarray.length t.by_file then begin
+        let fe = Dynarray.get t.by_file fj in
+        if entry_clock t i - entry_clock t j > long_bytes
+        && not (not (Dynarray.is_empty fe.long) && Dynarray.get_last fe.long = j) then Dynarray.add_last fe.long j
+      end
+    end;
     let f = entry_file t i in
     if f >= 0 then begin
-      while Dynarray.length t.by_file <= f do Dynarray.add_last t.by_file (Dynarray.create ()) done;
-      Dynarray.add_last (Dynarray.get t.by_file f) i
+      while Dynarray.length t.by_file <= f do
+        Dynarray.add_last t.by_file
+          { entries = Dynarray.create (); offsets = Dynarray.create (); versions_of = Dynarray.create ();
+            buckets = Dynarray.create (); long = Dynarray.create (); versions = Js.Ints.create 4 }
+      done;
+      let fe = Dynarray.get t.by_file f and e = entry t i in
+      Dynarray.add_last fe.entries i;
+      Dynarray.add_last fe.offsets e.offset;
+      Dynarray.add_last fe.versions_of e.version;
+      let b = e.offset / bucket_bytes in
+      while Dynarray.length fe.buckets <= b do Dynarray.add_last fe.buckets (Dynarray.create ()) done;
+      Dynarray.add_last (Dynarray.get fe.buckets b) i;
+      Js.Ints.replace fe.versions e.version (1 + Option.value (Js.Ints.find_opt fe.versions e.version) ~default:0)
     end
   done;
   t.indexed <- n;
@@ -381,12 +439,33 @@ let stretches t file line0 column0 line1 column1 text_of =
     let within = Js.Ints.create 8 in (* version → p0, p1 in the text of that version *)
     let version = ref (-1) and q0 = ref 0 and q1 = ref 0 in (* those of the entry before *)
     let out = ref [] in
-    (* (the entries of the file: by_file, of each of its numbers) *)
+    (* (the entries of the file that may read the range, of each of its
+       numbers: by the buckets of the bytes from the range back by
+       long_bytes, in the text of each version; those that read more, and
+       the last of the log (its end unknown) -- not all of them: a book in
+       one file has hundreds of thousands, its macros read again from their
+       definitions, at each update of the caret) *)
+    let candidates f fe =
+      let out = ref [] and nb = Dynarray.length fe.buckets in
+      Js.Ints.iter (fun version _ ->
+          let back p = match t.edits with Some edits -> Edits.backward edits file version p | None -> p in
+          let q0 = back p0 and q1 = back p1 in
+          if q0 <> inf then begin
+            let lo = Int.max 0 ((q0 - long_bytes) / bucket_bytes) and hi = if q1 = inf then nb - 1 else Int.min (nb - 1) (q1 / bucket_bytes) in
+            for b = lo to hi do
+              Dynarray.iter (fun i -> if u32 t.clock (20 * i + 16) = version then out := i :: !out) (Dynarray.get fe.buckets b)
+            done
+          end)
+        fe.versions;
+      Dynarray.iter (fun i -> out := i :: !out) fe.long;
+      let last = t.n_log - 1 in
+      if last >= 0 && entry_file t last = f && not (List.mem last !out) then out := last :: !out;
+      !out in
     let entries = ref [] in
     Array.iteri (fun f name ->
         if Js.Str.equal name file && f < Dynarray.length t.by_file then
-          entries := Dynarray.to_list (Dynarray.get t.by_file f) :: !entries) t.files;
-    let entries = match !entries with [ l ] -> l | ls -> List.sort Int.compare (List.concat ls) in
+          entries := candidates f (Dynarray.get t.by_file f) :: !entries) t.files;
+    let entries = List.sort_uniq Int.compare (List.concat !entries) in
     List.iter (fun i -> begin
           let e = entry t i in
           let end_ = entry_end t i in
