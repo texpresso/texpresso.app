@@ -29,49 +29,59 @@ let get = Js.byte
    caret and the pages of a line ask for them many times at each update;
    counted from the start each time, line 300000 of a book took most of the
    main thread while the engine ran. *)
-type lines = { starts : int Dynarray.t; (* of lines 1, 2, ... *) mutable scanned : int }
+type lines = {
+  base : int array; (* of lines 1, 2, ...: its first nbase (shared by the
+                       versions of a text made by patches: not changed) *)
+  nbase : int;
+  more : int Dynarray.t; (* the next ones *)
+  mutable scanned : int;
+}
 let lines : (Brr.Tarray.uint8, lines) Weak_map.t Lazy.t = lazy (Weak_map.create ())
+let lines_of data = Weak_map.find_or_add (Lazy.force lines) data (fun _ ->
+    { base = [| 0 |]; nbase = 1; more = Dynarray.create (); scanned = 0 })
+let count t = t.nbase + Dynarray.length t.more
+let start t k = if k < t.nbase then t.base.(k) else Dynarray.get t.more (k - t.nbase)
+let scan_one t data n =
+  match Uint8.index_of data nl ~from:t.scanned with
+  | -1 -> t.scanned <- n
+  | i -> Dynarray.add_last t.more (i + 1); t.scanned <- i + 1
 
 (* The byte at which line (from 1) of data starts *)
 let line_start data line =
   if line <= 1 then 0
   else begin
-    let t = Weak_map.find_or_add (Lazy.force lines) data (fun _ -> { starts = Dynarray.make 1 0; scanned = 0 }) in
+    let t = lines_of data in
     let n = Brr.Tarray.length data in
-    while Dynarray.length t.starts < line && t.scanned < n do
-      match Uint8.index_of data nl ~from:t.scanned with
-      | -1 -> t.scanned <- n
-      | i -> Dynarray.add_last t.starts (i + 1); t.scanned <- i + 1
-    done;
-    if line <= Dynarray.length t.starts then Dynarray.get t.starts (line - 1) else n
+    while count t < line && t.scanned < n do scan_one t data n done;
+    if line <= count t then start t (line - 1) else n
   end
+
+(* (the number of the starts of t at or before offset, of those counted) *)
+let starts_upto t offset =
+  let lo = ref 0 and hi = ref (count t) in
+  while !lo < !hi do
+    let mid = (!lo + !hi) / 2 in
+    if start t mid <= offset then lo := mid + 1 else hi := mid
+  done;
+  !lo
 
 let line_of data offset =
   let n = Brr.Tarray.length data in
   let offset = Int.max 0 (Int.min offset n) in
-  let t = Weak_map.find_or_add (Lazy.force lines) data (fun _ -> { starts = Dynarray.make 1 0; scanned = 0 }) in
-  while t.scanned <= offset && t.scanned < n do
-    match Uint8.index_of data nl ~from:t.scanned with
-    | -1 -> t.scanned <- n
-    | i -> Dynarray.add_last t.starts (i + 1); t.scanned <- i + 1
-  done;
-  (* (the last start at or before offset) *)
-  let lo = ref 0 and hi = ref (Dynarray.length t.starts - 1) in
-  while !lo < !hi do
-    let mid = (!lo + !hi + 1) / 2 in
-    if Dynarray.get t.starts mid <= offset then lo := mid else hi := mid - 1
-  done;
-  !lo + 1
+  let t = lines_of data in
+  while t.scanned <= offset && t.scanned < n do scan_one t data n done;
+  starts_upto t offset
 
 let spliced before now from =
   match Weak_map.find_opt (Lazy.force lines) before with
   | None -> ()
   | Some b ->
-    let starts = Dynarray.create () and k = ref 0 in
-    while !k < Dynarray.length b.starts && Dynarray.get b.starts !k <= from do
-      Dynarray.add_last starts (Dynarray.get b.starts !k); incr k
-    done;
-    Weak_map.replace (Lazy.force lines) now { starts; scanned = Int.min b.scanned from }
+    let k = starts_upto b from in
+    let base =
+      if k <= b.nbase then b.base
+      else Array.append (Array.sub b.base 0 b.nbase) (Array.sub (Dynarray.to_array b.more) 0 (k - b.nbase)) in
+    Weak_map.replace (Lazy.force lines) now
+      { base; nbase = k; more = Dynarray.create (); scanned = Int.min b.scanned from }
 
 (* The characters of a line of a text (UTF-8 bytes) *)
 let line_chars data line : Jstr.t array =
