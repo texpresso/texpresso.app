@@ -13,7 +13,9 @@ needs them, then kept).
 - The errors and warnings in VS Code's problems, the sections and frames
   in the outline.
 - XeLaTeX by default; LuaLaTeX when the main file asks for it
-  (`% !TEX program = lualatex` in its first lines). minted works.
+  (`% !TEX program = lualatex` in its first lines), or with
+  **TeXpresso: Start (LuaLaTeX)** (and **Start (XeLaTeX)**: that engine
+  until the pages are closed, whatever the file asks for). minted works.
 - Completion from the engine, as it has the document where the cursor is:
   the commands defined there, the environments of `\begin{}`, the labels of
   `\ref{}`, the citations of `\cite{}`, the packages of `\usepackage{}`.

@@ -2,6 +2,17 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
+## Unreleased
+
+- **The engine from the command palette**: "TeXpresso: Start (XeLaTeX)"
+  and "TeXpresso: Start (LuaLaTeX)" show the pages with that engine,
+  whatever the file asks for (`% !TEX program`), until the pages are
+  closed; run while the pages are shown, they restart them with it.
+  "TeXpresso: Show the pages" still follows the file.
+- **No more flicker of the pages while typing** (the fix of the app, see
+  its CHANGELOG): typing near the top or the bottom of a page, the page
+  before or after it no longer showed an older version of itself.
+
 ## 2026-11-29: 0.1.4 (the engine of texpresso.app release-0.4)
 
 - **A document in a folder below the workspace's** (latex/main.tex): the

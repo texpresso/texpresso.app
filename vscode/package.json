@@ -27,6 +27,14 @@
         "title": "TeXpresso: Show the pages"
       },
       {
+        "command": "texpresso.startXelatex",
+        "title": "TeXpresso: Start (XeLaTeX)"
+      },
+      {
+        "command": "texpresso.startLualatex",
+        "title": "TeXpresso: Start (LuaLaTeX)"
+      },
+      {
         "command": "texpresso.showStack",
         "title": "TeXpresso: Show the stack of this place"
       },

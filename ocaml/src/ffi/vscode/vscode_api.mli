@@ -244,6 +244,9 @@ val command_handler : string -> (unit -> unit) -> disposable
 val command_handler_json : string -> (Json_value.t -> unit) -> disposable
 (** With its argument (that of command_uri) *)
 
+val execute_command : string -> unit
+(** A command run, as from the palette (tests) *)
+
 val activate : (context -> unit) -> unit
 (** The function VS Code calls *)
 

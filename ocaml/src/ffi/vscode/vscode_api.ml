@@ -350,6 +350,7 @@ let extension_uri c = Jv.get c "extensionUri"
 let subscribe c d = ignore (call (Jv.get c "subscriptions") "push" [| d |])
 let command_handler name f =
   call (ns "commands") "registerCommand" [| str name; Jv.callback ~arity:1 (fun _ -> f (); Jv.undefined) |]
+let execute_command name = ignore (call (ns "commands") "executeCommand" [| str name |])
 let command_handler_json name f =
   call (ns "commands") "registerCommand"
     [| str name; Jv.callback ~arity:1 (fun arg -> f (Json_value.of_json arg); Jv.undefined) |]
