@@ -59,6 +59,16 @@ type hint = { page : int; x : float; y : float }
     tags, flat, and the contexts of macro calls. *)
 type page_tags = Xdv.page_tags = { runs : int array; contexts : int array }
 
+(** The entries of a file in the log, by where they read it (stretches). *)
+type file_entries = private {
+  entries : int Dynarray.t;  (** in order *)
+  offsets : int Dynarray.t;
+  versions_of : int Dynarray.t;
+  buckets : int Dynarray.t Dynarray.t;  (** by offset / 2048 in the text of their version *)
+  long : int Dynarray.t;  (** those that read more than 16 KB (whose end is known) *)
+  versions : int Js.Ints.t;  (** version → how many entries *)
+}
+
 (** The clock (read only outside). *)
 type t = private {
   resolve : Jstr.t -> Jstr.t;
@@ -74,7 +84,7 @@ type t = private {
   changes : (int * int * int) Dynarray.t;
   page_last : (page_tags * int) option Dynarray.t;
   (** by page: its last tag, while the page is the same (pages_of) *)
-  by_file : int Dynarray.t Dynarray.t;  (** by file: its entries of the log, in order *)
+  by_file : file_entries Dynarray.t;  (** by file: its entries of the log *)
   mutable indexed : int;  (** the entries in by_file *)
 }
 
