@@ -299,7 +299,12 @@ let check_page ?(ask = true) i : bool Fut.t =
         files in
     Fut.map (fun results ->
         let words = Array.of_list (List.map fst results) in
-        let complete = List.for_all snd results && lost = 0 in
+        (* (the bytes kept of a text changed since: words that may have
+           changed (barx made bar), checked again once the typing stops) *)
+        let stale = Js.Tbl.fold (fun _ s acc -> acc || match s with
+            | Some (Bytes _, version) -> version <> Tags.inf && version < !App.text_version
+            | _ -> false) texts false in
+        let complete = List.for_all snd results && lost = 0 && not stale in
         (* (the page still has those glyphs; with many glyphs of text edited
            since the bytes kept, the marks before are kept until checked) *)
         if active () && (match Page_index.glyphs_now index i with Some g -> g == glyphs | None -> false)

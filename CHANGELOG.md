@@ -7,6 +7,27 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A misspelled word corrected stayed underlined on the pages.** In a
+  file with any non-ASCII character, "barx" typed then made "bar" kept
+  its squiggle: the page, drawn again at each key, is checked at once
+  with the bytes of the file read before (not encoded again at each key:
+  30 MB for a book), where the word was still "barx", and counted as
+  checked, so the check with the text now never came. A page checked
+  with bytes older than the text is checked again once the typing stops.
+  Test: `tests/ab/spellingbackspace.mjs`.
+- **The main thread busy in a long document while it compiled.** Deep in
+  the Stacks project (line 305000 of one 30 MB file), after an edit the
+  main thread was blocked nearly all the time (24 s of long tasks in 30
+  s): marking the cursor on the pages counted the lines of the file from
+  its start, and went through all the entries of the clock of the file
+  (217000: its macros read again from their definitions), several times
+  at each update. Everything waited behind it: the spelling marks, the
+  clicks, the scrolling. The starts of the lines of a text counted once
+  (Tags.line_start), the entries of a file indexed by the bytes they read
+  (Tags.stretches: buckets of 2 KB, the few that read more apart): idle
+  66% of the time now, 0.5 s of long tasks in 30 s. Test:
+  `tests/ab/bookspelling.mjs` (the book; PROFILE=1, PROFILE=typing).
+
 - **Old versions of the pages flickered while typing.** Typing near the
   top or the bottom of a page, the page before or after it (or the page
   itself) showed an older version for a moment, sometimes one from many
