@@ -11,6 +11,10 @@
 (** A \label{NAME} of a source (line from 1) *)
 type label = { label : Jstr.t; file : Jstr.t; line : int }
 
+val when_idle : (string -> (unit -> unit) -> unit) ref
+(** [!when_idle key f]: f once the typing stops (App_outline.when_idle): the
+    uses of the commands of the document counted again then. *)
+
 val tex_completion :
   ask:(Engine_messages.Page.question -> Jstr.t list option Fut.t) -> path:(unit -> Jstr.t option) -> labels:(unit -> label list) ->
   files:(unit -> string array Fut.t) -> Cm.Completion.context -> Cm.Completion.result option Fut.or_error

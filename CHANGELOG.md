@@ -7,6 +7,18 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Typing in a long document.** Each key did work proportional to the
+  whole file (30 MB for the Stacks project): the byte offsets of the
+  patch and of the overlay counted from the start of the text, the
+  overlay encoded each version whole, the bytes of the tags encoded the
+  text again, the starts of its lines counted again, the log and the
+  terminal decoded at each update, the uses of the commands counted for
+  completion. Offsets by the tree of CodeMirror's text (the bytes of its
+  nodes kept), the bytes patched (spliced) with the line starts before the
+  edit kept, the outputs and the counting once the typing stops. At page
+  3000 of the book: long tasks while typing 0.4 s for 10 keys (3.4 s), the
+  main thread idle 63% of the time (none).
+
 - **A misspelled word corrected stayed underlined on the pages.** In a
   file with any non-ASCII character, "barx" typed then made "bar" kept
   its squiggle: the page, drawn again at each key, is checked at once

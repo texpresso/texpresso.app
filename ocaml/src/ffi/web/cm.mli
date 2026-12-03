@@ -365,6 +365,21 @@ module Text_chunks : sig
   (** [iter text f]: [f chunk] for the chunks of the text in order
       ([text.iter()]: the lines, their breaks apart), while it gives
       true. *)
+
+  val utf8_length : Text.t -> int
+  (** The UTF-8 bytes of the text. By the tree of the text
+      ([text.children]), the bytes of each node kept (in a WeakMap): an edit
+      makes only the nodes over it, the others shared with the text before;
+      leaves too). *)
+
+  val utf8_offset : Text.t -> int -> int
+  (** [utf8_offset text pos]: the UTF-8 bytes of its first pos units (as
+      {!Utf.utf8_length} of the string; past the end: all), in the depth of
+      the tree, not the length of the text. *)
+
+  val byte_at : Text.t -> int -> int
+  (** [byte_at text off]: the byte off of its UTF-8 (-1 out of it), by the
+      tree, the bytes of each leaf kept (a WeakMap). *)
 end
 
 (** More of states and views. *)

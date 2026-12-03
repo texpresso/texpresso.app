@@ -64,7 +64,6 @@ type t = {
   justify : unit -> bool; (* whether a line edited keeps its width *)
   files : file Js.Tbl.t;
   records : record Js.Ints.t; (* page index → *)
-  texts : (Cm.Text.t, text) Weak_map.t; (* Text → text *)
   mutable shown : shown option; (* the override shown, as drawn *)
   mutable why : string; (* why the last edit is not shown (state) *)
   last : Xdv.result Js.Ints.t; (* page index → its layout drawn last, of the output *)
@@ -72,7 +71,7 @@ type t = {
 
 let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled ~justify =
   { preview; viewer; tags; path; doc; head; version_of; enabled; justify; files = Js.Tbl.create 16; records = Js.Ints.create 16;
-    texts = Weak_map.create (); shown = None; why = ""; last = Js.Ints.create 4 }
+    shown = None; why = ""; last = Js.Ints.create 4 }
 
 let file t path doc =
   match Js.Tbl.find_opt t.files path with
@@ -127,13 +126,19 @@ let changes_since t path doc =
    loaded yet) *)
 let font t (def : Fonts.def option) : font option = Option.bind def (Fonts.text_font t.viewer.fonts)
 
-let text t doc : text =
-  Weak_map.find_or_add t.texts doc (fun doc ->
-      let string = Cm.Text.to_string doc in
-      let tbytes = Js.encode string in
-      { string; tbytes; ascii = Brr.Tarray.length tbytes = Js.Str.length string })
+let text doc : text = { doc; ascii = Cm.Text_chunks.utf8_length doc = Cm.Text.length doc }
 
-let byte_offset x index = if x.ascii then index else Utf.utf8_length x.string index
+let byte_offset x index = if x.ascii then index else Cm.Text_chunks.utf8_offset x.doc index
+
+(* The units of a text, read in windows of it (near the edits) *)
+let unit_reader doc =
+  let len = Cm.Text.length doc and lo = ref 0 and s = ref Jstr.empty in
+  fun i ->
+    if i < !lo || i >= !lo + Jstr.length !s then begin
+      lo := Int.max 0 (i - 512);
+      s := Cm.Text.slice_string doc !lo (Int.min len (i + 512))
+    end;
+    Js.Str.code_at !s (i - !lo)
 
 (* The page index of the output drawn: its glyphs, with their places in the
    file of the editor (byte offsets in the text of its version) *)
@@ -169,12 +174,12 @@ let drawn ?source t index (page : Xdv.result) =
 (* How much the glyphs of a page are the characters of the text at their
    places (letters and digits): the fraction of them. Not all are (in math,
    the tags are those of the characters around) *)
-let agreement glyphs bytes =
+let agreement glyphs base =
   let checked = ref 0 and same = ref 0 in
   Array.iter (fun g ->
       if g.off >= 0 && checkable g.ch then begin
         incr checked;
-        if Js.byte bytes g.off = g.ch then incr same
+        if byte base g.off = g.ch then incr same
       end)
     glyphs;
   if !checked >= 8 then float !same /. float !checked else 0.
@@ -209,7 +214,7 @@ let rec make ?only t : shown option =
             match changes_since t path base with
             | Some changes when Cm.Changes.length changes = Cm.Text.length base
                                 (* (the version is that of the page) *)
-                                && agreement r.glyphs (text t base).tbytes >= min_agreement ->
+                                && agreement r.glyphs (text base) >= min_agreement ->
               (match edit t index r base changes now with
                | Not_here -> go rest
                | Override o -> Some o
@@ -227,10 +232,9 @@ let rec make ?only t : shown option =
 (* The page rec (of the text base) with changes (to the text now): the
    override, Cannot if it cannot be shown, Not_here if they are not on it *)
 and edit ?narrow t index record base_doc changes now =
-  let base = text t base_doc in
-  let str = base.string in
-  let len = Js.Str.length str in
-  let at i = Js.Str.code_at str i in
+  let base = text base_doc in
+  let len = Cm.Text.length base_doc in
+  let at = unit_reader base_doc in
   let offs = List.filter_map (fun g -> if g.off >= 0 then Some g.off else None) (Array.to_list record.glyphs) in
   if List.is_empty offs then Not_here
   else try
@@ -261,7 +265,7 @@ and edit ?narrow t index record base_doc changes now =
           (* (another page otherwise) *)
           p.na <- Cm.Changes.map_pos changes p.a (-1);
           p.nb <- Cm.Changes.map_pos changes p.b 1;
-          let old = Js.Str.slice str p.a p.b in
+          let old = Cm.Text.slice_string base_doc p.a p.b in
           let text = Cm.Text.slice_string now p.na p.nb in
           if Js.Str.length old > max_words || Js.Str.length text > max_words || has_special old || has_special text then raise (Cannot_edit "too long, or a special character (\\ { } $ ...)");
           if at (p.a - 1) = Char.code '\\' then raise (Cannot_edit "after a backslash");

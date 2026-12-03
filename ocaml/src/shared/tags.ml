@@ -39,11 +39,39 @@ let line_start data line =
     let t = Weak_map.find_or_add (Lazy.force lines) data (fun _ -> { starts = Dynarray.make 1 0; scanned = 0 }) in
     let n = Brr.Tarray.length data in
     while Dynarray.length t.starts < line && t.scanned < n do
-      if get data t.scanned = nl then Dynarray.add_last t.starts (t.scanned + 1);
-      t.scanned <- t.scanned + 1
+      match Uint8.index_of data nl ~from:t.scanned with
+      | -1 -> t.scanned <- n
+      | i -> Dynarray.add_last t.starts (i + 1); t.scanned <- i + 1
     done;
     if line <= Dynarray.length t.starts then Dynarray.get t.starts (line - 1) else n
   end
+
+let line_of data offset =
+  let n = Brr.Tarray.length data in
+  let offset = Int.max 0 (Int.min offset n) in
+  let t = Weak_map.find_or_add (Lazy.force lines) data (fun _ -> { starts = Dynarray.make 1 0; scanned = 0 }) in
+  while t.scanned <= offset && t.scanned < n do
+    match Uint8.index_of data nl ~from:t.scanned with
+    | -1 -> t.scanned <- n
+    | i -> Dynarray.add_last t.starts (i + 1); t.scanned <- i + 1
+  done;
+  (* (the last start at or before offset) *)
+  let lo = ref 0 and hi = ref (Dynarray.length t.starts - 1) in
+  while !lo < !hi do
+    let mid = (!lo + !hi + 1) / 2 in
+    if Dynarray.get t.starts mid <= offset then lo := mid else hi := mid - 1
+  done;
+  !lo + 1
+
+let spliced before now from =
+  match Weak_map.find_opt (Lazy.force lines) before with
+  | None -> ()
+  | Some b ->
+    let starts = Dynarray.create () and k = ref 0 in
+    while !k < Dynarray.length b.starts && Dynarray.get b.starts !k <= from do
+      Dynarray.add_last starts (Dynarray.get b.starts !k); incr k
+    done;
+    Weak_map.replace (Lazy.force lines) now { starts; scanned = Int.min b.scanned from }
 
 (* The characters of a line of a text (UTF-8 bytes) *)
 let line_chars data line : Jstr.t array =

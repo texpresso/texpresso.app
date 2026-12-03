@@ -289,6 +289,50 @@ module Text_chunks = struct
     let rec go () =
       if not (Jv.to_bool (Jv.get (Jv.call it "next" [||]) "done")) && f (Jv.to_jstr (Jv.get it "value")) then go () in
     go ()
+
+  (* The bytes of each node of the tree of texts (shared by the texts made
+     from it: an edit makes only the nodes over it) *)
+  let byte_lengths : (Jv.t, int) Weak_map.t Lazy.t = lazy (Weak_map.create ())
+  let rec utf8_length (d : Text.t) =
+    Weak_map.find_or_add (Lazy.force byte_lengths) d (fun _ ->
+        let c = Jv.get d "children" in
+        if Jv.is_null c then (let s = Text.to_string d in Utf.utf8_length s (Jstr.length s))
+        else begin
+          let n = Jv.Jarray.length c and b = ref 0 in
+          for i = 0 to n - 1 do b := !b + utf8_length (Jv.Jarray.get c i) done;
+          !b + n - 1
+        end)
+  let rec utf8_offset (d : Text.t) pos =
+    let c = Jv.get d "children" in
+    if Jv.is_null c then (let s = Text.to_string d in Utf.utf8_length s (Int.min pos (Jstr.length s)))
+    else begin
+      (* (the children: a line break between each two) *)
+      let n = Jv.Jarray.length c in
+      let rec go i off acc =
+        let ch = Jv.Jarray.get c i in
+        let len = Text.length ch in
+        if pos <= off + len || i = n - 1 then acc + utf8_offset ch (pos - off)
+        else go (i + 1) (off + len + 1) (acc + utf8_length ch + 1) in
+      go 0 0 0
+    end
+
+  let leaf_bytes : (Jv.t, Brr.Tarray.uint8) Weak_map.t Lazy.t = lazy (Weak_map.create ())
+  let rec byte_at (d : Text.t) off =
+    let c = Jv.get d "children" in
+    if off < 0 then -1
+    else if Jv.is_null c then begin
+      let b = Weak_map.find_or_add (Lazy.force leaf_bytes) d (fun d -> Js.encode (Text.to_string d)) in
+      if off < Brr.Tarray.length b then Js.byte b off else -1
+    end else begin
+      let n = Jv.Jarray.length c in
+      let rec go i off =
+        if i >= n then -1
+        else
+          let ch = Jv.Jarray.get c i in
+          let l = utf8_length ch in
+          if off < l then byte_at ch off else if off = l && i < n - 1 then 10 else go (i + 1) (off - l - 1) in
+      go 0 off
+    end
 end
 
 module Editing = struct

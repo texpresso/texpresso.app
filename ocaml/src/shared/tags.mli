@@ -143,6 +143,16 @@ val place_of_glyph : ?shown:(Jstr.t -> bool) -> t -> glyph -> (Jstr.t -> Brr.Tar
     call it was made in, a place that read the file of the outermost call
     (\input). file and offset of the tag in the clock (None, -1: unknown);
     at, its place when the file is one of the project. *)
+val line_of : Brr.Tarray.uint8 -> int -> int
+(** [line_of data offset]: the line (from 1) of the byte offset of the text
+    data (by the starts of its lines, counted once by text) *)
+
+val spliced : Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> int -> unit
+(** [spliced before now from]: the text now is before with bytes from
+    offset from on changed (a patch): the starts of its lines before from,
+    counted in before, kept for now (counted once by text: a line of a book
+    asked after each key) *)
+
 val place_at : Jstr.t -> Brr.Tarray.uint8 -> int -> place option
 (** [place_at file data offset]: the place of a byte offset in the text
     data of file (None: offset < 0) *)
