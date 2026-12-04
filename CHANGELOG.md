@@ -28,6 +28,24 @@ wrong or new, and its consequences. Known problems are in
   output), not dropped at each output. Design: `ocaml/VERSIONS.md`.
   Test: `tests/ab/latermap.mjs` (the page of the cursor found after a
   rollback, a click on a page before it goes to its paragraph).
+- **No copy of the output per rollback.** Each page of the DVI keeps a
+  copy of its bytes (and each form of its own), the pages are a
+  persistent vector (`Xdv.Pages`): a document is a snapshot, the outputs
+  before a rollback keep their documents (`Render.earlier`), not buffers
+  as long as the output. The output is a buffer written in place
+  (`Output`: no snapshots, no older buffers kept from a rescan point): a
+  rollback no longer allocates a buffer the size of the DVI. Test:
+  `tests/ab/formpages.mjs`.
+- **The PDF objects over a rollback.** The objects of the specials
+  (`pdf:obj`, `pdf:put`, forms, images) are persistent values; the
+  objects of a run, its page resources, its open forms and the font table
+  are kept at the end of each page, and a rollback restores those of the
+  page the scan resumes after (O(1): the logs of the font definitions and
+  of the store specials, replayed at each rollback, are gone). The pages
+  are drawn with the latest value of each object, made by any run, kept
+  over a rollback (`Pdfobj.store`): pgf's resources, filled at the end of
+  a document, stay for the pages before while the run gets there again;
+  the numbers of the names stay the same. Test: `tests/ab/pdfstore.mjs`.
 
 ## 2026-12-03: release-0.5
 

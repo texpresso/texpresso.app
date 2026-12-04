@@ -410,38 +410,35 @@ module Pages = Pvec.Make (struct
     let summary _ _ = max_int
   end)
 
+module Ids = Map.Make (Int)
+
 type doc = {
   version : int; num : float; den : float; mag : float;
-  pages : Pages.snap; fonts : Fonts.def Js.Ints.t; store : Pdfobj.store; complete : bool;
+  pages : Pages.snap; fonts : Fonts.def Ids.t; store : Pdfobj.store; complete : bool;
 }
 
 type header = { hversion : int; hnum : float; hden : float; hmag : float; hend : int }
 
-(* The state after a page *)
-type scan_state = { scolors : Color.t; ssize : size; sfont : int; sforms : int; slink : string option }
+(* The state after a page: the fonts defined and the objects of the run
+   (persistent: shared with the pages after) *)
+type scan_state = { scolors : Color.t; ssize : size; sfont : int; slink : string option;
+                    sfonts : Fonts.def Ids.t; srun : Pdfobj.run }
 
-(* (lform: the bytes of the form it ends, once copied) *)
-type logged_special = { lpos : int; text : string; lstart : int; lend : int; lfont : int;
-                        mutable lform : bytes option }
-
-let empty_bytes = Brr.Tarray.create Brr.Tarray.Uint8 0
+type page_special = { text : string; lstart : int; lend : int; lfont : int }
 
 (* Incremental scan of a growing (and sometimes rolled back) XDV file, after
    texpresso's incdvi: the pages, font definitions and PDF objects found so
    far are kept, and an update rescans only from the last page not affected
-   by the change. Font definitions and store specials are logged with their
-   offsets, so that the fonts and the store can be rebuilt without
-   rescanning the pages when a change drops some of them. The store specials
-   of a page are applied at its EOP: a page being written does not touch the
+   by the change, with the fonts and the objects of the run at its end
+   (persistent: a rollback restores them, O(1)). The store specials of a
+   page are applied at its EOP: a page being written does not touch the
    store. *)
 type scanner = {
   mutable bytes : bytes;
   mutable header : header option;
   mutable pages : Pages.t;
   mutable states : scan_state Dynarray.t;
-  mutable font_log : (int * Fonts.def) Dynarray.t;
-  mutable store_log : logged_special Dynarray.t;
-  mutable fonts : Fonts.def Js.Ints.t;
+  mutable fonts : Fonts.def Ids.t;
   mutable store : Pdfobj.store;
   mutable complete : bool;
 }
@@ -449,34 +446,12 @@ type scanner = {
 let reset s =
   s.bytes <- Brr.Tarray.create Brr.Tarray.Uint8 0; s.header <- None;
   s.pages <- Pages.create (); s.states <- Dynarray.create ();
-  s.font_log <- Dynarray.create (); s.store_log <- Dynarray.create ();
-  s.fonts <- Js.Ints.create 64; s.store <- Pdfobj.create (); s.complete <- false
+  s.fonts <- Ids.empty; s.store <- Pdfobj.create (); s.complete <- false
 
 let create_scanner () =
   let s = { bytes = Brr.Tarray.create Brr.Tarray.Uint8 0; header = None; pages = Pages.create ();
-            states = Dynarray.create (); font_log = Dynarray.create (); store_log = Dynarray.create ();
-            fonts = Js.Ints.create 64; store = Pdfobj.create (); complete = false } in
+            states = Dynarray.create (); fonts = Ids.empty; store = Pdfobj.create (); complete = false } in
   s
-
-(* Forget the definitions made at or after offset pos *)
-let rewind s pos =
-  let drop log key =
-    let n = ref (Dynarray.length log) in
-    while !n > 0 && key (Dynarray.get log (!n - 1)) >= pos do decr n done;
-    if !n = Dynarray.length log then false else (Dynarray.truncate log !n; true) in
-  if drop s.font_log fst then begin
-    s.fonts <- Js.Ints.create 64;
-    Dynarray.iter (fun (_, (def : Fonts.def)) ->
-        Js.Ints.replace s.fonts (match def with Tfm d -> d.id | Native d -> d.id) def) s.font_log
-  end;
-  if drop s.store_log (fun e -> e.lpos) then begin
-    s.store <- Pdfobj.create ();
-    Dynarray.iter (fun e ->
-        store_special s.store e.text e.lstart e.lend e.lfont
-          ~form_bytes:(fun _ _ -> Option.value e.lform ~default:empty_bytes))
-      s.store_log;
-    s.store.forms <- []
-  end
 
 let def_id : Fonts.def -> int = function Tfm d -> d.id | Native d -> d.id
 
@@ -485,9 +460,7 @@ let ann_start = Js.re "^(beginann|bannot|bann)$" and ann_end = Js.re "^(endann|e
 let scan s pos state =
   let bytes = s.bytes in
   let r = reader bytes in
-  let on_font_def def =
-    Dynarray.add_last s.font_log (r.pos, def);
-    Js.Ints.replace s.fonts (def_id def) def in
+  let on_font_def def = s.fonts <- Ids.add (def_id def) def s.fonts in
   (match s.header with
    | None ->
      if u8 r <> pre then raise (Error "not a DVI file");
@@ -567,7 +540,7 @@ let scan s pos state =
                 | Some ps -> page_size := ps; size := ps
                 | None ->
                   if Option.is_some (pdf_keyword text) then
-                    Dynarray.add_last specials { lpos = pos; text; lstart = pos; lend = r.pos; lfont = !font; lform = None }
+                    Dynarray.add_last specials { text; lstart = pos; lend = r.pos; lfont = !font }
             end else skip r len;
             body ()
           end
@@ -583,20 +556,18 @@ let scan s pos state =
           else if Js.test ann_end jkw then link := None;
           if kw = "dest" || kw = "destination" then
             (match dest_name args with Some name -> dests := name :: !dests | None -> ())
-          else begin
+          else
             (* (the bytes of a form: after the page the scan resumes from, see kept) *)
             store_special s.store e.text e.lstart e.lend e.lfont
-              ~form_bytes:(fun a b -> let f = Brr.Tarray.slice ~start:a ~stop:b bytes in e.lform <- Some f; f);
-            Dynarray.add_last s.store_log e
-          end)
+              ~form_bytes:(fun a b -> Brr.Tarray.slice ~start:a ~stop:b bytes))
         specials;
       let leaf, j = Pages.slot s.pages in
       leaf.(j) <- { start; end_ = r.pos; counts; colors = page_colors; size = !page_size;
                                   dests = List.rev !dests; link = page_link;
                                   tags = { runs = Array.sub !runs 0 !n_runs; contexts = Dynarray.to_array contexts };
                                   data = Brr.Tarray.slice ~start ~stop:r.pos bytes; base = start };
-      Dynarray.add_last s.states { scolors = Color.clone colors; ssize = !size; sfont = !font;
-                                   sforms = List.length s.store.forms; slink = !link };
+      Dynarray.add_last s.states { scolors = Color.clone colors; ssize = !size; sfont = !font; slink = !link;
+                                   sfonts = s.fonts; srun = Pdfobj.run s.store };
       pages ()
     end in
   pages ()
@@ -612,7 +583,7 @@ let set_page (doc : doc) i p = { doc with pages = Pages.set doc.pages i (fun lea
 let kept s changed_from =
   let k = ref (Pages.length s.pages) in
   while !k > 0 && (live_page s (!k - 1)).end_ > changed_from do decr k done;
-  while !k > 0 && (Dynarray.get s.states (!k - 1)).sforms <> 0 do decr k done;
+  while !k > 0 && Pdfobj.open_forms (Dynarray.get s.states (!k - 1)).srun <> 0 do decr k done;
   !k
 
 let update ?changed_from s bytes =
@@ -628,13 +599,16 @@ let update ?changed_from s bytes =
   Pages.truncate s.pages k; Dynarray.truncate s.states k;
   let resume = if k > 0 then (live_page s (k - 1)).end_
     else match s.header with Some h -> h.hend | None -> 0 in
-  rewind s resume;
+  let state = if k > 0 then Some (Dynarray.get s.states (k - 1)) else None in
+  (match state with
+   | Some st -> s.fonts <- st.sfonts; Pdfobj.restore s.store st.srun
+   | None -> s.fonts <- Ids.empty; Pdfobj.restore s.store Pdfobj.empty_run);
   (try
-     scan s resume (if k > 0 then Some (Dynarray.get s.states (k - 1)) else None);
+     scan s resume state;
      s.complete <- true
    with Truncated -> ());
   (* Forms not terminated in the available part of the document *)
-  s.store.forms <- [];
+  Pdfobj.drop_forms s.store;
   let version, num, den, mag = match s.header with
     | Some h -> h.hversion, h.hnum, h.hden, h.hmag
     | None -> 0, 25400000., 473628672., 1000. in
@@ -1137,7 +1111,7 @@ and pdf it st op args _start _end =
     (match Pdfobj.parse_name dc.store args with
      | None -> raise (Error "pdf:uxobj: expecting a name")
      | Some (num, rest) ->
-       match Pdfobj.Objects.find_opt dc.store.objects num with
+       match Pdfobj.find dc.store num with
        | v when (match v with None -> true | Some v -> not (Pdfobj.truthy v)) ->
          let first = (Js.split space_re (Jstr.trim (Js.of_bytes args))).(0) in
          warn_once (Printf.sprintf "pdf:uxobj: undefined object %s" (Jstr.to_string first))
@@ -1204,7 +1178,7 @@ let rec run ?src it st start end_ =
     let width = char_width it st.font code in
     tag_char it st width code pos r.pos;
     if move then g.h <- g.h +. width in
-  let font id = Js.Ints.find_opt fonts id in
+  let font id = Ids.find_opt id fonts in
   let stop = ref false in
   while not !stop && r.pos < end_ do
     let pos = r.pos in
@@ -1260,7 +1234,7 @@ let rec run ?src it st start end_ =
 
 and replay it sub (form : Pdfobj.dvi) =
   if Brr.Tarray.length form.fbytes = form.end_ - form.start then begin
-    ignore (dvi_state ?font:(Js.Ints.find_opt it.doc.fonts form.font) sub);
+    ignore (dvi_state ?font:(Ids.find_opt form.font it.doc.fonts) sub);
     it.replaying <- it.replaying + 1;
     Fun.protect (fun () -> run ~src:(form.fbytes, form.start) it sub form.start form.end_)
       ~finally:(fun () -> it.replaying <- it.replaying - 1)

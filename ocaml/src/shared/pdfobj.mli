@@ -16,9 +16,10 @@ type ref_key = Num_ref of int | Text_ref of string
 
 val equal_ref_key : ref_key -> ref_key -> bool
 
-(** Tables of references, and of object numbers. *)
+(** Tables of references; maps of names and of numbers. *)
 module Refs : Hashtbl.S with type key = ref_key
-module Objects : Hashtbl.S with type key = int option
+module Smap : Map.S with type key = string
+module Imap : Map.S with type key = int
 
 type value =
   | Num of float
@@ -26,21 +27,23 @@ type value =
   | Null
   | Name of string
   | Str of string                 (** bytes *)
-  | Array of value Dynarray.t     (** (pdf:put appends to arrays) *)
+  | Array of value array          (** (never changed: pdf:put makes a new one) *)
   | Dict of dict
   | Ref of ref_key
   | Op of string                  (** keywords *)
   | Dict_end | Array_end          (** (">>", "]" where a value was expected) *)
 
 (** A dictionary: entries in the order they were made (a Map of
-    JavaScript), and for streams, images and forms what else they have. *)
-and dict = {
-  entries : (value * int) Js.Strings.t;        (** key → value, rank in order *)
-  order : string Dynarray.t;                   (** keys by rank (stale ranks skipped) *)
-  mutable stream : string option;
-  mutable file : string option;     (** pdf:image: the file (UTF-8) *)
-  mutable xf : xform option;        (** pdf:image: its dimensions *)
-  mutable dvi : dvi option;         (** pdf:bxobj: the form as DVI *)
+    JavaScript), and for streams, images and forms what else they have.
+    Persistent: a change makes a new one. *)
+and dict = private {
+  entries : (value * int) Smap.t;   (** key → value, rank in order *)
+  order : string Imap.t;            (** rank → key *)
+  next : int;                       (** the rank of the next key *)
+  stream : string option;
+  file : string option;     (** pdf:image: the file (UTF-8) *)
+  xf : xform option;        (** pdf:image: its dimensions *)
+  dvi : dvi option;         (** pdf:bxobj: the form as DVI *)
 }
 
 (** Dimensions and transformations of dvipdfmx specials (parse_xform_or_dim,
@@ -60,8 +63,7 @@ val equal_dvi : dvi -> dvi -> bool
 
 val get : dict -> string -> value option
 
-(** The entries in order (as a Map's iterator: those set during the
-    iteration come too). *)
+(** The entries in order. *)
 val iter : (string -> value -> unit) -> dict -> unit
 
 val entries : dict -> (string * value) list
@@ -88,27 +90,64 @@ val parse_content :
 (** A form being recorded (pdf:bxobj ... pdf:exobj). *)
 type form = { num : int option; dict : dict; start : int; font : int }
 
-(** The objects of a document, and the specials that define them. Object
-    numbers: None for the undefined of JavaScript (@resources named as an
-    object). *)
-type store = {
+(** The objects of a run, persistent: what its specials made, each special
+    applied once, to the values of this run (pdf:put merges into the value
+    of this run, never twice, never into that of a branch given up). The
+    scanner keeps the run at the end of each page; a rollback restores
+    that of the page it resumes after (xdv.ml). *)
+type run
+
+val empty_run : run
+
+(** The forms being recorded at the end of a run. *)
+val open_forms : run -> int
+
+(** The store of a document: the run now, and the references, never rolled
+    back: the numbers of the names (a name keeps its number across runs),
+    the latest value of each object, made by any run, and the latest page
+    resources. The pages are drawn with those: an object defined or filled
+    later in the document (pgf's resources) is there for the pages before,
+    and stays over a rollback until the run makes it again. *)
+type store = private {
   names : int Js.Strings.t;                  (** @name → object number *)
-  objects : value Objects.t;                 (** object number → value *)
   mutable count : int;
-  page_resources : dict;
+  latest : value Js.Ints.t;                  (** object number (-1: None) → latest value *)
+  mutable latest_resources : dict;
+  mutable run : run;
   mutable missing : unit Refs.t option;
     (** the objects referred to but not defined yet, while a page is drawn
         (to draw it again once they are) *)
-  mutable forms : form list;  (** being recorded, the last first *)
 }
 
 val create : unit -> store
 
+(** The run now; restore: after a rollback; drop_forms: the forms not
+    ended in the output read. *)
+val run : store -> run
+val restore : store -> run -> unit
+val drop_forms : store -> unit
+
+(** The latest value of an object. *)
+val find : store -> int option -> value option
+
+(** [defined store n]: whether object n has a value (a reference noted
+    missing then defined: the page drawn again). *)
+val defined : store -> int -> bool
+
+(** The latest page resources (pdf:put @resources). *)
+val page_resources : store -> dict
+
+(** [set_missing store table]: the references not defined noted in table
+    (None: not noted). *)
+val set_missing : store -> unit Refs.t option -> unit
+
 (** [ref_ store name]: store.ref(name): a reference (a new object number
-    for a new name), or the current resources. *)
+    for a new name), or the resources (of the form being recorded, or the
+    latest of the pages). *)
 val ref_ : store -> string -> value
 
-(** A value, references followed (8 at most); Null for none. *)
+(** A value, references followed (8 at most) to their latest values; Null
+    for none. *)
 val resolve : store -> value option -> value
 
 (** [get_entry store dict key]: a resolved dictionary entry. *)

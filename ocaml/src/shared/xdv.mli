@@ -43,12 +43,18 @@ type page = {
     documents of the scanner share the pages they have in common. *)
 module Pages : Pvec.S with type leaf = page array
 
+(** Maps by id (the font table). *)
+module Ids : Map.S with type key = int
+
 (** The document scanned so far: the preamble (version 0 and default
     units when not seen yet), the pages complete, the fonts defined (by
-    id), the PDF objects of the specials; complete: up to the postamble. *)
+    id, at the end of its pages: persistent, those of the documents before
+    a rollback stay), the PDF objects of the specials (the store, shared
+    by the documents of a scanner: drawn with the latest values);
+    complete: up to the postamble. *)
 type doc = {
   version : int; num : float; den : float; mag : float;
-  pages : Pages.snap; fonts : Fonts.def Js.Ints.t; store : Pdfobj.store; complete : bool;
+  pages : Pages.snap; fonts : Fonts.def Ids.t; store : Pdfobj.store; complete : bool;
 }
 
 val page_count : doc -> int
