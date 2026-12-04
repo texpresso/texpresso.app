@@ -228,7 +228,7 @@ let setup () =
   page_colors ();
   let editor_state () = Cm.View.state (editor ()) in
   let overlay = Overlay.create preview viewer
-      ~tags:(fun () -> if App_tags.show_cursor () then App_index.tag_index () else None)
+      ~tags:(fun i -> if App_tags.show_cursor () then App_index.tags_of i else None)
       ~path:open_path
       ~doc:(fun () ->
           if Option.is_none (open_path ()) || El.prop El.Prop.hidden (el "source") then None

@@ -55,7 +55,7 @@ type shown = { override : Preview.override; mutable layout : Xdv.result option; 
 type t = {
   preview : Preview.t;
   viewer : Render.viewer;
-  tags : unit -> Tags.t option;
+  tags : int -> Tags.t option; (* the view of the clock log of a page shown *)
   path : unit -> Jstr.t option; (* the file in the editor *)
   doc : unit -> Cm.Text.t option; (* its text *)
   head : unit -> int; (* the place of the caret *)
@@ -148,7 +148,7 @@ let drawn ?source t index (page : Xdv.result) =
   let source_bytes, source_doc = match source with
     | Some s -> s
     | None -> t.viewer.bytes, t.viewer.doc in
-  match t.tags (), t.path (), t.version_of source_bytes with
+  match t.tags index, t.path (), t.version_of source_bytes with
   | Some tags, Some path, Some version when not (Tags.empty tags) ->
     let glyphs = ref [] and n = ref 0 in
     Array.iter (fun (g : Xdv.tagged) ->

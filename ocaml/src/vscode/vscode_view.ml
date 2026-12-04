@@ -56,8 +56,15 @@ let project_file name =
 let dvi = Output.create ()
 let log = Output.create ~separator:10 ()
 let diag = Output.create ~separator:0 ()
-let clock_out = Output.create () and files_out = Output.create () and calls_out = Output.create ()
-let channels = [ 0, dvi; 1, log; 4, diag; 5, clock_out; 6, files_out; 7, calls_out ]
+let progress_out = Output.create ()
+let progress () =
+  let d = Output.data progress_out in
+  if Tarray.length d < 4 then None
+  else Some (Js.byte d 0 lor (Js.byte d 1 lsl 8) lor (Js.byte d 2 lsl 16) lor (Js.byte d 3 lsl 24))
+let channels = [ 0, dvi; 1, log; 4, diag; 8, progress_out ]
+(* (the clock: the tags) *)
+let clock_log = Clock_log.create ()
+let clock_channels = [ 5, Clock_log.write_clock; 6, Clock_log.write_files; 7, Clock_log.write_calls ]
 
 (* The editor of VS Code, as the extension says it is: its selection
    marked on the pages, and what is made from them asked of it *)
@@ -145,8 +152,8 @@ let start ~main ~engine ~bundle ~app =
     | None -> Prefetch.get bundle_files name in
   let viewer = Render.create load in
   let pages = Option.get (Document.find_el_by_id G.document (Jstr.v "pages")) in
-  let index = Page_index.create ~viewer:(fun () -> viewer) ~text_of:source ~clock:clock_out ~files:files_out ~calls:calls_out () in
-  Page_index.set_tags index (Tags.create ~resolve:project_file ());
+  Clock_log.set_resolve clock_log project_file;
+  let index = Page_index.create ~viewer:(fun () -> viewer) ~text_of:source ~log:clock_log ~progress () in
   (* The bar of the pages, above them *)
   let bar_els, bar = Page_bar.make () in
   El.insert_siblings `Before pages [ El.div ~at:[ At.class' (Jstr.v "bar") ] bar_els ];
@@ -217,12 +224,18 @@ let start ~main ~engine ~bundle ~app =
   let heard (said : W.said) =
     match said, !worker with
     | Output { channel; offset; data }, _ ->
-      (match List.find_map (fun (c, o) -> if Int.equal c channel then Some o else None) channels with
-       | Some output ->
-         Output.write output offset data;
-         if output == clock_out then stale := false;
-         if output == dvi then draw ()
-       | None -> ())
+      (match List.assoc_opt channel clock_channels with
+       | Some write ->
+         (* (a rollback: see Page_index.before_rollback) *)
+         if channel = 5 && Tarray.byte_length data = 0 then Page_index.before_rollback index;
+         write clock_log offset data;
+         if channel = 5 then stale := false
+       | None ->
+         match List.assoc_opt channel channels with
+         | Some output ->
+           Output.write output offset data;
+           if output == dvi then draw ()
+         | None -> ())
     | Ready, Some w ->
       status (if engine = "luatex" then "engine ready: LuaLaTeX" else "engine ready: XeLaTeX");
       W.converge w !passes_on;

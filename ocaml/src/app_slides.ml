@@ -36,7 +36,8 @@ let slide_of_cursor () =
   let list = Beamer.frames (doc_text ()) in
   let frame = List.find_opt (fun (f : Beamer.frame) -> line >= f.from && line <= f.to_) list in
   let path = open_path () in
-  let pages_showing path l0 l1 = match path with Some p -> App_index.pages_showing p l0 l1 | None -> [] in
+  (* (the slides of a frame are contiguous: those next to the slide nearest) *)
+  let pages_showing path l0 l1 = match path with Some p -> App_index.pages_around p l0 l1 | None -> [] in
   let pages_of (f : Beamer.frame) = pages_showing path f.from f.to_ in
   let last l = match List.rev l with x :: _ -> Some x | [] -> None in
   let current = current () in

@@ -48,8 +48,9 @@ type rect = { x0 : float; x1 : float; y0 : float; y1 : float }
     or not (after the nearest one placed), and the glyph it is before. *)
 type caret = { page : int; rects : rect list; exact : bool; g : glyph option }
 
-(** A page and its glyphs. *)
-type page = { index : int; glyphs : glyph array }
+(** A page, its glyphs, and the entries of the log it refers to
+    ({!page_entries}). *)
+type page = { index : int; glyphs : glyph array; entries : int array }
 
 (** A point of a page (bp): of the glyphs as near a place, the one nearest
     it (where the caret was, or a click). *)
@@ -59,34 +60,25 @@ type hint = { page : int; x : float; y : float }
     tags, flat, and the contexts of macro calls. *)
 type page_tags = Xdv.page_tags = { runs : int array; contexts : int array }
 
-(** The entries of a file in the log, by where they read it (stretches). *)
-type file_entries = private {
-  entries : int Dynarray.t;  (** in order *)
-  offsets : int Dynarray.t;
-  versions_of : int Dynarray.t;
-  buckets : int Dynarray.t Dynarray.t;  (** by offset / 2048 in the text of their version *)
-  long : int Dynarray.t;  (** those that read more than 16 KB (whose end is known) *)
-  versions : int Js.Ints.t;  (** version → how many entries *)
-}
-
-(** The clock (read only outside). *)
+(** A view of the clock log: a snapshot of it (clock_log.ml), which never
+    changes. *)
 type t = private {
+  entries : Clock_log.Entries.snap;
+  calls : Clock_log.Calls.snap;
+  n_log : int;  (** the entries *)
+  n_calls : int;
+  files : Jstr.t array;  (** by serial, resolved *)
   resolve : Jstr.t -> Jstr.t;
   edits : Edits.t option;
-  mutable clock : Brr.Tarray.uint8;  (** the log: entries of 20 bytes, read when used ({!entry}) *)
-  mutable n_log : int;
-  oldest : int Dynarray.t;
-  mutable files : Jstr.t array;  (** by serial *)
-  mutable call_bytes : Brr.Tarray.uint8;  (** the calls: 8 bytes each ({!call}) *)
-  mutable n_calls : int;
-  mutable end_ : int;  (** the end of the clock: past the last entry, unknown (inf) *)
-  mutable serial : int;  (** the updates that changed the log or the calls *)
-  changes : (int * int * int) Dynarray.t;
-  page_last : (page_tags * int) option Dynarray.t;
-  (** by page: its last tag, while the page is the same (pages_of) *)
-  by_file : file_entries Dynarray.t;  (** by file: its entries of the log *)
-  mutable indexed : int;  (** the entries in by_file *)
+  log : Clock_log.t;  (** the log it is a view of *)
+  serial : int;  (** that of the log then *)
 }
+
+val of_log : Clock_log.t -> t
+(** The log as it is: O(1) *)
+
+val oldest : t -> int
+(** The oldest version of the texts its entries were read in *)
 
 (** The entry i of the log (of n_log) *)
 val entry : t -> int -> entry
@@ -95,20 +87,9 @@ val entry : t -> int -> entry
 val call : t -> int -> call
 
 (** [changed_since t serial]: the first entry of the log and the first
-    call changed (read again, or added) by the updates after serial
-    (max_int: none). *)
+    call changed (written again, or added) since serial (max_int: none),
+    in the log of the view. *)
 val changed_since : t -> int -> int * int
-
-(** [create ?resolve ?edits ()]: resolve name, the path of a file of the
-    clock; edits, those of the texts sent, to move the places read before. *)
-val create : ?resolve:(Jstr.t -> Jstr.t) -> ?edits:Edits.t -> unit -> t
-
-(** [update t clock files calls]: the bytes of the channels; clock_from,
-    files_from, calls_from: the first offset of each that changed since the
-    last update (default 0: all), the entries before it kept. *)
-val update :
-  ?clock_from:int -> ?files_from:int -> ?calls_from:int ->
-  t -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> Brr.Tarray.uint8 -> unit
 
 (** No entry. *)
 val empty : t -> bool
@@ -116,7 +97,7 @@ val empty : t -> bool
 (** The entry of the log for a tag (-1: before the first). *)
 val entry_of : t -> int -> int
 
-(** The end of the entry i: the clock of the next one, or end_. *)
+(** The end of the entry i: the clock of the next one, or inf. *)
 val entry_end : t -> int -> int
 
 (** The file of an entry, or None (undefined). *)
@@ -178,18 +159,30 @@ val source_at :
 val caret :
   ?hint:hint -> t -> page list -> Jstr.t -> int -> int -> (Jstr.t -> Source_text.t option) -> caret option
 
-(** [pages_of t pages file line0 line1 text_of]: the indices of the pages
-    (of the scanner) showing lines line0 to line1 of file: those with a tag
-    of them, or a macro call made in them. *)
-val page_near :
-  t -> page_tags option array -> Jstr.t -> int -> int -> (Jstr.t -> Source_text.t option) -> int option
-(** The page showing line of file nearest to current (as pages_of) *)
+(** {1 The pages of a place} *)
 
-val pages_of :
-  t -> page_tags option array -> Jstr.t -> int -> int -> (Jstr.t -> Source_text.t option) -> int list
+val page_entries : t -> page_tags -> int array
+(** The entries of the log a page refers to, sorted: those of its runs of
+    tags, and of the macro calls its glyphs were made in, outwards *)
 
-(** [range_rects t glyphs file line0 column0 line1 column1 text_of]: the
-    rectangles of the glyphs of a page from line0, column0 to line1,
-    column1 of file, consecutive ones on a line merged. *)
+val union_entries : int array list -> int array
+
+(** What a page shows of the files of the project: by file and version of
+    its text, the ranges [lo, hi) of bytes read for its glyphs and the bytes
+    of the macro calls they were made in, sorted, merged (flat). *)
+type summary = (Jstr.t * int * Js.ints) list
+
+val summarize : t -> page_tags -> (Jstr.t -> bool) -> summary
+(** [summarize t page project]: of the files that project accepts *)
+
+val summary_shows : summary -> Jstr.t -> back:(int -> int -> int -> int * int) -> int -> int -> bool
+(** [summary_shows s file ~back p0 p1]: whether s has bytes of [p0, p1) of
+    file (a point if p0 = p1), offsets in the text now; [back version p0 p1]
+    the offsets in the text of a version (inf: gone) *)
+
+(** [range_rects t entries glyphs file line0 column0 line1 column1 text_of]:
+    the rectangles of the glyphs of a page (its entries: {!page_entries})
+    from line0, column0 to line1, column1 of file, consecutive ones on a
+    line merged. *)
 val range_rects :
-  t -> glyph array -> Jstr.t -> int -> int -> int -> int -> (Jstr.t -> Source_text.t option) -> rect list
+  t -> int array -> glyph array -> Jstr.t -> int -> int -> int -> int -> (Jstr.t -> Source_text.t option) -> rect list

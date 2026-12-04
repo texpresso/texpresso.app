@@ -189,7 +189,7 @@ let page_image index width region : Assist_tools.image Fut.or_error =
   ok { Assist_tools.media_type = v "image/png"; data = Jstr.slice ~start:(Js.index_of url (v ",") + 1) url }
 
 let source_at index x y =
-  match App_index.tag_index () with
+  match App_index.tags_of index with
   | None -> ok `No_tags
   | Some tags ->
     Fut.map (fun glyphs ->
@@ -203,7 +203,7 @@ let source_at index x y =
 let places_of path line =
   match App_index.tag_index () with
   | None -> ok None
-  | Some tags ->
+  | Some _ ->
     let line = J.as_int line and path = J.as_jstr path in
     let text = Project.decode_text (match App_index.text_of path with
         | Some b -> b | None -> Tarray.create Tarray.Uint8 0) in
@@ -213,9 +213,11 @@ let places_of path line =
     let rec go acc = function
       | [] -> ok (Some (List.rev acc))
       | page :: rest ->
-        Fut.bind (App_index.page_glyphs page) (fun glyphs ->
-            let rects = List.map (fun (r : Tags.rect) -> { Assist_tools.x0 = r.x0; y0 = r.y0; x1 = r.x1; y1 = r.y1 })
-                (Tags.range_rects tags glyphs path line 0 line length App_index.source) in
+        Fut.bind (App_index.page_glyphs page) (fun _ ->
+            let rects = match App_index.tags_of page, App_index.page page with
+              | Some tags, Some p -> Tags.range_rects tags p.entries p.glyphs path line 0 line length App_index.source
+              | _ -> [] in
+            let rects = List.map (fun (r : Tags.rect) -> { Assist_tools.x0 = r.x0; y0 = r.y0; x1 = r.x1; y1 = r.y1 }) rects in
             go ((page, rects) :: acc) rest) in
     go [] (App_index.pages_showing path line line)
 

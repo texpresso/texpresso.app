@@ -174,6 +174,16 @@ val nullable : ('a -> Jv.t) -> 'a option -> Jv.t
 val byte : Brr.Tarray.uint8 -> int -> int
 (** [a[i]] of a Uint8Array (undefined out of it, as in JavaScript). *)
 
+type ints = Brr.Tarray.int32
+(** An Int32Array, of ints (32 bits in JavaScript) *)
+
+val ints : int -> ints
+(** new Int32Array(n) *)
+
+val ints_get : ints -> int -> int
+val ints_set : ints -> int -> int -> unit
+val ints_copy : ints -> ints
+
 val slice : ?start:int -> ?stop:int -> 'a array -> 'a array
 (** [a.slice(start, stop)] of an array: negative indices from the end. *)
 

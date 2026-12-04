@@ -14,7 +14,7 @@ type call = { parent : int; tag : int }
 type place = { file : Jstr.t; line : int; mutable column : int }
 type rect = { x0 : float; x1 : float; y0 : float; y1 : float }
 type caret = { page : int; rects : rect list; exact : bool; g : glyph option }
-type page = { index : int; glyphs : glyph array }
+type page = { index : int; glyphs : glyph array; entries : int array }
 type hint = { page : int; x : float; y : float }
 (* The tags of a page of the scanner: runs [first, end) of consecutive tags,
    flat, and the contexts of macro calls *)
@@ -22,7 +22,6 @@ type page_tags = Xdv.page_tags = { runs : int array; contexts : int array }
 
 let nl = 10
 
-let get = Js.byte
 
 (* A text of the project (Source_text: read in pieces) *)
 let byte (d : Source_text.t) i = d.get i
@@ -37,10 +36,6 @@ let line_chars data line : Jstr.t array =
   while !end_ < n && byte data !end_ <> nl && byte data !end_ <> 13 do incr end_ done;
   Js.chars (Js.decode (data.Source_text.sub start !end_))
 
-let u32 b i = get b i lor (get b (i + 1) lsl 8) lor (get b (i + 2) lsl 16) lor (get b (i + 3) lsl 24)
-(* signed (file -1: none): already so with the 32-bit ints of js_of_ocaml,
-   not with native ones *)
-let i32 b i = let shift = Sys.int_size - 32 in (u32 b i lsl shift) asr shift
 
 (* Columns are code points, offsets bytes (UTF-8): the code points of data
    in [from, to_), and the byte column code points after from *)
@@ -103,159 +98,44 @@ let box_distance (g : glyph) x y =
 let hint_distance (hint : hint) page g =
   float (abs (page - hint.page)) *. 1e7 +. box_distance g hint.x hint.y
 
-(* The entries of a file in the log, and where they read it: by the
-   offset they start at (in the text of their version), in buckets of
-   bucket_bytes, for the entries that read a range (stretches) *)
-type file_entries = {
-  entries : int Dynarray.t;           (* in order *)
-  offsets : int Dynarray.t;           (* theirs (kept: the log is rewritten after a rollback) *)
-  versions_of : int Dynarray.t;
-  buckets : int Dynarray.t Dynarray.t; (* by offset / bucket_bytes: the entries starting there, in order *)
-  long : int Dynarray.t;              (* those that read more than long_bytes (whose end is known), in order *)
-  versions : int Js.Ints.t;           (* version → how many *)
-}
-
+(* A view of the clock log (clock_log.ml): a snapshot of it, which never
+   changes *)
 type t = {
+  entries : Clock_log.Entries.snap;
+  calls : Clock_log.Calls.snap;
+  n_log : int;
+  n_calls : int;
+  files : Jstr.t array;
   resolve : Jstr.t -> Jstr.t;
   edits : Edits.t option;
-  mutable clock : Brr.Tarray.uint8; (* the log: entries of 20 bytes, read when used *)
-  mutable n_log : int;
-  oldest : int Dynarray.t; (* b: the oldest version of the entries before (b + 1) * block *)
-  mutable files : Jstr.t array;
-  mutable call_bytes : Brr.Tarray.uint8; (* the calls: 8 bytes each *)
-  mutable n_calls : int;
-  mutable end_ : int; (* the end of the clock: past the last entry, unknown (inf) *)
-  mutable serial : int; (* the updates that changed the log or the calls *)
-  changes : (int * int * int) Dynarray.t; (* serial, first entry and first call changed *)
-  page_last : (page_tags * int) option Dynarray.t; (* by page: its last tag (last_tag), while the page is the same *)
-  by_file : file_entries Dynarray.t; (* by file: its entries of the log *)
-  mutable indexed : int; (* the entries in by_file *)
+  log : Clock_log.t;
+  serial : int;
 }
 
-(* The first entry and the first call changed by the updates after serial
-   (max_int: none). The oldest changes merged, the latest 64 kept apart. *)
-let changed_since t serial =
-  Dynarray.fold_left (fun (e, c) (s, e', c') -> if s > serial then Int.min e e', Int.min c c' else e, c)
-    (max_int, max_int) t.changes
+let of_log log =
+  let entries = Clock_log.Entries.snapshot (Clock_log.entries log)
+  and calls = Clock_log.Calls.snapshot (Clock_log.calls log) in
+  { entries; calls; n_log = Clock_log.Entries.snap_length entries; n_calls = Clock_log.Calls.snap_length calls;
+    files = Clock_log.files log; resolve = Clock_log.resolve log; edits = Clock_log.edits log;
+    log; serial = Clock_log.serial log }
 
-let record_change t entry call =
-  t.serial <- t.serial + 1;
-  if Dynarray.length t.changes >= 64 then begin
-    let c = t.changes in
-    let _, e0, c0 = Dynarray.get c 0 and s1, e1, c1 = Dynarray.get c 1 in
-    Dynarray.set c 1 (s1, Int.min e0 e1, Int.min c0 c1);
-    Dynarray.blit ~src:c ~src_pos:1 ~dst:c ~dst_pos:0 ~len:(Dynarray.length c - 1);
-    Dynarray.remove_last c
-  end;
-  Dynarray.add_last t.changes (t.serial, entry, call)
+let changed_since t serial = Clock_log.changed_since t.log serial
 
-let block = 1024
-let bucket_bytes = 2048
-let long_bytes = 16384
+(* The oldest version of the texts its entries were read in *)
+let oldest t = Clock_log.Entries.summary t.entries
 
 let entry t i =
-  let b = t.clock and o = 20 * i in
-  { clock = u32 b o; file = i32 b (o + 4); offset = u32 b (o + 8); parent = u32 b (o + 12); version = u32 b (o + 16) }
-let entry_clock t i = u32 t.clock (20 * i)
-let entry_file t i = i32 t.clock (20 * i + 4)
-let call t c = let o = 8 * c in { parent = u32 t.call_bytes o; tag = u32 t.call_bytes (o + 4) }
-
-(* The oldest version of the entries [from, to_) *)
-let oldest_in t from to_ =
-  let m = ref inf in
-  for k = from to to_ - 1 do m := Int.min !m (u32 t.clock (20 * k + 16)) done;
-  !m
-
-(* How many records of size bytes are the same: those before the offset
-   from *)
-let kept before n size from = Int.max 0 (Int.min before (Int.min n (from / size)))
-
-let update ?(clock_from = 0) ?(files_from = 0) ?(calls_from = 0) t clock files calls =
-  let n = Brr.Tarray.length clock / 20 and n_calls = Brr.Tarray.length calls / 8 in
-  let keep = kept t.n_log n 20 clock_from and keep_calls = kept t.n_calls n_calls 8 calls_from in
-  if keep < t.n_log || keep < n || keep_calls < t.n_calls || keep_calls < n_calls then
-    record_change t keep keep_calls;
-  t.clock <- clock; t.n_log <- n;
-  t.call_bytes <- calls; t.n_calls <- n_calls;
-  (* (the entries by file: those kept, those added) *)
-  if keep < t.indexed then begin
-    (* (the entries taken out: the last ones of their buckets) *)
-    Dynarray.iter (fun fe ->
-        (* (the last entry kept: its end moves, known again with the next) *)
-        while not (Dynarray.is_empty fe.long) && Dynarray.get_last fe.long >= keep - 1 do ignore (Dynarray.pop_last fe.long) done;
-        while not (Dynarray.is_empty fe.entries) && Dynarray.get_last fe.entries >= keep do
-          ignore (Dynarray.pop_last fe.entries);
-          let offset = Dynarray.pop_last fe.offsets and version = Dynarray.pop_last fe.versions_of in
-          ignore (Dynarray.pop_last (Dynarray.get fe.buckets (offset / bucket_bytes)));
-          match Js.Ints.find_opt fe.versions version with
-          | Some 1 | None -> Js.Ints.remove fe.versions version
-          | Some c -> Js.Ints.replace fe.versions version (c - 1)
-        done)
-      t.by_file;
-    t.indexed <- keep
-  end;
-  for i = t.indexed to n - 1 do
-    (* (the bytes read by the entry before, known now: up to this one) *)
-    if i > 0 then begin
-      let j = i - 1 in
-      let fj = entry_file t j in
-      if fj >= 0 && fj < Dynarray.length t.by_file then begin
-        let fe = Dynarray.get t.by_file fj in
-        if entry_clock t i - entry_clock t j > long_bytes
-        && not (not (Dynarray.is_empty fe.long) && Dynarray.get_last fe.long = j) then Dynarray.add_last fe.long j
-      end
-    end;
-    let f = entry_file t i in
-    if f >= 0 then begin
-      while Dynarray.length t.by_file <= f do
-        Dynarray.add_last t.by_file
-          { entries = Dynarray.create (); offsets = Dynarray.create (); versions_of = Dynarray.create ();
-            buckets = Dynarray.create (); long = Dynarray.create (); versions = Js.Ints.create 4 }
-      done;
-      let fe = Dynarray.get t.by_file f and e = entry t i in
-      Dynarray.add_last fe.entries i;
-      Dynarray.add_last fe.offsets e.offset;
-      Dynarray.add_last fe.versions_of e.version;
-      let b = e.offset / bucket_bytes in
-      while Dynarray.length fe.buckets <= b do Dynarray.add_last fe.buckets (Dynarray.create ()) done;
-      Dynarray.add_last (Dynarray.get fe.buckets b) i;
-      Js.Ints.replace fe.versions e.version (1 + Option.value (Js.Ints.find_opt fe.versions e.version) ~default:0)
-    end
-  done;
-  t.indexed <- n;
-  (* (the blocks of entries kept, those added) *)
-  Dynarray.truncate t.oldest (keep / block);
-  while (Dynarray.length t.oldest + 1) * block <= n do
-    let b = Dynarray.length t.oldest in
-    let before = if b > 0 then Dynarray.get t.oldest (b - 1) else inf in
-    Dynarray.add_last t.oldest (Int.min before (oldest_in t (b * block) ((b + 1) * block)))
-  done;
-  if files_from < max_int then
-    t.files <-
-      (if Brr.Tarray.length files = 0 then [||]
-       else
-         let names = Array.of_list (Jstr.cuts ~sep:(Jstr.v "\000") (Js.decode files)) in
-         Array.map t.resolve (Array.sub names 0 (Array.length names - 1)));
-  t.end_ <- inf;
-  (* (the entries posted later are read in the versions from the engine's
-     now on) *)
-  match t.edits with
-  | Some edits when n > 0 ->
-    let blocks = Dynarray.length t.oldest in
-    let before = if blocks > 0 then Dynarray.get t.oldest (blocks - 1) else inf in
-    Edits.prune edits (Int.min before (oldest_in t (blocks * block) n))
-  | _ -> ()
-
-let create ?(resolve = Fun.id) ?edits () =
-  let empty = Brr.Tarray.create Brr.Tarray.Uint8 0 in
-  let t = { resolve; edits; clock = empty; n_log = 0; oldest = Dynarray.create (); files = [||]; call_bytes = empty; n_calls = 0; serial = 0; changes = Dynarray.create (); end_ = inf;
-            page_last = Dynarray.create (); by_file = Dynarray.create (); indexed = 0 } in
-  update t empty empty empty;
-  t
+  let b, j = Clock_log.Entries.find t.entries i in
+  let o = 5 * j in
+  { clock = Js.ints_get b o; file = Js.ints_get b (o + 1); offset = Js.ints_get b (o + 2);
+    parent = Js.ints_get b (o + 3); version = Js.ints_get b (o + 4) }
+let entry_clock t i = let b, j = Clock_log.Entries.find t.entries i in Js.ints_get b (5 * j)
+let entry_file t i = let b, j = Clock_log.Entries.find t.entries i in Js.ints_get b (5 * j + 1)
+let call t c = let b, j = Clock_log.Calls.find t.calls c in { parent = Js.ints_get b (2 * j); tag = Js.ints_get b (2 * j + 1) }
 
 let empty t = t.n_log = 0
 
-let entry_end t i = if i + 1 < t.n_log then entry_clock t (i + 1) else t.end_
+let entry_end t i = if i + 1 < t.n_log then entry_clock t (i + 1) else inf
 
 (* The file of the entry i, or None (undefined) *)
 let file_of t (e : entry) = if e.file >= 0 && e.file < Array.length t.files then Some t.files.(e.file) else None
@@ -411,8 +291,10 @@ let source_at ?(caret = false) ?shown t (glyphs : glyph array) x y text_of =
 type stretch = { lo : int; hi : int; from : int; to_ : int }
 
 (* The stretches of the clock that read the bytes from line0, column0 to
-   line1, column1 of file (all of them: a file read twice is there twice) *)
-let stretches t file line0 column0 line1 column1 text_of =
+   line1, column1 of file (all of them: a file read twice is there twice),
+   among entries: those of the pages looked at (page_entries), not all of
+   the log *)
+let stretches t entries file line0 column0 line1 column1 text_of =
   match text_of file with
   | None -> []
   | Some data ->
@@ -421,34 +303,8 @@ let stretches t file line0 column0 line1 column1 text_of =
     let within = Js.Ints.create 8 in (* version → p0, p1 in the text of that version *)
     let version = ref (-1) and q0 = ref 0 and q1 = ref 0 in (* those of the entry before *)
     let out = ref [] in
-    (* (the entries of the file that may read the range, of each of its
-       numbers: by the buckets of the bytes from the range back by
-       long_bytes, in the text of each version; those that read more, and
-       the last of the log (its end unknown) -- not all of them: a book in
-       one file has hundreds of thousands, its macros read again from their
-       definitions, at each update of the caret) *)
-    let candidates f fe =
-      let out = ref [] and nb = Dynarray.length fe.buckets in
-      Js.Ints.iter (fun version _ ->
-          let back p = match t.edits with Some edits -> Edits.backward edits file version p | None -> p in
-          let q0 = back p0 and q1 = back p1 in
-          if q0 <> inf then begin
-            let lo = Int.max 0 ((q0 - long_bytes) / bucket_bytes) and hi = if q1 = inf then nb - 1 else Int.min (nb - 1) (q1 / bucket_bytes) in
-            for b = lo to hi do
-              Dynarray.iter (fun i -> if u32 t.clock (20 * i + 16) = version then out := i :: !out) (Dynarray.get fe.buckets b)
-            done
-          end)
-        fe.versions;
-      Dynarray.iter (fun i -> out := i :: !out) fe.long;
-      let last = t.n_log - 1 in
-      if last >= 0 && entry_file t last = f && not (List.mem last !out) then out := last :: !out;
-      !out in
-    let entries = ref [] in
-    Array.iteri (fun f name ->
-        if Js.Str.equal name file && f < Dynarray.length t.by_file then
-          entries := candidates f (Dynarray.get t.by_file f) :: !entries) t.files;
-    let entries = List.sort_uniq Int.compare (List.concat !entries) in
-    List.iter (fun i -> begin
+    let of_file f = f >= 0 && f < Array.length t.files && Js.Str.equal t.files.(f) file in
+    Array.iter (fun i -> if of_file (entry_file t i) then begin
           let e = entry t i in
           let end_ = entry_end t i in
           (* (in the text the entry was read in) *)
@@ -467,6 +323,104 @@ let stretches t file line0 column0 line1 column1 text_of =
             out := { lo = e.clock; hi = end_; from; to_ } :: !out
         end) entries;
     List.rev !out
+
+(* The entries a page refers to, in order: those of its runs of tags, and
+   of the macro calls its glyphs were made in, outwards *)
+let page_entries t (p : page_tags) =
+  let seen = Js.Ints.create 64 and out = ref [] in
+  let add i = if i >= 0 && not (Js.Ints.mem seen i) then (Js.Ints.replace seen i (); out := i :: !out) in
+  let k = ref 0 in
+  while !k < Array.length p.runs do
+    let a = p.runs.(!k) and b = p.runs.(!k + 1) in
+    let i = ref (entry_of t a) in
+    add !i;
+    incr i;
+    while !i < t.n_log && entry_clock t !i < b do add !i; incr i done;
+    k := !k + 2
+  done;
+  Array.iter (fun c0 -> ignore (exists_outward t c0 (fun call -> add (entry_of t call.tag); false))) p.contexts;
+  let a = Array.of_list !out in
+  Array.sort Int.compare a;
+  a
+
+(* The union of the entries of pages *)
+let union_entries (l : int array list) =
+  match l with
+  | [ a ] -> a
+  | _ -> let a = Array.concat l in Array.sort Int.compare a; Array.of_list (List.sort_uniq Int.compare (Array.to_list a))
+
+(* What a page shows of the files of the project: by file and version of
+   its text, the ranges of bytes read for its glyphs (in its runs), and the
+   bytes of the macro calls its glyphs were made in; [lo, hi) sorted,
+   merged *)
+type summary = (Jstr.t * int * Js.ints) list
+
+(* (ranges of text this close merged: the spaces between words have no
+   tags, and short macros; a page then has a few ranges by paragraph, not
+   one by word: a summary may show a few bytes more, the caret is found on
+   the glyphs. Not the points of the macro calls: at their definitions,
+   lines no page shows) *)
+let summary_gap = 32
+
+let summarize t (p : page_tags) project : summary =
+  let groups = Hashtbl.create 8 in
+  let add ?(text = true) f version lo hi =
+    if f >= 0 && f < Array.length t.files && project t.files.(f) then begin
+      let key = (f, version) in
+      let l = match Hashtbl.find_opt groups key with Some l -> l | None -> [] in
+      Hashtbl.replace groups key ((lo, hi, text) :: l)
+    end in
+  let k = ref 0 in
+  while !k < Array.length p.runs do
+    let a = p.runs.(!k) and b = p.runs.(!k + 1) in
+    let i = ref (Int.max 0 (entry_of t a)) in
+    while !i < t.n_log && entry_clock t !i < b do
+      let e = entry t !i in
+      let stop = Int.min b (entry_end t !i) and start = Int.max a e.clock in
+      if start < stop then add e.file e.version (e.offset + start - e.clock) (e.offset + stop - e.clock);
+      incr i
+    done;
+    k := !k + 2
+  done;
+  Array.iter (fun c0 ->
+      ignore (exists_outward t c0 (fun call ->
+          let i = entry_of t call.tag in
+          if i >= 0 then begin
+            let e = entry t i in
+            let b = e.offset + call.tag - e.clock in
+            add ~text:false e.file e.version b (b + 1)
+          end;
+          false)))
+    p.contexts;
+  Hashtbl.fold (fun (f, version) l acc ->
+      let l = List.sort compare l in
+      let merged = List.fold_left (fun acc (lo, hi, text) ->
+          match acc with
+          | (lo', hi', text') :: rest when lo <= hi' + (if text && text' then summary_gap else 0) ->
+            (lo', Int.max hi hi', text && text') :: rest
+          | _ -> (lo, hi, text) :: acc) [] l in
+      let a = Js.ints (2 * List.length merged) in
+      List.iteri (fun k (lo, hi, _) -> Js.ints_set a (2 * k) lo; Js.ints_set a (2 * k + 1) hi) (List.rev merged);
+      (t.files.(f), version, a) :: acc)
+    groups []
+
+(* Whether a summary has bytes of [p0, p1) of file (offsets in its text now;
+   a point if p0 = p1): back is the offsets in the text of a version *)
+let summary_shows (s : summary) file ~back p0 p1 =
+  List.exists (fun (f, version, a) ->
+      Js.Str.equal f file
+      && (let q0, q1 = back version p0 p1 in
+          q0 <> inf
+          && (let q1 = if q1 <= q0 then q0 + 1 else q1 in
+              (* (the first range ending after q0) *)
+              let n = Brr.Tarray.length a / 2 in
+              let lo = ref 0 and hi = ref n in
+              while !lo < !hi do
+                let mid = (!lo + !hi) / 2 in
+                if Js.ints_get a (2 * mid + 1) <= q0 then lo := mid + 1 else hi := mid
+              done;
+              !lo < n && Js.ints_get a (2 * !lo) < q1)))
+    s
 
 (* The tag standing for a glyph in the stretch [lo, hi): its own, or that
    of the innermost macro call in it; -1 if none *)
@@ -548,7 +502,7 @@ let call_caret t pages stretches data line column =
               let is_call c = c.tag = call in
               let rec over_pages = function
                 | [] -> over_stretches rest
-                | { index; glyphs } :: pages ->
+                | { index; glyphs; _ } :: pages ->
                   (* the first and last glyphs made by the call (-1: none) *)
                   let first = ref (-1) and last = ref (-1) in
                   for k = 0 to Array.length glyphs - 1 do
@@ -591,7 +545,8 @@ let call_caret t pages stretches data line column =
 
 (* The caret at line, column (behind: after the character there) *)
 let caret_at ?hint ?(behind = false) t pages file line column text_of =
-  let stretches = stretches t file line column line column text_of in
+  let entries = union_entries (List.map (fun (p : page) -> p.entries) pages) in
+  let stretches = stretches t entries file line column line column text_of in
   match call_caret t pages stretches (text_of file) line column with
   | Some _ as at_call -> at_call
   | None ->
@@ -600,7 +555,7 @@ let caret_at ?hint ?(behind = false) t pages file line column text_of =
     let best_k = ref (-1) and best_glyphs = ref [||] and best_page = ref 0
     and best_d = ref max_int and best_away = ref 0. and best_shift = ref 0 in
     List.iter (fun { lo; hi; from = target; _ } ->
-        List.iter (fun { index; glyphs } ->
+        List.iter (fun { index; glyphs; _ } ->
             for k = 0 to Array.length glyphs - 1 do
               let g = Array.unsafe_get glyphs k in
               let tg = effective t g lo hi in
@@ -662,7 +617,7 @@ let entry_near t tag hint =
 let nearest_in_file t pages file offset =
   let best_k = ref (-1) and best_glyphs = ref [||] and best_page = ref 0
   and best_distance = ref max_int and best_b = ref 0 and entry = ref (-1) in
-  List.iter (fun { index; glyphs } ->
+  List.iter (fun { index; glyphs; _ } ->
       for k = 0 to Array.length glyphs - 1 do
         let g = Array.unsafe_get glyphs k in
         entry := entry_near t g.tag !entry;
@@ -757,78 +712,10 @@ let caret ?hint t pages file line column text_of =
            | _ -> found)
         | _ -> found
 
-(* The last tag of a page: of its glyphs and of the calls around them. Each
-   was read before the page was shipped out (its line in the clock before),
-   so a page whose last tag is before a place cannot show it. Kept by page
-   while the page is the same (the pages before a change stay, and so do
-   the calls their contexts name) *)
-let last_tag t index (p : page_tags) =
-  match if index < Dynarray.length t.page_last then Dynarray.get t.page_last index else None with
-  | Some (p', last) when p' == p -> last
-  | _ ->
-    let last = ref 0 in
-    let i = ref 0 in
-    while !i < Array.length p.runs do
-      last := Int.max !last p.runs.(!i + 1);
-      i := !i + 2
-    done;
-    Array.iter (fun c0 -> ignore (exists_outward t c0 (fun call -> last := Int.max !last (call.tag + 1); false))) p.contexts;
-    while Dynarray.length t.page_last <= index do Dynarray.add_last t.page_last None done;
-    Dynarray.set t.page_last index (Some (p, !last));
-    !last
-
-(* Whether a page shows the places of stretches iv (from first): a tag of
-   them, or a macro call made in them (not when the page is before them:
-   see last_tag) *)
-let shows t iv first index page =
-  match page with
-  | Some ({ runs; contexts } as p) when last_tag t index p > first ->
-    let hit lo hi = List.exists (fun s -> lo < s.to_ && s.from < hi) iv in
-    let hit_call call = hit call.tag (call.tag + 1) in
-    let found = ref false in
-    let i = ref 0 in
-    while not !found && !i < Array.length runs do
-      found := hit runs.(!i) runs.(!i + 1);
-      i := !i + 2
-    done;
-    Array.iter (fun c0 -> if not !found then found := exists_outward t c0 hit_call) contexts;
-    !found
-  | _ -> false
-
-let first_of iv = List.fold_left (fun m s -> Int.min m s.from) max_int iv
-
-(* The pages showing lines line0 to line1 of file *)
-let pages_of t (pages : page_tags option array) file line0 line1 text_of =
-  let iv = stretches t file line0 0 (line1 + 1) 0 text_of in
-  if List.is_empty iv then []
-  else begin
-    let first = first_of iv in
-    let out = ref [] in
-    Array.iteri (fun index page -> if shows t iv first index page then out := index :: !out) pages;
-    List.rev !out
-  end
-
-(* The page showing line of file nearest to current (the lower of two as
-   near), searched outwards from it *)
-let page_near t (pages : page_tags option array) file line current text_of =
-  let iv = stretches t file line 0 (line + 1) 0 text_of in
-  if List.is_empty iv then None
-  else begin
-    let first = first_of iv and n = Array.length pages in
-    let current = Int.max 0 current in
-    let at i = i >= 0 && i < n && shows t iv first i pages.(i) in
-    let rec go d =
-      if current - d < 0 && current + d >= n then None
-      else if at (current - d) then Some (current - d)
-      else if d > 0 && at (current + d) then Some (current + d)
-      else go (d + 1) in
-    go 0
-  end
-
 (* The rectangles of the glyphs from line0, column0 to line1, column1 of
    file on a page, consecutive ones on a line merged *)
-let range_rects t (glyphs : glyph array) file line0 column0 line1 column1 text_of =
-  let iv = stretches t file line0 column0 line1 column1 text_of in
+let range_rects t entries (glyphs : glyph array) file line0 column0 line1 column1 text_of =
+  let iv = stretches t entries file line0 column0 line1 column1 text_of in
   if List.is_empty iv then []
   else begin
     let in_range tg = List.exists (fun s -> tg >= s.from && tg < s.to_) iv in

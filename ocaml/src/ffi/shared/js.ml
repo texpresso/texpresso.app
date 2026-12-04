@@ -37,6 +37,12 @@ let getter o name get =
 
 let byte (a : Brr.Tarray.uint8) i : int = Jv.to_int (Jv.Jarray.get (Brr.Tarray.to_jv a) i)
 
+type ints = Brr.Tarray.int32
+let ints n : ints = Brr.Tarray.create Brr.Tarray.Int32 n
+let ints_get (a : ints) i : int = Jv.to_int (Jv.Jarray.get (Brr.Tarray.to_jv a) i)
+let ints_set (a : ints) i (x : int) = Jv.Jarray.set (Brr.Tarray.to_jv a) i (Jv.of_int x)
+let ints_copy (a : ints) : ints = Brr.Tarray.slice a
+
 let char_at (s : Jstr.t) i : Jstr.t = Jv.to_jstr (Jv.call (Jv.of_jstr s) "charAt" [| Jv.of_int i |])
 
 external import' : Jv.t -> Jv.t = "texpresso_import"

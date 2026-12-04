@@ -327,8 +327,8 @@ let caret_state () =
 
 let setup () =
   let dots = Js.re {|^(?:\.\/+)+|} in
-  Page_index.set_tags App_index.index
-    (Tags.create ~resolve:(fun name -> project_file (Js.replace dots ~by:"" name)) ~edits:sent_edits ());
+  Clock_log.set_resolve clock_log (fun name -> project_file (Js.replace dots ~by:"" name));
+  Clock_log.set_edits clock_log sent_edits;
   let always () = true in
   let chat () = Option.is_some (shared ()) && Option.is_some !chat_place in
   let ai label question ~selection =

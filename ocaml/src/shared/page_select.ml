@@ -40,9 +40,11 @@ type t = {
      nearest it *)
   mutable hint : Tags.hint option;
   mutable caret_glyph : Tags.glyph option; (* the glyph of the caret drawn *)
+  mutable caret_page : int; (* its page *)
   mutable drag : drag option;
   mutable moved : bool; (* since the pages last scrolled to the mark *)
   mutable request : int;
+  mutable budget : int; mutable budget_key : (Jstr.t * int * int) option; (* layouts left for the caret there *)
   mutable hover : float * float; mutable hover_frame : D.frame;
   menu : El.t; mutable menu_items : (El.t * item) list; mutable menu_page : int;
 }
@@ -126,7 +128,6 @@ let rec over_text t x y =
     match Page_index.tags_of t.index page with
     | None -> false
     | Some tags ->
-      Page_index.current_glyphs t.index;
       match Page_index.glyphs_now t.index page with
       | None ->
         ignore (Fut.map (fun _ -> let x, y = t.hover in hover_at t x y) (Page_index.page_glyphs t.index page));
@@ -162,52 +163,79 @@ let pressed t d =
 let unmark t = Preview.mark t.preview None []; t.on_mark None
 let cursor_moved t = t.moved <- true
 
+(* The caret on pages laid out (with their glyphs): by the view of the log
+   of each (Page_index.tags_of: the pages of an output before a rollback
+   keep theirs); exact on one first *)
+let caret_on t pages path (head : E.pos) =
+  let groups = List.fold_left (fun groups i ->
+      match Page_index.tags_of t.index i, Page_index.page t.index i with
+      | Some tags, Some page ->
+        (match List.find_opt (fun (tags', _) -> tags' == tags) groups with
+         | Some (_, l) -> l := page :: !l; groups
+         | None -> groups @ [ tags, ref [ page ] ])
+      | _ -> groups) [] pages in
+  let exact = function Some (c : Tags.caret) -> c.exact | None -> false in
+  List.fold_left (fun found (tags, l) ->
+      if exact found then found
+      else
+        let c = Tags.caret ?hint:t.hint tags (List.rev !l) path head.line head.column (text_of t) in
+        if exact c || Option.is_none found then c else found)
+    None groups
+
+(* The rectangles of a selection on a page *)
+let selection_rects t page path (a : E.pos) (b : E.pos) =
+  match Page_index.tags_of t.index page, Page_index.page t.index page with
+  | Some tags, Some p -> Tags.range_rects tags p.entries p.glyphs path a.line a.column b.line b.column (text_of t)
+  | _ -> []
+
+(* The pages laid out to find the caret, for a cursor move (those laid out
+   already are free) *)
+let layout_budget = 8
+
 (* The mark with the pages laid out, or the pages it needs *)
 let mark_now t scroll =
   t.caret_glyph <- None;
   if t.stale () then None
   else match index t, t.editor.selection () with
     | None, _ | _, None -> None
-    | Some tags, Some { path; anchor; head } ->
-      Page_index.current_glyphs t.index;
+    | Some _, Some { path; anchor; head } ->
       let preview = t.preview in
       let count = Preview.count preview in
-      let near = match Page_index.page_at t.index ~current:(Preview.current preview) path head.line with
-        | Some p -> p | None -> Preview.current preview in
+      let key = (path, head.line, head.column) in
+      if not (match t.budget_key with Some (p, l, c) -> Jstr.equal p path && l = head.line && c = head.column | None -> false)
+      then (t.budget_key <- Some key; t.budget <- layout_budget);
+      let current = Preview.current preview in
+      let near = Option.value (Page_index.page_at t.index ~current path head.line) ~default:current in
       (* (the page of the hint first: the text may be there too) *)
       let hint = match t.hint with None -> [] | Some h -> [ h.page ] in
       let order = List.fold_left (fun acc i -> if List.exists (Int.equal i) acc then acc else acc @ [ i ]) [] (hint @ [ near; near - 1; near + 1 ]) in
       let order = List.filter (fun i -> i >= 0 && i < count) order in
       let missing l = List.filter (fun i -> not (Page_index.has_glyphs t.index i)) l in
-      let glyphs i = Option.get (Page_index.glyphs_now t.index i) in
-      let pages_of l = List.map (fun i -> { Tags.index = i; glyphs = glyphs i }) l in
       let exact = function Some (c : Tags.caret) -> c.exact | None -> false in
-      (* (the pages of the output before with its tags, see Page_index.tags_of) *)
-      let caret_of l =
-        let now, before = List.partition (fun i -> not (Page_index.earlier_page t.index i)) l in
-        let caret tags l = if List.is_empty l then None else Tags.caret ?hint:t.hint tags (pages_of l) path head.line head.column (text_of t) in
-        let c = caret tags now in
-        if exact c || List.is_empty before then c
-        else match Option.bind (Page_index.tags_of t.index (List.hd before)) (fun tags -> caret tags before) with
-          | Some _ as b when exact b || Option.is_none c -> b
-          | _ -> c in
       match missing order with
       | _ :: _ as l -> Some l
       | [] ->
-        let caret = caret_of order in
+        let caret = caret_on t order path head in
         let result =
           if exact caret then `Caret caret
           else
             (* elsewhere: the pages showing the line (or the one before, see
-               Tags.caret), by their tags; not all of them, laid out again
-               at each output of a long document *)
-            let showing = Page_index.pages_showing t.index path (Int.max 0 (head.line - 1)) head.line in
-            let rest = List.filter (fun i -> i < count && not (List.exists (Int.equal i) order)) showing in
-            match missing rest with
-            | _ :: _ as l -> `Missing l
-            | [] ->
-              let all = caret_of (order @ rest) in
-              `Caret (if Option.is_some all && (Option.is_none caret || exact all) then all else caret) in
+               Tags.caret), outwards from the page near; those laid out, and
+               a few more by cursor move *)
+            let rec walk seq found need =
+              match seq () with
+              | Seq.Nil -> if List.is_empty need then `Caret found else `Missing (List.rev need)
+              | Seq.Cons (i, rest) ->
+                if i >= count || List.exists (Int.equal i) order then walk rest found need
+                else if Page_index.has_glyphs t.index i then
+                  let c = caret_on t [ i ] path head in
+                  if exact c then `Caret c else walk rest (if Option.is_none found then c else found) need
+                else if List.length need < t.budget then walk rest found (i :: need)
+                else if List.is_empty need then `Caret found
+                else `Missing (List.rev need) in
+            match walk (Page_index.showing t.index ~from:near path (Int.max 0 (head.line - 1)) head.line) None [] with
+            | `Caret c -> `Caret (if Option.is_some c && (Option.is_none caret || exact c) then c else caret)
+            | `Missing l -> t.budget <- t.budget - List.length l; `Missing l in
         match result with
         | `Missing l -> Some l
         | `Caret caret ->
@@ -220,14 +248,14 @@ let mark_now t scroll =
               if not (Int.equal anchor.line head.line && Int.equal anchor.column head.column) then begin
                 let a, b = if anchor.line < head.line || (anchor.line = head.line && anchor.column < head.column)
                   then anchor, head else head, anchor in
-                let tags = Option.value (Page_index.tags_of t.index caret.page) ~default:tags in
-                let selected = Tags.range_rects tags (glyphs caret.page) path a.line a.column b.line b.column (text_of t) in
+                let selected = selection_rects t caret.page path a b in
                 if not (List.is_empty selected) then (rects := selected; kind := "selection")
               end;
               Preview.mark ~scroll:(scroll || t.moved) ~kind:!kind ~focus:(List.map xdv_rect caret.rects)
                 preview (Some caret.page) (List.map xdv_rect !rects);
               t.on_mark (Some (caret.page, !kind));
               t.caret_glyph <- caret.g;
+              t.caret_page <- caret.page;
               (match caret.rects with
                | c :: _ -> t.hint <- Some { page = caret.page; x = c.x0; y = (c.y0 +. c.y1) /. 2. }
                | [] -> ());
@@ -237,9 +265,9 @@ let mark_now t scroll =
 let mark_fut ?(scroll = false) t =
   t.request <- t.request + 1;
   let request = t.request in
-  (* pages laid out each time: a bound in case the output changes *)
+  (* (the pages laid out each time: a bound in case the output changes) *)
   let rec try_ tries =
-    if tries >= 4 then Fut.return ()
+    if tries >= layout_budget then Fut.return ()
     else match mark_now t scroll with
       | None -> Fut.return ()
       | Some missing ->
@@ -252,7 +280,7 @@ let mark ?scroll t = ignore (mark_fut ?scroll t)
 (* The stack of the glyph of the caret of the editor (Ctrl-click in it) *)
 let caret_stack t =
   Fut.map (fun () ->
-      match t.caret_glyph, index t with
+      match t.caret_glyph, Page_index.tags_of t.index t.caret_page with
       | Some g, Some tags -> Some (Tags.stack tags g (text_of t), Tags.place_of_glyph ~shown:t.shown tags g (text_of t))
       | _ -> None) (mark_fut t)
 
@@ -270,16 +298,13 @@ let explain t =
   match index t, t.editor.selection () with
   | None, _ -> [ "no tags (index)" ]
   | _, None -> [ "no selection (editor)" ]
-  | Some tags, Some { path; head; _ } ->
-    Page_index.current_glyphs t.index;
+  | Some _, Some { path; head; _ } ->
     let count = Preview.count preview in
     let near = Page_index.page_at t.index ~current:(Preview.current preview) path head.line in
     let all = List.init count Fun.id in
     let missing = List.filter (fun i -> not (Page_index.has_glyphs t.index i)) all in
     let have = List.filter (fun i -> Page_index.has_glyphs t.index i) all in
-    let caret = Tags.caret ?hint:t.hint tags
-        (List.map (fun i -> { Tags.index = i; glyphs = Option.get (Page_index.glyphs_now t.index i) }) have)
-        path head.line head.column (text_of t) in
+    let caret = caret_on t have path head in
     [ p "cursor: %s line %d column %d" (Jstr.to_string path) (head.line + 1) head.column;
       p "pages: %d, near the cursor: %s, hint: %s" count
         (match near with Some i -> p "%d" (i + 1) | None -> "none")
@@ -297,9 +322,9 @@ let show_line t path line =
   | None -> false
   | Some page ->
     ignore (Fut.map (fun glyphs ->
-        let rects = match index t with
-          | Some tags -> Tags.range_rects tags glyphs path line 0 (line + 1) 0 (text_of t)
-          | None -> [] in
+        let rects = match Page_index.tags_of t.index page, Page_index.page t.index page with
+          | Some tags, Some p -> Tags.range_rects tags p.entries glyphs path line 0 (line + 1) 0 (text_of t)
+          | _ -> [] in
         let pages = (Preview.viewer t.preview).doc.pages in
         let w, h = if page < Array.length pages then pages.(page).size.width, pages.(page).size.height else 0., 0. in
         Preview.highlight t.preview page
@@ -512,7 +537,7 @@ let listen t =
 
 let create ~preview ~index ~editor ~pages ~resolve ?(shown = fun _ -> true) ~stale ~pending ~menu ?(on_mark = ignore) ?on_stack () =
   let t = { preview; index; editor; pages; resolve; shown; stale; pending; on_mark; on_stack; caret_glyph = None; hint = None; drag = None; moved = false;
-            request = 0; hover = (0., 0.); hover_frame = D.no_frame;
+            request = 0; budget = layout_budget; budget_key = None; caret_page = 0; hover = (0., 0.); hover_frame = D.no_frame;
             menu = El.div []; menu_items = []; menu_page = 0 } in
   build_menu t menu;
   listen t;

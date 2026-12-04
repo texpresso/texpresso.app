@@ -111,9 +111,9 @@ val terminal : Output.t
 val diag : Output.t
 (** The diagnostics, in records (see diagnostics.ml) *)
 
-val clock_out : Output.t
-val files_out : Output.t
-val calls_out : Output.t
+val clock_log : Clock_log.t
+(** The input clock: CHAN_CLOCK, CHAN_FILES, CHAN_CALLS (see {!clock_channels}) *)
+
 val progress_out : Output.t
 val progress : unit -> int option
 (** How far the engine read (CHAN_PROGRESS in rmain.c): the clock of the
@@ -121,6 +121,9 @@ val progress : unit -> int option
 
 val channels : (int * Output.t) list
 (** The outputs by channel number *)
+
+val clock_channels : (int * (Clock_log.t -> int -> Brr.Tarray.uint8 -> unit)) list
+(** The channels of the clock, written to {!clock_log} *)
 
 val log_shown : unit -> Brr.Tarray.uint8
 (** The bytes of the log shown *)

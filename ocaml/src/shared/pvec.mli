@@ -22,7 +22,9 @@ module type LEAF = sig
       kept at the nodes: see summary); max_int for none *)
 end
 
-module Make (L : LEAF) : sig
+module type S = sig
+  type leaf
+
   type t
   (** The vector, going on *)
 
@@ -37,18 +39,20 @@ module Make (L : LEAF) : sig
 
   val empty : snap
 
-  val slot : t -> L.t * int
+  val slot : t -> leaf * int
   (** The leaf and the index in it of a record added at the end (written
       by the caller, before the next operation) *)
 
   val truncate : t -> int -> unit
   (** [truncate t n]: the first n records only *)
 
-  val find : snap -> int -> L.t * int
+  val find : snap -> int -> leaf * int
   (** The leaf of record i (< length) and its index in it: to read only *)
 
-  val find_live : t -> int -> L.t * int
+  val find_live : t -> int -> leaf * int
 
   val summary : snap -> int
   (** The min of the summaries of its leaves *)
 end
+
+module Make (L : LEAF) : S with type leaf = L.t
