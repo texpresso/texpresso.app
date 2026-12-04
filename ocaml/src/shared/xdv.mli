@@ -69,16 +69,12 @@ type scanner
 val create_scanner : unit -> scanner
 
 (** [update ?changed_from scanner bytes]: the document of the bytes now
-    (those before where it reads again after a change, see rescan, may be
-    zeros: Output.snapshot). changed_from: the offset of the first byte
+    (read at once: the bytes may be written over after it, see Output.data).
+    changed_from: the offset of the first byte
     that may differ from those of the last update (by default, found by
     comparing them). Each page has a copy of its bytes, each form of
     its. *)
 val update : ?changed_from:int -> scanner -> bytes -> doc
-
-(** [rescan scanner changed_from]: the offset an update rereads the bytes
-    from after a change at changed_from (those before: not read). *)
-val rescan : scanner -> int -> int
 
 (** Size of a DVI unit in big points (1/72 in). *)
 val unit_in_bp : doc -> float

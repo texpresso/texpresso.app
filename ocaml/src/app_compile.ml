@@ -189,7 +189,9 @@ let schedule_render ?(delay = 16.) () =
     render_request := Some r;
     ignore (set_timeout (fun () ->
         render_request := None;
-        let version = dvi_version_now () and bytes = Output.snapshot dvi in
+        (* (the bytes now, written over later: the scanner reads them at
+           once, the pages keep copies of theirs, Xdv.update) *)
+        let version = dvi_version_now () and bytes = Output.data dvi in
         let p = preview () in
         let changed = Output.take_changed dvi in
         (* (infinity: nothing changed) *)
