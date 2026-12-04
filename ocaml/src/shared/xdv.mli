@@ -82,6 +82,10 @@ val create_scanner : unit -> scanner
     its. *)
 val update : ?changed_from:int -> scanner -> bytes -> doc
 
+(** The pages the last update kept from the document before (the same
+    records); those after: scanned again. *)
+val kept_pages : scanner -> int
+
 (** Size of a DVI unit in big points (1/72 in). *)
 val unit_in_bp : doc -> float
 
