@@ -18,21 +18,23 @@ type viewer = private {
   mutable partial_redraw : bool;  (** paint only what changed (true) *)
   drawn : (Canvas.canvas, drawn) Weak_map.t;  (** canvas → what it was drawn with *)
   mutable patch : Canvas.canvas option;  (** the canvas of the partial redraws *)
-  mutable earlier : (Brr.Tarray.uint8 * Xdv.doc) list;
-  (** the outputs before rollbacks, newest first, each longer than the
-      newer ones: the pages past [doc] are drawn from the newest that has
-      them, the last version of each (see Preview.update) *)
+  mutable earlier : Xdv.doc list;
+  (** the documents of the outputs before rollbacks (their pages, not their
+      bytes: those of the pages they do not share with [doc]), newest
+      first, each longer than the newer ones: the pages past [doc] are
+      drawn from the newest that has them, the last version of each (see
+      Preview.update) *)
 }
 
 (** [create load_file]: load_file name, a future of the bytes of a file
     (fonts, pictures) or None. *)
 val create : (string -> Brr.Tarray.uint8 option Fut.t) -> viewer
 
-val set_earlier : viewer -> (Brr.Tarray.uint8 * Xdv.doc) list -> unit
+val set_earlier : viewer -> Xdv.doc list -> unit
 
 (** [earlier_source viewer index]: the output a page past [doc] is drawn
     from (see [earlier]), None for a page of [doc] or of none. *)
-val earlier_source : viewer -> int -> (Brr.Tarray.uint8 * Xdv.doc) option
+val earlier_source : viewer -> int -> Xdv.doc option
 
 (** [update ?changed_from viewer bytes]: the XDV now (possibly
     incomplete). changed_from: the offset of the first byte that may
@@ -61,11 +63,12 @@ type rendered = { page : Xdv.result; damage : float array option; missing : Pdfo
 
 (** [render_page ?zoom ?pixels ?source ?recolor viewer index canvas]: draw
     a page on a canvas, of the given size in pixels (width, height) or at
-    zoom. source: (bytes, doc) to draw in place of the output (overlay.ml).
+    zoom. source: a document to draw the page of in place of the output's
+    (overlay.ml, the outputs before).
     recolor: the colors of dark pages (Color.dark_palette) with its key,
     None for those of the document. *)
 val render_page :
-  ?zoom:zoom -> ?pixels:float * float -> ?source:Brr.Tarray.uint8 * Xdv.doc ->
+  ?zoom:zoom -> ?pixels:float * float -> ?source:Xdv.doc ->
   ?recolor:(Jstr.t -> Jstr.t) * string -> viewer -> int -> Canvas.canvas -> (rendered, exn) result Fut.t
 
 (** An error of the renderer, for the console. *)

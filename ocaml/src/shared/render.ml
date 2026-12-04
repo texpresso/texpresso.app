@@ -470,7 +470,7 @@ type viewer = {
   mutable partial_redraw : bool;
   drawn : (Canvas.canvas, drawn) Weak_map.t;  (* canvas → drawn *)
   mutable patch : Canvas.canvas option;
-  mutable earlier : (Brr.Tarray.uint8 * Xdv.doc) list; (* newest first, each longer *)
+  mutable earlier : Xdv.doc list; (* newest first, each longer *)
 }
 
 let create load_file =
@@ -484,7 +484,7 @@ let set_earlier v l = v.earlier <- l
 
 let earlier_source v index =
   if index < Xdv.page_count v.doc then None
-  else List.find_opt (fun (_, (d : Xdv.doc)) -> index < Xdv.page_count d) v.earlier
+  else List.find_opt (fun (d : Xdv.doc) -> index < Xdv.page_count d) v.earlier
 
 (* changed_from: the offset of the first byte that may differ from the
    previous update (by default, found by comparing them) *)
@@ -527,12 +527,12 @@ let canvas_size w h =
   let s = Float.min 1. (Float.min (Float.min (max_side /. w) (max_side /. h)) (Float.sqrt (max_area /. (w *. h)))) in
   if s >= 1. then w, h else Float.max 1. (Float.floor (w *. s)), Float.max 1. (Float.floor (h *. s))
 
-(* source: (bytes, doc) to draw in place of the output (ui/overlay.js).
+(* source: a document to draw the page of in place of the output's.
    recolor: the colors of dark pages (Color.dark_palette) with its key, None
    for those of the document. *)
 let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
   let fonts = v.fonts and images = v.images in
-  let doc = match source with Some (_, d) -> d | None -> v.doc in
+  let doc = match source with Some d -> d | None -> v.doc in
   Fut.bind (Fonts.prepare_metrics fonts (all_defs doc)) (fun () ->
       let missing = Pdfobj.Refs.create 4 in
       doc.store.missing <- Some missing;

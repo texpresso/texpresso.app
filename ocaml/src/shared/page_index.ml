@@ -43,7 +43,7 @@ let index t =
 
 let count t =
   let v = t.viewer () in
-  List.fold_left (fun m (_, (d : Xdv.doc)) -> Int.max m (Xdv.page_count d)) (Xdv.page_count v.doc) v.earlier
+  List.fold_left (fun m (d : Xdv.doc) -> Int.max m (Xdv.page_count d)) (Xdv.page_count v.doc) v.earlier
 
 (* The page i shown and the output it is of, and whether that is the output now *)
 let page_of t i =
@@ -51,7 +51,7 @@ let page_of t i =
   if i < 0 then None
   else if i < Xdv.page_count v.doc then Some ((Xdv.page v.doc (i)), v.doc, true)
   else match Render.earlier_source v i with
-    | Some (_, d) when i < Xdv.page_count d -> Some ((Xdv.page d (i)), d, false)
+    | Some d when i < Xdv.page_count d -> Some (Xdv.page d i, d, false)
     | _ -> None
 
 let make_info view (p : Xdv.page) =

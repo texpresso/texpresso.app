@@ -75,7 +75,7 @@ let need_restart = ref false
 let fatal_message : Jstr.t option ref = ref None
 let last_edit = ref Float.neg_infinity
 let waiting_draw = ref (-1)
-let text_version_of : (Tarray.uint8, int) Weak_map.t = Weak_map.create ()
+let text_version_of : (Xdv.doc, int) Weak_map.t = Weak_map.create ()
 (* The paths put and removed since the files were last sent to the worker
    (Sets) *)
 let pending_put = Js_set.create ()

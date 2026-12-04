@@ -31,7 +31,7 @@ type t
     width (its spaces stretched or shrunk), else the rest of it moves. *)
 val create :
   Preview.t -> Render.viewer -> tags:(int -> Tags.t option) -> path:(unit -> Jstr.t option) ->
-  doc:(unit -> Cm.Text.t option) -> head:(unit -> int) -> version_of:(Brr.Tarray.uint8 -> int option) ->
+  doc:(unit -> Cm.Text.t option) -> head:(unit -> int) -> version_of:(Xdv.doc -> int option) ->
   enabled:(unit -> bool) -> justify:(unit -> bool) -> t
 
 (** [edited t path changes before after]: an edit of the editor. *)
@@ -42,7 +42,7 @@ val sent : t -> Jstr.t -> Cm.Text.t -> int -> unit
 
 (** [drawn ?source t index page]: a page of the output drawn (its layout),
     of source (bytes, doc) if not the output itself. *)
-val drawn : ?source:Brr.Tarray.uint8 * Xdv.doc -> t -> int -> Xdv.result -> unit
+val drawn : ?source:Xdv.doc -> t -> int -> Xdv.result -> unit
 
 (** Show the overlay, after an edit or a page drawn. *)
 val update : t -> unit

@@ -49,7 +49,6 @@ type recolor = (Jstr.t -> Jstr.t) * string
     the page of the output is shown. *)
 type override = {
   index : int;
-  obytes : Brr.Tarray.uint8;
   odoc : Xdv.doc;
   page_bytes : Brr.Tarray.uint8;
   base : Brr.Tarray.uint8 option;
@@ -57,7 +56,7 @@ type override = {
   mutable rebase :
     (int ->
      Xdv.result ->
-     Brr.Tarray.uint8 * Xdv.doc -> override option)
+     Xdv.doc -> override option)
     option;
 }
 

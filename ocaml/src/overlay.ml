@@ -59,7 +59,7 @@ type t = {
   path : unit -> Jstr.t option; (* the file in the editor *)
   doc : unit -> Cm.Text.t option; (* its text *)
   head : unit -> int; (* the place of the caret *)
-  version_of : Brr.Tarray.uint8 -> int option; (* the version of the texts of an output *)
+  version_of : Xdv.doc -> int option; (* the version of the texts of an output *)
   enabled : unit -> bool; (* whether to show the edits (the settings) *)
   justify : unit -> bool; (* whether a line edited keeps its width *)
   files : file Js.Tbl.t;
@@ -145,11 +145,9 @@ let unit_reader doc =
    file of the editor (byte offsets in the text of its version) *)
 let drawn ?source t index (page : Xdv.result) =
   if Option.is_none source then Js.Ints.replace t.last index page;
-  let source_bytes, source_doc = match source with
-    | Some s -> s
-    | None -> t.viewer.bytes, t.viewer.doc in
-  match t.tags index, t.path (), t.version_of source_bytes with
-  | Some tags, Some path, Some version when not (Tags.empty tags) ->
+  let source_doc = match source with Some d -> d | None -> t.viewer.doc in
+  match t.tags index, t.path (), t.version_of source_doc with
+  | Some tags, Some path, Some version when not (Tags.empty tags) && index < Xdv.page_count source_doc ->
     let glyphs = ref [] and n = ref 0 in
     Array.iter (fun (g : Xdv.tagged) ->
         let tag = g.tag in
@@ -167,7 +165,7 @@ let drawn ?source t index (page : Xdv.result) =
         incr n)
       page.ptagged;
     (* (the bytes of the page, see Xdv.page) *)
-    let bytes, rbase = if index < Xdv.page_count source_doc then (Xdv.page source_doc (index)).data, (Xdv.page source_doc (index)).base else source_bytes, 0 in
+    let { Xdv.data = bytes; base = rbase; _ } = Xdv.page source_doc index in
     Js.Ints.replace t.records index
       { bytes; rbase; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
   | _ -> Js.Ints.remove t.records index
@@ -621,7 +619,7 @@ and edit ?narrow t index record base_doc changes now =
           List.find_map (fun (g, after) ->
               Option.map (fun g -> (moved cuts g.pos, g.tagged.index, after)) g)
             [ at h, false; at (h - 1), true; at (h + 1), false ] in
-      let override = { Preview.index; obytes = page_bytes; odoc = doc; page_bytes;
+      let override = { Preview.index; odoc = doc; page_bytes;
                        base = Some (Brr.Tarray.sub ~start:(start - record.rbase) ~stop:(end_ - record.rbase) record.bytes); on_drawn = None; rebase = None } in
       (* (whether it is: its glyph found in the layout) *)
       let place_caret (layout : Xdv.result) =

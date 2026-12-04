@@ -184,8 +184,8 @@ val last_edit : float ref
 val waiting_draw : int ref
 (** The page waited for to be drawn (-1: none) *)
 
-val text_version_of : (Brr.Tarray.uint8, int) Weak_map.t
-(** The version of the texts that bytes of the output are made of *)
+val text_version_of : (Xdv.doc, int) Weak_map.t
+(** The version of the texts that a document of the output is made of *)
 
 val pending_put : Js_set.t
 (** The paths put since the files were last sent to the worker *)
