@@ -167,9 +167,9 @@ let drawn ?source t index (page : Xdv.result) =
         incr n)
       page.ptagged;
     (* (the bytes of the page, see Xdv.page) *)
-    let bytes = if index < Array.length source_doc.pages then source_doc.pages.(index).data else source_bytes in
+    let bytes, rbase = if index < Array.length source_doc.pages then source_doc.pages.(index).data, source_doc.pages.(index).base else source_bytes, 0 in
     Js.Ints.replace t.records index
-      { bytes; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
+      { bytes; rbase; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
   | _ -> Js.Ints.remove t.records index
 
 (* How much the glyphs of a page are the characters of the text at their
@@ -410,7 +410,7 @@ and edit ?narrow t index record base_doc changes now =
               end else begin
                 (* the operations of the words: all their glyphs replaced *)
                 let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
-                let words = List.map (Xdv.read_glyphs record.bytes) positions in
+                let words = List.map (Xdv.read_glyphs ~base:record.rbase record.bytes) positions in
                 if List.exists Option.is_none words then raise (Cannot_edit "a word not shaped");
                 let words = List.map Option.get words in
                 if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise (Cannot_edit "not as many glyphs as shaped");
@@ -478,7 +478,7 @@ and edit ?narrow t index record base_doc changes now =
                 (* one operation of glyphs, as before, its glyphs kept at their
                    places (and heights), the suffix's moved by the change *)
                 let positions = List.fold_left (fun acc x -> if mem_int x.pos acc then acc else acc @ [ x.pos ]) [] (Array.to_list g) in
-                let words = List.map (Xdv.read_glyphs record.bytes) positions in
+                let words = List.map (Xdv.read_glyphs ~base:record.rbase record.bytes) positions in
                 if List.exists Option.is_none words then raise (Cannot_edit "a word not shaped");
                 let words = List.map Option.get words in
                 if List.fold_left (fun n (w : Xdv.glyphs) -> n + Array.length w.ids) 0 words <> Array.length g then raise (Cannot_edit "not as many glyphs as shaped");
@@ -583,12 +583,12 @@ and edit ?narrow t index record base_doc changes now =
           if from < start || to_ > end_ then raise (Cannot_edit "the edit is out of the page");
           from - start, to_ - start, of_list add) cuts in
       let page_bytes =
-        try Uint8.splice (Brr.Tarray.sub ~start ~stop:end_ record.bytes) edits with Invalid_argument _ -> raise (Cannot_edit "the edit of the page failed") in
-      (* (the page alone at its offset: those before read from theirs) *)
-      let bytes = Brr.Tarray.create Brr.Tarray.Uint8 (start + Brr.Tarray.length page_bytes) in
-      Brr.Tarray.set_tarray bytes ~dst:start page_bytes;
+        try Uint8.splice (Brr.Tarray.sub ~start:(start - record.rbase) ~stop:(end_ - record.rbase) record.bytes) edits
+        with Invalid_argument _ -> raise (Cannot_edit "the edit of the page failed") in
+      (* (the page alone, its bytes from its offset: those before read from theirs) *)
       let doc = { record.rdoc with pages = Array.init (index + 1) (fun i ->
-          if i = index then { page with end_ = start + Brr.Tarray.length page_bytes; data = bytes } else pages.(i)) } in
+          if i = index then { page with end_ = start + Brr.Tarray.length page_bytes; data = page_bytes; base = start }
+          else pages.(i)) } in
       (* The caret at head (in the text now): (pos, index, after), a glyph
          of the page edited and the side of it, or None *)
       let inverse = Cm.Changes.invert changes base_doc in
@@ -623,8 +623,8 @@ and edit ?narrow t index record base_doc changes now =
           List.find_map (fun (g, after) ->
               Option.map (fun g -> (moved cuts g.pos, g.tagged.index, after)) g)
             [ at h, false; at (h - 1), true; at (h + 1), false ] in
-      let override = { Preview.index; obytes = bytes; odoc = doc; page_bytes;
-                       base = Some (Brr.Tarray.sub ~start ~stop:end_ record.bytes); on_drawn = None; rebase = None } in
+      let override = { Preview.index; obytes = page_bytes; odoc = doc; page_bytes;
+                       base = Some (Brr.Tarray.sub ~start:(start - record.rbase) ~stop:(end_ - record.rbase) record.bytes); on_drawn = None; rebase = None } in
       (* (whether it is: its glyph found in the layout) *)
       let place_caret (layout : Xdv.result) =
         match caret_of (t.head ()) with

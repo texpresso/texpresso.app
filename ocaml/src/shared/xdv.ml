@@ -33,10 +33,12 @@ exception Error of string
 
 type bytes = Brr.Tarray.uint8
 
-type reader = { bytes : bytes; view : Brr.Tarray.Data_view.t; len : int; mutable pos : int }
+(* Bytes of the output from offset base (0: from the start), read at
+   their offsets in it *)
+type reader = { bytes : bytes; view : Brr.Tarray.Data_view.t; base : int; len : int; mutable pos : int }
 
-let reader ?(pos = 0) bytes =
-  { bytes; pos; len = Brr.Tarray.length bytes;
+let reader ?(pos = 0) ?(base = 0) bytes =
+  { bytes; pos; base; len = base + Brr.Tarray.length bytes;
     view = Brr.Tarray.Data_view.of_buffer ~byte_offset:(Brr.Tarray.byte_offset bytes)
         ~byte_length:(Brr.Tarray.byte_length bytes) (Brr.Tarray.buffer bytes) }
 
@@ -47,14 +49,14 @@ external dv_u32f : Brr.Tarray.Data_view.t -> int -> float = "texpresso_dv_u32f"
 external dv_s32 : Brr.Tarray.Data_view.t -> int -> int = "texpresso_dv_s32"
 
 let need r n = if n < 0 || n > r.len - r.pos then raise Truncated
-let u8 r = let p = r.pos in if p >= r.len then raise Truncated; r.pos <- p + 1; get_u8 r.bytes p
-let u16 r = need r 2; let v = dv_u16 r.view r.pos in r.pos <- r.pos + 2; v
-let s16 r = need r 2; let v = dv_s16 r.view r.pos in r.pos <- r.pos + 2; v
+let u8 r = let p = r.pos in if p >= r.len then raise Truncated; r.pos <- p + 1; get_u8 r.bytes (p - r.base)
+let u16 r = need r 2; let v = dv_u16 r.view (r.pos - r.base) in r.pos <- r.pos + 2; v
+let s16 r = need r 2; let v = dv_s16 r.view (r.pos - r.base) in r.pos <- r.pos + 2; v
 (* (as a float: up to 2^32) *)
-let u32f r = need r 4; let v = dv_u32f r.view r.pos in r.pos <- r.pos + 4; v
+let u32f r = need r 4; let v = dv_u32f r.view (r.pos - r.base) in r.pos <- r.pos + 4; v
 let u32 r = int_of_float (u32f r)  (* (lengths beyond 2^31 are truncations) *)
-let u32_int32 r = need r 4; let v = Brr.Tarray.Data_view.get_uint32_be r.view r.pos in r.pos <- r.pos + 4; v
-let s32 r = need r 4; let v = dv_s32 r.view r.pos in r.pos <- r.pos + 4; v
+let u32_int32 r = need r 4; let v = Brr.Tarray.Data_view.get_uint32_be r.view (r.pos - r.base) in r.pos <- r.pos + 4; v
+let s32 r = need r 4; let v = dv_s32 r.view (r.pos - r.base) in r.pos <- r.pos + 4; v
 (* Unsigned / signed big-endian integer of n bytes (1 to 4). *)
 let uN_f r n =
   if n = 4 then u32f r
@@ -77,8 +79,8 @@ let glyphs_at r ~pos op =
   let ids = Array.init n (fun _ -> u16 r) in
   { gpos = pos; gend = r.pos; width; dx; dy; ids }
 
-let read_glyphs bytes pos =
-  let r = reader ~pos bytes in
+let read_glyphs ?base bytes pos =
+  let r = reader ~pos ?base bytes in
   match u8 r with
   | op when op = xdv_glyphs || op = xdv_text_glyphs -> (try Some (glyphs_at r ~pos op) with Truncated -> None)
   | _ -> None
@@ -86,12 +88,12 @@ let read_glyphs bytes pos =
 (* Bytes as a latin1 string (specials can contain binary PDF data) *)
 let latin1 r n =
   need r n;
-  let s = Js.to_bytes (Js.latin1 (Brr.Tarray.sub ~start:r.pos ~stop:(r.pos + n) r.bytes)) in
+  let s = Js.to_bytes (Js.latin1 (Brr.Tarray.sub ~start:(r.pos - r.base) ~stop:(r.pos - r.base + n) r.bytes)) in
   r.pos <- r.pos + n;
   s
 let string r n =
   need r n;
-  let s = Jstr.to_string (Js.decode (Brr.Tarray.sub ~start:r.pos ~stop:(r.pos + n) r.bytes)) in
+  let s = Jstr.to_string (Js.decode (Brr.Tarray.sub ~start:(r.pos - r.base) ~stop:(r.pos - r.base + n) r.bytes)) in
   r.pos <- r.pos + n;
   s
 
@@ -389,7 +391,8 @@ type page_tags = { runs : int array; contexts : int array }
 type page = {
   start : int; end_ : int; counts : int array; colors : Color.t; size : size;
   dests : Jstr.t list; link : string option; tags : page_tags;
-  data : bytes; (* the output it was read from, at the same offsets *)
+  data : bytes; (* bytes of the output it was read from, from offset base *)
+  base : int;
 }
 
 type doc = {
@@ -534,7 +537,7 @@ let scan s pos state =
             let len = uN r (op - xxx1 + 1) in
             need r len;
             (* Only "color", "pdf:", "pdfcolorstack" and "papersize" matter here *)
-            let c = get_u8 bytes r.pos in
+            let c = get_u8 bytes (r.pos - r.base) in
             if c = 0x63 || c = 0x70 || c = 0x20 then begin
               let text = latin1 r len in
               if not (Color.special colors (Js.of_bytes text)) then
@@ -566,7 +569,7 @@ let scan s pos state =
       Dynarray.add_last s.pages { start; end_ = r.pos; counts; colors = page_colors; size = !page_size;
                                   dests = List.rev !dests; link = page_link;
                                   tags = { runs = Array.sub !runs 0 !n_runs; contexts = Dynarray.to_array contexts };
-                                  data = bytes };
+                                  data = bytes; base = 0 };
       Dynarray.add_last s.states { scolors = Color.clone colors; ssize = !size; sfont = !font;
                                    sforms = List.length s.store.forms; slink = !link };
       pages ()
@@ -727,7 +730,7 @@ type form = { fst : state; fout : sink option; fgs : gs; fgs_stack : gs array;
               forigin : point; forigin_stack : point list }
 
 type interp = {
-  ibytes : bytes; doc : doc; metrics : Fonts.def -> Fonts.metrics option; icolors : Color.t;
+  ibytes : bytes; ibase : int; doc : doc; metrics : Fonts.def -> Fonts.metrics option; icolors : Color.t;
   vf : string -> Vf.t option;
   vf_fonts : (int * Fonts.def) array Js.Strings.t;  (* the fonts of a virtual font at a size *)
   s : float; dc : context;
@@ -1178,7 +1181,7 @@ and pdf it st op args _start _end =
 
 (* Interpret DVI from start to end_ (or EOP) *)
 let rec run it st start end_ =
-  let r = reader ~pos:start it.ibytes in
+  let r = reader ~pos:start ~base:it.ibase it.ibytes in
   let g = st.regs in
   let fonts = it.doc.fonts in
   let set_char code move pos =
@@ -1246,15 +1249,15 @@ let rec run it st start end_ =
   done
 
 and replay it sub (form : Pdfobj.dvi) =
-  if form.end_ <= Brr.Tarray.length it.ibytes then begin
+  if form.start >= it.ibase && form.end_ <= it.ibase + Brr.Tarray.length it.ibytes then begin
     ignore (dvi_state ?font:(Js.Ints.find_opt it.doc.fonts form.font) sub);
     it.replaying <- it.replaying + 1;
     Fun.protect (fun () -> run it sub form.start form.end_) ~finally:(fun () -> it.replaying <- it.replaying - 1)
   end
 
-let create_interp ?(vf = fun _ -> None) bytes doc metrics colors =
+let create_interp ?(vf = fun _ -> None) ?(base = 0) bytes doc metrics colors =
   let it = {
-    ibytes = bytes; doc; metrics; icolors = colors; s = unit_in_bp doc; vf; vf_fonts = Js.Strings.create 8;
+    ibytes = bytes; ibase = base; doc; metrics; icolors = colors; s = unit_in_bp doc; vf; vf_fonts = Js.Strings.create 8;
     dc = new_context doc.store (fun _ _ -> ());
     bscale = []; forms = []; links = Dynarray.create (); link = None;
     dests = Js.Strings.create 8; dest_order = Dynarray.create ();
@@ -1278,10 +1281,9 @@ type result = {
    layout). *)
 let interpret_page ?(draw = true) ?vf (doc : doc) page_index metrics =
   let page = doc.pages.(page_index) in
-  let bytes = page.data in
   let width = page.size.width and height = page.size.height in
   let colors = Color.clone page.colors in
-  let it = create_interp ?vf bytes doc metrics colors in
+  let it = create_interp ?vf ~base:page.base page.data doc metrics colors in
   let items = Dynarray.create () in
   it.dc.out <- Some (if draw then into items else nowhere);
   (* A link started on a previous page continues on this one *)

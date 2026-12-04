@@ -213,7 +213,7 @@ let mode_of v =
 
 (* The output: the pages of the viewer's document, the bytes of a page *)
 let doc_pages t = t.viewer.doc.pages
-let page_bytes (p : Xdv.page) = Tarray.sub ~start:p.start ~stop:p.end_ p.data
+let page_bytes (p : Xdv.page) = Tarray.sub ~start:(p.start - p.base) ~stop:(p.end_ - p.base) p.data
 
 let show_page t index =
   t.pending <- None;
