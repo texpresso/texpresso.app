@@ -46,6 +46,13 @@ wrong or new, and its consequences. Known problems are in
   over a rollback (`Pdfobj.store`): pgf's resources, filled at the end of
   a document, stay for the pages before while the run gets there again;
   the numbers of the names stay the same. Test: `tests/ab/pdfstore.mjs`.
+- **The preview per update: the pages that changed.** `Preview.update`
+  goes over the pages from the first one scanned again
+  (`Xdv.kept_pages`), not all; new pages are placed without laying out
+  the others (the geometry is made again from the first page changed, the
+  largest page kept by prefix, `resolve_scale` reads it): all are laid out
+  again only when the scale or the size of a page changes. The canvases
+  to release after a draw are those of the pages that have one.
 
 ## 2026-12-03: release-0.5
 

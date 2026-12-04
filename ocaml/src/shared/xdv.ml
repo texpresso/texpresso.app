@@ -440,6 +440,7 @@ type scanner = {
   mutable states : scan_state Dynarray.t;
   mutable fonts : Fonts.def Ids.t;
   mutable store : Pdfobj.store;
+  mutable kept_pages : int; (* the pages the last update kept (the others: scanned again) *)
   mutable complete : bool;
 }
 
@@ -450,7 +451,7 @@ let reset s =
 
 let create_scanner () =
   let s = { bytes = Brr.Tarray.create Brr.Tarray.Uint8 0; header = None; pages = Pages.create ();
-            states = Dynarray.create (); fonts = Ids.empty; store = Pdfobj.create (); complete = false } in
+            states = Dynarray.create (); fonts = Ids.empty; store = Pdfobj.create (); kept_pages = 0; complete = false } in
   s
 
 let def_id : Fonts.def -> int = function Tfm d -> d.id | Native d -> d.id
@@ -574,6 +575,7 @@ let scan s pos state =
 
 let live_page s i = let leaf, j = Pages.find_live s.pages i in leaf.(j)
 
+let kept_pages s = s.kept_pages
 let page_count (doc : doc) = Pages.snap_length doc.pages
 let page (doc : doc) i = let leaf, j = Pages.find doc.pages i in leaf.(j)
 let set_page (doc : doc) i p = { doc with pages = Pages.set doc.pages i (fun leaf j -> leaf.(j) <- p) }
@@ -596,6 +598,7 @@ let update ?changed_from s bytes =
   s.complete <- false;
   (* Keep the pages before the change, and resume after the last *)
   let k = kept s changed_from in
+  s.kept_pages <- k;
   Pages.truncate s.pages k; Dynarray.truncate s.states k;
   let resume = if k > 0 then (live_page s (k - 1)).end_
     else match s.header with Some h -> h.hend | None -> 0 in

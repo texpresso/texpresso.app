@@ -58,7 +58,13 @@ type mode = Fit_width | Fit_page | Scale of float
    extent of the column given by a spacer; the browser lays out a few pages,
    not thousands. The top of each page in the container (its padding box),
    its size, in px; the padding, which is the gap between pages too. *)
-type geo = { tops : float array; widths : float array; heights : float array; pad : float; height : float; width : float }
+(* The places of the pages in the column, in CSS pixels at [gscale], for
+   the first [n] pages (the arrays may be longer); maxw, maxh: the largest
+   width, height of the pages up to each. Made again from the first page
+   whose size changed (geo_from), not for all pages *)
+type geo = { mutable tops : float array; mutable widths : float array; mutable heights : float array;
+             mutable maxw : float array; mutable maxh : float array; mutable n : int;
+             pad : float; gscale : float; mutable height : float; mutable width : float }
 
 type t = {
   container : El.t;
@@ -93,6 +99,8 @@ type t = {
   mutable observe : unit -> unit;
   spacer : El.t;
   mutable geo : geo option;
+  mutable geo_from : int; (* the first page whose place in geo may be stale *)
+  mutable canvased : int list; (* the pages with a canvas *)
   mutable mounted : int list; (* the pages in the document, in order (not single) *)
   mutable cursor_marks : El.t list; (* the boxes of the mark of the cursor *)
   mutable cursor_kind : string option;
@@ -121,24 +129,35 @@ let laid_out t i = Option.map (fun p -> Option.is_some p.size) (page t i)
 let count t = Dynarray.length t.pages
 
 let geometry t =
+  let n = count t in
   match t.geo with
-  | Some g when Array.length g.tops = count t -> g
-  | _ ->
-    let pad = Js_number.parse_float (El.computed_style (Jstr.v "padding-top") t.container) in
-    let pad = if Float.is_nan pad then gap else pad in
-    let n = count t in
-    let px x = x *. css_px_per_bp *. t.scale in
-    let size i = (Dynarray.get t.pages i).size in
-    let widths = Array.init n (fun i -> match size i with Some (w, _) -> px w | None -> 0.) in
-    let heights = Array.init n (fun i -> match size i with Some (_, h) -> px h | None -> 0.) in
-    let tops = Array.make n pad and y = ref pad in
-    for i = 0 to n - 1 do
-      tops.(i) <- !y;
-      y := !y +. heights.(i) +. pad
+  | Some g when g.n = n && t.geo_from >= n && g.gscale = t.scale -> g
+  | geo ->
+    let g, from = match geo with
+      | Some g when g.gscale = t.scale -> g, Int.min t.geo_from (Int.min g.n n)
+      | _ ->
+        let pad = Js_number.parse_float (El.computed_style (Jstr.v "padding-top") t.container) in
+        let pad = if Float.is_nan pad then gap else pad in
+        { tops = [||]; widths = [||]; heights = [||]; maxw = [||]; maxh = [||]; n = 0; pad; gscale = t.scale;
+          height = 0.; width = 0. }, 0 in
+    if Array.length g.tops < n then begin
+      let grow a = let b = Array.make (Int.max n (2 * Array.length a)) 0. in Array.blit a 0 b 0 from; b in
+      g.tops <- grow g.tops; g.widths <- grow g.widths; g.heights <- grow g.heights;
+      g.maxw <- grow g.maxw; g.maxh <- grow g.maxh
+    end;
+    let px x = x *. css_px_per_bp *. t.scale and pad = g.pad in
+    for i = from to n - 1 do
+      let w, h = match (Dynarray.get t.pages i).size with Some (w, h) -> px w, px h | None -> 0., 0. in
+      g.widths.(i) <- w; g.heights.(i) <- h;
+      g.tops.(i) <- (if i = 0 then pad else g.tops.(i - 1) +. g.heights.(i - 1) +. pad);
+      g.maxw.(i) <- (if i = 0 then w else Float.max w g.maxw.(i - 1));
+      g.maxh.(i) <- (if i = 0 then h else Float.max h g.maxh.(i - 1))
     done;
-    let g = { tops; widths; heights; pad; height = Float.max 0. (!y -. 2. *. pad);
-              width = Array.fold_left Float.max 0. widths } in
-    t.geo <- Some g;
+    g.n <- n;
+    let y = if n = 0 then pad else g.tops.(n - 1) +. g.heights.(n - 1) +. pad in
+    g.height <- Float.max 0. (y -. 2. *. pad);
+    g.width <- (if n = 0 then 0. else Float.max 0. g.maxw.(n - 1));
+    t.geo <- Some g; t.geo_from <- n;
     g
 
 (* The top of page i in the container, and its height *)
@@ -248,16 +267,17 @@ let track_page t =
     end
   end
 
+(* (the largest page: from the geometry, in pixels at its scale) *)
 let resolve_scale t =
-  let sizes = List.filter_map (fun p -> p.size) (Dynarray.to_list t.pages) in
-  if List.is_empty sizes then t.scale
+  let g = geometry t in
+  if g.n = 0 || g.maxw.(g.n - 1) <= 0. then t.scale
   else begin
-    let width = List.fold_left (fun m (w, _) -> Float.max m w) Float.neg_infinity sizes *. css_px_per_bp in
+    let width = g.maxw.(g.n - 1) /. g.gscale in
     let avail_w = num t.container P.client_width -. 2. *. gap in
     match t.mode with
     | Fit_width -> Float.max 0.1 (avail_w /. width)
     | Fit_page ->
-      let height = List.fold_left (fun m (_, h) -> Float.max m h) Float.neg_infinity sizes *. css_px_per_bp in
+      let height = g.maxh.(g.n - 1) /. g.gscale in
       let avail_h = num t.container P.client_height -. 2. *. gap in
       Float.max 0.1 (Float.min (avail_w /. width) (avail_h /. height))
     | Scale s -> s
@@ -361,6 +381,7 @@ and draw_visible t : unit Fut.or_error =
             | None ->
               let c = El.canvas [] in
               page.canvas <- Some c;
+              if not (List.mem i t.canvased) then t.canvased <- i :: t.canvased;
               El.append_children page.el [ c ];
               c in
           let render =
@@ -397,14 +418,12 @@ and draw_visible t : unit Fut.or_error =
     (* (a slide that could not be drawn: shown all the same) *)
     Option.iter (show_page t) t.pending;
     (* Release the canvases of pages far from the viewport *)
-    Dynarray.iteri (fun i page ->
-        match page.canvas with
-        | Some c when not (List.exists (Int.equal i) t.visible) ->
-          El.remove c;
-          page.canvas <- None;
-          page.drawn <- None
-        | _ -> ())
-      t.pages in
+    t.canvased <- List.filter (fun i ->
+        List.exists (Int.equal i) t.visible
+        || (match page t i with
+            | Some ({ canvas = Some c; _ } as page) -> El.remove c; page.canvas <- None; page.drawn <- None; false
+            | _ -> false))
+        t.canvased in
   go order
 
 (* The pages within a screen of the viewport (not single): in the
@@ -417,7 +436,7 @@ and mount t =
     if ch > 0. then begin
       let g = geometry t in
       let st = num c P.scroll_top in
-      let lo = st -. ch and hi = st +. 2. *. ch and n = Array.length g.tops in
+      let lo = st -. ch and hi = st +. 2. *. ch and n = g.n in
       let rec first a b = if a >= b then a else let m = (a + b) / 2 in if g.tops.(m) +. g.heights.(m) < lo then first (m + 1) b else first a m in
       let wanted = ref [] and i = ref (first 0 n) in
       while !i < n && g.tops.(!i) <= hi do wanted := !i :: !wanted; incr i done;
@@ -559,9 +578,11 @@ let update ?changed_from t (bytes : Tarray.uint8) =
     let kept = t.viewer.earlier in
     let kept = if pages before > n then before :: List.filter (fun e -> pages e > pages before) kept else kept in
     Render.set_earlier t.viewer (List.filter (fun e -> pages e > n) kept);
-    let resized = ref false and shown = count t in
+    (* (the pages from the first scanned again: the others are the same
+       records, and pages past the output keep theirs) *)
+    let resized = ref false and added = ref max_int and shown = count t in
     let doc = t.viewer.doc in
-    for i = 0 to Xdv.page_count doc - 1 do
+    for i = Int.min (Xdv.kept_pages t.viewer.scanner) shown to Xdv.page_count doc - 1 do
         let doc_page = Xdv.page doc i in
         let page = match page t i with
           | Some page -> page
@@ -577,11 +598,27 @@ let update ?changed_from t (bytes : Tarray.uint8) =
             end;
             page in
         let size = doc_page.size.width, doc_page.size.height in
-        if not (match page.size with Some (w, h) -> w = fst size && h = snd size | None -> false) then begin
-          page.size <- Some size;
-          resized := true
-        end
+        match page.size with
+        | Some (w, h) when w = fst size && h = snd size -> ()
+        | Some _ -> page.size <- Some size; resized := true
+        | None -> page.size <- Some size; added := Int.min !added i
     done;
+    (* (new pages, at the end: placed, the others stay, unless the scale
+       changes; a page of another size: all laid out again) *)
+    if !added < max_int && not !resized then begin
+      t.geo_from <- Int.min t.geo_from !added;
+      if resolve_scale t <> t.scale then resized := true
+      else begin
+        let g = geometry t in
+        for i = !added to count t - 1 do
+          let page = Dynarray.get t.pages i in
+          set_style page.el "width" (Dom.px g.widths.(i));
+          set_style page.el "height" (Dom.px g.heights.(i))
+        done;
+        if not t.single then size_spacer t;
+        mount t
+      end
+    end;
     let drawn = schedule ~resized:!resized t in
     (* (the count of the page bar: new pages do not scroll) *)
     if count t <> shown then track_page t;
@@ -787,7 +824,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
     override = None; mark_index = None; hidden = false; scroll_place = None;
     observer = Observers.none; pixel_observer = Observers.none; resize_observer = Observers.none;
     observe = ignore;
-    spacer = Dom.el ~cls:"pages-extent" "div"; geo = None; mounted = []; cursor_marks = []; cursor_kind = None;
+    spacer = Dom.el ~cls:"pages-extent" "div"; geo = None; geo_from = 0; canvased = []; mounted = []; cursor_marks = []; cursor_kind = None;
   } in
   El.append_children container [ t.spacer ];
   let index_of target = match El.at data_index target with Some i -> Js.number i | None -> Float.nan in
