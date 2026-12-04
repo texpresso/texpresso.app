@@ -60,9 +60,12 @@ let source (path : Jstr.t) : Source_text.t option =
     | Some s -> Some (of_doc s.doc)
 
 (* The tags and the glyphs of the preview (page_index.ml) *)
-let index = Page_index.create ~viewer ~text_of:source ~clock:clock_out ~files:files_out ~calls:calls_out ()
+let index = Page_index.create ~viewer ~text_of:source ~log:clock_log ~progress ()
 let tag_index () = Page_index.index index
 let page_glyphs i = Page_index.page_glyphs index i
 let drawn_glyphs i page = Page_index.drawn_glyphs index i page
+let tags_of i = Page_index.tags_of index i
+let page i = Page_index.page index i
 let pages_showing path line0 line1 = Page_index.pages_showing index path line0 line1
+let pages_around path line0 line1 = Page_index.around index ~from:(Preview.current (preview ())) path line0 line1
 let preview_at path line = Page_index.page_at index ~current:(Preview.current (preview ())) path line

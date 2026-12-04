@@ -30,8 +30,17 @@ val patched : Jstr.t -> Cm.Text.t -> Cm.Text.t -> (int * int * Brr.Tarray.uint8)
 val page_glyphs : int -> Tags.glyph array Fut.t
 val drawn_glyphs : int -> Xdv.result -> unit
 
+val tags_of : int -> Tags.t option
+(** The view of the log of a page (Page_index.tags_of) *)
+
+val page : int -> Tags.page option
+(** A page laid out, with its entries (Page_index.page) *)
+
 val pages_showing : Jstr.t -> int -> int -> int list
 (** The pages showing lines line0 to line1 of a file (by the tags) *)
+
+val pages_around : Jstr.t -> int -> int -> int list
+(** Those next to the one nearest the page shown (the slides of a frame) *)
 
 val preview_at : Jstr.t -> int -> int option
 (** The page of a line of a file nearest to the page shown *)

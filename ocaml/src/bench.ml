@@ -14,7 +14,9 @@ let () =
         let n = Render.page_count (App.viewer ()) in
         Fut.map Array.of_list
           (Fut.of_list (List.init n (fun index ->
-               Fut.map (fun glyphs -> { Tags.index; glyphs }) (App_index.page_glyphs index)))));
+               Fut.map (fun glyphs ->
+                   let entries = match App_index.page index with Some p -> p.entries | None -> [||] in
+                   { Tags.index; glyphs; entries }) (App_index.page_glyphs index)))));
     glyph_page_count = (fun pages ->
         Array.fold_left (fun n (p : Tags.page) -> if Array.length p.glyphs > 0 then n + 1 else n) 0 pages);
     source_at = (fun pages k x y ->

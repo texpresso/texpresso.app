@@ -8,10 +8,44 @@ module type LEAF = sig
   val summary : t -> int -> int
 end
 
+module type S = sig
+  type leaf
+
+  type t
+  (** The vector, going on *)
+
+  type snap
+  (** A snapshot *)
+
+  val create : unit -> t
+  val length : t -> int
+
+  val snapshot : t -> snap
+  val snap_length : snap -> int
+
+  val empty : snap
+
+  val slot : t -> leaf * int
+  (** The leaf and the index in it of a record added at the end (written
+      by the caller, before the next operation) *)
+
+  val truncate : t -> int -> unit
+  (** [truncate t n]: the first n records only *)
+
+  val find : snap -> int -> leaf * int
+  (** The leaf of record i (< length) and its index in it: to read only *)
+
+  val find_live : t -> int -> leaf * int
+
+  val summary : snap -> int
+  (** The min of the summaries of its leaves *)
+end
+
 let bits = 5
 let width = 1 lsl bits
 
 module Make (L : LEAF) = struct
+  type leaf = L.t
   (* A node: a leaf (full), or its children, with the summary of all *)
   type node = Leaf of L.t * int | Node of node array * int
 

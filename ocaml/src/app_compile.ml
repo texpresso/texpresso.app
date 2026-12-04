@@ -78,6 +78,7 @@ let run name =
   let id, ended = Pending.add runs in
   App_outline.set_engine_held false;
   List.iter (fun (_, output) -> Output.truncate output 0) channels;
+  Clock_log.reset clock_log;
   post_message (M.Converge !passes_on);
   send_passes_mode ();
   post_message (M.Start { id = P.id id; name = Jstr.to_string name;
@@ -483,7 +484,7 @@ let export_pdf ?(download = true) () : export option Fut.t =
                250 is another operation for xdvipdfmx, BEGIN_REFLECT, which
                the XDV of the other engines can have) *)
             let data = Output.data dvi in
-            let xdv = Tarray.slice (if clock_out.length > 0 then Xdv.strip_tags data else data) in
+            let xdv = Tarray.slice (if Clock_log.length clock_log > 0 then Xdv.strip_tags data else data) in
             let result, set = Fut.create () in
             exported := Some set;
             P.post w (M.Export { id = P.id (Pending.last runs + 1); xdv });
@@ -565,20 +566,25 @@ let on_worker_message data (event : P.event) =
   match event with
   | Answer { qid; fields } -> answered qid fields
   | Output { channel; offset; data = chunk; version } ->
-    (match List.find_map (fun (c, o) -> if Int.equal c channel then Some o else None) channels with
+    (match List.assoc_opt channel clock_channels with
+     | Some write ->
+       let rollback = channel = 5 && Tarray.byte_length chunk = 0 in
+       (* (a rollback, the clock truncated before the progress: the pages
+          of the output now keep the log until then, see
+          Page_index.before_rollback) *)
+       if rollback then Page_index.before_rollback App_index.index;
+       write clock_log offset chunk;
+       (* The engine rolled back: it has the changes *)
+       if rollback then changes_untaken := false;
+       if channel = 7 then App_runs.schedule_outputs ()
+     | None ->
+     match List.assoc_opt channel channels with
      | None -> ()
      | Some output ->
-       (* (a rollback, the XDV truncated before the clock: the tags of the
-          pages that the preview keeps drawing from the output before, see
-          Page_index.keep_earlier) *)
-       if output == clock_out && Tarray.byte_length chunk = 0 then
-         Page_index.keep_earlier App_index.index ~cut:dvi.length;
        Output.write output offset chunk;
-       (* The engine rolled back: it has the changes *)
-       if output == clock_out && Tarray.byte_length chunk = 0 then changes_untaken := false;
        if output == dvi then Option.iter (fun v -> dvi_version := v) version;
        if output == dvi && !busy then ignore (schedule_render ());
-       if List.exists (( == ) output) [ log; diag; terminal; calls_out ] then App_runs.schedule_outputs ();
+       if List.exists (( == ) output) [ log; diag; terminal ] then App_runs.schedule_outputs ();
        if output == progress_out && App_problems.has_stale () then App_runs.schedule_outputs ())
   | Page page ->
     (* The page shown is complete: draw it now. If it did not change,

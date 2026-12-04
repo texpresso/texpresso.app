@@ -23,13 +23,14 @@
 type t
 
 (** [create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled]:
-    tags, the clock of the engine; path, the file in the editor; doc, its
+    tags, the view of the clock log of a page shown (Page_index.tags_of);
+    path, the file in the editor; doc, its
     text (a CodeMirror Text), if shown; head, the place of the caret;
     version_of, the version of the texts of an output; enabled, whether to
     show the edits (the settings); justify, whether a line edited keeps its
     width (its spaces stretched or shrunk), else the rest of it moves. *)
 val create :
-  Preview.t -> Render.viewer -> tags:(unit -> Tags.t option) -> path:(unit -> Jstr.t option) ->
+  Preview.t -> Render.viewer -> tags:(int -> Tags.t option) -> path:(unit -> Jstr.t option) ->
   doc:(unit -> Cm.Text.t option) -> head:(unit -> int) -> version_of:(Brr.Tarray.uint8 -> int option) ->
   enabled:(unit -> bool) -> justify:(unit -> bool) -> t
 

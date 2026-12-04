@@ -5,6 +5,30 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased (branch versions): the pages after a rollback
+
+- **The cursor and clicks on the pages after a rollback.** While the run
+  had not reached them again, the pages drawn from the output before a
+  rollback (Preview.update) had the tags of one output only (the first
+  rollback's, `Page_index.keep_earlier`): after several rollbacks (typing
+  early in a long document), the page of the cursor was not found, the
+  mark stayed where it was, a click did nothing. Now the clock log is a
+  persistent vector (`Pvec`, `Clock_log`): a view of it (`Tags.of_log`)
+  is a snapshot, O(1), that the log going on never changes; each page
+  keeps the view that has its entries (taken when first asked, or at
+  the rollback that would drop them: `Page_index.before_rollback`). Its
+  entries and what it shows of the files (a summary: ranges of bytes by
+  file and version) are made when asked. The index of the log by file
+  (`Tags.by_file`), `Tags.pages_of`, `Tags.page_near`, the copies of the
+  channels at the rollbacks are gone: the pages of a line are found
+  from the page shown outwards (`Page_index.showing`, lazy); the mark
+  lays out at most 8 pages a cursor move to find an exact caret (cached
+  pages free); the slides of a frame are the pages next to the nearest
+  (`Page_index.around`). Glyphs are kept by page (the same page in any
+  output), not dropped at each output. Design: `ocaml/VERSIONS.md`.
+  Test: `tests/ab/latermap.mjs` (the page of the cursor found after a
+  rollback, a click on a page before it goes to its paragraph).
+
 ## 2026-12-03: release-0.5
 
 - **Spelling on the pages, a setting.** Settings > Spelling, under "By

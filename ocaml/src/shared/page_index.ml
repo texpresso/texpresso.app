@@ -1,151 +1,199 @@
+(* (see page_index.mli, ../../VERSIONS.md) *)
+
+(* What a page refers to in the clock log: a view of the log that has its
+   entries (a snapshot), the entries, what it shows of the files *)
+type info = { view : Tags.t; entries : int array Lazy.t; summary : Tags.summary Lazy.t }
+
 type t = {
   viewer : unit -> Render.viewer;
   text_of : Jstr.t -> Source_text.t option;
-  clock : Output.t; files : Output.t; calls : Output.t;
-  mutable tags : Tags.t option;
-  mutable version : int * int * int;
-  mutable bytes : Brr.Tarray.uint8 option; (* of the glyphs below *)
-  cache : Tags.glyph array Fut.t Js.Ints.t;
-  now : Tags.glyph array Js.Ints.t;
-  mutable earlier : earlier option;
+  log : Clock_log.t;
+  progress : (unit -> int option) option;
+  mutable live : Tags.t option; (* the view of the log now, at its version *)
+  mutable live_version : int;
+  infos : (Xdv.page_tags, info) Weak_map.t;
+  mutable assigned : int; (* the first pages of the output now with their info (before_rollback) *)
+  glyphs : (Xdv.page_tags, Tags.glyph array Fut.t) Weak_map.t; (* laid out, or being *)
+  now : (Xdv.page_tags, Tags.glyph array) Weak_map.t; (* laid out or drawn *)
 }
-(* The output before a rollback, while the pages after the new end are
-   drawn from it (see Preview.update): its document, its tags (made when
-   needed, from the bytes of the channels then), the glyphs of its pages *)
-and earlier = { doc : Xdv.doc; etags : Tags.t Lazy.t; glyphs : Tags.glyph array Fut.t Js.Ints.t;
-                eglyphs : Tags.glyph array Js.Ints.t }
 
-let create ~viewer ~text_of ~clock ~files ~calls () =
-  { viewer; text_of; clock; files; calls; tags = None; version = (-1, -1, -1); bytes = None;
-    cache = Js.Ints.create 64; now = Js.Ints.create 64; earlier = None }
+let create ~viewer ~text_of ~log ?progress () =
+  { viewer; text_of; log; progress; live = None; live_version = -1; infos = Weak_map.create ();
+    assigned = 0; glyphs = Weak_map.create (); now = Weak_map.create () }
 
-let set_tags t tags = t.tags <- Some tags; t.version <- (-1, -1, -1)
 let text_of t = t.text_of
+let log t = t.log
 
 let index t =
-  match t.tags with
+  if Clock_log.version t.log <> t.live_version then begin
+    t.live_version <- Clock_log.version t.log;
+    let tags = Tags.of_log t.log in
+    t.live <- (if Tags.empty tags then None else Some tags);
+    (* (the views kept for the pages before a rollback have entries read in
+       versions no older than those of the log now: its versions grow) *)
+    match t.live, tags.edits with
+    | Some tags, Some edits -> Edits.prune edits (Tags.oldest tags)
+    | _ -> ()
+  end;
+  t.live
+
+(* ----------------------------------------------------------------
+   The pages shown: those of the output now, then those of the outputs
+   before the rollbacks drawn after them (Render.earlier) *)
+
+let count t =
+  let v = t.viewer () in
+  List.fold_left (fun m (_, (d : Xdv.doc)) -> Int.max m (Array.length d.pages)) (Array.length v.doc.pages) v.earlier
+
+(* The page i shown and the output it is of, and whether that is the output now *)
+let page_of t i =
+  let v = t.viewer () in
+  if i < 0 then None
+  else if i < Array.length v.doc.pages then Some (v.doc.pages.(i), v.doc, true)
+  else match Render.earlier_source v i with
+    | Some (_, d) when i < Array.length d.pages -> Some (d.pages.(i), d, false)
+    | _ -> None
+
+let make_info view (p : Xdv.page) =
+  { view; entries = lazy (Tags.page_entries view p.tags);
+    summary = lazy (Tags.summarize view p.tags (fun _ -> true)) }
+
+(* The clock has the entries of a page of the output now: the engine read
+   past its last tag (the clock is posted before the pages but when its
+   buffer is full) *)
+let covered t (p : Xdv.page) =
+  match t.progress with
+  | None -> true
+  | Some progress ->
+    let n = Array.length p.tags.runs in
+    n = 0 || (match progress () with Some c -> p.tags.runs.(n - 1) <= c | None -> false)
+
+(* The info of a page: given when first asked, or before a rollback, from
+   the log then, once it has the entries of the page; None for a page
+   before a rollback that never had it *)
+let info_of t (p : Xdv.page) ~now =
+  match Weak_map.find_opt t.infos p.tags with
+  | Some _ as i -> i
+  | None ->
+    if now && covered t p then
+      match index t with
+      | Some view -> let i = make_info view p in Weak_map.replace t.infos p.tags i; Some i
+      | None -> None
+    else None
+
+let before_rollback t =
+  let doc = (t.viewer ()).doc in
+  let pages = doc.pages in
+  let n = Array.length pages in
+  (* (the pages after the rollback before: new ones, from there) *)
+  let i = ref (Int.min t.assigned n) in
+  while !i > 0 && Option.is_none (Weak_map.find_opt t.infos pages.(!i - 1).tags) do decr i done;
+  while !i < n && Option.is_some (info_of t pages.(!i) ~now:true) do incr i done;
+  t.assigned <- !i
+
+let info t i = match page_of t i with Some (p, _, now) -> info_of t p ~now | None -> None
+
+let tags_of t i =
+  match page_of t i with
+  | Some (_, _, true) -> index t
+  | Some (p, _, false) -> Option.map (fun i -> i.view) (info_of t p ~now:false)
   | None -> None
-  | Some tags ->
-    let version = (t.clock.version, t.files.version, t.calls.version) in
-    let a, b, c = version and a', b', c' = t.version in
-    if a <> a' || b <> b' || c <> c' then begin
-      (* (what changed since the last update: the entries before kept; all
-         read with tags just set) *)
-      let from o = let c = Output.take_changed o in if a' < 0 then 0 else if Float.is_finite c then int_of_float c else max_int in
-      let clock_from = from t.clock and files_from = from t.files and calls_from = from t.calls in
-      t.version <- version;
-      Tags.update ~clock_from ~files_from ~calls_from tags (Output.data t.clock) (Output.data t.files) (Output.data t.calls)
-    end;
-    if Tags.empty tags then None else Some tags
 
-(* The output before, while it has pages the output now does not have yet *)
-let earlier t =
-  match t.earlier with
-  | Some e ->
-    let doc = (t.viewer ()).doc in
-    if doc.complete || Array.length doc.pages >= Array.length e.doc.pages then (t.earlier <- None; None)
-    else Some e
-  | None -> None
+let earlier_page t i = match page_of t i with Some (_, _, now) -> not now | None -> false
 
-(* (only for the pages the preview draws from it: a page drawn from a later
-   output, after another rollback, has no tags until the run reaches it,
-   rather than those of another version of it) *)
-let of_earlier t index =
-  match earlier t with
-  | Some e ->
-    (match Render.earlier_source (t.viewer ()) index with
-     | Some (_, d) when d == e.doc -> Some e
-     | _ -> None)
-  | None -> None
-
-let keep_earlier t ~cut =
-  match index t with
-  | Some tags when Option.is_none (earlier t) ->
-    let doc = (t.viewer ()).doc in
-    let pages = doc.pages in
-    (* Pages after the cut: kept until the run reaches the end of these (the
-       channels then copied once, up to the cut, at their next write: see
-       Output.snapshot; not at the rollbacks until then) *)
-    let n = Array.length pages in
-    if n > 0 && pages.(n - 1).end_ > cut then begin
-      let clock = Output.snapshot t.clock and files = Output.snapshot t.files and calls = Output.snapshot t.calls in
-      let etags = lazy (
-        let e = Tags.create ~resolve:tags.resolve ?edits:tags.edits () in
-        Tags.update e clock files calls;
-        e) in
-      t.earlier <- Some { doc; etags; glyphs = Js.Ints.create 8; eglyphs = Js.Ints.create 8 }
-    end
-  | _ -> ()
-
-let earlier_page t index = Option.is_some (of_earlier t index)
-
-let tags_of t index_ =
-  match of_earlier t index_ with
-  | Some e -> let tags = Lazy.force e.etags in if Tags.empty tags then None else Some tags
-  | None -> index t
+(* ----------------------------------------------------------------
+   The glyphs, by page (the same for the same page in any output) *)
 
 let glyphs_of_layout (r : Xdv.result) : Tags.glyph array =
   Array.map (fun (g : Xdv.tagged) ->
       { Tags.x0 = g.tx0; x1 = g.tx1; y0 = g.ty0; y1 = g.ty1; baseline = g.baseline; tag = g.tag; context = g.context })
     r.ptagged
 
-let current_glyphs t =
-  let bytes = (t.viewer ()).bytes in
-  if not (match t.bytes with Some b -> b == bytes | None -> false) then begin
-    t.bytes <- Some bytes;
-    Js.Ints.reset t.cache;
-    Js.Ints.reset t.now
-  end
+let glyphs_now t i =
+  match page_of t i with Some (p, _, _) -> Weak_map.find_opt t.now p.tags | None -> None
+let has_glyphs t i = Option.is_some (glyphs_now t i)
 
-let glyphs_now t index =
-  match of_earlier t index with
-  | Some e -> Js.Ints.find_opt e.eglyphs index
-  | None -> Js.Ints.find_opt t.now index
-let has_glyphs t index = Option.is_some (glyphs_now t index)
+let page_glyphs t i : Tags.glyph array Fut.t =
+  match page_of t i with
+  | None -> Fut.return [||]
+  | Some (p, doc, _) ->
+    match Weak_map.find_opt t.glyphs p.tags with
+    | Some f -> f
+    | None ->
+      let f = Fut.map (fun r ->
+          match r with
+          | Ok l -> let glyphs = glyphs_of_layout l in Weak_map.replace t.now p.tags glyphs; glyphs
+          | Error _ -> Weak_map.remove t.glyphs p.tags; [||])
+          (Render.layout ~doc (t.viewer ()) i) in
+      Weak_map.replace t.glyphs p.tags f;
+      f
 
-let page_glyphs t index : Tags.glyph array Fut.t =
-  current_glyphs t;
-  match of_earlier t index with
-  | Some e ->
-    (match Js.Ints.find_opt e.glyphs index with
-     | Some f -> f
-     | None ->
-       let f = Fut.map (fun r ->
-           let glyphs = match r with Ok l -> glyphs_of_layout l | Error _ -> [||] in
-           Js.Ints.replace e.eglyphs index glyphs;
-           glyphs)
-           (Render.layout ~doc:e.doc (t.viewer ()) index) in
-       Js.Ints.replace e.glyphs index f;
-       f)
-  | None ->
-  match Js.Ints.find_opt t.cache index with
-  | Some f -> f
-  | None ->
-    let bytes = t.bytes in
-    let f = Fut.map (fun r ->
-        let glyphs = match r with Ok l -> glyphs_of_layout l | Error _ -> [||] in
-        (match t.bytes, bytes with Some a, Some b when a == b -> Js.Ints.replace t.now index glyphs | _ -> ());
-        glyphs)
-        (Render.layout (t.viewer ()) index) in
-    Js.Ints.replace t.cache index f;
-    f
+let drawn_glyphs t i (r : Xdv.result) =
+  match page_of t i with
+  | Some (p, _, _) ->
+    let glyphs = glyphs_of_layout r in
+    Weak_map.replace t.now p.tags glyphs;
+    Weak_map.replace t.glyphs p.tags (Fut.return glyphs)
+  | None -> ()
 
-let drawn_glyphs t index (page : Xdv.result) =
-  current_glyphs t;
-  let glyphs = glyphs_of_layout page in
-  Js.Ints.replace t.now index glyphs;
-  Js.Ints.replace t.cache index (Fut.return glyphs)
+let page t i =
+  match glyphs_now t i, info t i with
+  | Some glyphs, Some info -> Some { Tags.index = i; glyphs; entries = Lazy.force info.entries }
+  | _ -> None
 
-let pages_showing t (path : Jstr.t) line0 line1 =
-  match index t with
+(* ----------------------------------------------------------------
+   The pages of a place *)
+
+(* Whether page i shows bytes [p0, p1) of file (offsets in the text now) *)
+let shows t i file p0 p1 =
+  match info t i with
+  | None -> false
+  | Some info ->
+    let back = match info.view.edits with
+      | Some edits -> fun version p0 p1 -> Edits.backward edits file version p0, Edits.backward edits file version p1
+      | None -> fun _ p0 p1 -> p0, p1 in
+    Tags.summary_shows (Lazy.force info.summary) file ~back p0 p1
+
+let line_range t path line0 line1 =
+  match t.text_of path with
+  | None -> None
+  | Some data ->
+    (* (to the start of the line after, as Tags.stretches) *)
+    let p0 = data.Source_text.line_start (Int.max 0 line0) in
+    Some (p0, Int.max p0 (data.line_start (line1 + 1)))
+
+let showing t ~from path line0 line1 : int Seq.t =
+  match line_range t path line0 line1 with
+  | None -> Seq.empty
+  | Some (p0, p1) ->
+    let n = count t in
+    let from = Int.max 0 (Int.min from (n - 1)) in
+    (* from, from - 1, from + 1, from - 2... (the lower of two as near) *)
+    let rec walk d () =
+      if from - d < 0 && from + d >= n then Seq.Nil
+      else
+        let here = if d = 0 then [ from ] else List.filter (fun i -> i >= 0 && i < n) [ from - d; from + d ] in
+        Seq.append (Seq.filter (fun i -> shows t i path p0 p1) (List.to_seq here)) (walk (d + 1)) () in
+    walk 0
+
+let pages_showing t path line0 line1 =
+  match line_range t path line0 line1 with
   | None -> []
-  | Some tags ->
-    let pages = Array.map (fun (p : Xdv.page) -> Some p.tags) (t.viewer ()).doc.pages in
-    Tags.pages_of tags pages path line0 line1 t.text_of
+  | Some (p0, p1) -> List.filter (fun i -> shows t i path p0 p1) (List.init (count t) Fun.id)
+
+let around t ~from path line0 line1 =
+  match line_range t path line0 line1 with
+  | None -> []
+  | Some (p0, p1) ->
+    match showing t ~from path line0 line1 () with
+    | Seq.Nil -> []
+    | Seq.Cons (i, _) ->
+      let n = count t in
+      let rec before j acc = if j >= 0 && shows t j path p0 p1 then before (j - 1) (j :: acc) else acc in
+      let rec after j acc = if j < n && shows t j path p0 p1 then after (j + 1) (j :: acc) else List.rev acc in
+      before (i - 1) [] @ (i :: after (i + 1) [])
 
 let page_at t ~current path line =
-  match index t with
-  | None -> None
-  | Some tags ->
-    let pages = Array.map (fun (p : Xdv.page) -> Some p.tags) (t.viewer ()).doc.pages in
-    Tags.page_near tags pages path line current t.text_of
+  match showing t ~from:current path line line () with
+  | Seq.Cons (i, _) -> Some i
+  | Seq.Nil -> None
