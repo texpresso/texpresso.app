@@ -542,10 +542,10 @@ let set_single t single =
 (* The XDV changed: lay out the pages, then draw the visible ones.
    changed_from (None: unknown) is the first offset that changed since
    the last update. *)
-let update ?changed_from ?from t (bytes : Tarray.uint8) =
+let update ?changed_from t (bytes : Tarray.uint8) =
   t.bytes <- bytes;
   let before = t.viewer.bytes, t.viewer.doc in
-  match Render.update ?changed_from ?from t.viewer bytes with
+  match Render.update ?changed_from t.viewer bytes with
   | exception err ->
     Console.error [ Jstr.v "renderer: invalid output:"; Render.error_value err ];
     schedule t

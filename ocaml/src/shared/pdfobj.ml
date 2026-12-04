@@ -50,8 +50,9 @@ and xform = {
   bbox : float array option; clip : float; hide : bool; page : float; pagebox : string option;
 }
 
-(* A form recorded from DVI: the offsets of its contents, and the font then *)
-and dvi = { start : int; end_ : int; font : int }
+(* A form recorded from DVI: the offsets of its contents, its bytes (those
+   of the output from start), and the font then *)
+and dvi = { start : int; end_ : int; font : int; fbytes : Brr.Tarray.uint8 }
 
 let equal_dvi a b = Int.equal a.start b.start && Int.equal a.end_ b.end_ && Int.equal a.font b.font
 
@@ -493,8 +494,9 @@ let begin_form s args start font parse_dims =
     s.forms <- { num; dict; start; font } :: s.forms;
     true
 
-(* pdf:exobj [DICT]; end_ is the DVI offset of the special *)
-let end_form s args end_ =
+(* pdf:exobj [DICT]; end_ is the DVI offset of the special; bytes start
+   end_: the bytes of the output from the start of the form to it *)
+let end_form s args end_ bytes =
   match s.forms with
   | [] -> false
   | form :: rest ->
@@ -502,7 +504,7 @@ let end_form s args end_ =
     (match parse_object (lexer args) (resolver s) with
      | Some (Dict attr) -> merge_dict form.dict attr false
      | _ -> ());
-    form.dict.dvi <- Some { start = form.start; end_; font = form.font };
+    form.dict.dvi <- Some { start = form.start; end_; font = form.font; fbytes = bytes form.start end_ };
     Objects.replace s.objects form.num (Dict form.dict);
     true
 

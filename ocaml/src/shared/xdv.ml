@@ -344,8 +344,9 @@ let pdf_keyword text =
 
 (* Specials with a document-wide effect: objects, forms and named images.
    start is the DVI offset of the special (opcode), end_ the offset after
-   it. *)
-let store_special store text start end_ font =
+   it; form_bytes start end_, the bytes of a form it ends (copied once,
+   when the special is scanned). *)
+let store_special store text start end_ font ~form_bytes =
   match pdf_keyword text with
   | None -> ()
   | Some (kw, args) ->
@@ -354,7 +355,7 @@ let store_special store text start end_ font =
     | "put" -> Pdfobj.put store args
     | "stream" -> Pdfobj.stream store args
     | "bxobj" | "beginxobj" | "bform" -> ignore (Pdfobj.begin_form store args end_ font (fun rest -> fst (parse_xform rest)))
-    | "exobj" | "endxobj" | "eform" -> ignore (Pdfobj.end_form store args start)
+    | "exobj" | "endxobj" | "eform" -> ignore (Pdfobj.end_form store args start form_bytes)
     | "image" | "img" | "epdf" ->
       (match Pdfobj.parse_name store args with
        | None -> ()
@@ -405,7 +406,11 @@ type header = { hversion : int; hnum : float; hden : float; hmag : float; hend :
 (* The state after a page *)
 type scan_state = { scolors : Color.t; ssize : size; sfont : int; sforms : int; slink : string option }
 
-type logged_special = { lpos : int; text : string; lstart : int; lend : int; lfont : int }
+(* (lform: the bytes of the form it ends, once copied) *)
+type logged_special = { lpos : int; text : string; lstart : int; lend : int; lfont : int;
+                        mutable lform : bytes option }
+
+let empty_bytes = Brr.Tarray.create Brr.Tarray.Uint8 0
 
 (* Incremental scan of a growing (and sometimes rolled back) XDV file, after
    texpresso's incdvi: the pages, font definitions and PDF objects found so
@@ -452,7 +457,10 @@ let rewind s pos =
   end;
   if drop s.store_log (fun e -> e.lpos) then begin
     s.store <- Pdfobj.create ();
-    Dynarray.iter (fun e -> store_special s.store e.text e.lstart e.lend e.lfont) s.store_log;
+    Dynarray.iter (fun e ->
+        store_special s.store e.text e.lstart e.lend e.lfont
+          ~form_bytes:(fun _ _ -> Option.value e.lform ~default:empty_bytes))
+      s.store_log;
     s.store.forms <- []
   end
 
@@ -545,7 +553,7 @@ let scan s pos state =
                 | Some ps -> page_size := ps; size := ps
                 | None ->
                   if Option.is_some (pdf_keyword text) then
-                    Dynarray.add_last specials { lpos = pos; text; lstart = pos; lend = r.pos; lfont = !font }
+                    Dynarray.add_last specials { lpos = pos; text; lstart = pos; lend = r.pos; lfont = !font; lform = None }
             end else skip r len;
             body ()
           end
@@ -562,14 +570,16 @@ let scan s pos state =
           if kw = "dest" || kw = "destination" then
             (match dest_name args with Some name -> dests := name :: !dests | None -> ())
           else begin
-            store_special s.store e.text e.lstart e.lend e.lfont;
+            (* (the bytes of a form: after the rescan point, see kept) *)
+            store_special s.store e.text e.lstart e.lend e.lfont
+              ~form_bytes:(fun a b -> let f = Brr.Tarray.slice ~start:a ~stop:b bytes in e.lform <- Some f; f);
             Dynarray.add_last s.store_log e
           end)
         specials;
       Dynarray.add_last s.pages { start; end_ = r.pos; counts; colors = page_colors; size = !page_size;
                                   dests = List.rev !dests; link = page_link;
                                   tags = { runs = Array.sub !runs 0 !n_runs; contexts = Dynarray.to_array contexts };
-                                  data = bytes; base = 0 };
+                                  data = Brr.Tarray.slice ~start ~stop:r.pos bytes; base = start };
       Dynarray.add_last s.states { scolors = Color.clone colors; ssize = !size; sfont = !font;
                                    sforms = List.length s.store.forms; slink = !link };
       pages ()
@@ -591,7 +601,7 @@ let rescan s changed_from =
     if k > 0 then (Dynarray.get s.pages (k - 1)).end_ else h.hend
   | _ -> 0
 
-let update ?changed_from ?(from = 0) s bytes =
+let update ?changed_from s bytes =
   let changed_from = match changed_from with Some c -> c | None -> common_prefix s.bytes bytes in
   let changed_from = Int.min changed_from (Int.min (Brr.Tarray.length bytes) (Brr.Tarray.length s.bytes)) in
   s.bytes <- bytes;
@@ -602,21 +612,6 @@ let update ?changed_from ?(from = 0) s bytes =
   (* Keep the pages before the change, and resume after the last *)
   let k = kept s changed_from in
   Dynarray.truncate s.pages k; Dynarray.truncate s.states k;
-  (* The pages kept from [from] read from these bytes: their older ones
-     can go. (The pages read from a buffer come before those of the
-     buffers after it: from the first of them, until one reads from this
-     one already.) *)
-  let lo = ref 0 and hi = ref k in
-  while !lo < !hi do
-    let mid = (!lo + !hi) / 2 in
-    if (Dynarray.get s.pages mid).start < from then lo := mid + 1 else hi := mid
-  done;
-  let buffer = Brr.Tarray.buffer bytes in
-  let i = ref !lo in
-  while !i < k && not (Brr.Tarray.buffer (Dynarray.get s.pages !i).data == buffer) do
-    Dynarray.set s.pages !i { (Dynarray.get s.pages !i) with data = bytes };
-    incr i
-  done;
   let resume = if k > 0 then (Dynarray.get s.pages (k - 1)).end_
     else match s.header with Some h -> h.hend | None -> 0 in
   rewind s resume;
@@ -1180,8 +1175,9 @@ and pdf it st op args _start _end =
   | _ -> warn_once ("unhandled special pdf:" ^ op)
 
 (* Interpret DVI from start to end_ (or EOP) *)
-let rec run it st start end_ =
-  let r = reader ~pos:start ~base:it.ibase it.ibytes in
+let rec run ?src it st start end_ =
+  let bytes, base = match src with Some s -> s | None -> it.ibytes, it.ibase in
+  let r = reader ~pos:start ~base bytes in
   let g = st.regs in
   let fonts = it.doc.fonts in
   let set_char code move pos =
@@ -1249,10 +1245,11 @@ let rec run it st start end_ =
   done
 
 and replay it sub (form : Pdfobj.dvi) =
-  if form.start >= it.ibase && form.end_ <= it.ibase + Brr.Tarray.length it.ibytes then begin
+  if Brr.Tarray.length form.fbytes = form.end_ - form.start then begin
     ignore (dvi_state ?font:(Js.Ints.find_opt it.doc.fonts form.font) sub);
     it.replaying <- it.replaying + 1;
-    Fun.protect (fun () -> run it sub form.start form.end_) ~finally:(fun () -> it.replaying <- it.replaying - 1)
+    Fun.protect (fun () -> run ~src:(form.fbytes, form.start) it sub form.start form.end_)
+      ~finally:(fun () -> it.replaying <- it.replaying - 1)
   end
 
 let create_interp ?(vf = fun _ -> None) ?(base = 0) bytes doc metrics colors =

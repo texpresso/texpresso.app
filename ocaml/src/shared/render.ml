@@ -488,9 +488,9 @@ let earlier_source v index =
 
 (* changed_from: the offset of the first byte that may differ from the
    previous update (by default, found by comparing them) *)
-let update ?changed_from ?from v bytes =
+let update ?changed_from v bytes =
   v.bytes <- bytes;
-  v.doc <- Xdv.update ?changed_from ?from v.scanner bytes
+  v.doc <- Xdv.update ?changed_from v.scanner bytes
 
 let page_count v = Array.length v.doc.pages
 
