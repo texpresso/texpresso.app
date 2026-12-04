@@ -208,6 +208,12 @@ let start ~main ~engine ~bundle ~app =
     passes_on := on;
     W.converge w on;
     W.tell (P.Passes_running on) in
+  (* (the first offset changed since the last update: the scanner does not
+     compare the bytes, written in place, Output.data) *)
+  let update_preview () =
+    let changed = Output.take_changed dvi in
+    let changed_from = if Float.is_integer changed then Some (int_of_float changed) else Some max_int in
+    Preview.update ?changed_from preview (Output.data dvi) in
   (* Drawn as the DVI grows, one update at a time *)
   let drawing = ref false and again = ref false in
   let rec draw () =
@@ -215,7 +221,7 @@ let start ~main ~engine ~bundle ~app =
     else begin
       drawing := true;
       again := false;
-      Fut.await (Preview.update preview (Output.data dvi)) (fun r ->
+      Fut.await (update_preview ()) (fun r ->
           (match r with Error e -> Console.error [ Jstr.v "view:"; e ] | Ok () -> ());
           drawing := false;
           Option.iter W.drawn !worker;
@@ -269,7 +275,7 @@ let start ~main ~engine ~bundle ~app =
       List.iter (fun (_, o) -> Output.finish o) channels;
       running := false;
       stale := false;
-      Fut.await (Preview.update preview (Output.data dvi)) (fun _ ->
+      Fut.await (update_preview ()) (fun _ ->
           (* (the pages the document no longer has; the page shown) *)
           Preview.trim preview;
           tell_problems ();

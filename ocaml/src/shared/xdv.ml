@@ -584,7 +584,7 @@ let scan s pos state =
           if kw = "dest" || kw = "destination" then
             (match dest_name args with Some name -> dests := name :: !dests | None -> ())
           else begin
-            (* (the bytes of a form: after the rescan point, see kept) *)
+            (* (the bytes of a form: after the page the scan resumes from, see kept) *)
             store_special s.store e.text e.lstart e.lend e.lfont
               ~form_bytes:(fun a b -> let f = Brr.Tarray.slice ~start:a ~stop:b bytes in e.lform <- Some f; f);
             Dynarray.add_last s.store_log e
@@ -614,13 +614,6 @@ let kept s changed_from =
   while !k > 0 && (live_page s (!k - 1)).end_ > changed_from do decr k done;
   while !k > 0 && (Dynarray.get s.states (!k - 1)).sforms <> 0 do decr k done;
   !k
-
-let rescan s changed_from =
-  match s.header with
-  | Some h when changed_from >= h.hend ->
-    let k = kept s changed_from in
-    if k > 0 then (live_page s (k - 1)).end_ else h.hend
-  | _ -> 0
 
 let update ?changed_from s bytes =
   let changed_from = match changed_from with Some c -> c | None -> common_prefix s.bytes bytes in
