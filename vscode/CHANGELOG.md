@@ -2,6 +2,16 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
+## 2026-12-04: 0.1.6 (the engine of texpresso.app release-0.6)
+
+- **The pages after an edit early in a long document**: while the
+  engine has not reached them again, the cursor shows on them, a click
+  goes to their text, and typing shows on them right away, also after
+  several edits in a row (before, only after the first one).
+- **Less memory and fewer pauses on long documents**: the pages after
+  an edit are no longer copied, and only the pages that changed are
+  updated.
+
 ## 2026-12-03: 0.1.5 (the engine of texpresso.app release-0.5)
 
 - **Typing in a long document stays smooth**: the pages follow each key

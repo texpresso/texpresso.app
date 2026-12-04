@@ -5,7 +5,7 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased (branch versions): the pages after a rollback
+## 2026-12-04: release-0.6: the pages after a rollback
 
 - **The cursor and clicks on the pages after a rollback.** While the run
   had not reached them again, the pages drawn from the output before a
@@ -65,8 +65,18 @@ wrong or new, and its consequences. Known problems are in
   longer jumps back to the caret later). The mark waits for the engine to
   take the edits of the file of the cursor only (an edit past the run,
   taken without a rollback, froze the mark in all the files until the run
-  ended). Tests: `tests/ab/overlayfiles.mjs`; `latermap.mjs`: the mark,
-  a click and the overlay right after one and several rollbacks.
+  ended). The texts of the versions are kept back to the oldest version
+  of an output shown (32 by file before: typing after a rollback, the
+  pages after it, older than all the keys typed, lost their text). An
+  edit is on a page if glyphs are of its words or near it on both sides,
+  not anywhere in the span of the places of its glyphs (a page of the
+  Stacks book has glyphs of places far before it, running heads,
+  references: an edit hundreds of pages before was taken as on it, and
+  the overlay refused it). The overlay's reason in the caret state names
+  why each page near the caret failed. Tests: `tests/ab/overlayfiles.mjs`;
+  `latermap.mjs`: the mark, a click and the overlay right after one and
+  several rollbacks (40 keys typed); `laterfar.mjs`: a key on a page far
+  after a rollback whose run has passed the edit.
 
 ## 2026-12-03: release-0.5
 
