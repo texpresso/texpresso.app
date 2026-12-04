@@ -19,7 +19,7 @@ type glyph = {
   ch : int;
 }
 
-type record = { bytes : Brr.Tarray.uint8; rdoc : Xdv.doc; glyphs : glyph array; rpath : Jstr.t; version : int }
+type record = { bytes : Brr.Tarray.uint8; rbase : int; rdoc : Xdv.doc; glyphs : glyph array; rpath : Jstr.t; version : int }
 
 (* A text (CodeMirror's Text), its UTF-8 bytes read by its tree (byte):
    not made whole, as a string or bytes (30 MB for a book, at each

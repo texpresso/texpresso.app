@@ -30,11 +30,13 @@ type page_tags = { runs : int array; contexts : int array }
     beginning (they persist across pages); size, in bp (the last one
     specified, letter by default); dests, the names of its destinations
     (hyperref); link, the arguments of a link started on a previous page;
-    data, the bytes it was read from (at the same offsets: those of the
-    output before a rollback for a page before it, see Output.snapshot). *)
+    data, bytes it was read from, those of the output from offset base
+    (all of the output it was read from, base 0; its own, from start, for
+    a page edited by the overlay). *)
 type page = {
   start : int; end_ : int; counts : int array; colors : Color.t; size : size;
-  dests : Jstr.t list; link : string option; tags : page_tags; data : bytes;
+  dests : Jstr.t list; link : string option; tags : page_tags;
+  data : bytes; base : int;  (** bytes of the output from offset base, read at their offsets in it *)
 }
 
 (** The document scanned so far: the preamble (version 0 and default
@@ -129,5 +131,6 @@ val xdv_text_glyphs : int
     glyphs (DVI units, from where it starts), their ids *)
 type glyphs = { gpos : int; gend : int; width : int; dx : int array; dy : int array; ids : int array }
 
-val read_glyphs : bytes -> int -> glyphs option
-(** That at an offset of the bytes; None if there is none, or truncated *)
+val read_glyphs : ?base:int -> bytes -> int -> glyphs option
+(** That at an offset of the bytes (those of the output from offset base,
+    default 0); None if there is none, or truncated *)
