@@ -168,13 +168,15 @@ let showing t ~from path line0 line1 : int Seq.t =
   | Some (p0, p1) ->
     let n = count t in
     let from = Int.max 0 (Int.min from (n - 1)) in
-    (* from, from - 1, from + 1, from - 2... (the lower of two as near) *)
-    let rec walk d () =
-      if from - d < 0 && from + d >= n then Seq.Nil
-      else
-        let here = if d = 0 then [ from ] else List.filter (fun i -> i >= 0 && i < n) [ from - d; from + d ] in
-        Seq.append (Seq.filter (fun i -> shows t i path p0 p1) (List.to_seq here)) (walk (d + 1)) () in
-    walk 0
+    (* from, from - 1, from + 1, from - 2... (the lower of two as near):
+       the k-th, out of the pages for some; a loop, no stack by page *)
+    let at k = let d = (k + 1) / 2 in if k land 1 = 1 then from - d else from + d in
+    let last = 2 * Int.max from (n - 1 - from) in
+    let rec next k () =
+      let k = ref k in
+      while !k <= last && not (let i = at !k in i >= 0 && i < n && shows t i path p0 p1) do incr k done;
+      if !k > last then Seq.Nil else Seq.Cons (at !k, next (!k + 1)) in
+    if n = 0 then Seq.empty else next 0
 
 let pages_showing t path line0 line1 =
   match line_range t path line0 line1 with
