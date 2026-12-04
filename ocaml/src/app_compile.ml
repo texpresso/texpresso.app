@@ -190,12 +190,16 @@ let schedule_render ?(delay = 16.) () =
     ignore (set_timeout (fun () ->
         render_request := None;
         let version = dvi_version_now () and bytes = Output.snapshot dvi in
-        Weak_map.replace text_version_of bytes !dvi_version;
         let p = preview () in
         let changed = Output.take_changed dvi in
         (* (infinity: nothing changed) *)
         let changed_from = if Float.is_integer changed then Some (int_of_float changed) else Some max_int in
-        Fut.await (Preview.update ?changed_from p bytes) (fun _ ->
+        let before = (Preview.viewer p).doc in
+        let updated = Preview.update ?changed_from p bytes in
+        (* (the document of the output, made at once: before it is drawn) *)
+        let doc = (Preview.viewer p).doc in
+        if doc != before then Weak_map.replace text_version_of doc !dvi_version;
+        Fut.await updated (fun _ ->
             (* ... and not when a later update overtook this one *)
             if Preview.bytes p == bytes then drawn_version := version;
             if version = !finished then trim_when_quiet ();

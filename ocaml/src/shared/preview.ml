@@ -44,12 +44,11 @@ type recolor = (Jstr.t -> Jstr.t) * string
    page of the output is shown. *)
 type override = {
   index : int;
-  obytes : Tarray.uint8;
   odoc : Xdv.doc;
   page_bytes : Tarray.uint8;
   base : Tarray.uint8 option;
   mutable on_drawn : (Xdv.result -> unit) option;
-  mutable rebase : (int -> Xdv.result -> Tarray.uint8 * Xdv.doc -> override option) option;
+  mutable rebase : (int -> Xdv.result -> Xdv.doc -> override option) option;
 }
 
 type mode = Fit_width | Fit_page | Scale of float
@@ -326,16 +325,16 @@ and draw_visible t : unit Fut.or_error =
               else Fut.return None in
             Fut.map (fun layout ->
                 let next = match layout, o.rebase with
-                  | Some layout, Some rebase when viewer.bytes == source_bytes -> rebase i layout (source_bytes, source_doc)
+                  | Some layout, Some rebase when viewer.bytes == source_bytes -> rebase i layout source_doc
                   | _ -> None in
                 (match t.override with Some current when current == o -> t.override <- next | _ -> ());
                 Ok next)
               layout
           | o -> Fut.return (Ok o) in
-        let source = match o with Some o -> Some (o.obytes, o.odoc) | None -> earlier i in
+        let source = match o with Some o -> Some o.odoc | None -> earlier i in
         let page_bytes = match o, source with
           | Some o, _ -> o.page_bytes
-          | None, Some (_, d) -> page_bytes (Xdv.page d (i))
+          | None, Some d -> page_bytes (Xdv.page d i)
           | None, None -> page_bytes (Xdv.page doc_now i) in
         let pixels = pixels_of page in
         (* (drawn again when objects it referred to are defined since: pgf's
@@ -543,13 +542,13 @@ let set_single t single =
    the last update. *)
 let update ?changed_from t (bytes : Tarray.uint8) =
   t.bytes <- bytes;
-  let before = t.viewer.bytes, t.viewer.doc in
+  let before = t.viewer.doc in
   match Render.update ?changed_from t.viewer bytes with
   | exception err ->
     Console.error [ Jstr.v "renderer: invalid output:"; Render.error_value err ];
     schedule t
   | () ->
-    let pages (_, (d : Xdv.doc)) = Xdv.page_count d in
+    let pages = Xdv.page_count in
     let n = Xdv.page_count t.viewer.doc in
     (* (a rerun that rolled back, a keystroke or a pass again from the
        start: the pages past the output now drawn from the outputs before,

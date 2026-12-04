@@ -234,8 +234,7 @@ let setup () =
           if Option.is_none (open_path ()) || El.prop El.Prop.hidden (el "source") then None
           else Some (Cm.State.doc (editor_state ())))
       ~head:(fun () -> Cm.Selection.head (Cm.Selection.main (Cm.State.selection (editor_state ()))))
-      ~version_of:(fun bytes ->
-          Weak_map.find_opt text_version_of bytes)
+      ~version_of:(fun doc -> Weak_map.find_opt text_version_of doc)
       ~enabled:(fun () -> Settings.get (settings ()) Settings.predict)
       ~justify:(fun () -> Settings.get (settings ()) Settings.justify) in
   the_overlay := Some overlay;
