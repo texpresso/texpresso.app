@@ -396,9 +396,23 @@ type page = {
   base : int;
 }
 
+(* The pages: a persistent vector (pvec.ml), 32 by leaf: a document is a
+   snapshot of the scanner's, O(1); the documents before a rollback share
+   the pages before it *)
+let no_page = { start = 0; end_ = 0; counts = [||]; colors = Color.create (); size = { width = 0.; height = 0. };
+                dests = []; link = None; tags = { runs = [||]; contexts = [||] };
+                data = Brr.Tarray.create Brr.Tarray.Uint8 0; base = 0 }
+module Pages = Pvec.Make (struct
+    type t = page array
+    let size = 32
+    let create () = Array.make size no_page
+    let copy = Array.copy
+    let summary _ _ = max_int
+  end)
+
 type doc = {
   version : int; num : float; den : float; mag : float;
-  pages : page array; fonts : Fonts.def Js.Ints.t; store : Pdfobj.store; complete : bool;
+  pages : Pages.snap; fonts : Fonts.def Js.Ints.t; store : Pdfobj.store; complete : bool;
 }
 
 type header = { hversion : int; hnum : float; hden : float; hmag : float; hend : int }
@@ -423,7 +437,7 @@ let empty_bytes = Brr.Tarray.create Brr.Tarray.Uint8 0
 type scanner = {
   mutable bytes : bytes;
   mutable header : header option;
-  mutable pages : page Dynarray.t;
+  mutable pages : Pages.t;
   mutable states : scan_state Dynarray.t;
   mutable font_log : (int * Fonts.def) Dynarray.t;
   mutable store_log : logged_special Dynarray.t;
@@ -434,12 +448,12 @@ type scanner = {
 
 let reset s =
   s.bytes <- Brr.Tarray.create Brr.Tarray.Uint8 0; s.header <- None;
-  s.pages <- Dynarray.create (); s.states <- Dynarray.create ();
+  s.pages <- Pages.create (); s.states <- Dynarray.create ();
   s.font_log <- Dynarray.create (); s.store_log <- Dynarray.create ();
   s.fonts <- Js.Ints.create 64; s.store <- Pdfobj.create (); s.complete <- false
 
 let create_scanner () =
-  let s = { bytes = Brr.Tarray.create Brr.Tarray.Uint8 0; header = None; pages = Dynarray.create ();
+  let s = { bytes = Brr.Tarray.create Brr.Tarray.Uint8 0; header = None; pages = Pages.create ();
             states = Dynarray.create (); font_log = Dynarray.create (); store_log = Dynarray.create ();
             fonts = Js.Ints.create 64; store = Pdfobj.create (); complete = false } in
   s
@@ -576,7 +590,8 @@ let scan s pos state =
             Dynarray.add_last s.store_log e
           end)
         specials;
-      Dynarray.add_last s.pages { start; end_ = r.pos; counts; colors = page_colors; size = !page_size;
+      let leaf, j = Pages.slot s.pages in
+      leaf.(j) <- { start; end_ = r.pos; counts; colors = page_colors; size = !page_size;
                                   dests = List.rev !dests; link = page_link;
                                   tags = { runs = Array.sub !runs 0 !n_runs; contexts = Dynarray.to_array contexts };
                                   data = Brr.Tarray.slice ~start ~stop:r.pos bytes; base = start };
@@ -586,11 +601,17 @@ let scan s pos state =
     end in
   pages ()
 
+let live_page s i = let leaf, j = Pages.find_live s.pages i in leaf.(j)
+
+let page_count (doc : doc) = Pages.snap_length doc.pages
+let page (doc : doc) i = let leaf, j = Pages.find doc.pages i in leaf.(j)
+let set_page (doc : doc) i p = { doc with pages = Pages.set doc.pages i (fun leaf j -> leaf.(j) <- p) }
+
 (* The pages kept after a change at changed_from: those before it, up to
    one ending outside of a form (texpresso's rewind_scan) *)
 let kept s changed_from =
-  let k = ref (Dynarray.length s.pages) in
-  while !k > 0 && (Dynarray.get s.pages (!k - 1)).end_ > changed_from do decr k done;
+  let k = ref (Pages.length s.pages) in
+  while !k > 0 && (live_page s (!k - 1)).end_ > changed_from do decr k done;
   while !k > 0 && (Dynarray.get s.states (!k - 1)).sforms <> 0 do decr k done;
   !k
 
@@ -598,7 +619,7 @@ let rescan s changed_from =
   match s.header with
   | Some h when changed_from >= h.hend ->
     let k = kept s changed_from in
-    if k > 0 then (Dynarray.get s.pages (k - 1)).end_ else h.hend
+    if k > 0 then (live_page s (k - 1)).end_ else h.hend
   | _ -> 0
 
 let update ?changed_from s bytes =
@@ -611,8 +632,8 @@ let update ?changed_from s bytes =
   s.complete <- false;
   (* Keep the pages before the change, and resume after the last *)
   let k = kept s changed_from in
-  Dynarray.truncate s.pages k; Dynarray.truncate s.states k;
-  let resume = if k > 0 then (Dynarray.get s.pages (k - 1)).end_
+  Pages.truncate s.pages k; Dynarray.truncate s.states k;
+  let resume = if k > 0 then (live_page s (k - 1)).end_
     else match s.header with Some h -> h.hend | None -> 0 in
   rewind s resume;
   (try
@@ -624,7 +645,7 @@ let update ?changed_from s bytes =
   let version, num, den, mag = match s.header with
     | Some h -> h.hversion, h.hnum, h.hden, h.hmag
     | None -> 0, 25400000., 473628672., 1000. in
-  { version; num; den; mag; pages = Dynarray.to_array s.pages; fonts = s.fonts; store = s.store;
+  { version; num; den; mag; pages = Pages.snapshot s.pages; fonts = s.fonts; store = s.store;
     complete = s.complete }
 
 (* The XDV without the tags of an engine with an input clock (operations
@@ -1277,7 +1298,7 @@ type result = {
    unknown (characters then have zero width). Not draw: no items (a
    layout). *)
 let interpret_page ?(draw = true) ?vf (doc : doc) page_index metrics =
-  let page = doc.pages.(page_index) in
+  let page = page doc page_index in
   let width = page.size.width and height = page.size.height in
   let colors = Color.clone page.colors in
   let it = create_interp ?vf ~base:page.base page.data doc metrics colors in

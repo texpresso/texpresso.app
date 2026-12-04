@@ -255,7 +255,7 @@ let tools_app : Assist_tools.app = {
   compiled = (fun () -> Fut.map Result.ok (App_compile.idle ()));
   where = where_now;
   pages = {
-    count = (fun () -> Array.length (viewer ()).doc.pages);
+    count = (fun () -> Xdv.page_count (viewer ()).doc);
     size = page_size;
     image = page_image;
     source_at;

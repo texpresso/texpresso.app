@@ -483,8 +483,8 @@ let create load_file =
 let set_earlier v l = v.earlier <- l
 
 let earlier_source v index =
-  if index < Array.length v.doc.pages then None
-  else List.find_opt (fun (_, (d : Xdv.doc)) -> index < Array.length d.pages) v.earlier
+  if index < Xdv.page_count v.doc then None
+  else List.find_opt (fun (_, (d : Xdv.doc)) -> index < Xdv.page_count d) v.earlier
 
 (* changed_from: the offset of the first byte that may differ from the
    previous update (by default, found by comparing them) *)
@@ -492,7 +492,7 @@ let update ?changed_from v bytes =
   v.bytes <- bytes;
   v.doc <- Xdv.update ?changed_from v.scanner bytes
 
-let page_count v = Array.length v.doc.pages
+let page_count v = Xdv.page_count v.doc
 
 let all_defs (doc : Xdv.doc) = Js.Ints.fold (fun _ d acc -> d :: acc) doc.fonts []
 
@@ -506,8 +506,8 @@ let layout ?doc v index =
 
 (* The page of a destination (hyperref), or -1 *)
 let dest_page v name =
-  let rec find i = if i >= Array.length v.doc.pages then -1
-    else if List.exists (Js.Str.equal name) v.doc.pages.(i).dests then i else find (i + 1) in
+  let rec find i = if i >= Xdv.page_count v.doc then -1
+    else if List.exists (Js.Str.equal name) (Xdv.page v.doc (i)).dests then i else find (i + 1) in
   find 0
 
 type zoom = Zoom of float | Fit of (float -> float)

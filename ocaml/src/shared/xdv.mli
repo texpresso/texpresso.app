@@ -39,13 +39,25 @@ type page = {
   data : bytes; base : int;  (** bytes of the output from offset base, read at their offsets in it *)
 }
 
+(** The pages of a document: a persistent vector (pvec.ml); the
+    documents of the scanner share the pages they have in common. *)
+module Pages : Pvec.S with type leaf = page array
+
 (** The document scanned so far: the preamble (version 0 and default
     units when not seen yet), the pages complete, the fonts defined (by
     id), the PDF objects of the specials; complete: up to the postamble. *)
 type doc = {
   version : int; num : float; den : float; mag : float;
-  pages : page array; fonts : Fonts.def Js.Ints.t; store : Pdfobj.store; complete : bool;
+  pages : Pages.snap; fonts : Fonts.def Js.Ints.t; store : Pdfobj.store; complete : bool;
 }
+
+val page_count : doc -> int
+
+val page : doc -> int -> page
+(** [page doc i], i < page_count doc *)
+
+val set_page : doc -> int -> page -> doc
+(** Another document, page i replaced (O(log pages)) *)
 
 (** Incremental scan of a growing (and sometimes rolled back) XDV file,
     after texpresso's incdvi: the pages, font definitions and PDF objects

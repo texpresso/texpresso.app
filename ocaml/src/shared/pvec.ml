@@ -37,6 +37,10 @@ module type S = sig
 
   val find_live : t -> int -> leaf * int
 
+  val set : snap -> int -> (leaf -> int -> unit) -> snap
+  (** [set s i write]: another snapshot, the record i (< length) written by
+      write on a copy of its leaf (O(log n) and a leaf) *)
+
   val summary : snap -> int
   (** The min of the summaries of its leaves *)
 end
@@ -188,6 +192,31 @@ module Make (L : LEAF) = struct
 
   let find s i = find_in s.s_tree s.s_tail i
   let find_live t i = find_in t.tree t.tail i
+
+  (* The tree with leaf l replaced *)
+  let rec replace node d l leaf =
+    match node with
+    | Leaf _ -> leaf
+    | Node (cs, _) ->
+      let below = capacity (d - 1) in
+      let cs = Array.copy cs in
+      cs.(l / below) <- replace cs.(l / below) (d - 1) (l mod below) leaf;
+      Node (cs, children_summary cs)
+
+  let set s i write =
+    let in_tree = s.s_tree.leaves * L.size in
+    if i >= in_tree then begin
+      let tail = L.copy s.s_tail in
+      write tail (i - in_tree);
+      { s with s_tail = tail }
+    end
+    else match s.s_tree.root with
+      | None -> assert false
+      | Some root ->
+        let leaf = L.copy (leaf_at root s.s_tree.depth (i / L.size)) in
+        write leaf (i mod L.size);
+        let node = Leaf (leaf, L.summary leaf L.size) in
+        { s with s_tree = { s.s_tree with root = Some (replace root s.s_tree.depth (i / L.size) node) } }
 
   let summary s =
     let tree = match s.s_tree.root with Some r -> node_summary r | None -> max_int in

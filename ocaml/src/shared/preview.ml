@@ -212,7 +212,6 @@ let mode_of v =
     | _ -> Scale (Json_value.number (Json_value.of_json v))
 
 (* The output: the pages of the viewer's document, the bytes of a page *)
-let doc_pages t = t.viewer.doc.pages
 let page_bytes (p : Xdv.page) = Tarray.sub ~start:(p.start - p.base) ~stop:(p.end_ - p.base) p.data
 
 let show_page t index =
@@ -302,8 +301,8 @@ let rec schedule ?(resized = false) t : unit Fut.or_error =
 
 and draw_visible t : unit Fut.or_error =
   let bytes = t.bytes in
-  let doc_pages = doc_pages t in
-  let n_doc = Array.length doc_pages in
+  let doc_now = t.viewer.doc in
+  let n_doc = Xdv.page_count doc_now in
   (* Nearest pages first *)
   let over_index = Option.map (fun o -> o.index) t.override in
   let earlier i = Render.earlier_source t.viewer i in
@@ -318,7 +317,7 @@ and draw_visible t : unit Fut.or_error =
       | Some page ->
         let o = match t.override with Some o when o.index = i -> Some o | _ -> None in
         let* o = match o with
-          | Some o when i < n_doc && not (same_bytes o.base (page_bytes doc_pages.(i))) ->
+          | Some o when i < n_doc && not (same_bytes o.base (page_bytes (Xdv.page doc_now i))) ->
             (* laid out without drawing: the overlay is made again on it *)
             let viewer = t.viewer in
             let source_bytes = viewer.bytes and source_doc = viewer.doc in
@@ -336,8 +335,8 @@ and draw_visible t : unit Fut.or_error =
         let source = match o with Some o -> Some (o.obytes, o.odoc) | None -> earlier i in
         let page_bytes = match o, source with
           | Some o, _ -> o.page_bytes
-          | None, Some (_, d) -> page_bytes d.pages.(i)
-          | None, None -> page_bytes doc_pages.(i) in
+          | None, Some (_, d) -> page_bytes (Xdv.page d (i))
+          | None, None -> page_bytes (Xdv.page doc_now i) in
         let pixels = pixels_of page in
         (* (drawn again when objects it referred to are defined since: pgf's
            resources, at the end of a LuaTeX document) *)
@@ -387,8 +386,8 @@ and draw_visible t : unit Fut.or_error =
                     if t.again && not still then Fut.return (Ok ()) else go rest
                   | None ->
                     (* the layout is that of the output now if the page did not change *)
-                    let now = t.viewer.doc.pages in
-                    let current = i < Array.length now && same_bytes (Some page_bytes) (page_bytes_of now.(i)) in
+                    let now = t.viewer.doc in
+                    let current = i < Xdv.page_count now && same_bytes (Some page_bytes) (page_bytes_of (Xdv.page now i)) in
                     t.on_draw i (if current then layout else None);
                     if t.again && t.bytes != bytes
                     then Fut.return (Ok ()) (* newer output *)
@@ -550,8 +549,8 @@ let update ?changed_from t (bytes : Tarray.uint8) =
     Console.error [ Jstr.v "renderer: invalid output:"; Render.error_value err ];
     schedule t
   | () ->
-    let pages (_, (d : Xdv.doc)) = Array.length d.pages in
-    let n = Array.length (doc_pages t) in
+    let pages (_, (d : Xdv.doc)) = Xdv.page_count d in
+    let n = Xdv.page_count t.viewer.doc in
     (* (a rerun that rolled back, a keystroke or a pass again from the
        start: the pages past the output now drawn from the outputs before,
        the last version of each, until the run reaches them again; the
@@ -562,7 +561,9 @@ let update ?changed_from t (bytes : Tarray.uint8) =
     let kept = if pages before > n then before :: List.filter (fun e -> pages e > pages before) kept else kept in
     Render.set_earlier t.viewer (List.filter (fun e -> pages e > n) kept);
     let resized = ref false and shown = count t in
-    Array.iteri (fun i (doc_page : Xdv.page) ->
+    let doc = t.viewer.doc in
+    for i = 0 to Xdv.page_count doc - 1 do
+        let doc_page = Xdv.page doc i in
         let page = match page t i with
           | Some page -> page
           | None ->
@@ -580,8 +581,8 @@ let update ?changed_from t (bytes : Tarray.uint8) =
         if not (match page.size with Some (w, h) -> w = fst size && h = snd size | None -> false) then begin
           page.size <- Some size;
           resized := true
-        end)
-      (doc_pages t);
+        end
+    done;
     let drawn = schedule ~resized:!resized t in
     (* (the count of the page bar: new pages do not scroll) *)
     if count t <> shown then track_page t;
@@ -590,7 +591,7 @@ let update ?changed_from t (bytes : Tarray.uint8) =
 (* Pages the output no longer has (the document is complete) *)
 let trim t =
   Render.set_earlier t.viewer [];
-  let n = Array.length (doc_pages t) in
+  let n = Xdv.page_count t.viewer.doc in
   while count t > n do
     let page = Dynarray.pop_last t.pages in
     detach t page;
