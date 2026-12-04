@@ -80,8 +80,10 @@ let text_version_of : (Xdv.doc, int) Weak_map.t = Weak_map.create ()
    (Sets) *)
 let pending_put = Js_set.create ()
 let pending_remove = Js_set.create ()
-(* Changes sent, the engine not rolled back for them yet (app_tags.ml) *)
+(* Changes sent, the engine not rolled back for them yet (app_tags.ml);
+   the files they are in *)
 let changes_untaken = ref false
+let untaken_paths = Js_set.create ()
 (* The preview is in a window of its own (app_preview.ml); bring that
    window to the front *)
 let preview_detached = ref false
@@ -206,8 +208,14 @@ let edited = Js_set.create ()
 (* Until the engine has the changes of the texts (rolled back for them),
    the tags are those of the texts before; a run over: taken *)
 let changes_pending () =
-  if not !busy then changes_untaken := false;
+  if not !busy then (changes_untaken := false; Js_set.clear untaken_paths);
   Timer.pending debounce || !dirty || Js_set.length edited > 0 || !changes_untaken
+(* The same for the tags of a file: the changes of others do not move
+   them (an edit past the run, taken without a rollback, stays untaken
+   until the run ends) *)
+let changes_pending_in path =
+  if not !busy then (changes_untaken := false; Js_set.clear untaken_paths);
+  Timer.pending debounce || !dirty || Js_set.mem edited path || Js_set.mem untaken_paths path
 (* The texts of the edited files that the worker has, so that changes can
    be sent as patches (see app_editor.ml) *)
 type sent_text = { mutable doc : Cm.Text.t; mutable ascii : bool; mutable changes : Cm.Changes.t option }

@@ -308,8 +308,9 @@ let mark_cursor ?(scroll = false) () =
     if not (show_cursor ()) || Option.is_none (open_path ()) || not (source_shown ()) then Page_select.unmark t
     else
       (* the edits shown before the engine has them: the caret in them *)
+      (* (scrolled to as the mark: when asked, or the cursor moved since) *)
       match !the_overlay with
-      | Some overlay when Overlay.move_caret overlay -> ()
+      | Some overlay when Overlay.move_caret ~scroll:(scroll || Page_select.moved t) overlay -> Page_select.scrolled t
       | _ -> Page_select.mark ~scroll t
 
 (* Why the caret is or is not in the preview, in words (the console:
@@ -351,9 +352,9 @@ let setup () =
   pages := Some (Page_select.create ~preview:(preview ()) ~index:App_index.index ~editor:cm_editor ~pages:(el "pages")
                    ~resolve:project_file
                    ~shown:(fun path -> not (App_files.is_hidden path))
-                   ~stale:(fun () ->
+                   ~stale:(fun path ->
                        (* (the tags of the text before: the mark stays) *)
-                       changes_pending ())
+                       changes_pending_in path)
                    ~pending:(fun () -> !busy || !dirty || Timer.pending debounce)
                    ~menu ~on_stack:show_stack ());
   Dom.on' (el "to-preview") Ev.click (fun _ -> ignore (show_in_preview ()); Cm.View.focus (editor ()));

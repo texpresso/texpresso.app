@@ -98,12 +98,16 @@ val mark_count : t -> int
 (** Once the drawing going on, if any, is done. *)
 val rendered : t -> unit Fut.t
 
-(** [create container viewer ~on_page ~on_zoom ~on_link ~on_draw]: on_page
-    current count, the page at the top changed; on_zoom mode scale, the
-    zoom changed; on_link action, a link clicked. *)
+(** [create container viewer ~on_page ~on_zoom ~on_link ~on_draw
+    ?on_draw_earlier ()]: on_page current count, the page at the top
+    changed; on_zoom mode scale, the zoom changed; on_link action, a link
+    clicked; on_draw index layout, a page drawn (its layout if it is still
+    that of the output); on_draw_earlier index layout doc, a page drawn
+    from an output before a rollback. *)
 val create :
   Brr.El.t -> Render.viewer -> on_page:(int -> int -> unit) -> on_zoom:(mode -> float -> unit) ->
-  on_link:(Xdv.action option -> unit) -> on_draw:(int -> Xdv.result option -> unit) -> t
+  on_link:(Xdv.action option -> unit) -> on_draw:(int -> Xdv.result option -> unit) ->
+  ?on_draw_earlier:(int -> Xdv.result -> Xdv.doc -> unit) -> unit -> t
 
 (** The pages. *)
 val count : t -> int

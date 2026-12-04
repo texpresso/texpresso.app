@@ -70,7 +70,13 @@ let state_of path =
             :: Authors.authorship ytext sh (fun () -> !App_sharing.show_authors)
             :: Lazy.force common))
       | _ ->
-        Cm.State.create ~doc:(Project.decode_text (Option.get (file path))) (Lazy.force extensions) in
+        let state = Cm.State.create ~doc:(Project.decode_text (Option.get (file path))) (Lazy.force extensions) in
+        (* (the text of the project: that sent whole, unless patches were
+           sent since) *)
+        (match !the_overlay, App_editor.project_text_version path with
+         | Some o, Some version -> Overlay.opened o path (Cm.State.doc state) version
+         | _ -> ());
+        state in
     Js_map.replace states path state;
     (* (none: as null) *)
     (match ytext with Some ytext -> Js_map.replace state_texts path ytext | None -> ignore (Js_map.remove state_texts path));

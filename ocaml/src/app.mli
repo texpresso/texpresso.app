@@ -196,6 +196,9 @@ val pending_remove : Js_set.t
 val changes_untaken : bool ref
 (** Changes sent, the engine not rolled back for them yet (app_tags.ml) *)
 
+val untaken_paths : Js_set.t
+(** The files of those changes *)
+
 (** {1 The page} *)
 
 val preview_detached : bool ref
@@ -277,6 +280,10 @@ val state_texts : Yjs.text Js_map.t
 
 val edited : Js_set.t
 (** The paths edited, not yet saved in the project *)
+
+val changes_pending_in : Jstr.t -> bool
+(** Changes of the text of a file the engine has not taken yet (see
+    changes_pending) *)
 
 val changes_pending : unit -> bool
 (** Changes of the texts the engine has not taken yet (its tags are those

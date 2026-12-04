@@ -26,14 +26,15 @@ type t
 
 val create :
   preview:Preview.t -> index:Page_index.t -> editor:Page_editor.t -> pages:Brr.El.t ->
-  resolve:(Jstr.t -> Jstr.t) -> ?shown:(Jstr.t -> bool) -> stale:(unit -> bool) -> pending:(unit -> bool) ->
+  resolve:(Jstr.t -> Jstr.t) -> ?shown:(Jstr.t -> bool) -> stale:(Jstr.t -> bool) -> pending:(unit -> bool) ->
   menu:item list -> ?on_mark:((int * string) option -> unit) ->
   ?on_stack:(Tags.frame list -> Tags.place option -> float -> float -> unit) -> unit -> t
 (** pages: the element of the pages (of the preview); resolve: the file of
     the project of a name of the tags; shown: whether a file of the
     project is shown (a click in a file hidden goes further out, see
-    Tags.place_of_glyph); stale: the tags are those of a text
-    before its edits (the engine has not taken them yet), the mark stays;
+    Tags.place_of_glyph); stale: the tags of a file are those of
+    its text before its edits (the engine has not taken them yet), the
+    mark stays;
     pending: the engine works, a place not exact yet stays; on_mark: the
     page and the kind (caret, selection) of the mark placed, or None;
     on_stack: Ctrl-click (or ⌘-click), the stack of the glyph nearest
@@ -60,6 +61,11 @@ val explain : t -> string list
 (** Why the caret is or is not marked, in words (nothing drawn) *)
 
 val cursor_moved : t -> unit
+
+(** Whether the cursor moved since the pages last scrolled to its mark;
+    scrolled: they did (to the overlay's caret). *)
+val moved : t -> bool
+val scrolled : t -> unit
 (** The cursor moved or the text changed: the mark kept on screen *)
 
 val show_line : t -> Jstr.t -> int -> bool

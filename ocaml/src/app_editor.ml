@@ -9,14 +9,23 @@ let next_version () =
   text_version := v;
   v
 
+(* The version of the text of each file last sent whole: that of the
+   project (Overlay.opened) *)
+let whole_versions : int Js.Tbl.t = Js.Tbl.create 16
+
 (* A text sent whole (after it is the text last sent: textOf) *)
 let sent_whole path version =
   let data = file path in
-  if Option.is_some data && Project.is_text path data then
+  if Option.is_some data && Project.is_text path data then begin
+    Js.Tbl.replace whole_versions path version;
     Option.iter (Edits.whole sent_edits path version) (App_index.text_of path)
+  end
 
 let unsaved = Js_set.create () (* paths sent as patches, not yet in the project *)
 let save_timer = Timer.create ()
+
+let project_text_version path =
+  if Js_set.mem unsaved path then None else Js.Tbl.find_opt whole_versions path
 
 let is_ascii bytes =
   let n = Tarray.length bytes in

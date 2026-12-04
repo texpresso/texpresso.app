@@ -53,6 +53,20 @@ wrong or new, and its consequences. Known problems are in
   largest page kept by prefix, `resolve_scale` reads it): all are laid out
   again only when the scale or the size of a page changes. The canvases
   to release after a draw are those of the pages that have one.
+- **The overlay (Show typing immediately) in more places.** In a file
+  opened after the engine read it (its text for the version of the pages:
+  `Overlay.opened`, from the version last sent whole); after switching
+  files (the record of a page is made for the file open when the overlay
+  needs it, not when the page is drawn); on the pages drawn from an
+  output before a rollback (`Preview.on_draw_earlier`: their glyphs,
+  their record with the view of their log). The overlay places the caret
+  only in its own file (a cursor in another file kept the mark on the
+  overlay's page), and scrolls to it as the mark does (the preview no
+  longer jumps back to the caret later). The mark waits for the engine to
+  take the edits of the file of the cursor only (an edit past the run,
+  taken without a rollback, froze the mark in all the files until the run
+  ended). Tests: `tests/ab/overlayfiles.mjs`; `latermap.mjs`: the mark,
+  a click and the overlay right after one and several rollbacks.
 
 ## 2026-12-03: release-0.5
 

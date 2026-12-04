@@ -40,16 +40,23 @@ val edited : t -> Jstr.t -> Cm.Changes.t -> Cm.Text.t -> Cm.Text.t -> unit
 (** [sent t path doc version]: a version of a file sent to the engine. *)
 val sent : t -> Jstr.t -> Cm.Text.t -> int -> unit
 
+(** [opened t path doc version]: a file opened in the editor, its text
+    that of version (sent whole to the engine), unless a later version of
+    it is known. *)
+val opened : t -> Jstr.t -> Cm.Text.t -> int -> unit
+
 (** [drawn ?source t index page]: a page of the output drawn (its layout),
-    of source (bytes, doc) if not the output itself. *)
+    of source (a document before) if not the output itself; its record for
+    a file is made when the overlay needs it. *)
 val drawn : ?source:Xdv.doc -> t -> int -> Xdv.result -> unit
 
 (** Show the overlay, after an edit or a page drawn. *)
 val update : t -> unit
 
-(** Place the caret in the overlay shown (true), or none is shown, or not
-    drawn yet, or the caret is not in it (false). *)
-val move_caret : t -> bool
+(** Place the caret in the overlay shown (true; scroll: the pages scrolled
+    to it), or none is shown, or not drawn yet, or the caret is not in it
+    (false). *)
+val move_caret : ?scroll:bool -> t -> bool
 
 val state : t -> string
 (** The overlay and its caret, in words (texpresso.caretState()) *)

@@ -214,13 +214,19 @@ let setup () =
               Overlay.drawn (overlay ()) index page;
               Overlay.update (overlay ()))
             page)
+      ~on_draw_earlier:(fun index page doc ->
+          (* (its glyphs, the overlay on it, with the view of its log) *)
+          App_index.drawn_glyphs index page;
+          if App_tags.show_cursor () && Option.is_some (App_index.tag_index ()) then App_tags.mark_cursor ();
+          Overlay.drawn ~source:doc (overlay ()) index page;
+          Overlay.update (overlay ()))
       ~on_zoom:(fun m scale ->
           Page_bar.show_zoom bar m scale;
           let zoom = mode_zoom m in
           if not !App_slides.slides
           && not (match (Project.meta (project ())).zoom with Some z -> same_zoom z zoom | None -> false) then
             Project.set_meta (project ()) [ Zoom zoom ])
-      ~on_link:(fun a -> ignore (Fut_result.guard (fun () -> follow_link a))) in
+      ~on_link:(fun a -> ignore (Fut_result.guard (fun () -> follow_link a))) () in
   the_preview := Some preview;
   Page_bar.attach (fun () -> preview) bar;
   page_colors ();

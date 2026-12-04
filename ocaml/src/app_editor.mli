@@ -13,6 +13,10 @@ val on_cursor : bool -> unit
     which shows it already (the preview does not scroll under the
     pointer) *)
 
+val project_text_version : Jstr.t -> int option
+(** The version of the text of a file the engine has, when it is the text
+    of the project (sent whole, no patches since) *)
+
 val watch_project : unit -> unit
 (** The changes of the project made outside of the editor (uploads,
     renames...) followed *)

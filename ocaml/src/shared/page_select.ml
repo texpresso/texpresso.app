@@ -32,7 +32,7 @@ type drag = {
 
 type t = {
   preview : Preview.t; index : Page_index.t; editor : E.t; pages : El.t;
-  resolve : Jstr.t -> Jstr.t; shown : Jstr.t -> bool; stale : unit -> bool; pending : unit -> bool;
+  resolve : Jstr.t -> Jstr.t; shown : Jstr.t -> bool; stale : Jstr.t -> bool; pending : unit -> bool;
   on_mark : (int * string) option -> unit;
   on_stack : (Tags.frame list -> Tags.place option -> float -> float -> unit) option;
   (* where the caret was drawn, or where the pages were clicked last: of
@@ -162,6 +162,8 @@ let pressed t d =
 
 let unmark t = Preview.mark t.preview None []; t.on_mark None
 let cursor_moved t = t.moved <- true
+let moved t = t.moved
+let scrolled t = t.moved <- false
 
 (* The caret on pages laid out (with their glyphs): by the view of the log
    of each (Page_index.tags_of: the pages of an output before a rollback
@@ -195,9 +197,9 @@ let layout_budget = 8
 (* The mark with the pages laid out, or the pages it needs *)
 let mark_now t scroll =
   t.caret_glyph <- None;
-  if t.stale () then None
-  else match index t, t.editor.selection () with
+  match index t, t.editor.selection () with
     | None, _ | _, None -> None
+    | Some _, Some { path; _ } when t.stale path -> None
     | Some _, Some { path; anchor; head } ->
       let preview = t.preview in
       let count = Preview.count preview in
@@ -290,7 +292,9 @@ let explain t =
   let p = Printf.sprintf in
   let preview = t.preview in
   let common = [
-    p "stale (the engine has not the edits): %b" (t.stale ());
+    (* (of the file of the cursor) *)
+    p "stale (the engine has not the edits): %b"
+      (match t.editor.selection () with Some { path; _ } -> t.stale path | None -> false);
     p "pending (a run): %b" (t.pending ());
     p "mark: %s, %d boxes" (match Preview.mark_index preview with Some i -> p "page %d" (i + 1) | None -> "none")
       (Preview.mark_count preview) ] in
