@@ -50,7 +50,7 @@ let slide_of_cursor () =
          stays, rather than go back to the first one meanwhile *)
       else if (match last pages with
           | Some l -> current > l
-                      && l = Array.length (viewer ()).doc.pages - 1
+                      && l = Xdv.page_count (viewer ()).doc - 1
                       && not (hooks.output_complete ())
           | None -> false) then `None
       else (match pages with p :: _ -> `Page p | [] -> `Next)

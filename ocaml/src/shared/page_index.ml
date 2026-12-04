@@ -43,15 +43,15 @@ let index t =
 
 let count t =
   let v = t.viewer () in
-  List.fold_left (fun m (_, (d : Xdv.doc)) -> Int.max m (Array.length d.pages)) (Array.length v.doc.pages) v.earlier
+  List.fold_left (fun m (_, (d : Xdv.doc)) -> Int.max m (Xdv.page_count d)) (Xdv.page_count v.doc) v.earlier
 
 (* The page i shown and the output it is of, and whether that is the output now *)
 let page_of t i =
   let v = t.viewer () in
   if i < 0 then None
-  else if i < Array.length v.doc.pages then Some (v.doc.pages.(i), v.doc, true)
+  else if i < Xdv.page_count v.doc then Some ((Xdv.page v.doc (i)), v.doc, true)
   else match Render.earlier_source v i with
-    | Some (_, d) when i < Array.length d.pages -> Some (d.pages.(i), d, false)
+    | Some (_, d) when i < Xdv.page_count d -> Some ((Xdv.page d (i)), d, false)
     | _ -> None
 
 let make_info view (p : Xdv.page) =
@@ -83,12 +83,11 @@ let info_of t (p : Xdv.page) ~now =
 
 let before_rollback t =
   let doc = (t.viewer ()).doc in
-  let pages = doc.pages in
-  let n = Array.length pages in
+  let n = Xdv.page_count doc in
   (* (the pages after the rollback before: new ones, from there) *)
   let i = ref (Int.min t.assigned n) in
-  while !i > 0 && Option.is_none (Weak_map.find_opt t.infos pages.(!i - 1).tags) do decr i done;
-  while !i < n && Option.is_some (info_of t pages.(!i) ~now:true) do incr i done;
+  while !i > 0 && Option.is_none (Weak_map.find_opt t.infos (Xdv.page doc (!i - 1)).tags) do decr i done;
+  while !i < n && Option.is_some (info_of t (Xdv.page doc !i) ~now:true) do incr i done;
   t.assigned <- !i
 
 let info t i = match page_of t i with Some (p, _, now) -> info_of t p ~now | None -> None

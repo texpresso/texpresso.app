@@ -51,6 +51,10 @@ module type S = sig
 
   val find_live : t -> int -> leaf * int
 
+  val set : snap -> int -> (leaf -> int -> unit) -> snap
+  (** [set s i write]: another snapshot, the record i (< length) written by
+      write on a copy of its leaf (O(log n) and a leaf) *)
+
   val summary : snap -> int
   (** The min of the summaries of its leaves *)
 end

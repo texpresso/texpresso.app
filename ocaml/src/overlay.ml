@@ -167,7 +167,7 @@ let drawn ?source t index (page : Xdv.result) =
         incr n)
       page.ptagged;
     (* (the bytes of the page, see Xdv.page) *)
-    let bytes, rbase = if index < Array.length source_doc.pages then source_doc.pages.(index).data, source_doc.pages.(index).base else source_bytes, 0 in
+    let bytes, rbase = if index < Xdv.page_count source_doc then (Xdv.page source_doc (index)).data, (Xdv.page source_doc (index)).base else source_bytes, 0 in
     Js.Ints.replace t.records index
       { bytes; rbase; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
   | _ -> Js.Ints.remove t.records index
@@ -570,9 +570,8 @@ and edit ?narrow t index record base_doc changes now =
     if List.is_empty edited then Not_here
     else begin
       (* The page edited *)
-      let pages = record.rdoc.pages in
-      if index >= Array.length pages then raise (Cannot_edit "no such page");
-      let page = pages.(index) in
+      if index >= Xdv.page_count record.rdoc then raise (Cannot_edit "no such page");
+      let page = Xdv.page record.rdoc index in
       let start = page.start and end_ = page.end_ in
       (* (in the order applied; the cuts as JavaScript keeps them: in place) *)
       let cuts = sort_cuts (List.rev !cuts) in
@@ -586,9 +585,8 @@ and edit ?narrow t index record base_doc changes now =
         try Uint8.splice (Brr.Tarray.sub ~start:(start - record.rbase) ~stop:(end_ - record.rbase) record.bytes) edits
         with Invalid_argument _ -> raise (Cannot_edit "the edit of the page failed") in
       (* (the page alone, its bytes from its offset: those before read from theirs) *)
-      let doc = { record.rdoc with pages = Array.init (index + 1) (fun i ->
-          if i = index then { page with end_ = start + Brr.Tarray.length page_bytes; data = page_bytes; base = start }
-          else pages.(i)) } in
+      let doc = Xdv.set_page record.rdoc index
+          { page with end_ = start + Brr.Tarray.length page_bytes; data = page_bytes; base = start } in
       (* The caret at head (in the text now): (pos, index, after), a glyph
          of the page edited and the side of it, or None *)
       let inverse = Cm.Changes.invert changes base_doc in

@@ -61,4 +61,12 @@ let () =
   V.truncate v 100;
   check_snap (s, Array.init n Fun.id);
   check_snap (V.snapshot v, Array.init 100 Fun.id);
+  (* set: a new snapshot, the others unchanged *)
+  let s100 = V.snapshot v in
+  let s' = V.set s 5000 (fun leaf j -> leaf.(j) <- -1) in
+  let s'' = V.set s100 99 (fun leaf j -> leaf.(j) <- -2) in
+  check_snap (s, Array.init n Fun.id);
+  check_snap (s', Array.init n (fun i -> if i = 5000 then -1 else i));
+  check_snap (s'', Array.init 100 (fun i -> if i = 99 then -2 else i));
+  check_snap (V.snapshot v, Array.init 100 Fun.id);
   print_endline "pvec: ok"

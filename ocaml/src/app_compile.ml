@@ -157,9 +157,9 @@ let show_progress () =
   if !busy && now () -. !progress_at > 500. then begin
     progress_at := now ();
     let doc = (Preview.viewer (preview ())).doc in
-    let page = Array.length doc.pages in
+    let page = Xdv.page_count doc in
     (* (the last tag of the output: runs [first, end) of its last page) *)
-    let last_tag = if page = 0 then 0 else Array.fold_left Int.max 0 doc.pages.(page - 1).tags.runs - 1 in
+    let last_tag = if page = 0 then 0 else Array.fold_left Int.max 0 (Xdv.page doc (page - 1)).tags.runs - 1 in
     let at = match App_index.tag_index () with
       | Some tags when last_tag > 0 ->
         let i = Tags.entry_of tags last_tag in
@@ -370,7 +370,7 @@ let on_done () =
   (* A document with errors may have lost pages by mistake: keep them *)
   finished := (if Option.is_some (App_engine.first_error ()) then -1 else dvi_version_now ());
   Fut.await (schedule_render ()) (fun () ->
-      let count = Array.length (viewer ()).doc.pages in (* not the pages kept *)
+      let count = Xdv.page_count (viewer ()).doc in (* not the pages kept *)
       let ms = elapsed () in
       (match App_engine.first_error () with
        | Some e -> report ~error:true (Jstr.concat [ v (Printf.sprintf "%d page(s) in %d ms, with errors: " count (int_of_float ms)); e ])

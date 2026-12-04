@@ -325,8 +325,8 @@ let show_line t path line =
         let rects = match Page_index.tags_of t.index page, Page_index.page t.index page with
           | Some tags, Some p -> Tags.range_rects tags p.entries glyphs path line 0 (line + 1) 0 (text_of t)
           | _ -> [] in
-        let pages = (Preview.viewer t.preview).doc.pages in
-        let w, h = if page < Array.length pages then pages.(page).size.width, pages.(page).size.height else 0., 0. in
+        let doc = (Preview.viewer t.preview).doc in
+        let w, h = if page < Xdv.page_count doc then let p = Xdv.page doc page in p.size.width, p.size.height else 0., 0. in
         Preview.highlight t.preview page
           (match rects with
            | [] -> [ { Xdv.x0 = 0.; y0 = 0.; x1 = w; y1 = h } ]
