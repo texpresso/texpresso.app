@@ -14,9 +14,10 @@ open Dvi_patch
 open Overlay_space
 
 let v = Jstr.v
-let versions_kept = 32 (* the versions of a text kept *)
+let versions_kept = 32 (* the versions of a text kept, when no page shown has one *)
 let max_words = 400 (* characters of the words of an edit *)
 let min_agreement = 0.85
+let near_gap = 2048 (* bytes of text without glyphs, around an edit on a page *)
 (* Characters with a meaning for TeX: not in the words edited *)
 let special_codes = List.map Char.code [ '\\'; '{'; '}'; '$'; '%'; '&'; '#'; '^'; '_'; '~'; '\n'; '\r'; '\t' ]
 let rec mem_int (x : int) = function [] -> false | y :: rest -> x = y || mem_int x rest
@@ -50,7 +51,7 @@ type file = {
 
 (* The override shown, the layout drawn of it, and the caret placed in a
    layout of it *)
-type shown = { override : Preview.override; mutable layout : Xdv.result option; place_caret : Xdv.result -> bool }
+type shown = { override : Preview.override; mutable layout : Xdv.result option; place_caret : ?scroll:bool -> Xdv.result -> bool }
 
 type t = {
   preview : Preview.t;
@@ -63,14 +64,14 @@ type t = {
   enabled : unit -> bool; (* whether to show the edits (the settings) *)
   justify : unit -> bool; (* whether a line edited keeps its width *)
   files : file Js.Tbl.t;
-  records : record Js.Ints.t; (* page index → *)
+  drawn_pages : drawn_page Js.Ints.t; (* page index → *)
   mutable shown : shown option; (* the override shown, as drawn *)
   mutable why : string; (* why the last edit is not shown (state) *)
   last : Xdv.result Js.Ints.t; (* page index → its layout drawn last, of the output *)
 }
 
 let create preview viewer ~tags ~path ~doc ~head ~version_of ~enabled ~justify =
-  { preview; viewer; tags; path; doc; head; version_of; enabled; justify; files = Js.Tbl.create 16; records = Js.Ints.create 16;
+  { preview; viewer; tags; path; doc; head; version_of; enabled; justify; files = Js.Tbl.create 16; drawn_pages = Js.Ints.create 16;
     shown = None; why = ""; last = Js.Ints.create 4 }
 
 let file t path doc =
@@ -83,10 +84,32 @@ let edited t path changes before after =
   if List.is_empty f.log then f.first <- before;
   f.log <- f.log @ [ changes, after ]
 
+(* The oldest version of the texts of an output shown: that of the output
+   now or of one before a rollback (Render.earlier), whose pages are
+   overlaid in the text of their version *)
+let oldest_shown t =
+  List.fold_left (fun m d ->
+      match t.version_of d, m with
+      | Some v, Some m -> Some (Int.min v m)
+      | Some v, None -> Some v
+      | None, m -> m)
+    None (t.viewer.doc :: t.viewer.earlier)
+
 let sent t path doc version =
   let f = file t path doc in
   f.versions <- f.versions @ [ version, doc ];
-  if List.length f.versions > versions_kept then f.versions <- List.tl f.versions;
+  (* (the text of a version: the last one sent before it, doc_at; those
+     before the one of the oldest version shown no longer needed, however
+     many sent since: typing after a rollback, the pages after it are of
+     a version before all) *)
+  (match oldest_shown t with
+   | Some oldest ->
+     let rec drop = function
+       | _ :: ((v, _) :: _ as rest) when v <= oldest -> drop rest
+       | l -> l in
+     f.versions <- drop f.versions
+   | None ->
+     if List.length f.versions > versions_kept then f.versions <- List.tl f.versions);
   (* the edits before the oldest version kept are no longer needed *)
   let oldest = snd (List.hd f.versions) in
   let rec find k = function
@@ -97,6 +120,14 @@ let sent t path doc version =
     f.first <- oldest;
     f.log <- List.filteri (fun i _ -> i > k) f.log
   | None -> ()
+
+(* A file opened in the editor: its text, that of version (the engine has
+   it whole since), unless a later one is known (a file opened after the
+   engine read it: the overlay for its pages) *)
+let opened t path doc version =
+  match Js.Tbl.find_opt t.files path with
+  | Some f when List.exists (fun (v, _) -> v >= version) f.versions -> ()
+  | _ -> sent t path doc version
 
 (* The text of path in a version (the last one sent before), or None *)
 let doc_at t path version =
@@ -141,13 +172,18 @@ let unit_reader doc =
     end;
     Js.Str.code_at !s (i - !lo)
 
-(* The page index of the output drawn: its glyphs, with their places in the
-   file of the editor (byte offsets in the text of its version) *)
+(* The page index of the output drawn (see record) *)
 let drawn ?source t index (page : Xdv.result) =
   if Option.is_none source then Js.Ints.replace t.last index page;
   let source_doc = match source with Some d -> d | None -> t.viewer.doc in
-  match t.tags index, t.path (), t.version_of source_doc with
-  | Some tags, Some path, Some version when not (Tags.empty tags) && index < Xdv.page_count source_doc ->
+  match t.tags index, t.version_of source_doc with
+  | Some tags, Some version when not (Tags.empty tags) && index < Xdv.page_count source_doc ->
+    Js.Ints.replace t.drawn_pages index { dpage = page; dsource = source_doc; dtags = tags; dversion = version; drec = None }
+  | _ -> Js.Ints.remove t.drawn_pages index
+
+(* The record of a page drawn for the file path: its glyphs, with their
+   places in the file (byte offsets in the text of its version) *)
+let make_record t { dpage = page; dsource = source_doc; dtags = tags; dversion = version; _ } index path =
     let glyphs = ref [] and n = ref 0 in
     Array.iter (fun (g : Xdv.tagged) ->
         let tag = g.tag in
@@ -166,9 +202,13 @@ let drawn ?source t index (page : Xdv.result) =
       page.ptagged;
     (* (the bytes of the page, see Xdv.page) *)
     let { Xdv.data = bytes; base = rbase; _ } = Xdv.page source_doc index in
-    Js.Ints.replace t.records index
-      { bytes; rbase; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
-  | _ -> Js.Ints.remove t.records index
+    { bytes; rbase; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
+
+let record t index path =
+  match Js.Ints.find_opt t.drawn_pages index with
+  | None -> None
+  | Some { drec = Some r; _ } when Js.Str.equal r.rpath path -> Some r
+  | Some d -> let r = make_record t d index path in d.drec <- Some r; Some r
 
 (* How much the glyphs of a page are the characters of the text at their
    places (letters and digits): the fraction of them. Not all are (in math,
@@ -201,30 +241,39 @@ let rec make ?only t : shown option =
     t.why <- "";
     let mark = match Preview.mark_index t.preview with Some m -> m | None -> Preview.current t.preview in
     let pages = match only with Some i -> [ i ] | None -> [ mark; mark - 1; mark + 1 ] in
+    (* (why each page near the caret is not the one: in the state) *)
+    let reasons = ref [] in
+    let no index why = reasons := Printf.sprintf "page %d: %s" (index + 1) why :: !reasons in
     let rec go = function
-      | [] -> t.why <- "the edits are on no page near the caret (of their version)"; None
+      | [] ->
+        t.why <- "the edits are on no page near the caret (of their version)"
+                 ^ (if !reasons = [] then "" else " [" ^ String.concat "; " (List.rev !reasons) ^ "]");
+        None
       | index :: rest ->
-        match Js.Ints.find_opt t.records index with
-        | Some r when Js.Str.equal r.rpath path ->
+        match record t index path with
+        | None -> no index (if Js.Ints.mem t.drawn_pages index then "no record" else "not drawn with tags"); go rest
+        | Some r ->
           (match doc_at t path r.version with
-           | None -> go rest
+           | None -> no index (Printf.sprintf "no text of version %d" r.version); go rest
            | Some base when base == now -> None
            | Some base ->
             match changes_since t path base with
-            | Some changes when Cm.Changes.length changes = Cm.Text.length base
-                                (* (the version is that of the page) *)
-                                && agreement r.glyphs (text base) >= min_agreement ->
+            | None -> no index (Printf.sprintf "no edits since version %d" r.version); go rest
+            | Some changes when Cm.Changes.length changes <> Cm.Text.length base ->
+              no index (Printf.sprintf "version %d: not that of the text" r.version); go rest
+            | Some changes ->
+              let a = agreement r.glyphs (text base) in
+              if a < min_agreement then (no index (Printf.sprintf "version %d: glyphs agree %.2f" r.version a); go rest)
+              else
               (match edit t index r base changes now with
-               | Not_here -> go rest
+               | Not_here -> no index "the edits are not on it"; go rest
                | Override o -> Some o
                | Cannot ->
                  (* (the narrow words; the reason of the words otherwise) *)
                  let why = t.why in
                  match edit ~narrow:true t index r base changes now with
                  | Override o -> t.why <- ""; Some o
-                 | _ -> t.why <- why; None)
-            | _ -> go rest)
-        | _ -> go rest in
+                 | _ -> t.why <- why; None)) in
     go pages
   | _ -> None
 
@@ -238,6 +287,22 @@ and edit ?narrow t index record base_doc changes now =
   if List.is_empty offs then Not_here
   else try
     let lo = List.fold_left Int.min max_int offs and hi = List.fold_left Int.max min_int offs in
+    (* (a place is on the page if glyphs are of it, or near it on both
+       sides: within the span of the page is not enough, a page has glyphs
+       of places far before (running heads, references), and an edit
+       pages before is not on it) *)
+    let sorted = Array.of_list offs in
+    Array.sort Int.compare sorted;
+    let n_sorted = Array.length sorted in
+    (* (the first offset >= x) *)
+    let first_from x =
+      let lo = ref 0 and hi = ref n_sorted in
+      while !lo < !hi do let mid = (!lo + !hi) / 2 in if sorted.(mid) < x then lo := mid + 1 else hi := mid done;
+      !lo in
+    let on_page ba bb =
+      let k = first_from ba in
+      (k < n_sorted && sorted.(k) < bb)
+      || (k > 0 && k < n_sorted && ba - sorted.(k - 1) <= near_gap && sorted.(k) - bb <= near_gap) in
     (* The places changed, widened to their words, merged *)
     let places = ref [] in
     Cm.Changes.iter_changed_ranges changes (fun from_a to_a _ _ ->
@@ -260,7 +325,7 @@ and edit ?narrow t index record base_doc changes now =
     let all = record.glyphs in
     List.iter (fun p ->
         let ba = byte_offset base p.a and bb = byte_offset base p.b in
-        if not (bb <= lo || ba > hi) then begin
+        if not (bb <= lo || ba > hi) && on_page ba bb then begin
           (* (another page otherwise) *)
           p.na <- Cm.Changes.map_pos changes p.a (-1);
           p.nb <- Cm.Changes.map_pos changes p.b 1;
@@ -276,7 +341,8 @@ and edit ?narrow t index record base_doc changes now =
           let ligature = function Some g -> not (in_place g) && (g.ch < 33 || g.ch > 126) | None -> false in
           let abut u w = Float.abs (w.x0 -. u.x1) < 0.5 && Float.abs (w.baseline -. u.baseline) < 0.5 in
           let tagged = List.filter in_place (Array.to_list all) in
-          if List.is_empty tagged then raise (Cannot_edit "no glyph of the words edited");
+          if List.is_empty tagged then
+            raise (Cannot_edit (Printf.sprintf "no glyph of the words edited (bytes %d-%d, the page %d-%d)" ba bb lo hi));
           (* A macro may set the text more than once (#1#1): a copy starts
              again where the offsets go back; each is edited (the caret in
              the first) *)
@@ -622,20 +688,21 @@ and edit ?narrow t index record base_doc changes now =
       let override = { Preview.index; odoc = doc; page_bytes;
                        base = Some (Brr.Tarray.sub ~start:(start - record.rbase) ~stop:(end_ - record.rbase) record.bytes); on_drawn = None; rebase = None } in
       (* (whether it is: its glyph found in the layout) *)
-      let place_caret (layout : Xdv.result) =
-        match caret_of (t.head ()) with
+      (* (the caret of the editor, if it shows the file of the edits) *)
+      let place_caret ?(scroll = false) (layout : Xdv.result) =
+        match (match t.path () with Some p when Js.Str.equal p record.rpath -> caret_of (t.head ()) | _ -> None) with
         | None -> false
         | Some (pos, index_, after) ->
           match Array.find_opt (fun (x : Xdv.tagged) -> x.pos = pos && x.index = index_) layout.ptagged with
           | None -> false
           | Some g ->
             let x = if after then g.tx1 else g.tx0 in
-            Preview.mark ~kind:"caret" t.preview (Some index) [ { Xdv.x0 = x; x1 = x; y0 = g.ty0; y1 = g.ty1 } ];
+            Preview.mark ~scroll ~kind:"caret" t.preview (Some index) [ { Xdv.x0 = x; x1 = x; y0 = g.ty0; y1 = g.ty1 } ];
             true in
       let shown = { override; layout = None; place_caret } in
       override.on_drawn <- Some (fun layout ->
           (match t.shown with Some s when s.override == override -> s.layout <- Some layout | _ -> ());
-          ignore (place_caret layout));
+          ignore (place_caret layout : bool));
       override.rebase <- Some (fun i layout source ->
           drawn ~source t i layout;
           let next = make ~only:i t in
@@ -653,10 +720,10 @@ let update t =
 (* The caret placed in the overlay shown (true); false if none is shown,
    or not drawn yet, or the caret is not in it: the caret of the output
    then (else it was never drawn again while the overlay stayed) *)
-let move_caret t =
+let move_caret ?scroll t =
   match t.shown, Preview.override t.preview with
   | Some shown, Some o when o == shown.override ->
-    (match shown.layout with Some l -> shown.place_caret l | None -> false)
+    (match shown.layout with Some l -> shown.place_caret ?scroll l | None -> false)
   | _ -> false
 
 let state t =

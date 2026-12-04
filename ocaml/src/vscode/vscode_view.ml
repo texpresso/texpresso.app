@@ -168,7 +168,8 @@ let start ~main ~engine ~bundle ~app =
                     ~notify:(fun text -> status (Jstr.to_string text)) action))
       ~on_draw:(fun page drawn ->
           (* the mark moves with the page drawn *)
-          Option.iter (fun layout -> Page_index.drawn_glyphs index page layout; mark ()) drawn) in
+          Option.iter (fun layout -> Page_index.drawn_glyphs index page layout; mark ()) drawn)
+      ~on_draw_earlier:(fun page layout _ -> Page_index.drawn_glyphs index page layout; mark ()) () in
   preview_ref := Some preview;
   Page_bar.attach (fun () -> preview) bar;
   (* The engine: busy from the files sent to the end of the run; the tags
@@ -176,7 +177,7 @@ let start ~main ~engine ~bundle ~app =
   let running = ref false and stale = ref false in
   let bundle_file name = Prefetch.get bundle_files name in
   select := Some (Page_select.create ~preview ~index ~editor ~pages ~resolve:project_file
-                    ~stale:(fun () -> !stale) ~pending:(fun () -> !running)
+                    ~stale:(fun _ -> !stale) ~pending:(fun () -> !running)
                     ~menu:(Page_select.edit_items editor)
                     ~on_mark:(fun m -> W.tell (P.Mark m))
                     ~on_stack:(fun frames target _ _ ->

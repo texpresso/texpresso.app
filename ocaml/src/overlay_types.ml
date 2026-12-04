@@ -21,6 +21,12 @@ type glyph = {
 
 type record = { bytes : Brr.Tarray.uint8; rbase : int; rdoc : Xdv.doc; glyphs : glyph array; rpath : Jstr.t; version : int }
 
+(* A page drawn: its layout, the output and the view of the clock it was
+   drawn from, the version of the texts; its record for a file, made when
+   the overlay needs it (for the file open then, not when drawn) *)
+type drawn_page = { dpage : Xdv.result; dsource : Xdv.doc; dtags : Tags.t; dversion : int;
+                    mutable drec : record option }
+
 (* A text (CodeMirror's Text), its UTF-8 bytes read by its tree (byte):
    not made whole, as a string or bytes (30 MB for a book, at each
    version) *)

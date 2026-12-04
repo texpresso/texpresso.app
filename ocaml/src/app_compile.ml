@@ -289,10 +289,12 @@ let rec compile () : unit Fut.t =
       (* The cursor first: the engine takes a snapshot before the cursor
          line when it gets there again, after rolling back for the change *)
       send_cursor ();
+      let paths = Js_set.elements edited @ Js_set.elements pending_put in
       let patched = patching && hooks.send_patches () in
       let sent = send_files () || patched in
       if sent then begin
         changes_untaken := true;
+        List.iter (Js_set.add untaken_paths) paths;
         edited_since_passes := true;
         Timer.cancel idle_passes
       end;
@@ -581,7 +583,7 @@ let on_worker_message data (event : P.event) =
        if rollback then Page_index.before_rollback App_index.index;
        write clock_log offset chunk;
        (* The engine rolled back: it has the changes *)
-       if rollback then changes_untaken := false;
+       if rollback then (changes_untaken := false; Js_set.clear untaken_paths);
        if channel = 7 then App_runs.schedule_outputs ()
      | None ->
      match List.assoc_opt channel channels with

@@ -76,6 +76,9 @@ type t = {
      still that of the output (else None), in the task that drew it: what
      on_draw shows comes with it, on the same frame *)
   on_draw : int -> Xdv.result option -> unit;
+  (* a page drawn from an output before a rollback (Render.earlier): its
+     layout, and the document *)
+  on_draw_earlier : int -> Xdv.result -> Xdv.doc -> unit;
   mutable mode : mode;
   mutable scale : float; (* resolved zoom *)
   pages : page Dynarray.t;
@@ -408,7 +411,9 @@ and draw_visible t : unit Fut.or_error =
                     (* the layout is that of the output now if the page did not change *)
                     let now = t.viewer.doc in
                     let current = i < Xdv.page_count now && same_bytes (Some page_bytes) (page_bytes_of (Xdv.page now i)) in
-                    t.on_draw i (if current then layout else None);
+                    (match layout, source with
+                     | Some l, Some d when not current -> t.on_draw_earlier i l d
+                     | _ -> t.on_draw i (if current then layout else None));
                     if t.again && t.bytes != bytes
                     then Fut.return (Ok ()) (* newer output *)
                     else go rest))
@@ -816,9 +821,9 @@ let invalidate t =
 type pinch = { spread : float; pinch_scale : float; mutable frame : bool;
                mutable zoom : float option; mutable center : float * float }
 
-let create container viewer ~on_page ~on_zoom ~on_link ~on_draw =
+let create container viewer ~on_page ~on_zoom ~on_link ~on_draw ?(on_draw_earlier = fun _ _ _ -> ()) () =
   let t = {
-    container; viewer; on_page; on_zoom; on_link; on_draw; mode = Fit_width; scale = 1.;
+    container; viewer; on_page; on_zoom; on_link; on_draw; on_draw_earlier; mode = Fit_width; scale = 1.;
     pages = Dynarray.create (); bytes = Tarray.create Tarray.Uint8 0; visible = []; current = -1; last = -1.;
     rendering = None; again = false; single = false; pending = None; recolor = None; wheel_time = 0.;
     override = None; mark_index = None; hidden = false; scroll_place = None;
