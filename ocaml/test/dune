@@ -1,6 +1,7 @@
 ; make test: the tests of the pure modules of src/, native
 (copy_files# ../src/merge3.{ml,mli})
 (copy_files# ../src/shared/latex_scan.{ml,mli})
+(copy_files# ../src/shared/pvec.{ml,mli})
 (tests
- (names test_merge3 test_latex_scan)
- (modules merge3 test_merge3 latex_scan test_latex_scan))
+ (names test_merge3 test_latex_scan test_pvec)
+ (modules merge3 test_merge3 latex_scan test_latex_scan pvec test_pvec))
