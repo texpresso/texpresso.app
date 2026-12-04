@@ -79,8 +79,7 @@ let rec same_value depth (a : Pdfobj.value) (b : Pdfobj.value) =
              match a, b with
              | Num x, Num y -> same_float x y
              | Array x, Array y ->
-               Dynarray.length x = Dynarray.length y
-               && (let ok = ref true in Dynarray.iteri (fun i v -> if !ok then ok := same_value (depth + 1) v (Dynarray.get y i)) x; !ok)
+               Array.length x = Array.length y && Array.for_all2 (same_value (depth + 1)) x y
              | Dict x, Dict y ->
                let ex = Pdfobj.entries x and ey = Pdfobj.entries y in
                List.length ex = List.length ey
@@ -494,7 +493,7 @@ let update ?changed_from v bytes =
 
 let page_count v = Xdv.page_count v.doc
 
-let all_defs (doc : Xdv.doc) = Js.Ints.fold (fun _ d acc -> d :: acc) doc.fonts []
+let all_defs (doc : Xdv.doc) = Xdv.Ids.fold (fun _ d acc -> d :: acc) doc.fonts []
 
 let metrics v def = Fonts.metrics v.fonts def
 
@@ -535,7 +534,7 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
   let doc = match source with Some d -> d | None -> v.doc in
   Fut.bind (Fonts.prepare_metrics fonts (all_defs doc)) (fun () ->
       let missing = Pdfobj.Refs.create 4 in
-      doc.store.missing <- Some missing;
+      Pdfobj.set_missing doc.store (Some missing);
       match Xdv.interpret_page ~vf:(Fonts.vf fonts) doc index (Fonts.metrics fonts) with
       | exception e -> Fut.return (Stdlib.Error e)
       | page ->
@@ -661,7 +660,7 @@ let render_page ?(zoom = Zoom 1.) ?pixels ?source ?recolor v index canvas =
                Canvas.set_global_alpha ctx 1.;
                Canvas.set_composite ctx "source-over"; (* (opaque: a copy) *)
                Canvas.draw_image_part ctx (Canvas.image_of_canvas patch) x0 y0 w h x0 y0 w h);
-            (match doc.store.missing with Some m when m == missing -> doc.store.missing <- None | _ -> ());
+            (match doc.store.missing with Some m when m == missing -> Pdfobj.set_missing doc.store None | _ -> ());
             remember ();
             Stdlib.Ok { page; damage = region; missing = missing_list () }
         (* (a canvas the browser refuses, a page that fails: this page only) *)

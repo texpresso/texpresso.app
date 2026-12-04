@@ -46,12 +46,12 @@ let rec load_color_space store ?resources cs =
             | None -> Null in
           if truthy named then load_color_space store named
           else (warn_once ("unknown color space " ^ name); device_space 1.))
-  | Array a as cs when Dynarray.length a > 0 ->
+  | Array a as cs when Array.length a > 0 ->
     let el i = Option.value (nth cs i) ~default:Null in
     let family = match resolve store (nth cs 0) with Name n -> Some n | _ -> None in
     (match family with
      | Some "Pattern" ->
-       let base = if Dynarray.length a > 1 then Some (load_color_space store ?resources (el 1)) else None in
+       let base = if Array.length a > 1 then Some (load_color_space store ?resources (el 1)) else None in
        { n = (match base with Some b -> b.n | None -> 0.); pattern = true; subtractive = false; base;
          to_rgb = (match base with Some b -> b.to_rgb | None -> black) }
      | Some "CalRGB" -> device_space 3.
@@ -86,11 +86,11 @@ let rec load_color_space store ?resources cs =
 (* Evaluate a function (or an array of 1-output functions) at the inputs x *)
 and eval_function store fn (x : float array) : float array =
   match resolve store (Some fn) with
-  | Array a -> Array.concat (List.map (fun f -> eval_function store f x) (Dynarray.to_list a))
+  | Array a -> Array.concat (List.map (fun f -> eval_function store f x) (Array.to_list a))
   | Dict dict ->
     let get key = resolve store (Pdfobj.get dict key) in
     let or_ v d = match v with Null -> d | v -> v in
-    let floats l = Array (Dynarray.of_list (List.map (fun f -> Num f) l)) in
+    let floats l = Array (Array.of_list (List.map (fun f -> Num f) l)) in
     let domain = or_ (get "Domain") (floats [0.; 1.]) in
     let x = Array.mapi (fun i v -> Float.min (num ~d:1. (nth domain (2 * i + 1))) (Float.max (num (nth domain (2 * i))) v)) x in
     let x0 = if Array.length x > 0 then x.(0) else nan in
@@ -101,14 +101,14 @@ and eval_function store fn (x : float array) : float array =
         let n = num ~d:1. (Some (get "N")) in
         let t = Float.pow x0 n in
         (match c0 with
-         | Array c0 -> Array.mapi (fun i v -> let v = to_number v in v +. t *. (num (nth c1 i) -. v)) (Dynarray.to_array c0)
+         | Array c0 -> Array.mapi (fun i v -> let v = to_number v in v +. t *. (num (nth c1 i) -. v)) c0
          | _ -> Js_error.throw ~name:(Jstr.v "TypeError") (Jstr.v "c0.map is not a function"))
       | Num 3. ->
         let fns = or_ (get "Functions") (floats []) and bounds = or_ (get "Bounds") (floats []) in
         let encode = or_ (get "Encode") (floats []) in
         let t = x0 in
         (* (bounds.length: undefined for other values, which k never equals) *)
-        let nb = match bounds with Array b -> Dynarray.length b | _ -> 0 in
+        let nb = match bounds with Array b -> Array.length b | _ -> 0 in
         let bound k = match nth bounds k with Some v -> to_number v | None -> nan in
         let k = ref 0 in
         while !k < nb && t >= bound !k do incr k done;
@@ -130,7 +130,7 @@ and eval_function store fn (x : float array) : float array =
 (* Sampled function, 1 input only (shadings), uncompressed data *)
 and sampled _store (dict : dict) get x =
   let or_ v d = match v with Null -> d | v -> v in
-  let floats l = Array (Dynarray.of_list (List.map (fun f -> Num f) l)) in
+  let floats l = Array (Array.of_list (List.map (fun f -> Num f) l)) in
   let size = or_ (get "Size") (floats [2.]) and bps = num ~d:8. (Some (get "BitsPerSample")) in
   let range = or_ (get "Range") (floats [0.; 1.]) in
   let n = length range /. 2. in
@@ -187,19 +187,19 @@ let paint_shading ?(recolor = Fun.id) ctx store shading =
       warn_once ("unsupported shading type " ^ text type_)
     else begin
       let cs = load_color_space store (match get "ColorSpace" with Null -> Name "DeviceRGB" | v -> v) in
-      let floats_or v d = match v with Null -> d | Array a -> Array.map (fun v -> num (Some v)) (Dynarray.to_array a)
+      let floats_or v d = match v with Null -> d | Array a -> Array.map (fun v -> num (Some v)) a
                                      | _ -> Js_error.throw ~name:(Jstr.v "TypeError") (Jstr.v "map is not a function") in
       let coords = floats_or (get "Coords") [||] in
       let domain = floats_or (get "Domain") [| 0.; 1. |] in
       let at a i = if i < Array.length a then a.(i) else nan in
       let t0 = at domain 0 and t1 = at domain 1 in
-      let extend = match get "Extend" with Null -> Array (Dynarray.of_list [Bool false; Bool false]) | v -> v in
+      let extend = match get "Extend" with Null -> Array [| Bool false; Bool false |] | v -> v in
       let extended i = match nth extend i with Some v -> truthy v | None -> false in
       let fn = get "Function" in
       let color t = recolor (Jstr.v (Color.css_color (cs.to_rgb (eval_function store fn [| t |])))) in
       Canvas.save ctx;
       (match get "BBox" with
-       | Array a as bbox when Dynarray.length a = 4 ->
+       | Array a as bbox when Array.length a = 4 ->
          let b = Array.init 4 (fun i -> num (nth bbox i)) in
          Canvas.begin_path ctx;
          Canvas.rect ctx b.(0) b.(1) (b.(2) -. b.(0)) (b.(3) -. b.(1));

@@ -14,11 +14,8 @@ module Refs = Hashtbl.Make (struct
     let equal = equal_ref_key
     let hash = function Num_ref n -> n | Text_ref s -> String.hash s
   end)
-module Objects = Hashtbl.Make (struct
-    type t = int option
-    let equal = Option.equal Int.equal
-    let hash = function Some n -> n | None -> -1
-  end)
+module Smap = Map.Make (String)
+module Imap = Map.Make (Int)
 
 type value =
   | Num of float
@@ -26,21 +23,23 @@ type value =
   | Null
   | Name of string
   | Str of string                 (* bytes *)
-  | Array of value Dynarray.t     (* (pdf:put appends to arrays) *)
+  | Array of value array          (* (never changed: pdf:put makes a new one) *)
   | Dict of dict
   | Ref of ref_key
   | Op of string                  (* keywords *)
   | Dict_end | Array_end          (* (">>", "]" where a value was expected) *)
 
 (* A dictionary: entries in the order they were made (a Map of JavaScript),
-   and for streams, images and forms what else they have *)
+   and for streams, images and forms what else they have. Persistent: a
+   change makes a new one (the store of a run keeps its versions) *)
 and dict = {
-  entries : (value * int) Js.Strings.t;        (* key → value, rank in order *)
-  order : string Dynarray.t;                   (* keys by rank (stale ranks skipped) *)
-  mutable stream : string option;
-  mutable file : string option;     (* pdf:image: the file (UTF-8) *)
-  mutable xf : xform option;        (* pdf:image: its dimensions *)
-  mutable dvi : dvi option;         (* pdf:bxobj: the form as DVI *)
+  entries : (value * int) Smap.t;   (* key → value, rank in order *)
+  order : string Imap.t;            (* rank → key *)
+  next : int;                       (* the rank of the next key *)
+  stream : string option;
+  file : string option;     (* pdf:image: the file (UTF-8) *)
+  xf : xform option;        (* pdf:image: its dimensions *)
+  dvi : dvi option;         (* pdf:bxobj: the form as DVI *)
 }
 
 (* Dimensions and transformations of dvipdfmx specials (parse_xform_or_dim,
@@ -56,27 +55,21 @@ and dvi = { start : int; end_ : int; font : int; fbytes : Brr.Tarray.uint8 }
 
 let equal_dvi a b = Int.equal a.start b.start && Int.equal a.end_ b.end_ && Int.equal a.font b.font
 
-let new_dict () =
-  { entries = Js.Strings.create 8; order = Dynarray.create (); stream = None; file = None; xf = None; dvi = None }
+let empty_dict =
+  { entries = Smap.empty; order = Imap.empty; next = 0; stream = None; file = None; xf = None; dvi = None }
 
-let get (d : dict) key = Option.map fst (Js.Strings.find_opt d.entries key)
+let get (d : dict) key = Option.map fst (Smap.find_opt key d.entries)
+(* (a key set again keeps its rank; deleted, then set: the last) *)
 let set (d : dict) key v =
-  match Js.Strings.find_opt d.entries key with
-  | Some (_, rank) -> Js.Strings.replace d.entries key (v, rank)
-  | None ->
-    Js.Strings.replace d.entries key (v, Dynarray.length d.order);
-    Dynarray.add_last d.order key
-let delete (d : dict) key = Js.Strings.remove d.entries key
+  match Smap.find_opt key d.entries with
+  | Some (_, rank) -> { d with entries = Smap.add key (v, rank) d.entries }
+  | None -> { d with entries = Smap.add key (v, d.next) d.entries; order = Imap.add d.next key d.order; next = d.next + 1 }
+let delete (d : dict) key =
+  match Smap.find_opt key d.entries with
+  | Some (_, rank) -> { d with entries = Smap.remove key d.entries; order = Imap.remove rank d.order }
+  | None -> d
 let iter f (d : dict) =
-  (* (as a Map's iterator: entries set during the iteration come too) *)
-  let i = ref 0 in
-  while !i < Dynarray.length d.order do
-    let key = Dynarray.get d.order !i in
-    (match Js.Strings.find_opt d.entries key with
-     | Some (v, rank) when rank = !i -> f key v
-     | _ -> ());
-    incr i
-  done
+  Imap.iter (fun _ key -> match Smap.find_opt key d.entries with Some (v, _) -> f key v | None -> ()) d.order
 let entries d = let l = ref [] in iter (fun k v -> l := (k, v) :: !l) d; List.rev !l
 
 let is_white c = c = 32 || c = 10 || c = 13 || c = 9 || c = 12 || c = 0
@@ -236,17 +229,15 @@ let rec parse_object ?tok l (resolver : resolver option) =
   match tok with
   | None -> None
   | Some Open_dict ->
-    let dict = new_dict () in
-    let rec loop () =
+    let rec loop dict =
       match token l with
-      | None | Some (V Dict_end) -> ()
+      | None | Some (V Dict_end) -> dict
       | Some (V (Name key)) ->
         (match parse_object l resolver with
-         | None -> ()
-         | Some value -> set dict key value; loop ())
-      | Some _ -> loop () in
-    loop ();
-    Some (Dict dict)
+         | None -> dict
+         | Some value -> loop (set dict key value))
+      | Some _ -> loop dict in
+    Some (Dict (loop empty_dict))
   | Some Open_array ->
     let array = Dynarray.create () in
     let rec loop () =
@@ -263,7 +254,7 @@ let rec parse_object ?tok l (resolver : resolver option) =
              | Bool b -> string_of_bool b
              | Null -> if in_array then "" else "null"
              | Name _ | Str _ | Dict _ | Ref _ | Op _ -> "[object Object]"
-             | Array a -> String.concat "," (List.map (text ~in_array:true) (Dynarray.to_list a))
+             | Array a -> String.concat "," (List.map (text ~in_array:true) (Array.to_list a))
              | Dict_end | Array_end -> Js_error.throw ~name:(Jstr.v "TypeError") (Jstr.v "Cannot convert a Symbol value to a string") in
            let r = Ref (Text_ref (text (Dynarray.get array (n - 2)) ^ " " ^ text (Dynarray.get array (n - 1)))) in
            Dynarray.truncate array (n - 2);
@@ -272,7 +263,7 @@ let rec parse_object ?tok l (resolver : resolver option) =
          | None -> ());
         loop () in
     loop ();
-    Some (Array array)
+    Some (Array (Dynarray.to_array array))
   | Some (At name) -> Some (match resolver with Some r -> r.ref name | None -> Null)
   | Some (V v) -> Some v
 
@@ -302,11 +293,13 @@ let parse_content ?resolver ?(on_error = raise) text on_op =
 (* Merge src into dst; with deep, sub-dictionaries are merged too (used for
    resources: "pdf:put @resources << /ExtGState << ... >> >>"). *)
 let rec merge_dict dst src deep =
+  let dst = ref dst in
   iter (fun key value ->
-      match get dst key, value with
-      | Some (Dict old), Dict v when deep && old != v -> merge_dict old v false
-      | _ -> set dst key value)
-    src
+      dst := match get !dst key, value with
+        | Some (Dict old), Dict v when deep && old != v -> set !dst key (Dict (merge_dict old v false))
+        | _ -> set !dst key value)
+    src;
+  !dst
 
 (* Find the "stream" keyword following a dictionary *)
 let find_stream_keyword text from =
@@ -328,36 +321,72 @@ let find_stream_keyword text from =
 (* A form being recorded (pdf:bxobj ... pdf:exobj) *)
 type form = { num : int option; dict : dict; start : int; font : int }
 
-(* The objects of a document, and the specials that define them. Object
-   numbers: None for the undefined of JavaScript (@resources named as an
-   object). *)
+(* The objects of a run, persistent: what its specials made, each special
+   applied once to the values of this run (a rollback restores those of the
+   page it resumes after: xdv.ml). Object numbers: None for the undefined
+   of JavaScript (@resources named as an object), -1 here. *)
+type run = {
+  objects : value Imap.t;
+  resources : dict;              (* the page resources (pdf:put @resources) *)
+  forms : form list;             (* being recorded, the last first *)
+}
+
+let empty_run = { objects = Imap.empty; resources = empty_dict; forms = [] }
+
+(* The store of a document: the run now, and the references, never rolled
+   back: the numbers of the names (a name keeps its number across runs),
+   the latest value of each object, made by any run, and the latest page
+   resources. The pages are drawn with those: an object defined later in
+   the document, or filled later (pgf's resources), is there for the pages
+   before, and stays over a rollback until the run makes it again. *)
 type store = {
   names : int Js.Strings.t;                  (* @name → object number *)
-  objects : value Objects.t;                 (* object number → value *)
   mutable count : int;
-  page_resources : dict;
+  latest : value Js.Ints.t;                  (* object number → latest value *)
+  mutable latest_resources : dict;
+  mutable run : run;
   (* The objects referred to but not defined yet, while a page is drawn
      (render.ml): LuaTeX's XDV defines pgf's resources at the end *)
   mutable missing : unit Refs.t option;
-  (* Forms being recorded (pdf:bxobj ... pdf:exobj), the last first *)
-  mutable forms : form list;
 }
 
 let create () =
-  { names = Js.Strings.create 64; objects = Objects.create 64; count = 0;
-    page_resources = new_dict (); missing = None; forms = [] }
+  { names = Js.Strings.create 64; count = 0; latest = Js.Ints.create 64; latest_resources = empty_dict;
+    run = empty_run; missing = None }
 
+let key = function Some n -> n | None -> -1
+
+let run s = s.run
+let restore s run = s.run <- run
+let open_forms run = List.length run.forms
+let drop_forms s = s.run <- { s.run with forms = [] }
+
+let find s num = Js.Ints.find_opt s.latest (key num)
+let defined s n = Js.Ints.mem s.latest n
+let page_resources s = s.latest_resources
+let set_missing s m = s.missing <- m
+
+(* An object made by a special: in the run, and the latest *)
+let define s num v =
+  let k = key num in
+  s.run <- { s.run with objects = Imap.add k v s.run.objects };
+  Js.Ints.replace s.latest k v
+
+(* The resources of the form being recorded, or of the pages (in the
+   run); set_resources: changed *)
 let current_resources s =
-  match s.forms with
-  | form :: _ ->
-    (match get form.dict "Resources" with
-     | Some (Dict d) -> d
-     | _ -> let d = new_dict () in set form.dict "Resources" (Dict d); d)
-  | [] -> s.page_resources
+  match s.run.forms with
+  | form :: _ -> (match get form.dict "Resources" with Some (Dict d) -> d | _ -> empty_dict)
+  | [] -> s.run.resources
+let set_resources s d =
+  match s.run.forms with
+  | form :: rest -> s.run <- { s.run with forms = { form with dict = set form.dict "Resources" (Dict d) } :: rest }
+  | [] -> s.run <- { s.run with resources = d }; s.latest_resources <- d
 
-(* store.ref(name): a reference, or the current resources *)
+(* store.ref(name): a reference, or the resources (of the form being
+   recorded, or the latest of the pages) *)
 let ref_ s name =
-  if name = "resources" then Dict (current_resources s)
+  if name = "resources" then Dict (match s.run.forms with _ :: _ -> current_resources s | [] -> s.latest_resources)
   else
     let num = match Js.Strings.find_opt s.names name with
       | Some n -> n
@@ -370,7 +399,7 @@ let resolve s value =
   let rec go i value =
     match value with
     | Some (Ref key) when i < 8 ->
-      let v = match key with Num_ref n -> Objects.find_opt s.objects (Some n) | Text_ref _ -> None in
+      let v = match key with Num_ref n -> Js.Ints.find_opt s.latest n | Text_ref _ -> None in
       let v = match v with Some Null | None ->
         (match s.missing with Some m -> Refs.replace m key () | None -> ()); Null
         | Some v -> v in
@@ -406,49 +435,58 @@ let obj s args =
     match parse_object (lexer ~end_:(if kw >= 0 then kw else String.length rest) rest) (resolver s) with
     | None -> ()
     | Some value ->
-      (match value with
-       | Dict d when kw >= 0 ->
-         let data = ref (kw + 6) in
-         let at i = if i >= 0 && i < String.length rest then Some rest.[i] else None in
-         if (match at !data with Some '\r' -> true | _ -> false) then incr data;
-         if (match at !data with Some '\n' -> true | _ -> false) then incr data;
-         let end_ = ref (last_index_sub rest "endstream") in
-         let data = !data in
-         if !end_ < data then end_ := String.length rest;
-         let crlf i = match at i with Some ('\r' | '\n') -> true | _ -> false in
-         if !end_ > data && crlf (!end_ - 1) then decr end_;
-         if !end_ > data && crlf (!end_ - 1) then decr end_;
-         d.stream <- Some (if !end_ > data then String.sub rest data (!end_ - data) else "")
-       | _ -> ());
-      Objects.replace s.objects num value
+      let value = match value with
+        | Dict d when kw >= 0 ->
+          let data = ref (kw + 6) in
+          let at i = if i >= 0 && i < String.length rest then Some rest.[i] else None in
+          if (match at !data with Some '\r' -> true | _ -> false) then incr data;
+          if (match at !data with Some '\n' -> true | _ -> false) then incr data;
+          let end_ = ref (last_index_sub rest "endstream") in
+          let data = !data in
+          if !end_ < data then end_ := String.length rest;
+          let crlf i = match at i with Some ('\r' | '\n') -> true | _ -> false in
+          if !end_ > data && crlf (!end_ - 1) then decr end_;
+          if !end_ > data && crlf (!end_ - 1) then decr end_;
+          Dict { d with stream = Some (if !end_ > data then String.sub rest data (!end_ - data) else "") }
+        | v -> v in
+      define s num value
 
 let resources_re = Js.re {|^\s*@resources(?=[\s<]|$)|}
 
-(* pdf:put @name OBJECT... | pdf:put @resources DICT *)
+(* pdf:put @name OBJECT... | pdf:put @resources DICT: into the value of
+   this run *)
 let put s args =
-  let start = match Js.exec resources_re (Js.of_bytes args) with
-    | Some m -> Some (Some (Dict (current_resources s)), None, true, rest_from args (Brr.Regexp.Result.stop_index m))
-    | None ->
-      match parse_name s args with
-      | None -> None
-      | Some (num, rest) -> Some (Objects.find_opt s.objects num, num, false, rest) in
-  match start with
-  | None -> ()
-  | Some (target, num, resources, rest) ->
-    let l = lexer rest in
-    let target = ref target in
-    let rec loop () =
+  match Js.exec resources_re (Js.of_bytes args) with
+  | Some m ->
+    let l = lexer (rest_from args (Brr.Regexp.Result.stop_index m)) in
+    let rec loop d =
       match parse_object l (resolver s) with
-      | None -> ()
-      | Some value ->
-        (match !target, value with
-         | None, _ when Option.is_some num -> Objects.replace s.objects num value; target := Some value
-         | Some (Dict t), Dict v -> merge_dict t v resources
-         | Some (Array t), Array v -> Dynarray.append_array t (Dynarray.to_array v)
-         | Some (Array t), v -> Dynarray.add_last t v
-         | _ -> ());
-        loop () in
-    loop ()
+      | None -> d
+      | Some (Dict v) -> loop (merge_dict d v true)
+      | Some _ -> loop d in
+    let before = current_resources s in
+    let after = loop before in
+    if after != before then set_resources s after
+  | None ->
+    match parse_name s args with
+    | None -> ()
+    | Some (num, rest) ->
+      let l = lexer rest in
+      let rec loop target =
+        match parse_object l (resolver s) with
+        | None -> target
+        | Some value ->
+          loop (match target, value with
+              | None, _ when Option.is_some num -> Some value
+              | Some (Dict t), Dict v -> Some (Dict (merge_dict t v false))
+              | Some (Array t), Array v -> Some (Array (Array.append t v))
+              | Some (Array t), v -> Some (Array (Array.append t [| v |]))
+              | t, _ -> t) in
+      let before = Imap.find_opt (key num) s.run.objects in
+      match loop before, before with
+      | Some v, Some b when v == b -> ()
+      | Some v, _ -> define s num v
+      | None, _ -> ()
 
 (* pdf:stream @name (DATA) [DICT] *)
 let stream s args =
@@ -458,23 +496,17 @@ let stream s args =
     let l = lexer rest in
     match parse_object l (resolver s) with
     | Some (Str data) ->
-      let dict = match parse_object l (resolver s) with Some (Dict d) -> d | _ -> new_dict () in
-      delete dict "Filter";
-      delete dict "DecodeParms";
-      dict.stream <- Some data;
-      Objects.replace s.objects num (Dict dict)
+      let dict = match parse_object l (resolver s) with Some (Dict d) -> d | _ -> empty_dict in
+      let dict = delete (delete dict "Filter") "DecodeParms" in
+      define s num (Dict { dict with stream = Some data })
     | _ -> ()
 
 (* pdf:image @name ...: a named image, for pdf:uxobj *)
 let image s num xf file =
-  let dict = new_dict () in
-  set dict "Type" (Name "XObject");
-  set dict "Subtype" (Name "Image");
-  dict.file <- Some file;
-  dict.xf <- Some xf;
-  Objects.replace s.objects num (Dict dict)
+  let dict = set (set empty_dict "Type" (Name "XObject")) "Subtype" (Name "Image") in
+  define s num (Dict { dict with file = Some file; xf = Some xf })
 
-let floats a = Array (Dynarray.of_list (List.map (fun f -> Num f) (Array.to_list a)))
+let floats a = Array (Array.map (fun f -> Num f) a)
 
 (* pdf:bxobj @name [dimensions]; start is the DVI offset after the special *)
 let begin_form s args start font parse_dims =
@@ -486,26 +518,22 @@ let begin_form s args start font parse_dims =
     let bbox = match xf.bbox with
       | Some b -> b
       | None -> [| 0.; (if Float.is_nan xf.depth then 0. else -. xf.depth); z xf.width; z xf.height |] in
-    let dict = new_dict () in
-    set dict "Type" (Name "XObject");
-    set dict "Subtype" (Name "Form");
-    set dict "BBox" (floats bbox);
-    set dict "Resources" (Dict (new_dict ()));
-    s.forms <- { num; dict; start; font } :: s.forms;
+    let dict = List.fold_left (fun d (k, v) -> set d k v) empty_dict
+        [ "Type", Name "XObject"; "Subtype", Name "Form"; "BBox", floats bbox; "Resources", Dict empty_dict ] in
+    s.run <- { s.run with forms = { num; dict; start; font } :: s.run.forms };
     true
 
 (* pdf:exobj [DICT]; end_ is the DVI offset of the special; bytes start
    end_: the bytes of the output from the start of the form to it *)
 let end_form s args end_ bytes =
-  match s.forms with
+  match s.run.forms with
   | [] -> false
   | form :: rest ->
-    s.forms <- rest;
-    (match parse_object (lexer args) (resolver s) with
-     | Some (Dict attr) -> merge_dict form.dict attr false
-     | _ -> ());
-    form.dict.dvi <- Some { start = form.start; end_; font = form.font; fbytes = bytes form.start end_ };
-    Objects.replace s.objects form.num (Dict form.dict);
+    s.run <- { s.run with forms = rest };
+    let dict = match parse_object (lexer args) (resolver s) with
+      | Some (Dict attr) -> merge_dict form.dict attr false
+      | _ -> form.dict in
+    define s form.num (Dict { dict with dvi = Some { start = form.start; end_; font = form.font; fbytes = bytes form.start end_ } });
     true
 
 (* The values as JavaScript sees them in arithmetic and tests. A value of
@@ -528,17 +556,17 @@ let rec to_number = function
   | Num f -> f
   | Bool b -> if b then 1. else 0.
   | Null -> 0.
-  | Array a when Dynarray.length a = 0 -> 0.
-  | Array a when Dynarray.length a = 1 -> to_number (Dynarray.get a 0)
+  | Array [||] -> 0.
+  | Array [| v |] -> to_number v
   | _ -> nan
 
 (* v[i] of an array, undefined (None) out of it or for other values *)
 let nth v i = match v with
-  | Array a when i >= 0 && i < Dynarray.length a -> Some (Dynarray.get a i)
+  | Array a when i >= 0 && i < Array.length a -> Some a.(i)
   | _ -> None
 
 (* v.length of an array (other values: undefined, as NaN) *)
-let length = function Array a -> float (Dynarray.length a) | _ -> nan
+let length = function Array a -> float (Array.length a) | _ -> nan
 
 let is_array = function Array _ -> true | _ -> false
 
@@ -548,5 +576,5 @@ let rec text ?(in_array = false) v = match v with
   | Bool b -> string_of_bool b
   | Null -> if in_array then "" else "null"
   | Name _ | Str _ | Dict _ | Ref _ | Op _ -> "[object Object]"
-  | Array a -> String.concat "," (List.map (text ~in_array:true) (Dynarray.to_list a))
+  | Array a -> String.concat "," (List.map (text ~in_array:true) (Array.to_list a))
   | Dict_end | Array_end -> Js_error.throw ~name:(Jstr.v "TypeError") (Jstr.v "Cannot convert a Symbol value to a string")

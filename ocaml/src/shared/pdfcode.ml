@@ -225,7 +225,7 @@ let lookup_resource dc st category name =
   let store = dc.store in
   let local = if truthy st.resources then get_entry store (get_entry store st.resources category) name else Null in
   match local with
-  | Null -> get_entry store (get_entry store (Dict store.page_resources) category) name
+  | Null -> get_entry store (get_entry store (Dict (page_resources store)) category) name
   | v -> v
 
 let rect_path x0 y0 x1 y1 : cmd array = [| M (x0, y0); L (x1, y0); L (x1, y1); L (x0, y1); Z |]
@@ -238,8 +238,8 @@ let clip_rect dc (r : float array) ctm =
 (* numbers(v, d): an array of numbers *)
 let numbers v d =
   match v with
-  | Array a when Dynarray.for_all (function Num _ -> true | _ -> false) a ->
-    Some (Array.map (function Num f -> f | _ -> nan) (Dynarray.to_array a))
+  | Array a when Array.for_all (function Num _ -> true | _ -> false) a ->
+    Some (Array.map (function Num f -> f | _ -> nan) a)
   | _ -> d
 
 exception Error of string
