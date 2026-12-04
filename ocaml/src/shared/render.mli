@@ -37,8 +37,8 @@ val earlier_source : viewer -> int -> (Brr.Tarray.uint8 * Xdv.doc) option
 (** [update ?changed_from viewer bytes]: the XDV now (possibly
     incomplete). changed_from: the offset of the first byte that may
     differ from the previous update (by default, found by comparing
-    them). from: see Xdv.update. *)
-val update : ?changed_from:int -> ?from:int -> viewer -> Brr.Tarray.uint8 -> unit
+    them). See Xdv.update. *)
+val update : ?changed_from:int -> viewer -> Brr.Tarray.uint8 -> unit
 
 (** The pages complete. *)
 val page_count : viewer -> int

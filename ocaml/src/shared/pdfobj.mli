@@ -50,8 +50,9 @@ and xform = {
   bbox : float array option; clip : float; hide : bool; page : float; pagebox : string option;
 }
 
-(** A form recorded from DVI: the offsets of its contents, and the font then. *)
-and dvi = { start : int; end_ : int; font : int }
+(** A form recorded from DVI: the offsets of its contents, its bytes (those
+    of the output from start, copied when it ends), and the font then. *)
+and dvi = { start : int; end_ : int; font : int; fbytes : Brr.Tarray.uint8 }
 
 val equal_dvi : dvi -> dvi -> bool
 
@@ -136,9 +137,10 @@ val image : store -> int option -> xform -> string -> unit
     one. *)
 val begin_form : store -> string -> int -> int -> (string -> xform) -> bool
 
-(** [end_form store args end_]: pdf:exobj [DICT]; end_ is the DVI offset of
-    the special. false with no form recorded. *)
-val end_form : store -> string -> int -> bool
+(** [end_form store args end_ bytes]: pdf:exobj [DICT]; end_ is the DVI
+    offset of the special; bytes start end_, the bytes of the output of the
+    form. false with no form recorded. *)
+val end_form : store -> string -> int -> (int -> int -> Brr.Tarray.uint8) -> bool
 
 (** {1 Values as JavaScript sees them} *)
 

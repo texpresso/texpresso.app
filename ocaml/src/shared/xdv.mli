@@ -56,12 +56,13 @@ type scanner
 
 val create_scanner : unit -> scanner
 
-(** [update ?changed_from ?from scanner bytes]: the document of the bytes
-    now. changed_from: the offset of the first byte that may differ from
-    those of the last update (by default, found by comparing them). from
-    (default 0): the bytes before are not those of the output (zeros, see
-    Output.snapshot); the pages after it read from now on from these. *)
-val update : ?changed_from:int -> ?from:int -> scanner -> bytes -> doc
+(** [update ?changed_from scanner bytes]: the document of the bytes now
+    (those before where it reads again after a change, see rescan, may be
+    zeros: Output.snapshot). changed_from: the offset of the first byte
+    that may differ from those of the last update (by default, found by
+    comparing them). Each page has a copy of its bytes, each form of
+    its. *)
+val update : ?changed_from:int -> scanner -> bytes -> doc
 
 (** [rescan scanner changed_from]: the offset an update rereads the bytes
     from after a change at changed_from (those before: not read). *)
