@@ -7,6 +7,22 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **A bibliography from Zotero** (a prototype, from branch zotero).
+  File ▸ Bibliography from Zotero… (or Z above the files) asks once for
+  an API key of zotero.org (kept in this browser, as GitHub's token: the
+  Web API answers any origin, its OAuth 1.0a needs a server), then the
+  library, the collection, the file (references.bib) and the format
+  (BibLaTeX, BibTeX). The items make the file, keyed by their Citation
+  Key (Zotero 8, Better BibTeX; else a `Citation Key:` line of Extra,
+  else the export's). The link is kept with the project and the file
+  made again when the project opens and when the page gets the focus
+  back (30 s apart at least), asked with If-Modified-Since-Version: an
+  unchanged library is a 304, an unchanged text no change; a new text
+  runs the passes, as an edit of a .bib. Not done: OAuth, the items of
+  sub-collections, writing to Zotero, a test with a real key. Test:
+  `tests/ab/zotero.mjs` (the API played by CDP Fetch, in the workers
+  too: `NOCACHE=1`).
+
 - **Papers of arXiv opened as new projects.** File ▸ Open from arXiv…
   (and Open from arXiv… in the dialog of the projects) asks for an
   identifier (2401.12345, 2401.12345v2, hep-th/9901001, arXiv:...) or a
