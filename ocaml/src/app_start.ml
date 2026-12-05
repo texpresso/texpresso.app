@@ -28,7 +28,7 @@ let open_project () : unit Fut.or_error =
   let* () =
     Fut.map (fun r -> first_visit := (match r with Ok b -> b | Error _ -> false); Ok ())
       (Fut_result.guard (fun () ->
-           if Option.is_some join then ok false
+           if Option.is_some join || Uri.Params.mem (v "arxiv") (hash_params ()) then ok false
            else if (match Local_storage.get_item_exn welcomed with Some s -> not (Jstr.is_empty s) | None -> false)
            then ok false
            else let* list = Project.list () in ok (List.is_empty list))) in

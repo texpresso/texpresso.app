@@ -59,6 +59,7 @@ let menus () =
                     "link-github", "GitHub…", (fun () -> ignore (App_github.link_clicked ())) ]);
     Menubar.Separator;
     item "Projects…" ~action:App_projects.show;
+    item "Open from arXiv…" ~action:App_arxiv.ask;
     item "Settings…" ~action:(fun () -> App_settings.show_settings None);
   ] in
   let edit_menu () =

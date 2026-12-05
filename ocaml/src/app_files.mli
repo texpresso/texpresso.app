@@ -21,6 +21,12 @@ val add_files : ?into:Jstr.t -> (Jstr.t * Brr.Tarray.uint8) list -> unit Fut.or_
     (with folders), into a folder ("" by default: the top). For an archive
     at the top, the user chooses where its files go. *)
 
+val archive_project : name:Jstr.t -> Jstr.t -> Brr.Tarray.uint8 -> unit Fut.or_error
+(** [archive_project ~name archive bytes]: a new project named [name] of
+    the files of an archive (zip, tar, gzip: as {!Zip.archive_kind} tells
+    it by the name [archive] and the bytes), opened; an error if it has no
+    document. *)
+
 val extract_zip : Jstr.t -> unit Fut.t
 (** An archive of the project expanded *)
 
