@@ -524,6 +524,26 @@ not run it. Its <code>.bbl</code> and <code>.blg</code> (its log, with its warni
 <p>A project with a <code>.bbl</code> but not the <code>.bib</code> it was made from (as on arXiv)
 uses that <code>.bbl</code>: BibTeX runs only when all its databases are there.</p>
 
+<h3 id="zotero">From Zotero</h3>
+<p><span class="ui">File ▸ Bibliography from Zotero…</span> (or <span class="ui">Z</span> above the
+files) makes a <code>.bib</code> file of the project from your Zotero library, or from one of its
+collections, and keeps it up to date. The first time, it asks for an API key, which you make on
+zotero.org (the dialog links to the page and says what to tick: read access to your library, and
+<em>Read Only</em> for those of your groups); the key is kept in this browser, for all its projects.
+Then you choose the library, the collection, the name of the file (<code>references.bib</code>) and
+its format (BibLaTeX or BibTeX).</p>
+<ul>
+  <li>Each entry has the citation key of the item in Zotero when it has one (Zotero 8, or Better
+    BibTeX), else one made from its author, title and year.</li>
+  <li>The file is made again when the project opens, and when you come back to the tab after
+    editing the library in Zotero; <span class="ui">File ▸ Update the bibliography from
+    Zotero</span> does it at once. An unchanged library costs nothing; a changed one runs the
+    passes, as an edit of a <code>.bib</code> file does. Edit the items in Zotero, not the file:
+    your edits there would be replaced.</li>
+  <li><span class="ui">Z</span>, pressed while the project is linked, unlinks it; the file
+    stays.</li>
+</ul>
+
 <h2 id="projects">Projects and engines</h2>
 <p>The name of the project, at the top left, lists your projects, the current one first, then the
 last edited: a click opens one, and each has <span class="ui">Rename</span>,
@@ -717,6 +737,8 @@ device as an app, with its own window and icon.</p>
     provider's terms: never through TeXpresso.</li>
   <li><strong>arXiv</strong>: opening a paper downloads its sources from arXiv, which sees which
     paper.</li>
+  <li><strong>Zotero</strong>, when you link a project to it, is read with your API key, directly from
+    your browser.</li>
   <li><strong>Crash reports</strong> send the error, the app's version and your browser's name, never
     your documents. Turn them off in the settings.</li>
 </ul>
