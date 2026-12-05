@@ -94,6 +94,7 @@
     <li><a href="#start">Getting started</a></li>
     <li><a href="#workflow">How to work</a></li>
     <li><a href="#editor">Writing</a></li>
+    <li><a href="#ai">AI assistance</a></li>
     <li><a href="#preview">The preview</a></li>
     <li><a href="#problems">Errors and output</a></li>
     <li><a href="#files">Files</a></li>
@@ -144,12 +145,14 @@ the page on the right follow. The window has three parts:</p>
 (<kbd>F10</kbd> reaches them from the keyboard), <span class="ui">Share</span>, the engine
 (<span class="ui">XeLaTeX</span>), <span class="ui">↻ ▾</span> and <span class="ui">⏸</span> (the passes and
 the pause, see <a href="#editor">Writing</a>), the status (✓), and at the right
-<span class="ui">Edit</span> · <span class="ui">Both</span> · <span class="ui">PDF</span> and
-<span class="ui">?</span>.</p>
+<span class="ui">Edit</span> · <span class="ui">Both</span> · <span class="ui">Window</span> ·
+<span class="ui">PDF</span> and <span class="ui">?</span>.</p>
 <figure><a href="manual/menu.webp" target="_blank"><img src="manual/menu.webp" alt="The Document menu open: main file, engine (XeLaTeX checked), TeX Live, passes until the auxiliary files settle, rebuild from scratch" width="760" height="330" loading="lazy"></a>
   <figcaption>The <span class="ui">Document</span> menu, and its engines.</figcaption></figure>
 <p>To write your own document, create a project (the project's name ▸ <span class="ui">New project…</span>),
-or bring one you have: drop its folder or its <code>.zip</code> on the window.
+or bring one you have: drop its folder or its <code>.zip</code> on the window. To try TeXpresso on
+a real paper, <span class="ui">File ▸ Open from arXiv…</span> opens the sources of any arXiv paper
+as a new project (<a href="#files">Files</a>).
 <span class="ui">Reset…</span>, at the bottom of the file list, brings the example back.</p>
 <p>This manual opens from <span class="ui">?</span> at the top right of the app, in a tab of its
 own: keep it next to your document.</p>
@@ -230,7 +233,10 @@ you pause. Long documents stay responsive.</p>
     languages of its settings), or by TeXpresso, with its dictionaries: in the languages the
     document loads with babel or polyglossia, and those you tick, several at once (a word is right
     in any of them). Words you add to the dictionary are kept in this browser. The settings list
-    each dictionary with its license, and a link to its sources when the license asks for one.</li>
+    each dictionary with its license, and a link to its sources when the license asks for one.
+    With TeXpresso's dictionaries, the misspelled words are underlined on the pages too, in every
+    file the pages show, and a right-click there gives the suggestions (<em>In the preview
+    too</em>, in the settings).</li>
   <li><strong>Completion</strong> from the engine: after a backslash, the commands defined at that
     place of the document, those of your packages and your own (with <code>@</code> after
     <code>\makeatletter</code>, with <code>_</code> and <code>:</code> in expl3 code), each with the
@@ -283,6 +289,29 @@ copy elsewhere, <a href="#files">download the project</a>.</p>
 <figure><a href="manual/sync.webp" target="_blank"><img src="manual/sync.webp" alt="The cursor in a theorem of the source, and the same theorem marked in the pages" width="1280" height="800" loading="lazy"></a>
   <figcaption>The cursor on line 13, in a theorem: the preview marks it.</figcaption></figure>
 
+<h2 id="ai">AI assistance</h2>
+<p>TeXpresso can ask a language model about your document, with your own account at a provider of
+your choice: it is off until you turn it on in the <a href="#settings">settings</a>
+(<span class="ui">AI assistance</span>), where you choose the format of the provider (Anthropic
+Messages, or OpenAI-compatible chat completions, which most providers and local servers speak), its
+URL, your API key and the model (<span class="ui">List the models</span> asks the provider). The key
+is kept on this device only if you tick <em>Remember the key</em>.</p>
+<ul>
+  <li>The <span class="ui">AI</span> tab of the panel (beside <span class="ui">Feedback</span>) is a
+    conversation with the model. To answer, it reads the files of the project, the problems and the
+    log, the pages as rendered, and the files of TeX Live; it can wait for the document to compile
+    to see the result of a change.</li>
+  <li>Its changes go to the editor, marked (added text in green, removed text struck out), each with
+    <span class="ui">✓</span> to keep it and <span class="ui">✕</span> to undo it;
+    <span class="ui">Keep all</span> and <span class="ui">Undo all</span> do every change at once.
+    The document compiles with them meanwhile.</li>
+  <li><span class="ui">fix with AI</span>, on a problem, asks it to fix that error;
+    <span class="ui">Edit ▸ Explain the selection with AI</span> and <span class="ui">Edit ▸ Ask
+    AI…</span> start from the editor.</li>
+</ul>
+<p>What you ask, and what the model reads, goes from your browser to that provider, under its terms
+and at its prices; never through TeXpresso (<a href="#privacy">What leaves your browser</a>).</p>
+
 <h2 id="preview">The preview</h2>
 <p>The bar of the preview moves between pages (<span class="ui">◀ ▶</span>, or type a page number)
 and sets the zoom: <span class="ui">Fit width</span>, <span class="ui">Fit page</span>, or a size.
@@ -309,7 +338,8 @@ as in the text around; on a touch screen, a tap follows the link).</p>
     window), <span class="ui">Window</span> is among the buttons at the bottom; not on phones.</li>
   <li><span class="ui">File ▸ Export PDF</span> downloads the PDF of the document, made as
     <code>xelatex</code> would (with <code>xdvipdfmx</code>): fonts embedded, links and bookmarks
-    working. It is made from what the preview shows, once the last edit is compiled.
+    working. TeX runs again first until the references and the table of contents settle (as
+    LaTeX run several times would: on a long document, it takes a while), then the PDF is made.
     PostScript images (<code>.eps</code>, <code>.ps</code>) are left out, with a warning: convert
     them to PDF (<code>epstopdf</code>, or most drawing programs) to have them in the PDF.</li>
 </ul>
@@ -322,7 +352,9 @@ with their file, line and column. Click one to go to its place. An error has a
 <span class="ui">trace</span>: the token at fault, then the macro calls it was in, out to your
 text, each opening its place (in a package: read only). <span class="ui">Output</span> shows the log
 of TeX, as a terminal would. The ✓ at the top turns into ✕ when something goes wrong; hover over
-it for details. <span class="ui">▾</span> folds the panel away, to give the editor its height.</p>
+it for details: while TeX runs, they say which page, file and line it has reached, and how far your
+cursor is from there. A document with thousands of warnings shows the first 300
+(<span class="ui">300+ ⚠</span>), and all its errors; <span class="ui">Output</span> has them all. <span class="ui">▾</span> folds the panel away, to give the editor its height.</p>
 <figure><a href="manual/problems.webp" target="_blank"><img src="manual/problems.webp" alt="An unclosed \emph in the source; the Problems panel lists the error and the warnings it causes" width="1280" height="800" loading="lazy"></a>
   <figcaption>An <code>\emph{</code> left open: the error, with its <span class="ui">trace</span>, and a warning of LaTeX: references may have changed (<span class="ui">↻</span> brings them up to date).</figcaption></figure>
 <p>While an edit is compiled, the problems of the part of the document TeX has not reached again
@@ -344,15 +376,22 @@ the top is highlighted meanwhile (<a href="#engines">Engines</a>).</p>
   <li><span class="ui">File ▸ Download as .zip</span> downloads the whole project.</li>
   <li>A <code>.zip</code> you bring asks what to do with it: open it as a new project, add its files
     to this one, extract it into a folder of the project, or keep it as it is.</li>
-  <li>The sources of an arXiv paper open the same way: its download (<em>Other formats</em>,
-    <em>Download source</em>) is a <code>.tar.gz</code>, or a gzipped <code>.tex</code>, sometimes
-    saved without an extension. Other <code>.tar</code>, <code>.tar.gz</code> and <code>.tgz</code>
-    archives too.</li>
+  <li><strong>arXiv papers</strong>: <span class="ui">File ▸ Open from arXiv…</span> (or
+    <span class="ui">Open from arXiv…</span> in the dialog of the projects) takes the identifier of a
+    paper (<code>2401.12345</code>, <code>hep-th/9901001</code>) or its link, and opens its sources
+    as a new project, named after it. A link to TeXpresso ending in <code>#arxiv=2401.12345</code>
+    does the same. Papers submitted only as a PDF have no sources to open. Their sources downloaded
+    by hand (<em>Other formats</em>, <em>Download source</em>: a <code>.tar.gz</code>, or a gzipped
+    <code>.tex</code>, sometimes saved without an extension) open as any archive dropped on the
+    window; other <code>.tar</code>, <code>.tar.gz</code> and <code>.tgz</code> archives too. The
+    main file is the one arXiv's <code>00README</code> names, when the paper has one.</li>
   <li>Pictures and PDF files show as such when you open them; the others are listed with their
     size.</li>
   <li>The <strong>main file</strong>, marked ★, is the one TeX compiles: <span class="ui">★</span>
     next to another <code>.tex</code> file makes it the main one, as does
-    <span class="ui">Document ▸ Main file</span>.</li>
+    <span class="ui">Document ▸ Main file</span>. TeX runs in the folder of the main file, as LaTeX
+    does: with <code>latex/main.tex</code>, the files next to it are found as they are, the others
+    with <code>../</code>, and the <code>.aux</code> is written there.</li>
   <li>Next to each file, <span class="ui">✎</span> renames it and <span class="ui">✕</span> deletes it.</li>
   <li>A click on a <strong>folder</strong> closes it (its icon closes, with the number of files in it)
     or opens it. Closed folders stay so in this browser; one
@@ -490,7 +529,8 @@ uses that <code>.bbl</code>: BibTeX runs only when all its databases are there.<
 last edited: a click opens one, and each has <span class="ui">Rename</span>,
 <span class="ui">Duplicate</span> and <span class="ui">Delete</span>; <span class="ui">New
 project</span> creates one, <span class="ui">Join a shared project…</span> opens one shared with you
-(<a href="#sharing">Sharing</a>). Also from <span class="ui">File ▸ Projects…</span>.</p>
+(<a href="#sharing">Sharing</a>), <span class="ui">Open from arXiv…</span> the sources of a paper
+(<a href="#files">Files</a>). Also from <span class="ui">File ▸ Projects…</span>.</p>
 <p>At its top, <span class="ui">This project</span>: <span class="ui">Share…</span>, how it is
 compiled, and what it is synced with (a folder, Dropbox, GitHub: as in the <span class="ui">File</span>
 menu). <em>Compiled with</em> is its version of TeX Live: another version may typeset it a little
@@ -621,13 +661,17 @@ once; most are also in the <span class="ui">View</span> menu.</p>
   <tr><td>Preview on the left</td><td>Swaps the editor and the preview.</td></tr>
   <tr><td>Spelling</td><td>Not checked; by the browser (the default); or by TeXpresso, in the
     languages of the document and those ticked. The text of the LaTeX sources and the plain text
-    files.</td></tr>
+    files. <em>In the preview too</em> (with TeXpresso's dictionaries; on by default): the
+    misspelled words underlined on the pages as well.</td></tr>
   <tr><td>Vim keys</td><td>Vim's modes and commands in the editor: <kbd>Esc</kbd> for normal mode,
     the mode shown below the text; <code>:w</code> saves at once.</td></tr>
   <tr><td>Low power</td><td>Only the pages on screen are compiled; the next ones when you scroll to
     them (<span class="ui">Export PDF</span> still makes the whole document). Saves battery on long
     documents. Off by default. Also in the menu <span class="ui">▾</span> next to
     <span class="ui">↻</span>.</td></tr>
+  <tr><td>AI assistance</td><td>Off by default. The provider, its URL, your key (remembered on
+    this device, or forgotten when the tab closes) and the model: see <a href="#ai">AI
+    assistance</a>.</td></tr>
   <tr><td>Send crash reports</td><td>When the engine or the app fails, sends the error, the app's
     version and your browser's name, never your documents. On by default.</td></tr>
   <tr><td>Theme</td><td>Light, dark, or as your system. <em>Theme applies to the preview</em> (also in
@@ -668,6 +712,11 @@ device as an app, with its own window and icon.</p>
     app asks for our answers with that id, twice a day.</li>
   <li><strong>Dropbox</strong> and <strong>GitHub</strong>, when you link a project to them, get its
     files, directly from your browser.</li>
+  <li><strong>AI assistance</strong>, when you turn it on, sends what you ask, and the files, problems
+    and pages the model reads, to the provider you chose, directly from your browser, under that
+    provider's terms: never through TeXpresso.</li>
+  <li><strong>arXiv</strong>: opening a paper downloads its sources from arXiv, which sees which
+    paper.</li>
   <li><strong>Crash reports</strong> send the error, the app's version and your browser's name, never
     your documents. Turn them off in the settings.</li>
 </ul>
@@ -683,7 +732,8 @@ are fetched, not your documents.</p>
     <code>biblatex</code> with Biber does not: run Biber elsewhere and add the <code>.bbl</code> file
     to the project.</li>
   <li><strong>No external programs</strong>: no <code>makeindex</code>, no shell escape
-    (<code>minted</code>, <code>\write18</code>).</li>
+    (<code>\write18</code>). <code>minted</code> works all the same: its listings are highlighted
+    without Python.</li>
   <li><strong>Fonts</strong> are those of TeX Live: the fonts installed on your computer are not
     available.</li>
   <li>Some rare PDF drawing features (complex shadings) may not show in the preview.</li>
