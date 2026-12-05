@@ -355,12 +355,40 @@ let normalize_entries entries =
   List.filter_map (fun (path, d) -> Option.map (fun p -> p, d) (normalized path)) entries
 let put_all l = Project.put_all (p ()) l
 
+let tex_file = Js.re ~flags:"i" {|\.tex$|}
+let documentclass = Js.re {|\\documentclass|}
+
+(* A new project of files (the entries of an archive, placed), named
+   name, with the engine its main file asks for; opened *)
+let create_project name placed : unit Fut.or_error =
+  let files = normalize_entries placed in
+  let asked = List.find_map (fun (p, d) ->
+      if not (Js.test tex_file p) then None
+      else let t = decode d in
+        if Js.test documentclass t then App_engine.magic_engine t else None) files in
+  let usable = match asked with
+    | Some e when Js.Str.equal e (v "luatex") ->
+      (match Config.bundle (Config.default_bundle ()) with
+       | Some b -> (match b.luatex_format with Some f -> f <> "" | None -> false)
+       | None -> false)
+    | Some _ -> true | None -> false in
+  let* id = Project.create ?engine:(if usable then asked else None)
+      name (List.map (fun (p, d) -> p, Idb.Value.of_bytes d) files) in
+  App_projects.open_project id;
+  ok ()
+
+(* A new project of the files of an archive, if it has a document *)
+let archive_project ~name archive data : unit Fut.or_error =
+  let* files = zip_files archive data in
+  let files = project_root files in
+  if not (List.exists is_document files) then
+    Fut.return (Error (Js_error.v (v "no document in it (a .tex file with \\documentclass)")))
+  else create_project name files
+
 (* Uploads, from the file input or drag and drop (with folders). For an
    archive at the top (zip, tar, gzip), the user chooses where its files
    go. into: the folder they go to ("" for the top) *)
 let replace_example = ref false (* see the welcome *)
-let tex_file = Js.re ~flags:"i" {|\.tex$|}
-let documentclass = Js.re {|\\documentclass|}
 let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
   let rec go plain expanded = function
     | [] -> ok (Some (List.rev plain, expanded))
@@ -379,21 +407,7 @@ let add_files ?(into = Jstr.empty) entries : unit Fut.or_error =
                   else match place_zip files answer with
                     | None -> go plain expanded rest
                     | Some placed when String.equal choice "project" ->
-                      let files = normalize_entries placed in
-                      (* (with the engine its main file asks for) *)
-                      let asked = List.find_map (fun (p, d) ->
-                          if not (Js.test tex_file p) then None
-                          else let t = decode d in
-                            if Js.test documentclass t then App_engine.magic_engine t else None) files in
-                      let usable = match asked with
-                        | Some e when Js.Str.equal e (v "luatex") ->
-                          (match Config.bundle (Config.default_bundle ()) with
-                           | Some b -> (match b.luatex_format with Some f -> f <> "" | None -> false)
-                           | None -> false)
-                        | Some _ -> true | None -> false in
-                      let* id = Project.create ?engine:(if usable then asked else None)
-                          (Zip.archive_base path) (List.map (fun (p, d) -> p, Idb.Value.of_bytes d) files) in
-                      App_projects.open_project id;
+                      let* () = create_project (Zip.archive_base path) placed in
                       ok None
                     | Some placed -> go plain (expanded @ placed) rest)) in
   let* r = go [] [] entries in

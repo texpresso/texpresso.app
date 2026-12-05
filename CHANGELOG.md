@@ -5,6 +5,23 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **Papers of arXiv opened as new projects.** File ▸ Open from arXiv…
+  (and Open from arXiv… in the dialog of the projects) asks for an
+  identifier (2401.12345, 2401.12345v2, hep-th/9901001, arXiv:...) or a
+  link of arXiv (abs/, pdf/, src/, html/...), downloads the sources from
+  arxiv.org/src/ID (it answers any origin: no proxy) and makes a project
+  "arXiv ID" of them, as an archive dropped and opened as a new project
+  (App_files.archive_project: its folder at the root, 00README's main
+  file, the engine of `% !TEX program`). A link to the app with
+  `#arxiv=ID` does the same when opened (no welcome then), for tests and
+  for links to a paper in TeXpresso. A paper with only a PDF, or none (a
+  404 without the CORS header: a failed fetch, said as "not found, or no
+  connection"), is said in a notice. Test: `tests/ab/arxiv.mjs` (fetch
+  replaced in the page: a tar.gz, a single gzipped .tex, a PDF, a 404, a
+  text that is no identifier).
+
 ## 2026-12-04: release-0.6: the pages after a rollback
 
 - **The cursor and clicks on the pages after a rollback.** While the run

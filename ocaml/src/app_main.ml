@@ -130,6 +130,8 @@ let main () : unit Fut.or_error =
   Console_api.register (console_api ());
   (* The welcome of a first visit, the start, an installable app *)
   let* () = App_start.start () in
+  (* A paper of arXiv in the address (#arxiv=ID) *)
+  App_arxiv.setup ();
   (* The main menu *)
   App_menu.setup ();
   (* A folder on disk, Dropbox; a GitHub repository *)
