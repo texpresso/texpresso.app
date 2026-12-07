@@ -2,6 +2,15 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
+## 2026-12-07: 0.1.7
+
+- **Files named by absolute paths**: `\input{/home/me/shared/macros}`,
+  or `\input{P:/shared/macros}` on Windows (any drive letter), read from
+  the disk outside the folder, as LaTeX does; changed or created there,
+  the pages follow. Write the path with `/`: in any TeX, `\` starts a
+  command (`P:\shared\macros` fails in TeX Live and MiKTeX too).
+  Desktop VS Code only: vscode.dev has no access to the disk.
+
 ## 2026-12-04: 0.1.6 (the engine of texpresso.app release-0.6)
 
 - **The pages after an edit early in a long document**: while the
