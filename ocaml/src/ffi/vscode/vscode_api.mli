@@ -78,6 +78,8 @@ val watch : folder -> (watch -> uri -> unit) -> disposable
 val watch_uri : uri -> recursive:bool -> (watch -> uri -> unit) -> disposable
 (** The changes of the files of a directory (outside the workspace too),
     below it with recursive *)
+val watch_file : uri -> (watch -> uri -> unit) -> disposable
+(** The changes of a file (outside the workspace too) *)
 
 val dispose : disposable -> unit
 val read_file : uri -> Brr.Tarray.uint8 option Fut.t

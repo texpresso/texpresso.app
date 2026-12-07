@@ -32,6 +32,10 @@ needs them, then kept).
   (`texpresso.texinputs`, or LaTeX Workshop's `TEXINPUTS` in
   `latex-workshop.latex.tools`): `DIR//` searches below `DIR`, an empty
   entry is the distribution.
+- Files outside the folder by their absolute paths:
+  `\input{/home/me/shared/macros}`, or `\input{P:/shared/macros}` on
+  Windows (with `/`, as in any TeX: `\` starts a command). In desktop
+  VS Code (vscode.dev has no access to the disk).
 
 A browser engine with JSPI (WebAssembly's promise integration) is needed:
 recent VS Code, Chrome or Edge.

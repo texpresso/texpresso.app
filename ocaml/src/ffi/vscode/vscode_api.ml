@@ -119,6 +119,15 @@ let watch_uri uri ~recursive f =
   List.iter (fun (name, kind) -> ignore (listen w name (fun uri -> f kind uri)))
     [ "onDidCreate", Created; "onDidChange", Changed; "onDidDelete", Deleted ];
   w
+(* A file, created, changed or deleted (outside the workspace too) *)
+let watch_file uri f =
+  let path = Jv.to_string (Jv.get uri "path") in
+  let base = String.sub path (String.rindex path '/' + 1) (String.length path - String.rindex path '/' - 1) in
+  let w = call workspace "createFileSystemWatcher"
+      [| Jv.new' (ns "RelativePattern") [| join uri ".."; str base |] |] in
+  List.iter (fun (name, kind) -> ignore (listen w name (fun uri -> f kind uri)))
+    [ "onDidCreate", Created; "onDidChange", Changed; "onDidDelete", Deleted ];
+  w
 let on_config f = listen workspace "onDidChangeConfiguration" (fun _ -> f ())
 let dispose d = ignore (call d "dispose" [||])
 

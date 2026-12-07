@@ -115,6 +115,20 @@ let rec normal path =
   else if path = "" || path.[0] = '/' || List.exists (String.equal "..") (String.split_on_char '/' path) then None
   else Some path
 
+(* An absolute path of the engine (/dir/file, or P:/dir/file on Windows):
+   the path of its URI on the file system of the folder, . and .. resolved *)
+let absolute path =
+  let n = String.length path in
+  if n > 0 && path.[0] = '/' then Some (T.normalize path)
+  else if n >= 3 && path.[1] = ':' && path.[2] = '/'
+          && (match path.[0] with 'A' .. 'Z' | 'a' .. 'z' -> true | _ -> false) then
+    Some (T.normalize ("/" ^ path))
+  else None
+
+(* The absolute paths asked for, watched (show_pages: a file created or
+   changed there sent) *)
+let watch_absolute : (string -> A.uri -> unit) ref = ref (fun _ _ -> ())
+
 (* The file of a path of the engine: in a directory of TEXINPUTS, else in
    the folder *)
 let uri_of folder path =
@@ -148,6 +162,17 @@ let provide folder ~in_bundle paths =
   let rec in_folder = function
     | [] -> Fut.return None
     | p :: rest ->
+      let s = Jstr.to_string p in
+      match absolute s with
+      | Some a ->
+        (* (outside the folder: read from the disk, as LaTeX does) *)
+        let uri = A.with_path (A.folder_uri folder) a in
+        Js.Strings.replace asked s in_bundle;
+        !watch_absolute s uri;
+        Fut.bind (read_uri uri) (function
+            | Some f -> Js.Strings.replace located s uri; Fut.return (Some (p, f))
+            | None -> in_folder rest)
+      | None ->
       match List.find_opt (fun (q, _) -> Jstr.equal q p) texts with
       | Some (_, f) -> Fut.return (Some (p, f))
       | None ->
@@ -705,6 +730,17 @@ let show_pages ?engine context (bundle : A.bundle) =
                         (Js.Strings.copy asked)
                     | _ -> ()))) entries in
         watch_texinputs ();
+        (* The files of absolute paths: their directories, a watcher per
+           file *)
+        let absolute_watchers = Js.Strings.create 8 in
+        watch_absolute := (fun s uri ->
+            if not (Js.Strings.mem absolute_watchers s) then
+              Js.Strings.replace absolute_watchers s
+                (A.watch_file uri (fun kind uri ->
+                     if kind <> A.Deleted then begin
+                       Js.Strings.replace located s uri;
+                       send_file (Jstr.v s) uri
+                     end)));
         let config = A.on_config (fun () ->
             watch_texinputs ();
             post (P.Passes (passes_mode ()))) in
@@ -713,6 +749,8 @@ let show_pages ?engine context (bundle : A.bundle) =
             A.dispose config;
             List.iter A.dispose !texinputs_watchers;
             texinputs_watchers := [];
+            Js.Strings.iter (fun _ w -> A.dispose w) absolute_watchers;
+            watch_absolute := (fun _ _ -> ());
             texinputs_source := "";
             T.reset ();
             Js.Strings.reset asked;
