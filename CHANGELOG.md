@@ -7,6 +7,24 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Typing no longer slows down over time.** After a few minutes of
+  typing, each page update cost more main-thread time than the last
+  (reported: page updates much slower after 5 minutes). The places of the
+  clock read in an old version are moved through every edit sent since
+  (Edits.forward); the preamble's entries keep the first version, so
+  Edits.prune never dropped an edit. Edits.pieces cached each
+  composition it made, but the cache was emptied on every output (prune)
+  and as soon as it held 256 of them, so every lookup composed all the
+  edits since the first version again. Measured on arXiv 09614 (22
+  pages), 4 keys a second: 71 ms of main-thread work per key after 30 s,
+  131 ms after 7.5 min (Edits.pieces 3.8 s of each 30 s, the GC 2 s).
+  Now the last composition from each version is kept and extended by
+  the new edits only, and prune keeps the compositions still valid: the
+  work per key stays the same (tests/ab/longtyping.mjs).
+- **Less work per key in the overlay**: the offsets of a page's glyphs
+  were sorted again for each edit shown (about 25 ms per key on that
+  paper); now once per page drawn (48 ms per key in all instead of 60).
+
 - **A bibliography from Zotero** (a prototype, from branch zotero).
   File ▸ Bibliography from Zotero… (or Z above the files) asks once for
   an API key of zotero.org (kept in this browser, as GitHub's token: the

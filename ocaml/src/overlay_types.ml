@@ -19,7 +19,8 @@ type glyph = {
   ch : int;
 }
 
-type record = { bytes : Brr.Tarray.uint8; rbase : int; rdoc : Xdv.doc; glyphs : glyph array; rpath : Jstr.t; version : int }
+type record = { bytes : Brr.Tarray.uint8; rbase : int; rdoc : Xdv.doc; glyphs : glyph array; rpath : Jstr.t; version : int;
+                offs : int array (* the offsets of the glyphs in the file (off >= 0), sorted *) }
 
 (* A page drawn: its layout, the output and the view of the clock it was
    drawn from, the version of the texts; its record for a file, made when

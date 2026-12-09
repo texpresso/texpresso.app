@@ -202,7 +202,10 @@ let make_record t { dpage = page; dsource = source_doc; dtags = tags; dversion =
       page.ptagged;
     (* (the bytes of the page, see Xdv.page) *)
     let { Xdv.data = bytes; base = rbase; _ } = Xdv.page source_doc index in
-    { bytes; rbase; rdoc = source_doc; glyphs = Array.of_list (List.rev !glyphs); rpath = path; version }
+    let glyphs = Array.of_list (List.rev !glyphs) in
+    let offs = Array.of_list (Array.fold_left (fun l g -> if g.off >= 0 then g.off :: l else l) [] glyphs) in
+    Array.sort Int.compare offs;
+    { bytes; rbase; rdoc = source_doc; glyphs; rpath = path; version; offs }
 
 let record t index path =
   match Js.Ints.find_opt t.drawn_pages index with
@@ -283,17 +286,15 @@ and edit ?narrow t index record base_doc changes now =
   let base = text base_doc in
   let len = Cm.Text.length base_doc in
   let at = unit_reader base_doc in
-  let offs = List.filter_map (fun g -> if g.off >= 0 then Some g.off else None) (Array.to_list record.glyphs) in
-  if List.is_empty offs then Not_here
+  let sorted = record.offs in
+  let n_sorted = Array.length sorted in
+  if n_sorted = 0 then Not_here
   else try
-    let lo = List.fold_left Int.min max_int offs and hi = List.fold_left Int.max min_int offs in
+    let lo = sorted.(0) and hi = sorted.(n_sorted - 1) in
     (* (a place is on the page if glyphs are of it, or near it on both
        sides: within the span of the page is not enough, a page has glyphs
        of places far before (running heads, references), and an edit
        pages before is not on it) *)
-    let sorted = Array.of_list offs in
-    Array.sort Int.compare sorted;
-    let n_sorted = Array.length sorted in
     (* (the first offset >= x) *)
     let first_from x =
       let lo = ref 0 and hi = ref n_sorted in
