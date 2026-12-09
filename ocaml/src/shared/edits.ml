@@ -65,11 +65,19 @@ module Versions = Hashtbl.Make (struct
     let hash ((a, b) : t) = (a * 65599 + b) land max_int
   end)
 
+(* By version *)
+module Starts = Hashtbl.Make (struct
+    type t = int
+    let equal (a : int) b = a = b
+    let hash (a : int) = a land max_int
+  end)
+
 type file = {
   mutable steps : step array;
   mutable text : Brr.Tarray.uint8 option;
   mutable pending : (int * int * Brr.Tarray.uint8) list list;
   cache : piece array Versions.t; (* (v0, v1) → the pieces kept from v0 to v1 *)
+  latest : (int * piece array) Starts.t; (* v0 → the last (v1, pieces) composed from it *)
 }
 
 (* By path *)
@@ -79,7 +87,7 @@ type t = {
   mutable last : file;
 }
 
-let none = { steps = [||]; text = None; pending = []; cache = Versions.create 1 }
+let none = { steps = [||]; text = None; pending = []; cache = Versions.create 1; latest = Starts.create 1 }
 
 let create () = { files = Js.Tbl.create 16; last_path = Jstr.empty; last = none }
 
@@ -95,7 +103,7 @@ let file t path =
   let f = find t path in
   if f != none then f
   else
-    let f = { steps = [||]; text = None; pending = []; cache = Versions.create 16 } in
+    let f = { steps = [||]; text = None; pending = []; cache = Versions.create 16; latest = Starts.create 16 } in
     Js.Tbl.replace t.files path f;
     f
 
@@ -133,9 +141,14 @@ let whole t path version bytes =
           && Js.byte old (lo - 1 - !s) = Js.byte bytes (lb - 1 - !s) do incr s done;
     if !p < lo || !p < lb then step f version [ (!p, lo - !s, lb - !p - !s) ]
 
-(* The pieces kept from version to target, or None if nothing changed *)
+(* The pieces kept from version to target, or None if nothing changed.
+   Composed from the steps after the last composition from the same
+   version, if before target (typing: one step more), else from the first:
+   each step is composed once per version asked from, however many edits
+   (the entries of the clock read long ago, of the first version, are
+   moved with all of them). *)
 let pieces t path version target =
-  let { steps; cache; _ } = find t path in
+  let { steps; cache; latest; _ } = find t path in
   let n = Array.length steps in
   if n = 0 || steps.(n - 1).version <= version then None
   else begin
@@ -143,22 +156,22 @@ let pieces t path version target =
     let j = if target = inf then n else search steps target (fun s -> s.version) in
     if i >= j then None
     else begin
-      let key v = (steps.(i).version, v) in
-      (* (the longest composition cached, then the steps after it) *)
-      let k = ref j and map = ref None in
-      while !k > i && (map := Versions.find_opt cache (key steps.(!k - 1).version); Option.is_none !map) do
-        decr k
-      done;
-      let map = match !map with
-        | Some m -> ref m
-        | None -> k := i + 1; ref steps.(i).kept in
-      if Versions.length cache > cached then Versions.reset cache;
-      while !k < j do
-        map := compose !map steps.(!k).kept;
-        Versions.replace cache (key steps.(!k).version) !map;
-        incr k
-      done;
-      Some !map
+      let v0 = steps.(i).version and v1 = steps.(j - 1).version in
+      match Versions.find_opt cache (v0, v1) with
+      | Some m -> Some m
+      | None ->
+        let k, map = match Starts.find_opt latest v0 with
+          | Some (v, m) when v <= v1 -> search steps v (fun s -> s.version), m
+          | _ -> i + 1, steps.(i).kept in
+        let map = ref map in
+        for k = k to j - 1 do map := compose !map steps.(k).kept done;
+        if Versions.length cache >= cached then Versions.reset cache;
+        if Starts.length latest >= cached then Starts.reset latest;
+        (match Starts.find_opt latest v0 with
+         | Some (v, _) when v > v1 -> ()
+         | _ -> Starts.replace latest v0 (v1, !map));
+        Versions.replace cache (v0, v1) !map;
+        Some !map
     end
   end
 
@@ -181,9 +194,14 @@ let backward ?(target = inf) t path version offset =
       let { from = a; at = c; _ } = map.(k) in
       if offset >= c then a + (offset - c) else a
 
+(* (the compositions from the versions dropped are no longer asked; the
+   others stay right) *)
 let prune t version =
   Js.Tbl.iter (fun _ f ->
       let k = search f.steps version (fun s -> s.version) in
-      if k > 0 then f.steps <- Array.sub f.steps k (Array.length f.steps - k);
-      Versions.reset f.cache)
+      if k > 0 then begin
+        f.steps <- Array.sub f.steps k (Array.length f.steps - k);
+        Versions.filter_map_inplace (fun (v0, _) m -> if v0 <= version then None else Some m) f.cache;
+        Starts.filter_map_inplace (fun v0 m -> if v0 <= version then None else Some m) f.latest
+      end)
     t.files
