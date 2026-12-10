@@ -92,6 +92,11 @@ type t = {
   mutable pending : int option; (* (single) the page shown once drawn *)
   mutable recolor : recolor option; (* the colors of dark pages, None: as printed *)
   mutable wheel_time : float;
+  (* While a zoom goes on (until zoom_until, ms), the pages drawn are
+     stretched, drawn again at the new size once it pauses (settle) *)
+  mutable zoom_until : float;
+  mutable settle : G.timer_id option;
+  mutable wheel_zoom : (float * (float * float)) option; (* the Ctrl + wheel of this frame: its zoom, its anchor *)
   mutable override : override option;
   mutable mark_index : int option; (* the page of the mark *)
   mutable hidden : bool;
@@ -364,10 +369,12 @@ and draw_visible t : unit Fut.or_error =
            resources, at the end of a LuaTeX document) *)
         let store = t.viewer.doc.store in
         let defined = function Pdfobj.Num_ref n -> Pdfobj.defined store n | Text_ref _ -> false in
+        (* (zooming: drawn at another size will do, stretched) *)
+        let zooming = Performance.now_ms G.performance < t.zoom_until in
         let up_to_date = match page.drawn with
           | Some d ->
             d.earlier = Option.is_some (earlier i) && Option.is_none o
-            && same_pixels (Some d.drawn_pixels) pixels && same_bytes (Some d.bytes) page_bytes
+            && (zooming || same_pixels (Some d.drawn_pixels) pixels) && same_bytes (Some d.bytes) page_bytes
             && Option.equal String.equal d.colors (key t.recolor) && not (List.exists defined d.missing)
           | None -> false in
         if up_to_date then begin
@@ -495,8 +502,17 @@ and relayout ?anchor t =
   t.on_zoom t.mode t.scale;
   ignore (schedule t)
 
+(* (pauses longer than a frame or two between the steps of a wheel or a
+   pinch: the pages are drawn sharp at the end) *)
+let zoom_pause = 200.
+
 let set_zoom ?anchor t mode =
   t.mode <- (match mode with Scale s -> Scale (Float.min 8. (Float.max 0.1 s)) | m -> m);
+  t.zoom_until <- Performance.now_ms G.performance +. zoom_pause;
+  Option.iter G.stop_timer t.settle;
+  t.settle <- Some (G.set_timeout ~ms:(int_of_float zoom_pause + 10) (fun () ->
+      t.settle <- None;
+      ignore (schedule t)));
   relayout ?anchor t
 
 let zoom_step t direction =
@@ -826,6 +842,7 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw ?(on_draw_earlie
     container; viewer; on_page; on_zoom; on_link; on_draw; on_draw_earlier; mode = Fit_width; scale = 1.;
     pages = Dynarray.create (); bytes = Tarray.create Tarray.Uint8 0; visible = []; current = -1; last = -1.;
     rendering = None; again = false; single = false; pending = None; recolor = None; wheel_time = 0.;
+    zoom_until = 0.; settle = None; wheel_zoom = None;
     override = None; mark_index = None; hidden = false; scroll_place = None;
     observer = Observers.none; pixel_observer = Observers.none; resize_observer = Observers.none;
     observe = ignore;
@@ -936,7 +953,16 @@ let create container viewer ~on_page ~on_zoom ~on_link ~on_draw ?(on_draw_earlie
       if Ev.Mouse.ctrl_key (Ev.Wheel.as_mouse w) then begin
         Ev.prevent_default e;
         let m = Ev.Wheel.as_mouse w in
-        set_zoom ~anchor:(Ev.Mouse.client_x m, Ev.Mouse.client_y m) t (Scale (t.scale *. Float.exp (-. delta_y /. 300.)))
+        (* (the events of a frame together: one layout per frame) *)
+        let anchor = (Ev.Mouse.client_x m, Ev.Mouse.client_y m) in
+        let base = match t.wheel_zoom with Some (z, _) -> z | None -> t.scale in
+        let first = Option.is_none t.wheel_zoom in
+        t.wheel_zoom <- Some (base *. Float.exp (-. delta_y /. 300.), anchor);
+        if first then
+          ignore (request_frame container (fun _ ->
+              match t.wheel_zoom with
+              | Some (zoom, anchor) -> t.wheel_zoom <- None; set_zoom ~anchor t (Scale zoom)
+              | None -> ()))
       end
       else if t.single && not (num container P.scroll_height > num container P.client_height +. 1.)
               && delta_y <> 0. && not (Float.is_nan delta_y) then begin

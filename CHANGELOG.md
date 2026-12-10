@@ -7,6 +7,16 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Zooming the preview is smooth.** Each step of a zoom (Ctrl + wheel,
+  a pinch, the buttons) drew all the pages on screen again at the new
+  size, one after the other, and each wheel event laid out the pages
+  again: with a slow CPU (6× throttled), 2.4 s of long tasks over 30
+  wheel steps, frames up to 233 ms apart. Now the pages drawn are
+  stretched while the zoom goes on (their canvases follow the size of
+  the page), drawn sharp at the new size once it pauses 200 ms; the
+  wheel events of a frame make one zoom. Same test: no long task, a
+  frame every 17 ms, then one sharp drawing.
+
 - **Ctrl+Alt+I (⌃⌘I on macOS) moves the focus between the editor and
   the message box of the panel** (Chat, Feedback, AI: the tab shown),
   opening the panel if need be (VS Code's key for its chat). Also
