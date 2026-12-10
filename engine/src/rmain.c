@@ -1374,10 +1374,14 @@ size_t ttstub_input_get_size(ttbc_input_handle_t *handle)
   return handle_length((void *)handle);
 }
 
+// The modification time of a file: fixed, that of the bundle for its files,
+// else that of the document (\filemoddate; hyperxmp takes the date of the
+// day from that of the log, see getfilemoddate), as lio_mtime for LuaTeX
+enum { BUNDLE_TIME = 1704067200 };
 time_t ttstub_input_get_mtime(ttbc_input_handle_t *handle)
 {
-  // A reasonable approximation
-  return 0;
+  handle_t *h = (void *)handle;
+  return h && h->entry && strncmp(h->entry->path, "bundle://", 9) == 0 ? BUNDLE_TIME : state.document_time;
 }
 
 ssize_t ttstub_get_last_input_abspath(char *buffer, size_t len)
@@ -1980,7 +1984,7 @@ void ttstub_pic_set_cached_bounds(const char *name, int type, int page, const fl
 // again the cache of a font whose time is not the one in the cache. The
 // caches deployed are made with it (DOCUMENT_TIME of the native driver,
 // deploy/luatex-format.sh). Those of the project have the document's.
-enum { BUNDLE_TIME = 1704067200 };
+// (BUNDLE_TIME: see ttstub_input_get_mtime)
 #include "lio.c"
 #endif
 
@@ -4883,9 +4887,7 @@ static int drive(void)
 #ifndef RETCON_WORKER
 
 enum { DOCUMENT_TIME = 1704067200 };
-#ifdef RETCON_LUATEX
 _Static_assert(DOCUMENT_TIME == BUNDLE_TIME, "the caches deployed are made with the time of the bundle");
-#endif
 
 static void usage(void)
 {

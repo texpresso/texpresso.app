@@ -14,7 +14,11 @@ wrong or new, and its consequences. Known problems are in
   date was empty, and some 50 errors followed in hyperxmp.sty. Now
   \filemoddate of the log being written gives the date of the run (that
   of \creationdate); of any other missing file, still nothing (engines
-  4712b7d). Test: `tests/ab/acmart.mjs`.
+  4712b7d). And the dates of the files under XeTeX are fixed, as LuaTeX's
+  were (lio_mtime): \filemoddate of a file of the bundle gives the time of
+  the bundle (2024-01-01), of one of the project that of the run; it gave
+  1970-01-01 (ttstub_input_get_mtime was 0). Test: `tests/ab/acmart.mjs`
+  (\filemoddate of each kind of file, checked in the document).
 
 ## 2026-12-10: release-0.8: Zotero in the settings, smooth zoom
 
