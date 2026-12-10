@@ -5,6 +5,17 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **acmart compiles without errors** (reported by a user). hyperxmp,
+  which acmart loads, takes the date of the day, under XeTeX (no
+  \pdfcreationdate), from \filemoddate{\jobname.log}: in TeX Live the log
+  is a file of the disk, being written; here it cannot be read, so the
+  date was empty, and some 50 errors followed in hyperxmp.sty. Now
+  \filemoddate of the log being written gives the date of the run (that
+  of \creationdate); of any other missing file, still nothing (engines
+  4712b7d). Test: `tests/ab/acmart.mjs`.
+
 ## 2026-12-10: release-0.8: Zotero in the settings, smooth zoom
 
 - **Zotero is a setting of the account, its items cited in any project.**
