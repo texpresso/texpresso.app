@@ -75,8 +75,5 @@ let from_address () =
     | None -> notify_error (Jstr.append (v "Not an arXiv identifier: ") text)
 
 let setup () =
-  Dom.on' (el "projects-arxiv") Ev.click (fun _ ->
-      Dom_more.close_with (el "projects-dialog") Jstr.empty;
-      ask ());
   Ev.listen (Ev.Type.void (v "hashchange")) (fun _ -> from_address ()) (Window.as_target G.window) |> ignore;
   from_address ()

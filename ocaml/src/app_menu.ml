@@ -39,6 +39,13 @@ let passes_items () =
     pages true "Those on screen (low power)";
     pages false "On screen first, all when typing pauses" ]
 
+(* The folder, Dropbox, GitHub: as the buttons of the bar of the files,
+   those offered (File ▸ Synchronize, Synchronize ▾ of the projects) *)
+let sync_items () =
+  List.map (fun (id, label, action) -> item label ~action ~hidden:(not (shown id)) ~checked:(pressed id))
+    [ "link-folder", "On disk…", App_folder.link_folder; "link-dropbox", "Dropbox…", App_folder.link_dropbox;
+      "link-github", "GitHub…", (fun () -> ignore (App_github.link_clicked ())) ]
+
 let menus () =
   let platform = App_tags.platform and mod_ = App_tags.mod_ in
   let alt = if platform = "mac" then "⌥" else "Alt+" in
@@ -52,11 +59,9 @@ let menus () =
     item "Export PDF" ~action:(fun () -> ignore (App_compile.export_pdf ())) ~disabled:(disabled "export-pdf");
     item "Download as .zip" ~action:(fun () -> ignore (App_files.download_project ()));
     Menubar.Separator;
-    (* (as This project says them: Synced with) *)
-    item "Sync with" ~hidden:(not (List.exists shown [ "link-folder"; "link-dropbox"; "link-github" ]))
-      ~submenu:(List.map (fun (id, label, action) -> item label ~action ~hidden:(not (shown id)) ~checked:(pressed id))
-                  [ "link-folder", "A folder…", App_folder.link_folder; "link-dropbox", "Dropbox…", App_folder.link_dropbox;
-                    "link-github", "GitHub…", (fun () -> ignore (App_github.link_clicked ())) ]);
+    (* (as Synchronize ▾ of the projects says them) *)
+    item "Synchronize" ~hidden:(not (List.exists shown [ "link-folder"; "link-dropbox"; "link-github" ]))
+      ~submenu:(sync_items ());
     item "Bibliography from Zotero…" ~checked:(App_zotero.linked ()) ~action:(fun () -> ignore (App_zotero.link_clicked ()));
     item "Update the bibliography from Zotero" ~hidden:(not (App_zotero.linked ()))
       ~action:(fun () -> ignore (App_zotero.refresh ~force:true ()));
@@ -174,6 +179,25 @@ let setup () =
                                      Menubar.Separator;
                                      item "Bibliography from Zotero…" ~checked:(App_zotero.linked ())
                                        ~action:(fun () -> ignore (App_zotero.link_clicked ())) ]) } ]);
+  (* The dialog of the projects: Synchronize ▾ next to Share…, New project ▾
+     above the list (each closes the dialog first) *)
+  let from_dialog = App_projects.from_dialog in
+  let dialog_item (label, action) = match label with
+    | "" -> Menubar.Separator
+    | label -> item label ~action:(from_dialog action) in
+  ignore (Menubar.create ~f10:false (el "project-sync-menu")
+            [ { label = v "Synchronize ▾"; title = Some (v "Keep the files of this project in sync with a folder on disk, Dropbox or GitHub");
+                items = (fun () ->
+                    List.map (function
+                        | Menubar.Item ({ action = Some f; _ } as i) -> Menubar.Item { i with action = Some (from_dialog f) }
+                        | i -> i) (sync_items ())) } ]);
+  ignore (Menubar.create ~f10:false (el "projects-new-menu")
+            [ { label = v "New project ▾"; title = Some (v "A new project: empty, from a paper of arXiv, or one shared with you");
+                items = (fun () -> List.map dialog_item
+                            [ "Empty project…", (fun () -> El.click (el "new-project"));
+                              "From arXiv…", App_arxiv.ask;
+                              "", ignore;
+                              "Join a shared project…", App_projects.ask_join ]) } ]);
   (* (the manual: the ? at the right, with the version) *)
   if Config.has_version () then
     El.set_prop El.Prop.title (Jstr.concat [ v "Manual (TeXpresso "; Config.version (); v ")" ]) (el "help");

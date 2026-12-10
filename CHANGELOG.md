@@ -5,6 +5,23 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
+## Unreleased
+
+- **The dialog of the projects, lighter.** Synchronize ▾ next to Share…
+  (On disk…, as "A folder…" before, Dropbox…, GitHub…, a ✓ for each one
+  linked) replaces the row "Synced with" (Zotero leaves it: it is to
+  become a setting of the account, with entries added to a project's
+  .bib on demand); New project ▾ (Empty project…, From
+  arXiv…, Join a shared project…) the three buttons above the list; a ⋯
+  shown on hover (always without a mouse) the Rename, Duplicate and
+  Delete of each project. File ▸ Sync with is File ▸ Synchronize. Menus
+  open in a modal dialog (Menubar: their panels go in the dialog, the
+  rest of the page being inert; their buttons are type=button, not
+  submits of its form), and Menubar.popup opens one from any button.
+  Escape on the button of a closed menu no longer stops another menu
+  open from closing (two menus side by side). Tests: projects, arxiv,
+  menu (a button of the base, or the item of the menu).
+
 ## 2026-12-10: release-0.7: steady typing, Zotero, arXiv
 
 - **Typing no longer slows down over time.** After a few minutes of

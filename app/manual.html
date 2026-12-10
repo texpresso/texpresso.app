@@ -377,7 +377,7 @@ the top is highlighted meanwhile (<a href="#engines">Engines</a>).</p>
   <li>A <code>.zip</code> you bring asks what to do with it: open it as a new project, add its files
     to this one, extract it into a folder of the project, or keep it as it is.</li>
   <li><strong>arXiv papers</strong>: <span class="ui">File ▸ Open from arXiv…</span> (or
-    <span class="ui">Open from arXiv…</span> in the dialog of the projects) takes the identifier of a
+    <span class="ui">New project ▾ ▸ From arXiv…</span> in the dialog of the projects) takes the identifier of a
     paper (<code>2401.12345</code>, <code>hep-th/9901001</code>) or its link, and opens its sources
     as a new project, named after it. A link to TeXpresso ending in <code>#arxiv=2401.12345</code>
     does the same. Papers submitted only as a PDF have no sources to open. Their sources downloaded
@@ -409,7 +409,7 @@ the top is highlighted meanwhile (<a href="#engines">Engines</a>).</p>
   <figcaption>A paper brought as a <code>.zip</code>: <code>main.tex</code> (★, the main file), sections in a folder, a figure.</figcaption></figure>
 
 <h3 id="folder">A folder on your disk</h3>
-<p>In Chrome, Edge or Opera on a computer, <span class="ui">File ▸ Sync with ▸ A folder…</span> links
+<p>In Chrome, Edge or Opera on a computer, <span class="ui">File ▸ Synchronize ▸ On disk…</span> links
 the project to a folder on your disk, synced both ways while the
 project is open: an edit in TeXpresso is written to the
 folder within a few seconds, and a change in the folder (another editor, <code>git pull</code>)
@@ -417,7 +417,7 @@ comes into the project. The first time, if both have files, you choose: open the
 (the project's are removed), or merge the two, keeping the folder's or the project's version of
 a file that differs.</p>
 <p>Other browsers (Firefox, Safari, and all browsers on phones and tablets) do not let a page
-write to a folder: there, <span class="ui">Sync with ▸ A folder…</span> says so.</p>
+write to a folder: there, <span class="ui">Synchronize ▸ On disk…</span> says so.</p>
 <ul>
   <li>Left out: hidden files and folders (<code>.git</code>...), the outputs of a LaTeX on your
     computer (<code>.aux</code>, <code>.log</code>, the PDF of a document next to its source...),
@@ -433,7 +433,7 @@ write to a folder: there, <span class="ui">Sync with ▸ A folder…</span> says
 </ul>
 
 <h3 id="dropbox">A folder of your Dropbox</h3>
-<p><span class="ui">File ▸ Sync with ▸ Dropbox…</span> syncs the project with a folder
+<p><span class="ui">File ▸ Synchronize ▸ Dropbox…</span> syncs the project with a folder
 of your Dropbox the same way (while synced, <span class="ui">☁</span> shows above the files), in any browser: on another computer, the same folder brings the
 project back, and the Dropbox app keeps it on your disks too. The first time, a window asks you
 to log in to Dropbox and to let TeXpresso use your files; then you choose the folder (or make a
@@ -448,7 +448,7 @@ new one), and, if both have files, how to join them, as for a folder on disk.</p
 </ul>
 
 <h3 id="github">GitHub</h3>
-<p><span class="ui">File ▸ Sync with ▸ GitHub…</span> links the project to a repository of GitHub
+<p><span class="ui">File ▸ Synchronize ▸ GitHub…</span> links the project to a repository of GitHub
 (a branch of it, or a folder of that branch). Unlike a synced folder, nothing goes there as you type:
 under the files, <span class="ui">Commit…</span> sends the changes of the project as one commit,
 with the message you write, and <span class="ui">Pull</span> brings the commits made there
@@ -459,7 +459,7 @@ this browser only, for all its projects: in GitHub's settings, <em>Developer set
 <em>Fine-grained tokens</em>, <em>Generate new token</em>; give it access to the repositories of
 your projects (or all of them), and, under <em>Permissions</em>, add <em>Contents</em> set to
 <em>Read and write</em>: a new token does not have it, and without it GitHub refuses to show the
-files of a repository (Pull) or to take new ones (Commit). The first time, <span class="ui">Sync with ▸ GitHub…</span> asks
+files of a repository (Pull) or to take new ones (Commit). The first time, <span class="ui">Synchronize ▸ GitHub…</span> asks
 for the token.</p>
 <ul>
   <li>The repository may be empty: the first commit makes its branch. A branch that does not exist
@@ -546,17 +546,17 @@ its format (BibLaTeX or BibTeX).</p>
 
 <h2 id="projects">Projects and engines</h2>
 <p>The name of the project, at the top left, lists your projects, the current one first, then the
-last edited: a click opens one, and each has <span class="ui">Rename</span>,
-<span class="ui">Duplicate</span> and <span class="ui">Delete</span>; <span class="ui">New
-project</span> creates one, <span class="ui">Join a shared project…</span> opens one shared with you
-(<a href="#sharing">Sharing</a>), <span class="ui">Open from arXiv…</span> the sources of a paper
-(<a href="#files">Files</a>). Also from <span class="ui">File ▸ Projects…</span>.</p>
-<p>At its top, <span class="ui">This project</span>: <span class="ui">Share…</span>, how it is
-compiled, and what it is synced with (a folder, Dropbox, GitHub: as in the <span class="ui">File</span>
-menu). <em>Compiled with</em> is its version of TeX Live: another version may typeset it a little
+last edited: a click opens one, and its <span class="ui">⋯</span> (shown on hover) has
+<span class="ui">Rename…</span>, <span class="ui">Duplicate…</span> and <span class="ui">Delete…</span>.
+<span class="ui">New project ▾</span> creates one (<span class="ui">Empty project…</span>), opens the
+sources of a paper (<span class="ui">From arXiv…</span>, <a href="#files">Files</a>), or one shared
+with you (<span class="ui">Join a shared project…</span>, <a href="#sharing">Sharing</a>). Also from <span class="ui">File ▸ Projects…</span>.</p>
+<p>At its top, <span class="ui">This project</span>: <span class="ui">Synchronize ▾</span> (a folder on disk, Dropbox,
+GitHub, as <span class="ui">File ▸ Synchronize</span>; a ✓ for each one linked, shown if one is
+offered), <span class="ui">Share…</span>, and how it is compiled. <em>Compiled with</em> is its version of TeX Live: another version may typeset it a little
 differently; for a shared project, it changes for everyone. <em>Engine</em>: XeLaTeX or LuaLaTeX
 (<a href="#engines">Engines</a>).</p>
-<figure class="small"><a href="manual/projects.webp" target="_blank"><img src="manual/projects.webp" alt="The projects: talk (open), paper and My project, each with Rename, Duplicate and Delete" width="568" height="341" loading="lazy"></a>
+<figure class="small"><a href="manual/projects.webp" target="_blank"><img src="manual/projects.webp" alt="The projects: talk (open), paper and My project" width="568" height="341" loading="lazy"></a>
   <figcaption>The projects of this browser.</figcaption></figure>
 <div class="warn">
   <p><strong>Projects live in this browser only.</strong> Clearing the site's data, a private
@@ -612,7 +612,7 @@ the link can edit. In the share dialog, <span class="ui">Copy</span> copies the 
 <span class="ui">Send…</span>, where your system has it (phones, the installed app), sends it with
 another app.</p>
 <p>To join, open the link. In the installed app, which has no address bar, use
-<span class="ui">Join a shared project…</span> in the dialog of the projects and paste it; with Chrome or Edge, a link
+<span class="ui">New project ▾ ▸ Join a shared project…</span> in the dialog of the projects and paste it; with Chrome or Edge, a link
 opened elsewhere goes to the app.</p>
 <ul>
   <li>In the share dialog, set <strong>your name</strong>, as the others see it, and see who is there.

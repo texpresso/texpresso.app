@@ -91,18 +91,23 @@ and render_list () : unit Fut.or_error =
                            (List.filter_map (function Some s when not (Jstr.is_empty s) -> Some s | _ -> None) parts));
       El.append_children open_ [ info ];
       if not current then Dom.on' open_ Ev.click (fun _ -> open_project (id_of p));
-      let actions = Dom.el "span" in
-      El.set_prop class_name (v "actions") actions;
-      List.iter (fun (label, run) ->
-          let b = Dom.el "button" in
-          El.set_prop type_ (v "button") b;
-          Dom.set_text b (v label);
-          El.set_prop El.Prop.title (Jstr.concat [ v label; v " "; name_of p ]) b;
-          Dom.on' b Ev.click (fun _ -> run p);
-          El.append_children actions [ b ])
-        [ "Rename", (fun p -> ignore (rename p)); "Duplicate", (fun p -> ignore (duplicate p));
-          "Delete", (fun p -> ignore (delete p)) ];
-      El.append_children li [ open_; actions ];
+      (* ⋯: what can be done with it *)
+      let more = Dom.el "button" in
+      El.set_prop type_ (v "button") more;
+      El.set_prop class_name (v "more") more;
+      Dom.set_text more (v "⋯");
+      El.set_prop El.Prop.title (Jstr.append (v "Rename, duplicate or delete ") (name_of p)) more;
+      El.set_at (v "aria-haspopup") (Some (v "menu")) more;
+      let items () = List.map (fun (label, run) ->
+          Menubar.Item { label = v label; action = Some (fun () -> ignore (run p)); shortcut = None; checked = None;
+                         radio = false; disabled = false; hidden = false; submenu = None })
+          [ "Rename…", rename; "Duplicate…", duplicate; "Delete…", delete ] in
+      Dom.on' more Ev.click (fun _ -> Menubar.popup more items);
+      Dom.on' more Ev.keydown (fun e ->
+          match Jstr.to_string (Ev.Keyboard.key (Ev.as_type e)) with
+          | "Enter" | " " | "ArrowDown" -> Ev.prevent_default e; Menubar.popup ~focus:true more items
+          | _ -> ());
+      El.append_children li [ open_; more ];
       li) list);
   ok ()
 
@@ -157,22 +162,19 @@ and delete p : unit Fut.or_error =
 
 (* (the settings of this project, at the top of the dialog: App_settings) *)
 let on_show = ref (fun () -> ())
+(* The buttons of the bar of the files that Synchronize ▾ offers *)
+let sync_links = [ "link-folder"; "link-dropbox"; "link-github" ]
+(* An action from a menu of the dialog: the dialog closes first *)
+let from_dialog f () = Dom_more.close_with (el "projects-dialog") Jstr.empty; f ()
 
 let show () =
   ignore (render_list ());
   !on_show ();
   (* (Share: as the button of the header, when there is one) *)
   El.set_prop El.Prop.hidden (El.prop El.Prop.hidden (el "share")) (el "project-share");
-  (* (the links, as the buttons of the bar of the files say them) *)
-  let links = Dom.query_all (el "project-links") "button" in
-  let offered = List.filter_map (fun b ->
-      let link = Option.map (fun id -> el (Jstr.to_string id)) (Dom.data b "link") in
-      let hidden = match link with Some l -> El.prop El.Prop.hidden l | None -> true in
-      El.set_prop El.Prop.hidden hidden b;
-      Option.iter (fun l ->
-          El.set_at (v "aria-pressed") (Some (Option.value (El.at (v "aria-pressed") l) ~default:(v "false"))) b) link;
-      if hidden then None else Some b) links in
-  El.set_prop El.Prop.hidden (List.is_empty offered) (el "project-links");
+  (* (Synchronize ▾: if a link is offered, as the bar of the files says) *)
+  El.set_prop El.Prop.hidden (not (List.exists (fun id -> not (El.prop El.Prop.hidden (el id))) sync_links))
+    (el "project-sync-menu");
   Dom_more.show_modal (el "projects-dialog")
 
 (* Another bundle or engine for the project: the page opens again with it,
@@ -198,13 +200,6 @@ let current_project () : Project.Listed.t =
 
 let setup () =
   Dom.on' (el "project") Ev.click (fun _ -> show ());
-  Dom.on' (el "projects-new") Ev.click (fun _ -> El.click (el "new-project"));
-  Dom.on' (el "projects-join") Ev.click (fun _ -> ask_join ());
-  List.iter (fun b ->
-      Dom.on' b Ev.click (fun _ ->
-          Dom_more.close_with (el "projects-dialog") Jstr.empty;
-          Option.iter (fun id -> El.click (el (Jstr.to_string id))) (Dom.data b "link")))
-    (Dom.query_all (el "project-links") "button");
   Dom.on' (el "project-share") Ev.click (fun _ ->
       Dom_more.close_with (el "projects-dialog") Jstr.empty;
       El.click (el "share"));

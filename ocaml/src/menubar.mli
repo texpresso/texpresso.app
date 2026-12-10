@@ -34,5 +34,10 @@ val create : ?compact:(unit -> bool) -> ?f10:bool -> Brr.El.t -> menu list -> t
     menu of all the menus instead (default: never); f10: false for a menu
     that is not the main one (F10 goes to the main one). *)
 
+val popup : ?focus:bool -> Brr.El.t -> (unit -> item list) -> unit
+(** [popup button items] opens a menu below button, a button that is not of
+    a bar (the ⋯ of a row of a list), or closes it if it is open. focus:
+    its first item (opened from the keyboard). *)
+
 val render : t -> unit
 (** Make the triggers again, after compact () changed. *)

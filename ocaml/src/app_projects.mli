@@ -17,6 +17,13 @@ val on_show : (unit -> unit) ref
 val show : unit -> unit
 (** The dialog of the projects *)
 
+val from_dialog : (unit -> unit) -> unit -> unit
+(** An action of a menu of the dialog (Synchronize ▾, New project ▾): the
+    dialog closes first *)
+
+val ask_join : unit -> unit
+(** Join a shared project: its link pasted *)
+
 val use_bundle : Jstr.t -> Jstr.t -> unit Fut.or_error
 (** [use_bundle name why]: the page opened again with the project on
     another bundle, saying why *)

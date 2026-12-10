@@ -27,10 +27,11 @@ type opened = {
 
 type t = {
   nav : El.t;
-  menus : menu list;
+  mutable menus : menu list;
   compact : unit -> bool;
   mutable opened : opened option;
   mutable triggers : El.t array;
+  mutable layer : El.t; (* where the panels go: the body, or the modal dialog of the trigger (the rest is inert) *)
 }
 
 let set_attr name value el = El.set_at (Jstr.v name) (Some (Jstr.v value)) el
@@ -101,6 +102,7 @@ let rec panel t items level =
       | Item { hidden = true; _ } -> ()
       | Item item ->
         let b = El.button [] in
+        set_attr "type" "button" b;
         set_attr "role" (match item.checked with
             | Some _ -> if item.radio then "menuitemradio" else "menuitemcheckbox" | None -> "menuitem") b;
         Option.iter (fun c -> set_attr "aria-checked" (string_of_bool c) b) item.checked;
@@ -129,7 +131,7 @@ let rec panel t items level =
     items;
   (match List.rev (El.children panel) with last :: _ when String.equal (tag_name last) "hr" -> El.remove last | _ -> ());
   listen Ev.keydown (fun e -> panel_key t e panel level) panel;
-  El.append_children (Document.body G.document) [ panel ];
+  El.append_children t.layer [ panel ];
   panel
 
 and show_sub t button items level focus_ =
@@ -152,6 +154,7 @@ and show_sub t button items level focus_ =
 and show ?(focus = false) t i =
   close t;
   let trigger = t.triggers.(i) in
+  t.layer <- Option.value (Dom.closest trigger "dialog[open]") ~default:(Document.body G.document);
   let p = panel t ((List.nth (shown t) i).items ()) 0 in
   set_attr "aria-expanded" "true" trigger;
   El.set_class (Jstr.v "open") true trigger;
@@ -199,7 +202,8 @@ let trigger_key t e i =
     | "ArrowRight" -> go (i + 1); true
     | "ArrowLeft" -> go (i - 1); true
     | "ArrowDown" | "Enter" | " " -> show ~focus:true t i; true
-    | "Escape" -> close t; true
+    (* (only its own menu: Escape for another one open, or for the dialog, goes on) *)
+    | "Escape" -> Option.is_some t.opened && (close t; true)
     | _ -> false in
   if handled then Ev.prevent_default e
 
@@ -207,6 +211,7 @@ let render t =
   close t;
   t.triggers <- Array.of_list (List.mapi (fun i (m : menu) ->
       let b = El.button [ El.txt m.label ] in
+      set_attr "type" "button" b;
       El.set_class (Jstr.v "menu-trigger") true b;
       (* (b.title = b.ariaLabel = title: aria-label first) *)
       Option.iter (fun title ->
@@ -224,12 +229,12 @@ let render t =
   El.set_children t.nav (Array.to_list t.triggers)
 
 let create ?(compact = fun () -> false) ?(f10 = true) nav menus =
-  let t = { nav; menus; compact; opened = None; triggers = [||] } in
+  let t = { nav; menus; compact; opened = None; triggers = [||]; layer = Document.body G.document } in
   set_attr "role" "menubar" nav;
   let doc = Document.as_target G.document in
   ignore (Ev.listen ~opts:(Ev.listen_opts ~capture:true ()) Ev.pointerdown (fun e ->
       let target = Dom.target e in
-      let rec inside el = el == t.nav || match El.parent el with Some p -> inside p | None -> false in
+      let rec inside el = el == t.nav || Array.exists (( == ) el) t.triggers || match El.parent el with Some p -> inside p | None -> false in
       if Option.is_some t.opened
       && not (match target with Some el -> inside el | None -> false)
       && not (match target with Some el -> Option.is_some (Dom.closest el ".menu-panel") | None -> false)
@@ -257,3 +262,16 @@ let create ?(compact = fun () -> false) ?(f10 = true) nav menus =
   t
 
 (* The class of menubar.js: new MenuBar(nav, menus, { compact, f10 }) *)
+
+(* The menus of buttons of a list (the ⋯ of the rows of the projects): one
+   bar with no triggers of its own, the button given when a menu opens *)
+let popups = lazy (create ~f10:false (El.div []) [])
+
+let popup ?(focus = false) button items =
+  let t = Lazy.force popups in
+  match t.opened with
+  | Some o when o.trigger == button -> close t
+  | _ ->
+    t.menus <- [ { label = Jstr.empty; title = None; items } ];
+    t.triggers <- [| button |];
+    show ~focus t 0
