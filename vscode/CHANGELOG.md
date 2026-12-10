@@ -2,6 +2,13 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
+## 2026-12-10: 0.1.8 (the engine of texpresso.app release-0.7)
+
+- **Typing no longer slows down over time**: after a few minutes of
+  typing, each key cost more work than the last (twice as much after
+  7 minutes on a 22-page paper); now the work per key stays the same,
+  and the pages follow each key with less work.
+
 ## 2026-12-07: 0.1.7
 
 - **Files named by absolute paths**: `\input{/home/me/shared/macros}`,
