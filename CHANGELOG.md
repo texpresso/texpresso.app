@@ -27,7 +27,11 @@ wrong or new, and its consequences. Known problems are in
   changed, those edited in the .bib since once confirmed. BibTeX's
   format only (the app runs BibTeX, not Biber; the prototype's default,
   BibLaTeX's format, lost fields with a BibTeX style). Test:
-  `tests/ab/zotero.mjs` (the API played by CDP Fetch).
+  `tests/ab/zotero.mjs` (the API played by CDP Fetch). A key the .bib
+  has already: the same work (its title, without case, braces and
+  punctuation) is cited as it is, not added; another work, the item is
+  added under the key with a suffix (a, b...), and cited so; the button
+  of an undefined citation adds under the key of the text only.
 
 - **Zooming the preview is smooth.** Each step of a zoom (Ctrl + wheel,
   a pinch, the buttons) drew all the pages on screen again at the new

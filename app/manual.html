@@ -548,8 +548,9 @@ read), or at once with <span class="ui">Update now</span>.</p>
 </ul>
 <p>The entries are in BibTeX's format (as <code>biblatex</code> reads them too, with
 <code>backend=bibtex</code>), with the citation key of the item when it has one (Zotero 8, or Better
-BibTeX), else one made from its author, title and year. An entry whose key is already in a
-<code>.bib</code> of the project is not added again. The <code>.bib</code> is an ordinary file of the
+BibTeX), else one made from its author, title and year. An item whose key is already in a
+<code>.bib</code> of the project with the same title is cited as it is, not added again; under
+another title, the item is added with a suffix (<code>smith2020a</code>), and cited so. The <code>.bib</code> is an ordinary file of the
 project: the people you share it with, GitHub and the PDF export see it without Zotero.</p>
 
 <h2 id="projects">Projects and engines</h2>

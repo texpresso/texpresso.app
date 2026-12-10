@@ -56,13 +56,8 @@ let bib_target () =
   | Some path -> path, true
   | None -> v "references.bib", false
 
-(* The keys of the entries of the .bib files of the project *)
+(* The keys of the entries of a .bib *)
 let key_re = Js.re ~flags:"g" {|@\s*[A-Za-z]+\s*[{(]\s*([^,\s]+)\s*,|}
-let bib_keys () =
-  List.concat_map (fun path ->
-      match text_of path with
-      | Some t -> List.filter_map (fun m -> Js.group m 1) (Array.to_list (Js.match_all key_re t))
-      | None -> []) (paths ".bib")
 
 (* The entry of a key in a .bib text: its start and end (after its closing
    brace) *)
@@ -129,16 +124,50 @@ let append path added =
     Project.put_text (project ()) path (Jstr.concat [ old; sep; added; v "\n" ])
   end
 
-(* Items added to the .bib of the document, unless their key is in a .bib
-   already: → how many *)
-let add (items : Zotero.item list) : int Fut.or_error =
-  let keys = bib_keys () in
-  let rec fresh seen = function
-    | [] -> []
-    | (i : Zotero.item) :: rest ->
-      if List.exists (Jstr.equal i.citekey) seen then fresh seen rest
-      else i :: fresh (i.citekey :: seen) rest in
-  let items = fresh keys items in
+(* The entries of the .bib files: their key, their title (normalized) *)
+let title_re = Js.re ~flags:"i" {|(?:^|[,\s])title\s*=\s*[{"]((?:[^{}"]|\{[^{}]*\})*)|}
+let not_alnum = Js.re ~flags:"g" "[^a-z0-9]"
+let norm title = Js.replace not_alnum ~by:"" (Jstr.lowercased title)
+let bib_entries () =
+  List.concat_map (fun path ->
+      match text_of path with
+      | None -> []
+      | Some t ->
+        List.filter_map (fun m ->
+            Option.map (fun key ->
+                let title = match entry_span t key with
+                  | Some (a, b) -> Option.bind (Js.exec title_re (Jstr.slice ~start:a ~stop:b t)) (fun m -> Js.group m 1)
+                  | None -> None in
+                key, norm (Option.value ~default:Jstr.empty title))
+              (Js.group m 1))
+          (Array.to_list (Js.match_all key_re t))) (paths ".bib")
+
+(* An item where the .bib has it: [`Has key] (an entry of its key and its
+   title), else [`Add item], under its key, or that key with a suffix (a,
+   b...) when the .bib has another work under it *)
+let place entries (i : Zotero.item) =
+  let title = norm i.title in
+  let suffix n = if n <= 26 then String.make 1 (Char.chr (Char.code 'a' + n - 1)) else string_of_int n in
+  let rec go n =
+    let k = if n = 0 then i.citekey else Jstr.append i.citekey (v (suffix n)) in
+    match List.assoc_opt k entries with
+    | None -> `Add (if n = 0 then i else { i with citekey = k; entry = Zotero.with_key i.entry k })
+    | Some t when Jstr.equal t title -> `Has k
+    | Some _ -> go (n + 1) in
+  go 0
+
+let key_of = function `Has k -> k | `Add (i : Zotero.item) -> i.citekey
+
+(* Items added to the .bib of the document: placed (above), or, exact, under
+   their key only, unless the .bib has it (a citation undefined: the text
+   has that key) → how many *)
+let add ?(exact = false) (items : Zotero.item list) : int Fut.or_error =
+  let entries = ref (bib_entries ()) in
+  let items = List.filter_map (fun (i : Zotero.item) ->
+      let p = if exact then (if List.mem_assoc i.citekey !entries then `Has i.citekey else `Add i) else place !entries i in
+      match p with
+      | `Has _ -> None
+      | `Add (i : Zotero.item) -> entries := (i.citekey, norm i.title) :: !entries; Some i) items in
   if List.is_empty items then ok 0
   else begin
     let path, named = bib_target () in
@@ -158,7 +187,7 @@ let add (items : Zotero.item list) : int Fut.or_error =
     ok n
   end
 
-let add_one i = ignore (Fut.map (function Error err -> notify_error (message err) | Ok _ -> ()) (add [ i ]))
+let add_one ?exact i = ignore (Fut.map (function Error err -> notify_error (message err) | Ok _ -> ()) (add ?exact [ i ]))
 
 (* {1 The account, the copies} *)
 
@@ -250,9 +279,10 @@ let citations prefix =
     let items = List.filter (fun (i : Zotero.item) ->
         Jstr.is_empty prefix || Option.is_some (Jstr.find_sub ~sub:prefix (Jstr.lowercased i.citekey)))
         (Zotero.items ()) in
+    let entries = bib_entries () in
     List.filteri (fun k _ -> k < 500) items
     |> List.map (fun (i : Zotero.item) ->
-        i.citekey,
+        key_of (place entries i),
         Jstr.concat ~sep:(v ", ") (List.filter (fun s -> not (Jstr.is_empty s)) [ v "Zotero"; i.creators; i.year; i.title ]),
         (fun () -> add_one i))
 
@@ -266,12 +296,13 @@ let insert_citation (i : Zotero.item) =
   let pos = Cm.Selection.head (Cm.Selection.main (Cm.State.selection state)) in
   let line = Cm.Text.line_at doc pos in
   let before = Cm.Text.slice_string doc line.from pos in
+  let key = key_of (place (bib_entries ()) i) in
   let insert = match Js.exec open_cite_re before with
     | Some m ->
       let inside = Option.value ~default:Jstr.empty (Js.group m 1) in
-      if Jstr.is_empty (Jstr.trim inside) || Jstr.ends_with ~suffix:(v ",") (Jstr.trim inside) then i.citekey
-      else Jstr.append (v ",") i.citekey
-    | None -> Jstr.concat [ v "\\cite{"; i.citekey; v "}" ] in
+      if Jstr.is_empty (Jstr.trim inside) || Jstr.ends_with ~suffix:(v ",") (Jstr.trim inside) then key
+      else Jstr.append (v ",") key
+    | None -> Jstr.concat [ v "\\cite{"; key; v "}" ] in
   Cm.View.dispatch view ~changes:[ { Cm.from = pos; to_ = None; insert } ] ~anchor:(pos + Jstr.length insert)
     ~user_event:"input.zotero";
   Cm.View.focus view;
@@ -339,7 +370,7 @@ let citation_fix li (p : Diagnostics.problem) =
       El.set_at (v "type") (Some (v "button")) b;
       Dom.set_text b (v "Add from Zotero");
       El.set_at At.Name.title (Some (Jstr.concat [ i.creators; v ", "; i.title; v " ("; i.year; v ")" ])) b;
-      Dom.on' b Ev.click (fun e -> Ev.stop_propagation e; add_one i);
+      Dom.on' b Ev.click (fun e -> Ev.stop_propagation e; add_one ~exact:true i);
       El.append_children fix [ b ];
       Option.iter (fun m -> El.append_children m [ fix ]) (Dom.query li ".msg")
     | None -> ()
@@ -351,7 +382,7 @@ let add_missing () =
   if List.is_empty items then
     notify (v (if List.is_empty keys then "No citation is undefined."
                else Printf.sprintf "None of the %d undefined citations is in Zotero (by its key)." (List.length keys)))
-  else ignore (Fut.map (function Error err -> notify_error (message err) | Ok _ -> ()) (add items))
+  else ignore (Fut.map (function Error err -> notify_error (message err) | Ok _ -> ()) (add ~exact:true items))
 
 (* {1 Edit ▸ Update the entries from Zotero} *)
 

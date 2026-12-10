@@ -77,6 +77,9 @@ val find : Jstr.t -> item option
 val search : Jstr.t -> item list
 (** The items whose key, authors, title or year have all the words. *)
 
+val with_key : Jstr.t -> Jstr.t -> Jstr.t
+(** [with_key entry key]: the entry under another key *)
+
 val key_of_entry : Jstr.t -> Jstr.t option
 (** The key of a BibTeX entry: [@article{KEY,] *)
 
