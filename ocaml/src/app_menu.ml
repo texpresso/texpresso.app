@@ -74,9 +74,6 @@ let menus () =
     (* (as Synchronize ▾ of the projects says them) *)
     item "Synchronize" ~hidden:(not (List.exists shown [ "link-folder"; "link-dropbox"; "link-github" ]))
       ~submenu:(sync_items ());
-    item "Bibliography from Zotero…" ~checked:(App_zotero.linked ()) ~action:(fun () -> ignore (App_zotero.link_clicked ()));
-    item "Update the bibliography from Zotero" ~hidden:(not (App_zotero.linked ()))
-      ~action:(fun () -> ignore (App_zotero.refresh ~force:true ()));
     Menubar.Separator;
     item "Projects…" ~action:App_projects.show;
     item "Open from arXiv…" ~action:App_arxiv.ask;
@@ -106,7 +103,13 @@ let menus () =
         ~action:(fun () -> Cm.View.focus (editor ()); ignore (App_definitions.go_back ()));
       Menubar.Separator;
       item "Show the line in the preview" ~shortcut:(alt ^ "Enter") ~disabled:off ~hidden:(App_tags.show_cursor ())
-        ~action:(fun () -> ignore (App_tags.show_in_preview ())) ]
+        ~action:(fun () -> ignore (App_tags.show_in_preview ()));
+      (* Zotero (not connected: Settings ▸ Zotero) *)
+      Menubar.Separator;
+      item "Insert citation…" ~disabled:read_only ~action:(fun () -> App_zotero.connected_or_settings App_zotero.ask_citation);
+      item "Add the missing citations from Zotero" ~hidden:(not !App_zotero.is_connected) ~action:App_zotero.add_missing;
+      item "Update the entries from Zotero" ~hidden:(not !App_zotero.is_connected)
+        ~action:(fun () -> ignore (App_zotero.update_entries ())) ]
     @ (if ai_enabled () then
          [ Menubar.Separator;
            item "Explain the selection with AI" ~disabled:(not text) ~action:(fun () -> ask_ai (v "Explain the selected text."));
@@ -188,10 +191,7 @@ let setup () =
                 items = (fun () -> [ item "New file…" ~action:App_files.new_file;
                                      item "New folder…" ~action:App_files.new_folder;
                                      item "Upload files…" ~action:App_files.upload;
-                                     item "Upload a folder…" ~action:App_files.upload_folder;
-                                     Menubar.Separator;
-                                     item "Bibliography from Zotero…" ~checked:(App_zotero.linked ())
-                                       ~action:(fun () -> ignore (App_zotero.link_clicked ())) ]) } ]);
+                                     item "Upload a folder…" ~action:App_files.upload_folder ]) } ]);
   (* The dialog of the projects: Synchronize ▾ next to Share…, New project ▾
      above the list (each closes the dialog first) *)
   let from_dialog = App_projects.from_dialog in

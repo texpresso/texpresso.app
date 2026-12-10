@@ -525,24 +525,33 @@ not run it. Its <code>.bbl</code> and <code>.blg</code> (its log, with its warni
 uses that <code>.bbl</code>: BibTeX runs only when all its databases are there.</p>
 
 <h3 id="zotero">From Zotero</h3>
-<p><span class="ui">File ▸ Bibliography from Zotero…</span> (or <span class="ui">Z</span> above the
-files) makes a <code>.bib</code> file of the project from your Zotero library, or from one of its
-collections, and keeps it up to date. The first time, it asks for an API key, which you make on
-zotero.org (the dialog links to the page and says what to tick: read access to your library, and
-<em>Read Only</em> for those of your groups); the key is kept in this browser, for all its projects.
-Then you choose the library, the collection, the name of the file (<code>references.bib</code>) and
-its format (BibLaTeX or BibTeX).</p>
+<p>Connect your Zotero account in <span class="ui">Settings ▸ Zotero</span>: <span class="ui">Connect…</span>
+asks for an API key, which you make on zotero.org (the dialog links to the page and says what to tick:
+read access to your library, and <em>Read Only</em> for those of your groups). The key, and a copy of
+the libraries you tick (yours, your groups'), are kept in this browser, for all its projects; the copy
+is brought up to date when TeXpresso opens and when you come back to its tab (only what changed is
+read), or at once with <span class="ui">Update now</span>.</p>
+<p>Then cite the items, and their entries are added to the <code>.bib</code> file of the document
+(the first of its <code>\bibliography</code> or <code>\addbibresource</code>, else a new
+<code>references.bib</code>):</p>
 <ul>
-  <li>Each entry has the citation key of the item in Zotero when it has one (Zotero 8, or Better
-    BibTeX), else one made from its author, title and year.</li>
-  <li>The file is made again when the project opens, and when you come back to the tab after
-    editing the library in Zotero; <span class="ui">File ▸ Update the bibliography from
-    Zotero</span> does it at once. An unchanged library costs nothing; a changed one runs the
-    passes, as an edit of a <code>.bib</code> file does. Edit the items in Zotero, not the file:
-    your edits there would be replaced.</li>
-  <li><span class="ui">Z</span>, pressed while the project is linked, unlinks it; the file
-    stays.</li>
+  <li>As you type <code>\cite{</code> (or <code>\citep{</code>, <code>\parencite{</code>...), the
+    completion offers the items not in the <code>.bib</code> yet, after those of the document.</li>
+  <li><span class="ui">Edit ▸ Insert citation…</span> finds an item by its authors, title, year or
+    key, and inserts <code>\cite{key}</code> (or the key, in a <code>\cite{</code> open there).</li>
+  <li>An undefined citation in the problems has <span class="ui">Add from Zotero</span> when an item
+    has its key; <span class="ui">Edit ▸ Add the missing citations from Zotero</span> adds all of
+    them, for a paper whose <code>.bib</code> you do not have.</li>
+  <li><span class="ui">Edit ▸ Update the entries from Zotero</span> replaces the entries added from
+    Zotero whose item has changed there since; one you edited in the <code>.bib</code> since is
+    replaced only if you confirm.</li>
 </ul>
+<p>The entries are in BibTeX's format (as <code>biblatex</code> reads them too, with
+<code>backend=bibtex</code>), with the citation key of the item when it has one (Zotero 8, or Better
+BibTeX), else one made from its author, title and year. An item whose key is already in a
+<code>.bib</code> of the project with the same title is cited as it is, not added again; under
+another title, the item is added with a suffix (<code>smith2020a</code>), and cited so. The <code>.bib</code> is an ordinary file of the
+project: the people you share it with, GitHub and the PDF export see it without Zotero.</p>
 
 <h2 id="projects">Projects and engines</h2>
 <p>The name of the project, at the top left, lists your projects, the current one first, then the
@@ -737,8 +746,8 @@ device as an app, with its own window and icon.</p>
     provider's terms: never through TeXpresso.</li>
   <li><strong>arXiv</strong>: opening a paper downloads its sources from arXiv, which sees which
     paper.</li>
-  <li><strong>Zotero</strong>, when you link a project to it, is read with your API key, directly from
-    your browser.</li>
+  <li><strong>Zotero</strong>, when you connect it, is read with your API key, directly from your
+    browser; the key and a copy of your libraries are kept in this browser.</li>
   <li><strong>Crash reports</strong> send the error, the app's version and your browser's name, never
     your documents. Turn them off in the settings.</li>
 </ul>

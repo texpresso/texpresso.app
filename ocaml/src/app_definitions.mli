@@ -8,6 +8,10 @@ val is_tex_file : Jstr.t option -> bool
 (** Whether a path is a TeX source, whose control sequences the engine
     knows *)
 
+val citations : (Jstr.t -> (Jstr.t * Jstr.t * (unit -> unit)) list) ref
+(** The citations offered by \cite{ besides those of the document (app_zotero):
+    [!citations prefix] = (key, detail, picked) *)
+
 val tex_complete : (Cm.Completion.context -> Cm.Completion.result option Fut.or_error) lazy_t
 (** Completion (complete.ml): the control sequences the engine has at the
     cursor, the arguments of \begin, \ref, \cite, \usepackage... *)

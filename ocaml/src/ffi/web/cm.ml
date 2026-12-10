@@ -430,6 +430,7 @@ module Completion = struct
     detail : Jstr.t;
     boost : float option;
     info : (unit -> Brr.El.t option Fut.or_error) option;
+    picked : (unit -> unit) option;
   }
   type result = { from : int; to_ : int option; options : option_ list; valid_for : Brr.Regexp.t option }
   let option_js o =
@@ -437,6 +438,15 @@ module Completion = struct
     Option.iter (fun b -> Jv.set x "boost" (Jv.of_float b)) o.boost;
     Option.iter (fun f -> Jv.set x "info" (Jv.callback ~arity:1 (fun _ ->
         Fut.to_promise ~ok:(function Some e -> Brr.El.to_jv e | None -> Jv.null) (f ())))) o.info;
+    (* (apply as a function: the label inserted here, then picked) *)
+    Option.iter (fun f -> Jv.set x "apply" (Jv.callback ~arity:4 (fun view _ from to_ ->
+        let len = Jstr.length o.label in
+        ignore (Jv.call view "dispatch" [| Jv.obj [|
+            "changes", Jv.obj [| "from", from; "to", to_; "insert", Jv.of_jstr o.label |];
+            "selection", Jv.obj [| "anchor", Jv.of_int (Jv.to_int from + len) |];
+            "userEvent", Jv.of_string "input.complete" |] |]);
+        f ();
+        Jv.undefined))) o.picked;
     x
   let result_js = function
     | None -> Jv.null

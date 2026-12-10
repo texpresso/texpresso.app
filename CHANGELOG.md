@@ -7,6 +7,32 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Zotero is a setting of the account, its items cited in any project.**
+  The link of a project to a library or a collection (the prototype:
+  File ▸ Bibliography from Zotero…, the Z above the files, a .bib made
+  again from it, never deployed) is replaced. Settings ▸ Zotero: the API
+  key, the libraries used (yours, your groups'), a copy of their items
+  kept in this browser (each with its BibTeX entry), brought up to date
+  when the page opens and gets the focus back, once the typing pauses:
+  the items changed since its version (since=, a 304 when none), less
+  those deleted or moved to the trash. Then the entry of an item is added
+  to the .bib of the document (its first \bibliography or
+  \addbibresource, else references.bib) as it is cited: the completion
+  of \cite{ offers the items not in it yet (Cm options get an action
+  once picked); Edit ▸ Insert citation… finds one by authors, title,
+  year or key; an undefined citation in the problems has Add from
+  Zotero, and Edit ▸ Add the missing citations from Zotero adds all
+  those Zotero has. The entries added are recorded with the project:
+  Edit ▸ Update the entries from Zotero replaces those whose item
+  changed, those edited in the .bib since once confirmed. BibTeX's
+  format only (the app runs BibTeX, not Biber; the prototype's default,
+  BibLaTeX's format, lost fields with a BibTeX style). Test:
+  `tests/ab/zotero.mjs` (the API played by CDP Fetch). A key the .bib
+  has already: the same work (its title, without case, braces and
+  punctuation) is cited as it is, not added; another work, the item is
+  added under the key with a suffix (a, b...), and cited so; the button
+  of an undefined citation adds under the key of the text only.
+
 - **Zooming the preview is smooth.** Each step of a zoom (Ctrl + wheel,
   a pinch, the buttons) drew all the pages on screen again at the new
   size, one after the other, and each wheel event laid out the pages

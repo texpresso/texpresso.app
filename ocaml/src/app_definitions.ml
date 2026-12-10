@@ -37,9 +37,10 @@ let document_labels () =
 
 (* Completion (complete.ml): the control sequences the engine has at the
    cursor, the arguments of \begin, \ref, \cite, \usepackage... *)
+let citations : (Jstr.t -> (Jstr.t * Jstr.t * (unit -> unit)) list) ref = ref (fun _ -> [])
 let tex_complete = lazy (Complete.when_idle := App_outline.when_idle;
-                         Complete.tex_completion ~ask ~path:open_path ~labels:document_labels
-                           ~files:App_preview.bundle_names)
+                         Complete.tex_completion ~citations:(fun prefix -> !citations prefix)
+                           ~ask ~path:open_path ~labels:document_labels ~files:App_preview.bundle_names ())
 
 (* Whether the document loads the package at that line of the file open
    (LaTeX defines \ver@NAME.sty); as the engine has it now (flag 2,

@@ -211,6 +211,10 @@ let suggest_packages li (p : Diagnostics.problem) =
     ignore (each (Array.to_list (Js.match_all (Lazy.force command_name_re) text)))
   | _ -> ()
 
+(* More of a row: the button of a citation undefined that Zotero has
+   (app_zotero) *)
+let citation_fix : (El.t -> Diagnostics.problem -> unit) ref = ref (fun _ _ -> ())
+
 let icon = function Diagnostics.Error -> "✕" | Warning -> "⚠" | Info -> "ⓘ"
 
 (* The key of a row: the fields of the problem as JavaScript prints them,
@@ -288,6 +292,7 @@ let update () =
             | _ -> Jstr.empty);
         Dom.set_text (q ".msg") p.message;
         suggest_packages li p;
+        !citation_fix li p;
         Option.iter (trace_link li p) p.error;
         if p.severity <> Info then ai_fix_link li p;
         (match p.file with

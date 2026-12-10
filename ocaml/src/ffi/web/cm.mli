@@ -448,14 +448,16 @@ module Completion : sig
   val explicit : context -> bool
   val aborted : context -> bool
 
-  (** An option: [{ label, type, detail, boost, info }] (info: an element
-      shown beside, or none). *)
+  (** An option: [{ label, type, detail, boost, info, apply }] (info: an
+      element shown beside, or none; picked: run once its label is
+      inserted, as the apply of the option). *)
   type option_ = {
     label : Jstr.t;
     type_ : string;
     detail : Jstr.t;
     boost : float option;
     info : (unit -> Brr.El.t option Fut.or_error) option;
+    picked : (unit -> unit) option;
   }
 
   (** A result: [{ from, to, options, validFor }] *)

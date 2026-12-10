@@ -16,13 +16,16 @@ val when_idle : (string -> (unit -> unit) -> unit) ref
     uses of the commands of the document counted again then. *)
 
 val tex_completion :
+  ?citations:(Jstr.t -> (Jstr.t * Jstr.t * (unit -> unit)) list) ->
   ask:(Engine_messages.Page.question -> Jstr.t list option Fut.t) -> path:(unit -> Jstr.t option) -> labels:(unit -> label list) ->
-  files:(unit -> string array Fut.t) -> Cm.Completion.context -> Cm.Completion.result option Fut.or_error
+  files:(unit -> string array Fut.t) -> unit -> Cm.Completion.context -> Cm.Completion.result option Fut.or_error
 (** A completion source of CodeMirror: commands, environments, packages,
     classes, labels and citations. [ask question]: the fields of the
     engine's answer (None: no engine); path (): the path of the file
     edited; labels (): those of the sources; files (): the names of the
-    files of the bundle. Their options show the hint of the command or
+    files of the bundle; citations prefix: keys from elsewhere (Zotero), as
+    (key, detail, picked), offered after those of the document, picked ()
+    once one is inserted. Their options show the hint of the command or
     package (hints). *)
 
 (** The definition of a control sequence, as the engine has it *)
