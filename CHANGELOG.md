@@ -5,7 +5,7 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased
+## 2026-12-10: release-0.7: steady typing, Zotero, arXiv
 
 - **Typing no longer slows down over time.** After a few minutes of
   typing, each page update cost more main-thread time than the last
