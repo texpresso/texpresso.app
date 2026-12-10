@@ -2,6 +2,12 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
+## 2026-12-10: 0.1.9 (the engine of texpresso.app release-0.8)
+
+- **Zooming the preview is smooth**: during a zoom (Ctrl + wheel, the
+  buttons), the pages already drawn are scaled at once, and drawn again
+  sharp once the zoom pauses, instead of being drawn again at each step.
+
 ## 2026-12-10: 0.1.8 (the engine of texpresso.app release-0.7)
 
 - **Typing no longer slows down over time**: after a few minutes of

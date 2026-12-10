@@ -5,7 +5,7 @@ files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences. Known problems are in
 [TODO.md](TODO.md).
 
-## Unreleased
+## 2026-12-10: release-0.8: Zotero in the settings, smooth zoom
 
 - **Zotero is a setting of the account, its items cited in any project.**
   The link of a project to a library or a collection (the prototype:
