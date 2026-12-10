@@ -7,6 +7,15 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **Ctrl+Alt+I (⌃⌘I on macOS) moves the focus between the editor and
+  the message box of the panel** (Chat, Feedback, AI: the tab shown),
+  opening the panel if need be (VS Code's key for its chat). Also
+  View ▸ Editor ⇄ message.
+- **The panel's colors in dark mode**: its whole edge and the line under
+  its header are of the color of the Feedback button's edge (the dark
+  amber of the header looked out of place alone); the marks at its
+  corners show only under the mouse, not over the whole panel.
+
 - **The dialog of the projects, lighter.** Synchronize ▾ next to Share…
   (On disk…, as "A folder…" before, Dropbox…, GitHub…, a ✓ for each one
   linked) replaces the row "Synced with" (Zotero leaves it: it is to

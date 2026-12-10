@@ -46,6 +46,18 @@ let sync_items () =
     [ "link-folder", "On disk…", App_folder.link_folder; "link-dropbox", "Dropbox…", App_folder.link_dropbox;
       "link-github", "GitHub…", (fun () -> ignore (App_github.link_clicked ())) ]
 
+(* Ctrl+Alt+I (⌃⌘I on macOS, as VS Code's chat): from the editor (or
+   anywhere) to the message of the panel's tab, opened if need be; from
+   the panel back to the editor *)
+let switch_shortcut () = if App_tags.platform = "mac" then "⌃⌘I" else "Ctrl+Alt+I"
+let switch_focus () =
+  let dialog = el "feedback-dialog" in
+  match Document.active_el G.document with
+  | Some f when Dom_more.contains dialog f -> Cm.View.focus (editor ())
+  | _ ->
+    Option.iter (fun (p : Panel.t) -> p.open_ None) !the_panel;
+    Option.iter (fun t -> El.set_has_focus true t) (Dom.query dialog ".pane:not([hidden]) textarea")
+
 let menus () =
   let platform = App_tags.platform and mod_ = App_tags.mod_ in
   let alt = if platform = "mac" then "⌥" else "Alt+" in
@@ -125,6 +137,7 @@ let menus () =
       item "Preview on the left" ~checked:(swap ()) ~action:(fun () -> App_settings.set Settings.swap (not (swap ())));
       item "Problems and output" ~checked:(not (El.class' (v "collapsed") (el "bottom"))) ~action:App_engine.toggle_bottom;
       item "AI assistance" ~hidden:(not (ai_enabled ())) ~action:(fun () -> open_panel "ai");
+      item "Editor ⇄ message" ~shortcut:(switch_shortcut ()) ~action:switch_focus;
       Menubar.Separator;
       (* the preview *)
       item "Zoom" ~submenu:[ item "Zoom in" ~action:(fun () -> Preview.zoom_step (preview ()) 1.);
@@ -198,6 +211,16 @@ let setup () =
                               "From arXiv…", App_arxiv.ask;
                               "", ignore;
                               "Join a shared project…", App_projects.ask_join ]) } ]);
+  ignore (Ev.listen ~opts:(Ev.listen_opts ~capture:true ()) Ev.keydown (fun e ->
+      let k = Ev.as_type e in
+      (* (by the key, not its place: AltGr+I, a letter on some layouts, is Ctrl+Alt too) *)
+      let mac = App_tags.platform = "mac" in
+      if Js.Str.equal (Jstr.lowercased (Ev.Keyboard.key k)) (v "i") && Ev.Keyboard.ctrl_key k && not (Ev.Keyboard.shift_key k)
+         && (if mac then Ev.Keyboard.meta_key k && not (Ev.Keyboard.alt_key k)
+             else Ev.Keyboard.alt_key k && not (Ev.Keyboard.meta_key k)) then begin
+        Ev.prevent_default e;
+        switch_focus ()
+      end) (Document.as_target G.document));
   (* (the manual: the ? at the right, with the version) *)
   if Config.has_version () then
     El.set_prop El.Prop.title (Jstr.concat [ v "Manual (TeXpresso "; Config.version (); v ")" ]) (el "help");
