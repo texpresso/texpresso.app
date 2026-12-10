@@ -1,27 +1,27 @@
-(** A bibliography of a project made from Zotero (a prototype): a library
-    (the user's, or a group's), or one of its collections, exported as a
-    .bib file of the project, made again when the library changes, for
-    app_zotero.ml.
+(** Zotero, for the account of this browser (Settings ▸ Zotero): the
+    libraries an API key reaches, and a copy of their items kept here, for
+    app_zotero.ml to add their entries to the .bib files of the projects.
 
     The Web API of Zotero (api.zotero.org) answers any origin (CORS): the
     page asks it directly, with an API key the user made on zotero.org
     (Settings, Security, Create new private key: access to the library,
-    read only), kept in this browser for all its projects. Its OAuth (1.0a)
-    needs a secret, so a server: not here.
+    read only), kept in this browser for all its projects (the state store
+    of the projects, key "zotero"). Its OAuth (1.0a) needs a secret, so a
+    server: not here.
 
-    The link of a project ([{ library, library_name, collection,
-    collection_name, file, format, version }]) is kept with the project
-    (Project.set_state ("zotero:" ^ id)). library: "users/ID" or
-    "groups/ID"; collection: a key, or null (the whole library); format:
-    "biblatex" or "bibtex"; version: the version of the library the file
-    was made from (Last-Modified-Version), null before the first: asked
-    again with If-Modified-Since-Version, an unchanged library answers 304,
-    free.
+    The copy of a library (state "zotero-library:LIB"; the list of them,
+    "zotero-libraries") holds its version (Last-Modified-Version) and its
+    top items, each with its BibTeX entry (format=bibtex: the app runs
+    BibTeX, not Biber; biblatex reads it with backend=bibtex). Brought up
+    to date with the items changed since that version (since=, and
+    If-Modified-Since-Version: an unchanged library answers 304, free),
+    less those deleted (/deleted) or moved to the trash (/items/trash)
+    since.
 
-    The entries are those of Zotero's own export (format=biblatex), but
-    their keys: the Citation Key of the item when it has one (Zotero 8; set
-    by Better BibTeX), else a "Citation Key: KEY" line of its Extra (Better
-    BibTeX before), else the key of the export (author_title_year). *)
+    The key of an entry: the Citation Key of the item when it has one
+    (Zotero 8; set by Better BibTeX), else a "Citation Key: KEY" line of
+    its Extra (Better BibTeX before), else the key of Zotero's export
+    (author_title_year). *)
 
 (** {1 The account} *)
 
@@ -33,43 +33,52 @@ val connected : unit -> bool Fut.or_error
 val username : unit -> Jstr.t option Fut.or_error
 
 val disconnect : unit -> unit Fut.or_error
-(** Forget the key. *)
-
-(** {1 Libraries} *)
+(** Forget the key and the copies of the libraries. *)
 
 type library = { lib : Jstr.t;  (** "users/ID", "groups/ID" *) name : Jstr.t }
 
 val libraries : unit -> library list Fut.or_error
-(** The user's library, then the groups the key reaches. *)
+(** The user's library, then the groups the key reaches (asked). *)
 
-type collection = { key : Jstr.t; path : Jstr.t  (** "Parent / Child" *) }
+val used : unit -> Jstr.t list option Fut.or_error
+(** The libraries used (their lib), None: all. *)
 
-val collections : Jstr.t -> collection list Fut.or_error
-(** [collections lib], sorted by path. *)
+val set_used : Jstr.t list option -> unit Fut.or_error
 
-(** {1 The bibliography of a project} *)
+(** {1 The items} *)
 
-type link = {
-  library : Jstr.t;
-  library_name : Jstr.t;
-  collection : Jstr.t option;
-  collection_name : Jstr.t option;
-  file : Jstr.t;  (** in the project: "references.bib" *)
-  format : Jstr.t;  (** "biblatex" or "bibtex" *)
-  version : int option;
+type item = {
+  ikey : Jstr.t;  (** of Zotero *)
+  citekey : Jstr.t;
+  title : Jstr.t;
+  creators : Jstr.t;  (** "Smith, Jones et al." *)
+  year : Jstr.t;
+  entry : Jstr.t;  (** BibTeX, with citekey *)
+  lib : Jstr.t;
+  version : int;
 }
 
-val link_of_json : Json_value.t -> link option
-val link_to_json : link -> Json_value.t
+val load : unit -> unit Fut.or_error
+(** The copies kept, read once. *)
 
-val where : link -> Jstr.t
-(** "My Library", "Group / Collection", in sentences. *)
+val update : unit -> int Fut.or_error
+(** The copies of the libraries used brought up to date: the number of
+    items changed (one update at a time: the same future meanwhile). *)
 
-type export = { text : Jstr.t; entries : int; version : int }
+val items : unit -> item list
+(** Those of the copies (load first). *)
 
-val export : ?force:bool -> link -> export option Fut.or_error
-(** The .bib of the link, or None when the library has not changed since
-    link.version (unless force). *)
+val copies_now : unit -> (Jstr.t * Jstr.t * int * float) list
+(** The copies: lib, name, number of items, when updated (ms). *)
+
+val find : Jstr.t -> item option
+(** The item of a citation key. *)
+
+val search : Jstr.t -> item list
+(** The items whose key, authors, title or year have all the words. *)
+
+val key_of_entry : Jstr.t -> Jstr.t option
+(** The key of a BibTeX entry: [@article{KEY,] *)
 
 (**/**)
 

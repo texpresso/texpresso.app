@@ -254,10 +254,20 @@
   #github-box button { font-size: .8rem; padding: .1rem .45rem; }
   #github-pull.due { border-color: var(--info); color: var(--info); }
   #github-dialog, #github-commit-dialog, #github-token-dialog { width: min(28rem, calc(100vw - 3rem)); }
-  #zotero-dialog, #zotero-key-dialog { width: min(28rem, calc(100vw - 3rem)); }
-  #zotero-dialog label { display: flex; gap: .5rem; align-items: center; margin: .4rem 0; }
-  #zotero-dialog label > span:first-child { width: 6.5rem; flex: none; }
-  #zotero-dialog label select, #zotero-dialog label input { flex: 1; min-width: 0; }
+  #zotero-key-dialog { width: min(28rem, calc(100vw - 3rem)); }
+  /* Edit ▸ Insert citation… (app_zotero.ml) */
+  #zotero-cite-dialog { width: min(34rem, calc(100vw - 3rem)); }
+  #zotero-search { width: 100%; box-sizing: border-box; }
+  #zotero-results { list-style: none; margin: .5rem 0; padding: 0; max-height: min(22rem, 55vh); overflow-y: auto;
+                    border: 1px solid var(--border); border-radius: 6px; }
+  #zotero-results:empty { display: none; }
+  #zotero-results li { padding: .35rem .6rem; border-top: 1px solid var(--border); cursor: pointer; }
+  #zotero-results li:first-child { border-top: none; }
+  #zotero-results li:hover, #zotero-results li.selected { background: var(--hover); }
+  #zotero-results .title { display: block; }
+  #zotero-results .head { display: block; color: var(--muted); font-size: .8rem; }
+  #zotero-libraries label { display: block; }
+  #settings-dialog .zotero-actions { display: flex; gap: .4rem; margin: .4rem 0 0; }
   #zotero-key { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; }
   #github-dialog label > span:first-child { width: 6.5rem; flex: none; }
   #github-dialog label input { flex: 1; min-width: 0; }
@@ -762,7 +772,6 @@
       <button class="icon" id="link-folder" title="Sync the project with a folder on disk, both ways" aria-pressed="false" hidden>⇄</button>
       <button class="icon" id="link-dropbox" title="Sync the project with a folder of your Dropbox, both ways" aria-pressed="false" hidden>☁</button>
       <button class="icon" id="link-github" title="Commit the project to a GitHub repository, and pull from it" aria-pressed="false" aria-label="GitHub" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4.5" cy="3.25" r="1.75"/><circle cx="4.5" cy="12.75" r="1.75"/><circle cx="11.5" cy="5.25" r="1.75"/><path d="M4.5 5v6M11.5 7c0 2.5-2.5 2.5-5.5 4.25"/></svg></button>
-      <button class="icon" id="link-zotero" title="Make a .bib file of the project from a Zotero library, kept up to date" aria-pressed="false" aria-label="Zotero">Z</button>
     </div>
     <ul id="files"></ul>
     <ul id="outline" hidden></ul>
@@ -979,6 +988,18 @@
           <span id="ai-status" role="status"></span></p>
       </div>
     </details>
+    <details data-topic="zotero">
+      <summary>Zotero</summary>
+      <p class="hint">Cite the items of your Zotero libraries: <code>\cite{</code> offers them, and
+        <b>Edit ▸ Insert citation…</b> finds them by author, title or year; the entry of an item cited is
+        added to the .bib file of the document. Read with an API key; the key and a copy of the libraries
+        are kept in this browser, the copy updated when TeXpresso opens and when you come back to it.</p>
+      <p id="zotero-status" role="status"></p>
+      <div id="zotero-libraries"></div>
+      <p class="zotero-actions"><button type="button" id="zotero-connect">Connect…</button>
+        <button type="button" id="zotero-update" hidden>Update now</button>
+        <button type="button" id="zotero-disconnect" hidden>Disconnect</button></p>
+    </details>
     <details data-topic="system">
       <summary>Performance and privacy</summary>
       <label><input type="checkbox" name="lowPower"> Low power</label>
@@ -1109,19 +1130,15 @@
   </form>
 </dialog>
 
-<dialog id="zotero-dialog">
+<dialog id="zotero-cite-dialog" aria-labelledby="zotero-cite-title">
   <form method="dialog">
-    <p class="dlg-title">Bibliography from Zotero</p>
-    <p class="dlg-note">A .bib file of the project, made from a library or a collection, and made again when it
-      changes (when the project opens, when you come back to this page). Cite with the keys of the file: the
-      Citation Keys of the items when they have one (Better BibTeX).</p>
-    <label><span>Library</span><select id="zotero-library"></select></label>
-    <label><span>Collection</span><select id="zotero-collection"></select></label>
-    <label><span>File</span><input id="zotero-file" spellcheck="false"></label>
-    <label><span>Format</span><select id="zotero-format">
-      <option value="biblatex">BibLaTeX (biber)</option><option value="bibtex">BibTeX</option></select></label>
-    <p class="dlg-error"></p>
-    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Make the file</button></div>
+    <p class="dlg-title" id="zotero-cite-title">Insert a citation</p>
+    <input id="zotero-search" type="search" autocomplete="off" spellcheck="false"
+      placeholder="Authors, title, year or key" aria-label="Search Zotero">
+    <ul id="zotero-results"></ul>
+    <p class="dlg-note" id="zotero-cite-note"></p>
+    <p class="dlg-note">Its entry is added to the .bib file of the document.</p>
+    <div class="buttons"><button value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
 

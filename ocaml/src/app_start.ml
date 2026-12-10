@@ -195,16 +195,6 @@ let links () : unit Fut.or_error =
              | _ -> ok ()))
     end
     else ok () in
-  (* (the bibliography from Zotero: made again if the library changed) *)
-  let* () =
-    Fut.map (function Ok () -> Ok () | Error err -> warn "zotero:" err; Ok ())
-      (Fut_result.guard (fun () ->
-           let* link = Project.state ("zotero:" ^ Jstr.to_string id) in
-           App_zotero.start (match link with
-               | Some link when V.truthy link -> Json_value.to_json (Idb.Value.to_json link)
-               | _ -> Json_value.to_json Json_value.null);
-           if App_zotero.linked () then ignore (App_zotero.refresh ());
-           ok ())) in
   let* () =
     if is_hidden "lock" then begin
       if Folder.folder_supported () then El.set_prop hidden false (el "link-folder")

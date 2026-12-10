@@ -13,3 +13,7 @@ val has_stale : unit -> bool
 
 val finish : unit -> unit
 (** The end of a run: the problems of before not emitted again go *)
+
+val citation_fix : (Brr.El.t -> Diagnostics.problem -> unit) ref
+(** More of the row of a problem when it is made (app_zotero: Add from
+    Zotero) *)

@@ -59,9 +59,9 @@ let hint_info f = Some (fun () ->
 (* A \label{NAME} of a source *)
 type label = { label : Jstr.t; file : Jstr.t; line : int }
 
-let tex_completion ~ask ~path ~labels ~files =
+let tex_completion ?(citations = fun _ -> []) ~ask ~path ~labels ~files () =
   let module C = Cm.Completion in
-  let option ?boost ?info label type_ detail = { C.label; type_; detail; boost; info } in
+  let option ?boost ?info ?picked label type_ detail = { C.label; type_; detail; boost; info; picked } in
   let source context : C.result option Fut.or_error =
     let state = C.state context and pos = C.pos context in
     let doc = Cm.State.doc state in
@@ -128,7 +128,16 @@ let tex_completion ~ask ~path ~labels ~files =
                     options := option name "variable" (Jstr.concat [ v "label, "; base file; v ":"; v (string_of_int line) ])
                                :: !options
                   end)
-                (labels ());
+                (labels ())
+            else
+              (* the citations of elsewhere (Zotero), not in the .bib yet:
+                 added to it once picked *)
+              List.iter (fun (name, detail, picked) ->
+                  if not (Js.Tbl.mem seen name) then begin
+                    Js.Tbl.replace seen name ();
+                    options := option name "text" detail ~boost:(-1.) ~picked :: !options
+                  end)
+                (citations prefix);
             ok (result (List.rev !options))
           | "package" | "class" ->
             let package = arg.kind = "package" in
