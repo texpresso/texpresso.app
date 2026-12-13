@@ -15,7 +15,7 @@
 //                              when the site is on the same host (else
 //                              site-worker.js serves it)
 //
-// The site's redirects (site/public/_redirects) are answered before it.
+// The site's redirects (SITE_DIR/public/_redirects, deploy.sh) are answered before it.
 //
 // Signalling relays the messages of a peer to the other peers of its room,
 // without reading them: they are encrypted with a key that only the peers

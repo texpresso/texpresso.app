@@ -34,7 +34,7 @@
 #                   stack, version, bundle, backend, browser
 #   forget UID      delete the messages, answers and crash reports of a browser
 #                   (spam)
-#   init            make the tables (site/schema.sql,
+#   init            make the tables (SITE_DIR/schema.sql, if any,
 #                   app/cloudflare/schema.sql), as deploy.sh app does
 #   migrate         add the columns a database made before them lacks
 #                   (deploy.sh app runs it too)
@@ -245,8 +245,9 @@ case $QUERY in
     case $1 in *[!A-Za-z0-9_-]*|'') echo "$0: forget: not a uid: $1" >&2; exit 2 ;; esac
     run "DELETE FROM feedback WHERE uid = '$1'; DELETE FROM replies WHERE uid = '$1'; DELETE FROM crashes WHERE uid = '$1'" ;;
   init)
-    for schema in "$REPO/site/schema.sql" "$REPO/app/cloudflare/schema.sql"; do
-      $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --file "$schema"
+    case ${SITE_DIR:-} in '') site=$REPO/deploy/site ;; /*) site=$SITE_DIR ;; *) site=$CONF_DIR/$SITE_DIR ;; esac
+    for schema in "$site/schema.sql" "$REPO/app/cloudflare/schema.sql"; do
+      [ ! -f "$schema" ] || $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --file "$schema"
     done
     migrate ;;
   sql)

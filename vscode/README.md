@@ -82,18 +82,9 @@ sessions.
   (`vscode_extension.ml`) handle typed values only; their messages are
   `ffi/vscode/vscode_protocol.ml`, the webview's JavaScript
   `vscode_webview.ml`, VS Code's API `vscode_api.ml`.
-- `test.sh`: VS Code and xvfb-run from nixpkgs, the extension in web mode
-  (packed with the local app), a document shown, the cursor marked, an
-  edit with an error, the outline, the cache, completion (commands,
-  environments, packages, labels), definitions (of LaTeX, of a package
-  found through LaTeX Workshop's TEXINPUTS), hover, the stack of the caret,
-  the passes, a click, a double-click and a Ctrl-click on the pages
-  (`click.mjs`, mouse events through DevTools: the caret, the word, the
-  selection marked, the stack), a listing of minted, then LuaLaTeX asked
-  for (with the
-  LuaTeX format of a deployment's build, `build/deploy/formats/`, if
-  there is one), files created at the end in the folder and in the
-  TEXINPUTS directory; no script from the server.
+- The settings `texpresso.testEdit` and `texpresso.openOnStart` are for
+  the tests (not published yet), which run the extension in VS Code
+  under xvfb; `release.sh` leaves them out of the package.
 
 The bucket of the bundles allows any origin (`deploy/deploy.sh setup`,
 checked 2026-11-20: `access-control-allow-origin: *`).
@@ -101,16 +92,14 @@ checked 2026-11-20: `access-control-allow-origin: *`).
 ## Releases
 
     vscode/release.sh                       # the engine of build/deploy (a deployment)
-    VSIX=build/vsix/CHECKOUT/texpresso-VERSION.vsix vscode/test.sh
 
 `release.sh` makes `build/vsix/CHECKOUT/texpresso-VERSION.vsix` (vsce from
 nixpkgs) from a copy with only what the extension needs: `media/`, the
 icon, `LICENSE`, `MARKETPLACE.md` as its README, `CHANGELOG.md` (what
 users see changed: an entry under Unreleased with each change, the version
 of `package.json` raised for a release), and `package.json` without the
-settings of the tests. `test.sh` with `VSIX` installs it in
-VS Code and runs it as users have it (desktop, no development path):
-the TeX Live files then come from the bundle's server, which must allow
+settings of the tests. Installed (desktop, no development path), the
+extension gets the TeX Live files from the bundle's server, which must allow
 the webview's origin (`vscode-webview://...`: the bucket's CORS `*`,
 `deploy/deploy.sh setup`).
 
