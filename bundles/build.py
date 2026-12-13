@@ -362,7 +362,7 @@ def main(args):
     if made or not os.path.exists(os.path.join(REPO, fmt)):
         if os.path.exists(os.path.join(REPO, fmt)):
             os.remove(os.path.join(REPO, fmt))
-        run('make', '-C', os.path.join(REPO, 'engine'), f'../{fmt}', f'FORMAT=../{fmt}',
+        run('make', '-C', os.path.join(REPO, 'driver'), f'../{fmt}', f'FORMAT=../{fmt}',
             f'BUNDLE=../bundles/{name}')
     else:
         print('there (remove it to make it again)')
