@@ -829,8 +829,8 @@ wrong or new, and its consequences.
   editor: the text, the macro calls (innermost first), then the
   `\input` places outwards; → marks where a click goes. Places in the
   files of the distribution too: they are fetched before the menu opens,
-  and a click shows them read only (as F12). On edit.texpresso.app, no
-  tags nor offsets (`App_layout.is_release`).
+  and a click shows them read only (as F12). In a release, no tags nor
+  offsets (`App_layout.is_release`).
 - **A click on text of hidden files** goes to the first place out in a
   file shown (the `\input`, the macro's use); a problem in a hidden file
   likewise.
@@ -956,10 +956,6 @@ wrong or new, and its consequences.
 
 ## 2026-11-12: public-beta7
 
-- **A label in the header says which version this is**: BETA on
-  edit.texpresso.app, TEST on test.texpresso.app (and PREPROD), by the
-  first name of the host; its tooltip says what that means (keep a copy
-  of your projects; the test version has projects of its own).
 - **LuaLaTeX needs half the memory.** A beamer talk with luatexja took
   1.4 GB, at the limit of 1400 MB, so that its snapshots were merged
   after each compile and its edits restarted far back; it takes 650 MB.
@@ -1381,8 +1377,7 @@ wrong or new, and its consequences.
 - **Test deployments without a landing page.** `deploy.sh`:
   `SITE_URL=none` puts the app alone at the root of its host, with its
   headers everywhere, and redirects its former folder there (the projects
-  stay, the host being the same). test and preprod are deployed so,
-  `/beta/` redirected to `/`.
+  stay, the host being the same).
 
 - **The feedback treated in `deploy/db.sh`.** `feedback` lists the
   messages densely (number, date, sender, version, status), those still
@@ -1504,15 +1499,14 @@ wrong or new, and its consequences.
 
 ## 2026-11-07: luatex-beta6
 
-- **The app moves to a host of its own, edit.texpresso.app; the site
-  stays on texpresso.app.** `deploy.sh`: with `APP_URL` at the root of a
+- **The app on a host of its own, the site on another.** `deploy.sh`:
+  with `APP_URL` at the root of a
   host and `SITE_URL`, the site gets a Worker of its own
   (`app/cloudflare/site-worker.js`, `WORKER_NAME-site`); the app's Worker
   keeps its name, so the rooms and the changes kept for the absent stay.
-  The site's links to the app are written for `https://edit.texpresso.app`
-  and made `APP_URL`'s by `app`. `prod.conf` makes the move: its next
-  deployment is the release (deploy/README.md, "The app on a host of its
-  own": setup again for CORS, Dropbox's redirect URI).
+  The site's links to the app are made `APP_URL`'s by `app`
+  (deploy/README.md, "The app on a host of its own": setup again for
+  CORS, Dropbox's redirect URI).
 
 - **The projects follow the app.** Browsers keep them per origin, so the
   app at the new address would start empty. `MOVED_FROM=/beta/` leaves the
@@ -1528,15 +1522,6 @@ wrong or new, and its consequences.
   browser keeps their handles per origin): the page says to link them
   again. The app's former service worker and cache are removed. On the
   app's host, `/beta` and `/test` redirect to `/`.
-
-- **A landing page.** texpresso.app explains the product, with a large
-  button to the editor, the features (instant preview, the page in sync
-  with the source, XeLaTeX and LuaLaTeX, local-first, collaborative,
-  syncs, imports, free), the desktop apps announced (greyed), and a
-  footer with the copyright, the engine's MIT license, the manual and
-  GitHub. The e-mail signup of the former page is gone, with
-  `/api/subscribe` and Turnstile; the addresses collected stay in the
-  table `subscribers` (`deploy/db.sh CONF subscribers`).
 
 - **A welcome on the first visit** (no project, no `#join`, not
   `texpresso.welcomed`): what TeXpresso is, and three ways to start (the
@@ -1559,18 +1544,6 @@ wrong or new, and its consequences.
   `node deploy/minify.mjs -stack MAPS < stack` gives the places in the
   sources of a crash report's stack. `NO_MINIFY=1` deploys them as they
   are.
-
-- **A privacy policy**, at texpresso.app/privacy, linked from the landing
-  page: the documents stay in the browser; what reaches the servers
-  (downloads of TeX Live, feedback, crash reports, the encrypted changes
-  of shared projects, kept 7 days); Dropbox and GitHub talked to directly;
-  the services used (Cloudflare, Google Fonts for the site); the e-mail
-  addresses of the waitlist. contact@texpresso.app is given there and on
-  the landing page.
-
-- **Dropbox sync is on in production**: `prod.conf` sets
-  `DROPBOX_APP_KEY` (no secret: it is in the deployed `config.js`, OAuth
-  with PKCE). Without it there is no ☁ button.
 
 ## 2026-11-07: luatex-beta5
 
@@ -1865,16 +1838,11 @@ wrong or new, and its consequences.
   origin's private file system (same handles): first merge, edits both
   ways, the open file, deletions, conflict, reload, mass removal.
 
-- **A preprod deployment.** `preprod.conf`: `preprod.texpresso.app`, its
-  own Worker (`texpresso-preprod`) and D1 database (`texpresso-preprod`,
-  its id to fill in), the production bucket; `prod.conf` lists its origin.
-  Releases go test → preprod → production.
-
-- **CORS origins without a path.** `prod.conf` gave
-  `EXTRA_ORIGINS=https://test.texpresso.app/beta/`: an origin is a scheme
-  and a host, so this one matched no request. `setup` now drops the path
-  of every origin (given or already in the bucket's rule, which it fixes
-  that way), and `prod.conf` gives the origin alone.
+- **CORS origins without a path.** An origin given with a path in
+  `EXTRA_ORIGINS` (`https://test.example.com/beta/`) matched no request:
+  an origin is a scheme and a host. `setup` now drops the path of every
+  origin (given or already in the bucket's rule, which it fixes that
+  way).
 
 - **Offline from the first visit, the manual too; a richer install
   dialog.** The service worker kept only what the app had fetched, so
