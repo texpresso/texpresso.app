@@ -20,7 +20,8 @@ Structure of the repository:
   The web app as served: `index.html`, the scripts built from `ocaml/`,
   `worker.js`, `config.js` (where its data is), `manual.html` and
   `manual.tex` (the manual and the welcome document), `news.json` (the
-  news shown in the feedback panel), `server.py` (a local server),
+  news shown in the feedback panel: none here, a deployment gives its
+  own), `server.py` (a local server),
   `cloudflare/` (the Worker of a deployment).
 - [vscode/](vscode/)
   The VS Code extension: the engine and the preview in a webview.
@@ -29,31 +30,26 @@ Structure of the repository:
   (`bundles.toml`, pinned by hash), the tectonic spec, and the scripts
   making them. The bundles themselves (`bundles/tt2026/`, flat: one
   directory, files looked up by name) are made here, not in git.
-- [site/](site/)
-  The site of the app's host: `public/` (the landing page, `_headers`,
-  `_redirects`), `moved/` (the hand-off of the projects when the app
-  moves), `schema.sql`. The app is served in its folder `beta/`, or on
-  its own host, edit.texpresso.app.
 - [deploy/](deploy/)
   Deployment on Cloudflare: `deploy.sh` and its helpers, see
-  [deploy/README.md](deploy/README.md).
-- [tests/](tests/)
-  `tests/engine`, a test suite made of arXiv papers; `tests/packages`,
-  a document per package; `tests/regressions`, documents that crashed
-  the engine (`tests/regressions/run.sh`); `tests/ab`, scenarios run in
-  the browser on two versions of the app, their logs compared
-  (`tests/ab/run.sh SCENARIO REV`, `tests/ab/all.sh`).
+  [deploy/README.md](deploy/README.md). `deploy/site/` is the default
+  site around the app (a page leading to it); a deployment gives its own
+  (`SITE_DIR`), and `deploy/moved.html` hands the projects over when the
+  app moves to another host.
 - `build/` (not in git)
   Everything made: the engine builds (`build/driver`), the format
   of the local app (`build/txetex.fmt`), the working directories of the
   scripts (`build/deploy`, `build/prefetch`...). Removing it loses no
   source, only time.
-- [CHANGELOG.md](CHANGELOG.md), [TODO.md](TODO.md)
-  Notable changes, mostly of the engine; deferred work and known
-  problems.
+- [CHANGELOG.md](CHANGELOG.md)
+  Notable changes, mostly of the engine.
 
 The top-level `Makefile` runs the usual tasks (`make help`): `make driver`,
 `make format`, `make serve`, `make bundle`, `make deploy CONF=...`.
+
+The tests (the engine's on a corpus of documents, scenarios run in the
+browser) are not published yet; `ocaml/test` has the unit tests of the
+OCaml code.
 
 ## Initial setup
 
@@ -91,12 +87,13 @@ The top-level `Makefile` runs the usual tasks (`make help`): `make driver`,
 ## Running the app locally
 
 ``` sh
-make serve      # or: cd app && python3 server.py beta=. beta=.. ../site/public
+make serve      # or: cd app && python3 server.py beta=. beta=.. ../deploy/site/public
 ```
 
 `server.py` serves the app on http://localhost:8000/beta/ (`app/`, then
 the top of the repository for the other files: `bundles/`, `build/`) and
-the site (`site/public/`) on http://localhost:8000/. `app/config.js` says
+the site (`deploy/site/public/`, or `make serve SITE=DIR`, relative to
+`app/`) on http://localhost:8000/. `app/config.js` says
 which bundles the app offers, and where it finds each one's files, its
 file list (`bundles/tt2026.lst`), its prefetch lists
 (`bundles/tt2026.deps`) and its format. Each project
@@ -139,8 +136,9 @@ downloads together (TeX asks for files one at a time, each a round trip):
 
 - for each package and class, the files a document loading only it reads,
   compiled with the native engine;
-- a startup set: the files read by at least 20% of the documents of
-  `tests/engine` (mostly fonts);
+- a startup set: the files read by at least 20% of the documents of a
+  corpus (`CORPUS`, see [bundles/README.md](bundles/README.md); mostly
+  fonts);
 - with each TFM font, the Type 1 font and encoding the renderer draws it
   with (from `pdftex.map`).
 
@@ -188,7 +186,7 @@ The scripts, in `deploy/`:
   with the bundles and the bucket's addresses, and deploys the Worker with
   wrangler. `check` fetches the app, the signalling WebSocket, and for
   each bundle its list, format and a file, and checks their headers.
-  The Worker serves the site (`site/`) at the root of the host too, with
+  The Worker serves the site (`SITE_DIR`) at the root of the host too, with
   its Pages Functions and redirects. The feedback form saves its messages in a
   D1 database (`DATABASE_NAME`); see
   [deploy/README.md](deploy/README.md#the-site-and-the-feedback).
@@ -204,7 +202,7 @@ The scripts, in `deploy/`:
   `signal/ROOM`, relays the encrypted messages peers exchange to connect
   to each other (a Durable Object per room). With the app on a host of
   its own, `app/cloudflare/site-worker.js` serves the site on its host,
-  and `site/moved/` is the page left at the app's former address, which
+  and `deploy/moved.html` is the page left at the app's former address, which
   brings each browser's projects to `app/import.html` at the new one.
 
 The bundles and the formats are cached as immutable: a changed bundle is
@@ -220,10 +218,7 @@ a new bundle, with a new name (see
 - **The service worker** (`app/sw.js`) keeps the app usable
   offline: app files are fetched from the network first, and immutable
   files (bundle, format) come from its cache.
-- **Engine test suite**: `tests/engine` (see its README) builds arXiv
-  papers and compares the xdv files, e.g. `make -C tests/engine xdv`
-  with tectonic, or `xdv-xelatex`; `xdv-to-NAME`/`xdv-from-NAME` keep a
-  set of results under a name. The native engine also has a test driver:
+- **Engine test driver**: the native engine
   `dxetex FORMAT input.tex VERSION...` replays the edits of the versions
   incrementally, and `RANDOM_WALK=n` checks that rolling back gives the
   same output (run `dxetex` for the details).

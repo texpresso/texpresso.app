@@ -56,5 +56,5 @@ val setup : unit -> unit
 (** The layout set up: the one saved *)
 
 val is_release : unit -> bool
-(** The app is the release (edit.texpresso.app), not a test, preprod or
-    local one: no details for debugging (the tags of the stack). *)
+(** The app is a release, not a test or local one (config.js: debug
+    false): no details for debugging (the tags of the stack). *)

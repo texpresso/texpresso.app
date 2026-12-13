@@ -252,28 +252,17 @@ let type_key key =
       [ { Cm.from = S.from range; to_ = None; insert = open_ }; { from = S.to_ range; to_ = None; insert = close } ],
       S.range (S.anchor range + n) (S.head range + n))
 
-(* The deployment, by the first name of its host: edit (the release), test,
-   preprod, or another (locally) *)
-let host_first () =
-  let host = Jstr.to_string (Uri.host (Window.location G.window)) in
-  match String.index_opt host '.' with Some i -> String.sub host 0 i | None -> host
-
-let is_release () = String.equal (host_first ()) "edit"
+let is_release () = not (Config.debug ())
 
 let setup () =
   ignore (l ());
   ignore (Lazy.force drawer_home);
   (* The label of the deployment *)
-  (let channel = match host_first () with
-     | "edit" -> Some ("beta", "TeXpresso is in beta: keep a copy of your projects (sync with a folder, Dropbox or GitHub, or download them)")
-     | "test" -> Some ("test", "A test version of TeXpresso, where changes are tried before they reach edit.texpresso.app: its projects are not those of edit.texpresso.app")
-     | "preprod" -> Some ("preprod", "The version of TeXpresso about to be released")
-     | _ -> None in
-   Option.iter (fun (label, title) ->
-       let c = el "channel" in
-       Dom.set_text c (v label);
-       El.set_at (v "title") (Some (v title)) c;
-       El.set_prop El.Prop.hidden false c) channel);
+  Option.iter (fun (label, title) ->
+      let c = el "channel" in
+      Dom.set_text c label;
+      El.set_at (v "title") (Some title) c;
+      El.set_prop El.Prop.hidden false c) (Config.channel ());
   let body = body () in
   List.iter (fun b -> Dom.on' b Ev.click (fun _ -> set_panes (Jstr.to_string (Option.get (Dom.data b "panes")))))
     (Dom.query_all body "#panes button");

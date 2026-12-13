@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deploy texpresso on Cloudflare: the site (site/) and the app as a Worker
+# Deploy texpresso on Cloudflare: the site (SITE_DIR) and the app as a Worker
 # serving static assets on one host (or each on its own host, by a Worker
 # of its own: SITE_URL), the bundles and their formats in an R2 bucket with
 # its own domain.
@@ -36,11 +36,26 @@
 #                   https://test.example.com/, or a folder)
 #   MOVED_FROM      the app's former folder on the site's host, after a move
 #                   to a host of its own, e.g. /beta/: a page left there
-#                   (site/moved/) brings the projects of each browser to the
+#                   (deploy/moved.html) brings the projects of each browser to the
 #                   app at APP_URL, and sends the links of shared projects
 #                   there. With SITE_URL none, the app's former folder on
 #                   its host: its addresses are redirected to the app's (the
 #                   projects stay, the host being the same)
+#   SITE_DIR        the site's files, relative to CONF's directory (default:
+#                   deploy/site, a page leading to the app): public/, served
+#                   at the root of the site's host, with its _headers and
+#                   _redirects; functions/, Pages Functions (functions/A/B.js
+#                   answering /A/B); schema.sql, the tables they use
+#   SITE_APP_LINK   the app's address as written in the site's pages and
+#                   _headers, replaced by APP_URL (default:
+#                   https://app.example.com, as in deploy/site)
+#   CHANNEL         a label shown next to the app's name, e.g. beta (default:
+#                   none), with CHANNEL_TITLE, what it says on hover
+#   DEBUG           set: details for debugging shown in the app (the tags of
+#                   the call stacks), for a test deployment
+#   NEWS            the news shown in the app's feedback panel, a JSON file
+#                   relative to CONF's directory (default: app/news.json,
+#                   none); [{ "date": "YYYY-MM-DD", "text": "..." }, ...]
 #   DATA_URL        public address of the bucket, e.g. https://data.example.com
 #   BUCKET          name of the R2 bucket
 #   BUNDLES         the bundles the app offers (bundles/bundles.toml), oldest
@@ -54,7 +69,7 @@
 #                   bundles/, see bundles/build.py)
 #   DATABASE_NAME   the D1 database of the site and the app, made beforehand
 #   DATABASE_ID     (wrangler d1 create NAME): the site's functions and the
-#                   feedback form find it as DB (tables: site/schema.sql,
+#                   feedback form find it as DB (tables: SITE_DIR/schema.sql,
 #                   app/cloudflare/schema.sql). Without, no feedback form
 #   MAILBOX_URL     the mailbox of shared projects (MAILBOX.md) on a server of
 #                   its own, e.g. https://vps.example.com/mailbox/ (default:
@@ -138,10 +153,10 @@ for old in BUNDLE_VERSION BUNDLE_DIR BUNDLE_HASHED FORMAT DEPS; do
     exit 1
   fi
 done
-# The site is site/, its redirects in site/public/_redirects
-for old in SITE_DIR OLD_PATHS; do
+# The site's redirects are in SITE_DIR/public/_redirects
+for old in OLD_PATHS; do
   if eval "[ -n \"\${$old+set}\" ]"; then
-    echo "$0: $CONF sets $old: the site is site/ and its redirects site/public/_redirects now, remove it" >&2
+    echo "$0: $CONF sets $old: the site's redirects are in SITE_DIR/public/_redirects now, remove it" >&2
     exit 1
   fi
 done
@@ -149,15 +164,25 @@ BUNDLES=${BUNDLES:-"tt2022 tt2026"}
 DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
 BUNDLES_DIR=${BUNDLES_DIR:-$REPO/bundles}
 WORKER_NAME=${WORKER_NAME:-texpresso}
-SITE=$REPO/site
+# (relative to the configuration's directory)
+in_conf_dir() { case $1 in /*) echo "$1" ;; *) echo "$CONF_DIR/$1" ;; esac; }
+if [ -n "${SITE_DIR:-}" ]; then SITE=$(in_conf_dir "$SITE_DIR"); else SITE=$REPO/deploy/site; fi
 # The app's address in the site's pages and headers, made APP_URL's
-SITE_APP_LINK=https://edit.texpresso.app
+SITE_APP_LINK=${SITE_APP_LINK:-https://app.example.com}
+SITE_APP_LINK=${SITE_APP_LINK%/}
+if [ -n "${NEWS:-}" ]; then NEWS=$(in_conf_dir "$NEWS"); else NEWS=$APP/news.json; fi
 SITE_URL=${SITE_URL:-}
 MOVED_FROM=${MOVED_FROM:-}
 DATABASE_NAME=${DATABASE_NAME:-}
 DATABASE_ID=${DATABASE_ID:-}
 MAILBOX_URL=${MAILBOX_URL:-}
 MAILBOX_DRAINED=${MAILBOX_DRAINED:-}
+CHANNEL=${CHANNEL:-}
+CHANNEL_TITLE=${CHANNEL_TITLE:-}
+DEBUG=${DEBUG:-}
+# TEXT in a JavaScript string between single quotes, of awk's -v (which
+# reads \ escapes: doubled)
+js_text() { printf '%s' "$1" | sed -e 's/\\/\\\\\\\\/g' -e "s/'/\\\\\\\\'/g"; }
 DROPBOX_APP_KEY=${DROPBOX_APP_KEY:-}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/driver/retcon}
@@ -172,14 +197,14 @@ ORIGIN=$(printf '%s\n' "$APP_URL" | sed -E 's|^(https?://[^/]+).*|\1|')
 APP_HOST=${ORIGIN#*://}
 APP_PATH=${APP_URL#"$ORIGIN"/}; APP_PATH=${APP_PATH%/}
 die() { echo "$0: $*" >&2; exit 1; }
-# A path of the site's host left free: no file of site/public there, and no
+# A path of the site's host left free: no file of the site's public/ there, and no
 # redirect taking it (redirects run before the assets)
 free_path() { # PATH WHAT
-  [ ! -e "$SITE/public/$1" ] || die "site/public/$1 is in the way of $2"
+  [ ! -e "$SITE/public/$1" ] || die "$SITE/public/$1 is in the way of $2"
   [ -f "$SITE/public/_redirects" ] || return 0
   while read -r from to _; do
     case $from in "/$1"|"/$1/"|"/$1/"*|"/$1*")
-      die "site/public/_redirects sends $from to $to: $2 would not be reached" ;;
+      die "$SITE/public/_redirects sends $from to $to: $2 would not be reached" ;;
     esac
   done < "$SITE/public/_redirects"
 }
@@ -215,6 +240,8 @@ else
   fi
 fi
 if [ -n "$SPLIT" ]; then SITE_OUT=$OUT/site; else SITE_OUT=$OUT/app; fi
+[ -n "$NO_SITE" ] || [ -d "$SITE/public" ] || die "SITE_DIR: $SITE has no public/"
+[ -f "$NEWS" ] || die "NEWS: no $NEWS"
 if [ -n "$DATABASE_NAME$DATABASE_ID" ] && { [ -z "$DATABASE_NAME" ] || [ -z "$DATABASE_ID" ]; }; then
   die "set both DATABASE_NAME and DATABASE_ID, or neither"
 fi
@@ -615,12 +642,12 @@ format_luatex() {
 # The Pages Functions of the site, as site.js for the Worker: functions/A/B.js
 # serves /A/B, functions/A/index.js /A
 site_functions() {
-  echo "// The Pages Functions of site/ (deploy.sh)"
+  echo "// The Pages Functions of the site (deploy.sh)"
   routes= i=0
   for f in $(cd "$SITE/functions" && find . -name '*.js' | sort); do
     f=${f#./}
     case $f in
-      *'['*|*_middleware.js) echo "$0: site/functions/$f: only plain paths are served (no [param], no middleware)" >&2; return 1 ;;
+      *'['*|*_middleware.js) echo "$0: $SITE/functions/$f: only plain paths are served (no [param], no middleware)" >&2; return 1 ;;
     esac
     path=/${f%.js}; path=${path%/index}
     echo "import * as f$i from './functions/$f';"
@@ -648,7 +675,7 @@ build_site() {
   # The page left at the app's former address
   if [ -n "$MOVED_PATH" ]; then
     mkdir -p "$site/$MOVED_PATH"
-    cp "$SITE/moved/index.html" "$site/$MOVED_PATH/index.html"
+    sed -e "s|@APP_URL@|$APP_URL|g" "$REPO/deploy/moved.html" > "$site/$MOVED_PATH/index.html"
     # (its manual, at the app's)
     printf '/%s/manual.html %smanual.html 301\n' "$MOVED_PATH" "$APP_URL" >> "$site/_redirects"
   fi
@@ -714,8 +741,9 @@ app() {
   rsync -a --exclude '*.map' --exclude build.sh --exclude .gitignore \
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
     "$APP/ocaml.js" "$APP/ocaml-worker.js" "$APP/engine-thread.js" "$APP/ocaml-spell.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
-    "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" "$APP/news.json" \
+    "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
     "$APP/vendor" "$dir/"
+  cp "$NEWS" "$dir/news.json"
   for f in dxetex-bin-jspi.js dxetex-bin-jspi.wasm xdvipdfmx.js xdvipdfmx.wasm; do
     cp -L "$ENGINE_BUILD/$f" "$dir/$f"
   done
@@ -768,12 +796,16 @@ EOF
     /^    mailboxDraining: / { set("mailboxDraining", draining); next }
     /^    dropbox: / { set("dropbox", dropbox); next }
     /^    movedFrom: / { set("movedFrom", moved); next }
+    /^    channel: / { set("channel", channel); next }
+    /^    debug: / { set("debug", debug); next }
     /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
     { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" \
       crashes="$([ -n "$DATABASE_ID" ] && echo "'crash'" || echo null)" version="$VERSION" \
       mailbox="'${MAILBOX_URL:-mailbox/}'" \
       dropbox="$([ -n "$DROPBOX_APP_KEY" ] && echo "{ appKey: '$DROPBOX_APP_KEY' }" || echo null)" \
       moved="$([ -n "$MOVED_PATH" ] && [ -z "$NO_SITE" ] && echo "'$SITE_ORIGIN'" || echo null)" \
+      channel="$([ -n "$CHANNEL" ] && echo "{ label: '$(js_text "$CHANNEL")', title: '$(js_text "$CHANNEL_TITLE")' }" || echo null)" \
+      debug="$([ -n "$DEBUG" ] && echo true || echo false)" \
       draining="$(if [ -n "$MAILBOX_URL" ] && [ -z "$MAILBOX_DRAINED" ]; then echo "[ 'mailbox/' ]"; else echo '[]'; fi)" \
     "$APP/config.js" > "$dir/config.js"
 
@@ -1046,7 +1078,7 @@ check() {
       s=$(get "$SITE_ORIGIN$route" | head -1 | tr -d '\r' | cut -d' ' -f2)
       [ "$s" != 404 ] && [ -n "$s" ] && ok "$route: HTTP $s (served by the Worker)" || ko "$route: HTTP ${s:-none}"
     done
-    # The redirects of site/public/_redirects (FROM TO [STATUS]), but those
+    # The redirects of SITE_DIR/public/_redirects (FROM TO [STATUS]), but those
     # with a * or a :placeholder
     if [ -f "$SITE/public/_redirects" ]; then
       while read -r from to _; do
@@ -1172,7 +1204,7 @@ release() {
   ENGINE_BUILD    $ENGINE_BUILD
   OUT             $OUT
   WRANGLER        $WRANGLER
-  build           make -C engine profile-retcon NO_NATIVE= NO_WASM=; make -C ocaml
+  build           make -C driver profile-retcon NO_NATIVE= NO_WASM=; make -C ocaml
 EOF
 
   say "source"
@@ -1226,9 +1258,9 @@ EOF
     say "no site, the app on $APP_URL"
     [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/ redirected to the app"
   else
-    say "site site/ on $SITE_ORIGIN/, the app on $APP_URL"
+    say "site $SITE on $SITE_ORIGIN/, the app on $APP_URL"
     echo "  public/: $(find "$SITE/public" -type f | wc -l) files; functions: $(cd "$SITE" && find functions -name '*.js' 2>/dev/null | tr '\n' ' ')"
-    [ ! -f "$SITE/public/_redirects" ] || echo "  redirects: $(grep -vc '^\s*\(#\|$\)' "$SITE/public/_redirects") (site/public/_redirects)"
+    [ ! -f "$SITE/public/_redirects" ] || echo "  redirects: $(grep -vc '^\s*\(#\|$\)' "$SITE/public/_redirects") ($SITE/public/_redirects)"
   fi
   if [ -n "$NO_SITE" ]; then
     echo "  The Worker serves all of $APP_HOST"
@@ -1237,7 +1269,7 @@ EOF
   else
     echo "  $WORKER_NAME serves all of $APP_HOST, $SITE_WORKER_NAME all of $SITE_HOST: if $SITE_HOST is the custom domain"
     echo "  of another Worker (the app's, before it had a host of its own), wrangler asks to move it: yes (deploy/README.md)"
-    [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/: the page bringing the projects of each browser to $APP_URL (site/moved/)"
+    [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/: the page bringing the projects of each browser to $APP_URL (deploy/moved.html)"
     echo "  setup again, if the bucket does not let any origin read it yet (CORS)"
   fi
 

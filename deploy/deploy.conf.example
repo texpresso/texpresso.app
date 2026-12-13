@@ -37,6 +37,20 @@ BUCKET=texpresso-data
 # Without it, no Dropbox button
 #DROPBOX_APP_KEY=
 
+# The site around the app (the landing page...), relative to this file:
+# public/, functions/, schema.sql; its links to the app written for
+# SITE_APP_LINK, replaced by APP_URL. Default: deploy/site, a page leading
+# to the app
+#SITE_DIR=site
+#SITE_APP_LINK=https://app.example.com
+
+# The news of the feedback panel, relative to this file (default: none)
+#NEWS=news.json
+
+# A label next to the app's name, and what it says on hover
+#CHANNEL=beta
+#CHANNEL_TITLE="In beta: keep a copy of your projects"
+
 # Optional, with their defaults
 #BUNDLES_DIR=$REPO/bundles      # where NAME/ and NAME.deps are
 #WORKER_NAME=texpresso

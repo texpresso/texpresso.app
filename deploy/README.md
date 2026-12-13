@@ -1,12 +1,13 @@
 # Deploying texpresso on Cloudflare
 
-The site (`site/`) and the app (`app/`, in a folder of the site) are
+The site (`SITE_DIR`, by default `deploy/site/`, a page leading to the
+app) and the app (`app/`, in a folder of the site) are
 static files, served by a Cloudflare Worker. The TeX bundles (about
 157,000 files, 3.7 GB each) and their formats are too many and too big for
 a Worker. They go in an R2 bucket, served on its own domain:
 
-    https://example.com/              the site (site/public/)
-      test/... -> beta/...              its redirects (site/public/_redirects)
+    https://example.com/              the site (SITE_DIR/public/)
+      test/... -> beta/...              its redirects (SITE_DIR/public/_redirects)
     https://example.com/beta/         the app (APP_URL)
       signal/ROOM                       signalling for shared projects
       feedback                          the feedback form (D1 database)
@@ -253,7 +254,7 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
   - `BUILD_ONLY=1` stops before changing anything: to look at
     `build/deploy/app`, or to try it with `wrangler dev` there.
 - `site` builds the site alone in `build/deploy/site` and deploys its
-  Worker, the app left as it is: for a change of `site/` only. With
+  Worker, the app left as it is: for a change of the site only. With
   `SITE_URL` only (a site on a host of its own, see The app on a host of
   its own); otherwise the site goes with the app's Worker, by `app`.
   `BUILD_ONLY=1` works as for `app`.
@@ -268,7 +269,7 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
   - the feedback endpoint (an empty message, refused once the database is
     read: nothing is saved), and `config.js` showing the form;
   - the site's page, each of its functions, and the redirects of
-    `site/public/_redirects` (those without `*` or `:placeholder`);
+    `SITE_DIR/public/_redirects` (those without `*` or `:placeholder`);
   - for each bundle: offered by `config.js`, its format (the one made
     here), its LuaTeX format and caches if it has LuaLaTeX, its list, its
     prefetch lists and one of its files (with its sha256): brotli
@@ -354,10 +355,10 @@ Then, for each release:
     deploy/deploy.sh test.conf release          # try it on the test host
     deploy/deploy.sh my.conf release
 
-More stages are more configurations of the same kind: `preprod.conf`,
-at the top of the repository, is one (`preprod.texpresso.app`), for the
-last try of a release as it will be in production, `test.conf` staying
-for experiments.
+More stages are more configurations of the same kind, e.g. a preprod
+for the last try of a release as it will be in production, the test one
+staying for experiments. `CHANNEL` and `CHANNEL_TITLE` label each in the
+app (e.g. test), and `DEBUG=1` shows details for debugging there.
 
 The bucket lets any origin read it, so a test deployment needs nothing
 more for it.
@@ -451,22 +452,28 @@ address of the API; `null` there removes the button.
 
 ## The site and the feedback
 
-**The site** is `site/`, served at the root of the app's host by the
-same Worker (or at the root of a host of its own, by a Worker of its own:
-see "The app on a host of its own"):
-- `site/public/`: static files, with `_headers` and `_redirects` (the
+**The site** is the directory `SITE_DIR` (relative to the
+configuration; default `deploy/site/`, a page leading to the app), served
+at the root of the app's host by the same Worker (or at the root of a
+host of its own, by a Worker of its own: see "The app on a host of its
+own"):
+- `public/`: static files, with `_headers` and `_redirects` (the
   syntax of Cloudflare Pages);
-- `site/functions/`: Pages Functions, `functions/A/B.js` answering `/A/B`
+- `functions/`: Pages Functions, `functions/A/B.js` answering `/A/B`
   with its `onRequestPost`, `onRequest`... exports (plain paths only, no
   `[param]` nor middleware);
-- `site/schema.sql`: their tables, made by `app` in the database.
+- `schema.sql`: their tables, made by `app` in the database.
+
+Its links to the app are written for `SITE_APP_LINK` (default
+`https://app.example.com`, as in `deploy/site/`): `app` makes them
+`APP_URL`'s.
 
 The app's files go in their own folder (`APP_URL`'s path, which
-`site/public/` must not have), with headers of their own: the site's
+the site's `public/` must not have), with headers of their own: the site's
 Content-Security-Policy and X-Frame-Options are removed there (`! Header`
 in `_headers`), as the app runs wasm and workers, and reads the bucket.
 
-**Redirects** are lines of `site/public/_redirects`: `FROM TO STATUS`,
+**Redirects** are lines of `SITE_DIR/public/_redirects`: `FROM TO STATUS`,
 `*` and `:splat` for the rest of the address, the query kept. The
 former address of the app:
 
@@ -480,7 +487,7 @@ open the app at the root of the site: `/  /beta/  302`.
 **The database.** `DATABASE_NAME` and `DATABASE_ID` name a D1 database
 (`wrangler d1 create NAME` prints the id; the id is not a secret). The
 Worker reads it as `DB`, as the site's functions do. `app` makes the
-tables of `site/schema.sql` and `app/cloudflare/schema.sql` there (each
+tables of `SITE_DIR/schema.sql` and `app/cloudflare/schema.sql` there (each
 `CREATE ... IF NOT EXISTS`). Without it, the app shows no feedback form,
 and the site's functions fail.
 
@@ -539,7 +546,8 @@ messages at their times, counted on its button until read:
   `-o`). A browser that wrote to us asks `GET APP_URL/feedback?uid=` when
   the app opens, then twice a day: an answer shows within half a day
   (and is not sent by e-mail);
-- the news: `app/news.json`, `[{ "date": "2026-11-14", "text": "..." }]`,
+- the news: the file `NEWS` of the configuration (default `app/news.json`,
+  none), `[{ "date": "2026-11-14", "text": "..." }]`,
   deployed with the app (edited by hand with a version; an item is new to
   each browser until read, by its date and text: editing an item shows it
   again). At a browser's first visit, the news there are then are not
@@ -625,13 +633,13 @@ the site staying on its host: `SITE_URL=https://example.com/`. Two Workers
 then: `WORKER_NAME` serves the app (with signalling, the mailbox, feedback
 and crashes, as before), `SITE_WORKER_NAME` (default `WORKER_NAME-site`)
 the site and its functions. Both read the database. The site's links to
-the app are written for `https://edit.texpresso.app` in `site/public/`
-(and its `frame-src` in `_headers`): `app` makes them `APP_URL`'s.
+the app are written for `SITE_APP_LINK` in the site's `public/` (and its
+`frame-src` in `_headers`): `app` makes them `APP_URL`'s.
 
 Browsers keep projects per origin: at the new address, the app has none
 of those made at the former one. With `MOVED_FROM=/beta/` (the app's
-former folder on the site's host), `app` puts there the page of
-`site/moved/`: on its first visit in a browser, it reads the projects
+former folder on the site's host), `app` puts there the page
+`deploy/moved.html`: on its first visit in a browser, it reads the projects
 kept there (with their syncs with Dropbox, their GitHub repositories, the
 accounts, the shared projects and the settings) and hands them to
 `APP_URL/import.html` in a hidden frame, which adds them to the app's

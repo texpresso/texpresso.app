@@ -32,7 +32,9 @@ The script checks the archive, extracts it, and makes in `bundles/`:
   its default bundle, `build/txetex-NAME.fmt` for the others
   (`deploy/deploy.sh` makes its own, one per bundle);
 - `NAME.deps`, the prefetch lists, and `NAME.usage`, how many documents
-  of `tests/engine` read each file (`bundles/make-prefetch.py`): what
+  of a corpus read each file (`bundles/make-prefetch.py`, `CORPUS`: a
+  directory of documents with a `tex.lst`; without, no startup set nor core
+  packs, the per-package lists only): what
   `deploy.sh` makes the packs of the bundle from (`bundles/make-packs.py`,
   fewer downloads). `bundles/make-packs.py local NAME` makes them for the
   local app (`NAME.packs/`, `NAME.packed.lst`: point `app/config.js` to

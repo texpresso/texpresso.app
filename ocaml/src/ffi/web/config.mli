@@ -60,6 +60,13 @@ val github : unit -> Jstr.t option
 (** GITHUB, the address of the API: None when null (no GitHub), GitHub's
     when missing (a config.js older or written by hand). *)
 
+val channel : unit -> (Jstr.t * Jstr.t) option
+(** CHANNEL: the label of the deployment and what it says on hover; None
+    when null or missing. *)
+
+val debug : unit -> bool
+(** DEBUG: details for debugging shown (a local or test deployment). *)
+
 val version : unit -> Jstr.t
 (** [String(VERSION)] *)
 

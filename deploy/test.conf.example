@@ -14,6 +14,10 @@
 APP_URL=https://test.example.com/
 SITE_URL=none
 unset MOVED_FROM
+# Its label, and the details for debugging shown in the app
+CHANNEL=test
+CHANNEL_TITLE="A test version, where changes are tried before they are released: its projects are not those of the release"
+DEBUG=1
 # The Content-Security-Policy enforced here first (production: report-only)
 CSP=enforce
 # Its own Worker: its own Durable Objects too (signalling, mailbox rooms)

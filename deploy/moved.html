@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeXpresso has moved</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<!--
+  The page left at the app's former address (deploy.sh: MOVED_FROM), on
+  the site's host: it brings the projects this browser kept here to the app
+  at its new address (APP, replaced by deploy.sh), through import.html of
+  the app in a hidden frame (see there). Then it sends there, with the link
+  of a shared project (#join=...) if it came with one.
+
+  Brought once by itself, then on to the app at once (after a few seconds
+  when there is something to do there: folders of the disk to link again);
+  later visits go on to it directly (?again: brought again, a project
+  deleted there since would come back). Nothing here is deleted: the old
+  copy stays.
+-->
+<meta name="color-scheme" content="light dark">
+<style>
+  :root {
+    --slate: #EDF0F4; --paper: #FFFFFF; --ink: #172030; --muted: #586377; --rule: #CBD2DC;
+    --cobalt: #2A43C4; --pine: #1F6E57; --brick: #A3322A;
+    --serif: "KaTeX_Main", "Latin Modern Roman", "CMU Serif", "Times New Roman", serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --slate: #10151E; --paper: #19202C; --ink: #E4E9F1; --muted: #9AA5B8; --rule: #2D3747;
+    --cobalt: #8C9DFF; --pine: #4CC39A; --brick: #F07B70;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --slate: #10151E; --paper: #19202C; --ink: #E4E9F1; --muted: #9AA5B8; --rule: #2D3747;
+      --cobalt: #8C9DFF; --pine: #4CC39A; --brick: #F07B70;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--slate); color: var(--ink); font: 400 17px/1.55 var(--sans);
+         -webkit-font-smoothing: antialiased; }
+  main { max-width: 40rem; margin: 0 auto; padding: clamp(40px, 8vw, 96px) 16px 48px; }
+  .wordmark { font-family: var(--serif); font-size: 26px; color: var(--ink); text-decoration: none; }
+  .wordmark .e { position: relative; top: 0.22em; margin: 0 -0.12em 0 -0.16em; }
+  h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(34px, 6vw, 52px); line-height: 1.1;
+       margin: 40px 0 16px; letter-spacing: -0.01em; }
+  p { color: var(--muted); margin: 0 0 16px; }
+  p strong { color: var(--ink); font-weight: 500; }
+  #status { min-height: 1.55em; }
+  #status.ok { color: var(--pine); }
+  #status.error { color: var(--brick); }
+  progress { width: 100%; height: 8px; margin: 4px 0 20px; accent-color: var(--cobalt); }
+  .launch {
+    display: inline-flex; align-items: center; gap: 18px; margin: 12px 0 20px;
+    padding: 18px 26px; border-radius: 18px; color: #fff; text-decoration: none;
+    font: 600 21px var(--sans);
+    background: linear-gradient(120deg, #2A43C4 0%, #5B3FD0 48%, #1C8C9E 100%);
+    box-shadow: 0 18px 36px -18px rgba(42,67,196,.65);
+  }
+  .launch:hover { filter: brightness(1.06); }
+  button.link { border: 0; background: none; padding: 0; color: var(--cobalt); font: inherit; cursor: pointer;
+                text-decoration: underline; }
+  ul { color: var(--muted); padding-left: 1.2em; margin: 0 0 16px; }
+  iframe { display: none; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <a class="wordmark" href="/">T<span class="e">E</span>Xpresso</a>
+  <h1>TeXpresso has moved</h1>
+  <p>The editor is now at <strong id="address"></strong>.</p>
+  <p id="status" role="status" aria-live="polite">Looking for your projects in this browser…</p>
+  <progress id="progress" hidden></progress>
+  <ul id="notes" hidden></ul>
+  <a class="launch" id="open" href="#">Open the editor <span aria-hidden="true">&rarr;</span></a>
+  <p id="again" hidden><button class="link" id="bring">Try again</button></p>
+</main>
+<script>
+"use strict";
+// The app at its new address (deploy.sh writes APP_URL there)
+const APP = '@APP_URL@';
+const APP_ORIGIN = new URL(APP).origin;
+const MOVED = 'texpresso.moved';
+const DB = 'texstation', SHARE = 'texpresso-share-';
+
+const $ = id => document.getElementById(id);
+// A shared project's link keeps its #join=...
+const target = APP + (/^#join=/.test(location.hash) ? location.hash : '');
+$('address').textContent = APP.replace(/^https?:\/\//, '').replace(/\/$/, '');
+$('open').href = target;
+
+const status = (text, kind = '') => { $('status').textContent = text; $('status').className = kind; };
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const request = req => new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+});
+
+// A database of this browser, without making it when there is none (null)
+function openExisting(name) {
+    return new Promise((resolve, reject) => {
+        const req = indexedDB.open(name);
+        req.onupgradeneeded = () => req.transaction.abort();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => req.error?.name === 'AbortError' ? resolve(null) : reject(req.error);
+    });
+}
+
+// The app's former service worker and cache (the app is no longer here)
+async function forgetApp() {
+    try {
+        for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
+        await caches?.delete('texpresso');
+    } catch {}
+}
+
+// The frame of the app's import.html, and its answers
+let frame = null, ready = null, next = 0;
+const waiting = new Map();
+addEventListener('message', e => {
+    if (e.origin !== APP_ORIGIN || !frame || e.source !== frame.contentWindow) return;
+    const m = e.data;
+    if (m?.texpresso === 'ready') ready.resolve();
+    else if (waiting.has(m?.n)) {
+        const { resolve, reject } = waiting.get(m.n);
+        waiting.delete(m.n);
+        m.texpresso === 'done' ? resolve(m.brought) : reject(new Error(m.message));
+    }
+});
+function connect() {
+    frame?.remove();
+    frame = document.createElement('iframe');
+    frame.title = 'import';
+    frame.src = APP + 'import.html';
+    let timer;
+    ready = {};
+    const promise = new Promise((resolve, reject) => {
+        ready.resolve = resolve;
+        timer = setTimeout(() => reject(new Error(`no answer from ${APP}`)), 30000);
+    }).finally(() => clearTimeout(timer));
+    document.body.append(frame);
+    return promise;
+}
+function send(message) {
+    const n = next++;
+    return new Promise((resolve, reject) => {
+        waiting.set(n, { resolve, reject });
+        frame.contentWindow.postMessage({ ...message, n }, APP_ORIGIN);
+    });
+}
+
+// What this browser kept of the app: the projects (with their entries of
+// the state store, [key, value], keys ending in ':' + id), the other
+// entries, the databases of shared projects, and the settings
+async function collect() {
+    const found = { projects: [], state: [], shares: [], local: [], folders: 0 };
+    const db = indexedDB && await openExisting(DB);
+    if (db) {
+        try {
+            const tx = db.transaction(['projects', 'files', 'meta', 'state']);
+            const store = name => tx.objectStore(name);
+            const [records, keys, values] = await Promise.all([
+                request(store('projects').getAll()), request(store('state').getAllKeys()), request(store('state').getAll())]);
+            const state = keys.map((key, i) => [key, values[i]]);
+            for (const record of records) {
+                const range = IDBKeyRange.bound([record.id], [record.id, []]);
+                const [paths, data, meta] = await Promise.all([
+                    request(store('files').getAllKeys(range)), request(store('files').getAll(range)),
+                    request(store('meta').get(record.id))]);
+                const own = state.filter(([key]) => typeof key === 'string' && key.endsWith(':' + record.id));
+                // A folder of the disk is reached by its handle, which stays
+                // with this address: linked again there
+                const kept = own.filter(([key, value]) => !(key.startsWith('folder:') && value?.handle));
+                found.folders += own.length - kept.length;
+                found.projects.push({ record, meta, files: paths.map(([, path], i) => [path, data[i]]), state: kept });
+            }
+            found.state = state.filter(([key]) => !records.some(r => typeof key === 'string' && key.endsWith(':' + r.id)));
+        } finally {
+            db.close();
+        }
+    }
+    for (const { name } of await indexedDB?.databases?.().catch(() => []) ?? []) {
+        if (!name?.startsWith(SHARE)) continue;
+        const share = await openExisting(name);
+        if (!share) continue;
+        try {
+            const names = [...share.objectStoreNames], tx = names.length && share.transaction(names);
+            const stores = [];
+            for (const n of names) {
+                const s = tx.objectStore(n);
+                const [k, v] = await Promise.all([request(s.getAllKeys()), request(s.getAll())]);
+                stores.push({ name: n, keyPath: s.keyPath, autoIncrement: s.autoIncrement, records: k.map((key, i) => [key, v[i]]) });
+            }
+            found.shares.push({ name, version: share.version, stores });
+        } finally {
+            share.close();
+        }
+    }
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key?.startsWith('texpresso.') && key !== MOVED) found.local.push([key, localStorage.getItem(key)]);
+        }
+    } catch {}
+    return found;
+}
+
+async function bring() {
+    $('again').hidden = true;
+    status('Looking for your projects in this browser…');
+    let found;
+    try {
+        found = await collect();
+    } catch (err) {
+        return status(`Your projects could not be read in this browser (${err.message}). They are still here: try again later, or ask us for help.`, 'error');
+    }
+    if (!found.projects.length && !found.shares.length) {
+        status('There are no projects of TeXpresso in this browser: nothing to bring.');
+        return go();
+    }
+    const total = found.projects.length + found.shares.length + 2;
+    let count = 0, brought = 0, there = 0;
+    const progress = $('progress');
+    progress.hidden = false;
+    progress.max = total;
+    progress.value = 0;
+    const step = () => { progress.value = ++count; };
+    status(`Bringing ${plural(found.projects.length, 'project')} to the new address…`);
+    try {
+        await connect();
+        for (const project of found.projects) {
+            (await send({ texpresso: 'project', ...project })) ? brought++ : there++;
+            step();
+        }
+        for (const share of found.shares) {
+            await send({ texpresso: 'share', ...share });
+            step();
+        }
+        await send({ texpresso: 'state', entries: found.state }); step();
+        await send({ texpresso: 'local', entries: found.local }); step();
+    } catch (err) {
+        progress.hidden = true;
+        $('again').hidden = false;
+        return status(`The projects could not all be brought (${err.message}). They are still here, nothing is lost: try again.`, 'error');
+    } finally {
+        frame?.remove();
+        frame = null;
+    }
+    progress.hidden = true;
+    try { localStorage.setItem(MOVED, String(Date.now())); } catch {}
+    status(brought ? `Done: ${plural(brought, 'project')} brought to the new address${there ? `, ${there} there already` : ''}.`
+                   : `Your ${plural(there, 'project')} ${there === 1 ? 'was' : 'were'} there already.`, 'ok');
+    // Folders of the disk: to read before going
+    if (!found.folders) return go();
+    $('notes').replaceChildren(Object.assign(document.createElement('li'), { textContent:
+        `${plural(found.folders, 'project')} synced with a folder of your disk: link ${found.folders === 1 ? 'it' : 'them'} to the folder again there (the browser asks for the right again).` }));
+    $('notes').hidden = false;
+    go(6000);
+}
+
+// On to the app (with the link of a shared project, if any)
+function go(wait = 0) {
+    setTimeout(() => location.replace(target), wait);
+}
+
+$('bring').addEventListener('click', bring);
+forgetApp();
+let moved = null;
+try { moved = localStorage.getItem(MOVED); } catch {}
+if (moved && location.search !== '?again') {
+    status('Opening the editor…');
+    go();
+} else {
+    bring();
+}
+</script>
+</body>
+</html>

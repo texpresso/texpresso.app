@@ -94,8 +94,9 @@ log) are as fast as the JavaScript they replaced, or close, given these:
 
 ## Testing
 
-`tests/cursor/run.sh` (the caret and selection between the source and the
-preview) and `tests/manual/shots.sh` (screenshots) run the app in a
-headless browser. The port was checked against the JavaScript of the
+`test/` has the unit tests (`dune test`). The tests running the app in
+a headless browser (the caret and selection between the source and the
+preview, scenarios compared between two versions, screenshots) are not
+published yet. The port was checked against the JavaScript of the
 branch `main`, scenario by scenario (the same actions, the same states and
 outputs), and benchmarked against it with `bench.ml`.

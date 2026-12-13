@@ -3,7 +3,7 @@
 
 BUNDLE ?= tt2026
 
-.PHONY: help ocaml driver format serve bundle prefetch test-packages deploy check-deploy
+.PHONY: help ocaml driver format serve bundle prefetch deploy check-deploy
 
 help:
 	@echo "make ocaml                   the app written in OCaml: app/ocaml.js, ocaml-worker.js, ocaml-spell.js (ocaml/)"
@@ -12,7 +12,6 @@ help:
 	@echo "make serve                   the app on http://localhost:8000/beta/"
 	@echo "make bundle [BUNDLE=tt2026]  the bundle, its format and prefetch lists (bundles/build.py)"
 	@echo "make prefetch [BUNDLE=...]   the prefetch lists again (bundles/make-prefetch.py)"
-	@echo "make test-packages           compile a document per package (tests/packages)"
 	@echo "make deploy CONF=my.conf     deploy everything, checked first (deploy/deploy.sh release)"
 	@echo "make check-deploy CONF=...   check a deployment"
 
@@ -33,9 +32,6 @@ bundle:
 
 prefetch:
 	bundles/make-prefetch.py bundles/$(BUNDLE)
-
-test-packages:
-	tests/packages/run.sh
 
 deploy:
 	@test -n "$(CONF)" || { echo "make deploy CONF=path/to/my.conf (see deploy/deploy.conf.example)"; exit 2; }

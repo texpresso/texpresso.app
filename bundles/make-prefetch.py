@@ -5,7 +5,9 @@ Usage: make-prefetch.py BUNDLE [CORPUS]
 
   BUNDLE  the bundle directory (e.g. tt2026); writes BUNDLE.deps
   CORPUS  documents to learn the startup set from: a directory with a
-          tex.lst of main files, one per line (default: tests/engine)
+          tex.lst of main files, one per line (default: $CORPUS, else
+          tests/engine if there). Without, the startup set is only what
+          the renderer needs, and BUNDLE.usage counts no document
 
 TeX asks for bundle files one at a time, each a round trip. The app
 downloads ahead instead (see worker.js):
@@ -109,7 +111,13 @@ def font_map(bundle):
     return result
 
 
-def main(bundle, corpus=os.path.join(REPO, 'tests/engine')):
+def default_corpus():
+    corpus = os.environ.get('CORPUS') or os.path.join(REPO, 'tests/engine')
+    return corpus if os.path.exists(os.path.join(corpus, 'tex.lst')) else None
+
+
+def main(bundle, corpus=None):
+    corpus = corpus or default_corpus()
     bundle = os.path.abspath(bundle.rstrip('/'))
     names = set(os.listdir(bundle))
     os.makedirs(WORK, exist_ok=True)
@@ -149,8 +157,12 @@ def main(bundle, corpus=os.path.join(REPO, 'tests/engine')):
         if own:
             lists[name] = with_renderer(own)
 
-    print(f'compiling the documents of {corpus}', flush=True)
-    docs = [r for r in corpus_reads(corpus) if r]
+    if corpus:
+        print(f'compiling the documents of {corpus}', flush=True)
+        docs = [r for r in corpus_reads(corpus) if r]
+    else:
+        print('no corpus (CORPUS): a startup set of what the renderer needs only', flush=True)
+        docs = []
     use, place = Counter(), Counter()
     for r in docs:
         for i, f in enumerate(r):

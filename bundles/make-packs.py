@@ -30,7 +30,8 @@ A document makes a request per file it reads that is not in a pack, and per
 pack. What goes in the packs:
 
 - the core: the files under HOT_MAX read by at least CORE of the documents
-  (BUNDLE.usage: those of tests/engine, with what the renderer needs), in
+  (BUNDLE.usage: those of the corpus of make-prefetch.py, with what the
+  renderer needs; no core without a corpus), in
   packs of up to HOT_PACK, by band of use (read by 2^k to 2^(k+1)
   documents), the most read first: a document reads most of a band;
 - the small files (under SMALL) of the startup set (BUNDLE.deps), in packs
@@ -38,7 +39,7 @@ pack. What goes in the packs:
 - the other small files, in packs of up to PACK, by directory of TeX Live
   (BUNDLE.dirs) and extension: those of a package together.
 
-Measured on the papers of tests/engine (packs made from half of them, used
+Measured on 218 arXiv papers (packs made from half of them, used
 by the other half), medians: 118 requests a paper without packs, 28 with
 them, for 0.8 MB more downloaded (brotli -q 11, the packs compressed
 whole; 1.4 MB at 90%). The tour of the app: 12 requests instead of 170.
@@ -58,18 +59,18 @@ def plan(bundle):
     size = {n: os.path.getsize(os.path.join(bundle, n)) for n in names}
     dirs = dict(l.rstrip('\n').split('\t', 1) for l in open(bundle + '.dirs') if '\t' in l)
     startup = next((l.split()[1:] for l in open(bundle + '.deps') if l.startswith('* ')), [])
-    docs, use = 0, {}
+    docs, use = None, {}
     for l in open(bundle + '.usage'):
         if l.startswith('# documents '):
             docs = int(l.split()[2])
         elif l.strip() and not l.startswith('#'):
             count, n = l.split()
             use[n] = int(count)
-    if not docs:
+    if docs is None:
         sys.exit(f'{bundle}.usage: no "# documents N" line')
     by_dir = lambda n: (dirs.get(n, ''), os.path.splitext(n)[1], n)
 
-    core = [n for n in names if use.get(n, 0) >= CORE * docs and size[n] < HOT_MAX]
+    core = [n for n in names if docs and use.get(n, 0) >= CORE * docs and size[n] < HOT_MAX]
     band = lambda n: int(math.log2(use[n]))
     groups = [(sorted((n for n in core if band(n) == b), key=by_dir), HOT_PACK)
               for b in sorted({band(n) for n in core}, reverse=True)]

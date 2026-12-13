@@ -2,10 +2,22 @@
 
 Notable changes, newest first, mostly of the engine and of how it gets its
 files. Add an entry with each change worth knowing about later: what was
-wrong or new, and its consequences. Known problems are in
-[TODO.md](TODO.md).
+wrong or new, and its consequences.
 
 ## Unreleased
+
+- **Nothing of a particular deployment in the repository.** What was
+  texpresso.app's own is now set by the configuration of `deploy.sh`:
+  the site around the app (`SITE_DIR`, default `deploy/site/`, a page
+  leading to the app; its links to the app written for `SITE_APP_LINK`),
+  the news of the feedback panel (`NEWS`; `app/news.json` has none), and
+  the label of the deployment next to the app's name with the details for
+  debugging (`CHANNEL`, `CHANNEL_TITLE`, `DEBUG`: in `config.js` as
+  `channel` and `debug`; they came from the host's first name, edit, test
+  or preprod). The page handing the projects over when the app moves is
+  `deploy/moved.html`. The prefetch lists and packs of a bundle take
+  their corpus from `CORPUS` (default `tests/engine` if there); without
+  one, the per-package lists only, no startup set nor core packs.
 
 - **`engine/` is now `driver/`**: the driver of the engines (rmain.c,
   BibTeX, xdvipdfmx), not to be confused with `engines/`, the submodule

@@ -66,6 +66,12 @@ const config = {
     // page left there brings the projects of its browser (import.html);
     // null for none
     movedFrom: null,
+    // The label of this deployment shown next to the name of the app, with
+    // what it says on hover: { label: 'beta', title: '...' }; null for none
+    channel: null,
+    // Details for debugging shown in the app (the tags of the call stacks):
+    // a local or test deployment
+    debug: true,
     version: 'dev',
 };
 
@@ -93,5 +99,7 @@ export const MAILBOX_URLS = config.mailbox ? [config.mailbox, ...config.mailboxD
     .map(url => resolve(url.replace(/\/*$/, '/'))) : [];
 export const DROPBOX = config.dropbox;
 export const MOVED_FROM = config.movedFrom;
+export const CHANNEL = config.channel ?? null;
+export const DEBUG = !!config.debug;
 export const GITHUB = config.github;
 export const VERSION = config.version;

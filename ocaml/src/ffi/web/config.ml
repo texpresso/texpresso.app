@@ -42,5 +42,9 @@ let dropbox () =
 let github () =
   let g = get "GITHUB" in
   if Jv.is_null g then None else if Jv.is_undefined g then Some (Jstr.v "https://api.github.com") else Some (Jv.to_jstr g)
+let channel () =
+  let c = get "CHANNEL" in
+  if Jv.is_none c then None else Some (text (Jv.get c "label"), text (Jv.get c "title"))
+let debug () = Js.truthy (get "DEBUG")
 let version () = text (get "VERSION")
 let has_version () = Js.truthy (get "VERSION")
