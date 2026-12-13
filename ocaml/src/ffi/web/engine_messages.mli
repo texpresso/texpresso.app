@@ -127,7 +127,7 @@ val post : reply -> unit
 
     The page posts the {!message}s to the worker, and decodes what it
     posts back: the {!reply}s, and the outputs of the engine (posted by
-    the engine itself, see post_output in engine/src/rmain.c). *)
+    the engine itself, see post_output in driver/src/rmain.c). *)
 module Page : sig
   val id : int -> id
   (** The id of a run or a question (the page numbers them). *)

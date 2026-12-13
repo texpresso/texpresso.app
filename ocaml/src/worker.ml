@@ -132,7 +132,7 @@ let with_string m s f =
 (* ---------------------------------------------------------------
    Running the engine *)
 
-(* enum poll_reason in engine/src/rmain.c *)
+(* enum poll_reason in driver/src/rmain.c *)
 let poll_expansion = 1 and poll_done = 2 and poll_failed = 3 and poll_page = 4
 (* enum unwind_reason of dmain.c, the former driver (rmain.c never unwinds:
    its steps return) *)
@@ -360,7 +360,7 @@ let patch_engine_file ?(whole = fun () -> ()) s path (edits : edit list) =
       go 0 (List.rev edits))
 
 (* An answer of the engine at [p]: its fields, or the number of the query
-   it answers later (see tex_query in engine/src/rmain.c) *)
+   it answers later (see tex_query in driver/src/rmain.c) *)
 let answer_at s p =
   let n = M.read_u32 s.m p in
   (* (0xFFFFFFFF: -1 in 32 bits) *)
@@ -570,7 +570,7 @@ let main bundles default_bundle =
 
   (* -------------------------------------------------------------
      Host interface used by the engine (see fs_lookup/fs_fetch in
-     engine/src/rmain.c)
+     driver/src/rmain.c)
 
      lookup returns the index of the first matching candidate, user files
      first ([0, n)), then bundle ([n, 2n)), or -1. The contents are kept
@@ -900,7 +900,7 @@ let main bundles default_bundle =
       init in
 
   (* -------------------------------------------------------------
-     PDF export: xdvipdfmx (engine/src/xdvipdfmx), a module of its own,
+     PDF export: xdvipdfmx (driver/src/xdvipdfmx), a module of its own,
      downloaded the first time. It keeps global state: an instance per
      export. Files are looked up as TeX's: it is linked with JSPI too, its
      export suspended while bundle files download. *)

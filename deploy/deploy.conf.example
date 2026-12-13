@@ -43,7 +43,7 @@ BUCKET=texpresso-data
 #ZONE=example.com
 #ZONE_ID=                       # zone of DATA_URL, to connect it to the bucket from setup
 #RCLONE_REMOTE=r2
-#ENGINE_BUILD=$REPO/build/engine/retcon
+#ENGINE_BUILD=$REPO/build/driver/retcon
 #OUT=$REPO/build/deploy
 #WRANGLER="npx --yes wrangler@4"
 

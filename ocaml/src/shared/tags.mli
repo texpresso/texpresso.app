@@ -1,5 +1,5 @@
 (** Tags: the places in the sources of the glyphs of the preview, exactly,
-    from the input clock of the engine (engine/src/rmain.c): for the
+    from the input clock of the engine (driver/src/rmain.c): for the
     preview (source of a click, the caret, selections: app_tags.ml), the
     outline (outline.ml) and the overlay of the edits (overlay.ml).
 

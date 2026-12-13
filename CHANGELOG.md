@@ -7,6 +7,12 @@ wrong or new, and its consequences. Known problems are in
 
 ## Unreleased
 
+- **`engine/` is now `driver/`**: the driver of the engines (rmain.c,
+  BibTeX, xdvipdfmx), not to be confused with `engines/`, the submodule
+  of the engines themselves. `make engine` is now `make driver`, and
+  its builds go in `build/driver/` (was `build/engine/`). Older entries
+  below keep the old paths.
+
 - **acmart compiles without errors** (reported by a user). hyperxmp,
   which acmart loads, takes the date of the day, under XeTeX (no
   \pdfcreationdate), from \filemoddate{\jobname.log}: in TeX Live the log

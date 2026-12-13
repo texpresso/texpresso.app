@@ -101,7 +101,7 @@ val first_visit : bool ref
 
 (** {1 The outputs of the engine}
 
-    For the current run (enum output_channel in engine/src/rmain.c: 2,
+    For the current run (enum output_channel in driver/src/rmain.c: 2,
     SyncTeX in the former driver, is not read: the tags replace it). *)
 
 val dvi : Output.t

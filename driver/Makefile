@@ -3,15 +3,15 @@
 # submodule ../engines (texpresso-engines), and xdvipdfmx, the PDF export.
 # See doc/RETCON.md.
 #
-#   make                     the engines, in build/engine/retcon (and
-#                            build/engine/default, the link the app follows)
+#   make                     the engines, in build/driver/retcon (and
+#                            build/driver/default, the link the app follows)
 #   make format              the format of the local app, build/txetex.fmt
 #   make clean, distclean
 #
 # NO_NATIVE=y: without the native engines (they make the formats, and run
 # the tests); NO_WASM=y: without the wasm ones (the app). RETCON_native=DIR...
 # use other libraries of the engines (retcon.mk). The settings given are
-# remembered (build/engine/Makefile.default).
+# remembered (build/driver/Makefile.default).
 
 CC_native	?= gcc
 CXX_native	?= g++
@@ -23,8 +23,8 @@ CXX_wasm	?= em++
 LD_wasm		?= em++
 AR_wasm		?= emar
 
-# Builds go in build/engine at the top of the repository
-BUILD_DIRECTORY := ../build/engine
+# Builds go in build/driver at the top of the repository
+BUILD_DIRECTORY := ../build/driver
 
 -include $(BUILD_DIRECTORY)/Makefile.default
 

@@ -3,7 +3,7 @@
 
     The texts are numbered as they are sent (App.text_version), and the
     engine has the version of those it has (worker.ml, tex_set_version in
-    engine/src/rmain.c): each entry of its clock is posted with the version
+    driver/src/rmain.c): each entry of its clock is posted with the version
     its text was read in. The engine reads again what an edit changes, but
     not all of it: the titles of a table of contents read back from the
     .toc before the sections are edited are not read again. A place read in

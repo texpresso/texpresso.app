@@ -225,7 +225,7 @@ sources as they are. When nothing changed, make does nothing (a fraction
 of a second), so a forgotten rebuild cannot ship a stale engine.
 
 - `format` makes the format of each bundle with the native engine
-  (`build/engine/retcon/dxetex-bin.exe`, see `engine/doc/RETCON.md`), in
+  (`build/driver/retcon/dxetex-bin.exe`, see `driver/doc/RETCON.md`), in
   `build/deploy/formats`,
   when the engine or the bundle changed since it last made it, and uploads
   it under a name made from its contents, unless it is in the bucket
@@ -234,7 +234,7 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
   - LuaLaTeX: for a bundle that has it (`lualatex.ini`, `luaotfload.sty`
     and `luaotfload-main.lua`: built with the Lua files), and an engine
     build with the LuaTeX engine (`LUATEX_native` and `LUATEX_wasm`, see
-    `engine/doc/RETCON.md`), `format` also makes its LuaTeX format and the
+    `driver/doc/RETCON.md`), `format` also makes its LuaTeX format and the
     caches of luaotfload, with `deploy/luatex-format.sh` (needs node; a
     minute or two), in `build/deploy/formats/NAME-vREV-luatex`, and uploads
     them. The format holds Lua bytecode, which depends on the size of

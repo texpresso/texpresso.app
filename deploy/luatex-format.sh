@@ -1,10 +1,10 @@
 #!/bin/sh
 # The LuaTeX format of a bundle, and the caches of luaotfload made with it,
-# for the app (see engine/doc/RETCON.md, "The LuaTeX engine").
+# for the app (see driver/doc/RETCON.md, "The LuaTeX engine").
 #
 # Usage: deploy/luatex-format.sh ENGINE_BUILD BUNDLE_DIR SAMPLE.tex WORK_DIR
 #
-# ENGINE_BUILD has dluatex-bin.exe and dluatex-node.js (engine/retcon.mk).
+# ENGINE_BUILD has dluatex-bin.exe and dluatex-node.js (driver/retcon.mk).
 # WORK_DIR gets texpresso.fmt and luatex-cache.tar, the files of
 # luatex-cache/ the app gives the engine before those of the bundle:
 #   - the database of the fonts of luaotfload (names/*.lua.gz), made by the

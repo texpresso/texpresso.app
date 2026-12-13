@@ -27,7 +27,7 @@ BUNDLE.usage: how many documents of CORPUS read each file (with what the
 renderer needs), `COUNT NAME` lines, after `# documents N`: what
 make-packs.py packs together.
 
-The engine is build/engine/retcon/dxetex-bin.exe (READ_TRACE set: it
+The engine is build/driver/retcon/dxetex-bin.exe (READ_TRACE set: it
 prints the files it reads) with the format FORMAT (default
 build/txetex.fmt), made from BUNDLE by that engine (see build.py).
 It runs in build/prefetch; the whole takes a few minutes.
@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 SHARE = 0.2
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXE = os.path.join(REPO, 'build/engine/retcon/dxetex-bin.exe')
+EXE = os.path.join(REPO, 'build/driver/retcon/dxetex-bin.exe')
 FORMAT = os.environ.get('FORMAT') or os.path.join(REPO, 'build/txetex.fmt')
 WORK = os.path.join(REPO, 'build/prefetch')
 

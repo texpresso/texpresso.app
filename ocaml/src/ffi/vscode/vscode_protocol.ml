@@ -35,7 +35,7 @@ type stack = { frames : frame list; target : int option }
 (* A question of the extension to the view *)
 type question =
   | Query of { kind : int; path : Jstr.t; line : int; column : int; arg : Jstr.t; flag : int }
-  (* to the engine (tex_query in engine/src/rmain.c, worker.ml): kind 0
+  (* to the engine (tex_query in driver/src/rmain.c, worker.ml): kind 0
      complete, 1 prefix, 2 environments, 3 definition *)
   | Caret_stack (* the stack of the glyph of the caret of the editor *)
   | Bundle_file of Jstr.t (* a file of the distribution *)

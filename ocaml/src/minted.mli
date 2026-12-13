@@ -12,7 +12,7 @@
       Pygments' LatexFormatter does ([\PYG{k+kt}{int}]...);
     - batch: the two, for a list of requests (and clean);
     - errors and warnings: _MD5.message.minted.
-    The engine (lio_system, engine/src/lio.c) reads the data file, calls
+    The engine (lio_system, driver/src/lio.c) reads the data file, calls
     run and writes the files returned, as outputs of TeX.
 
     The styles are those of Pygments (minted/styles.json, deploy/

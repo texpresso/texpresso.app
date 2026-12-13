@@ -86,7 +86,7 @@ let run name =
   ended
 
 (* The engine computes the page shown first, and waits for it to be drawn
-   before going on (see POLL_PAGE in engine/src/rmain.c); while the user
+   before going on (see POLL_PAGE in driver/src/rmain.c); while the user
    types, it stops after the last page in the viewport (see TYPING_IDLE_MS
    in worker.ml) *)
 let view_sent = ref (-1) and last_sent = ref (-1.)

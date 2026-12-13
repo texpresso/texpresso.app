@@ -114,7 +114,7 @@ The native binary runs a document with a format (`READ_TRACE=1`: it prints
 each file it reads, as `bundles/make-prefetch.py` needs):
 
     cd build/format/work
-    RANDOM_WALK=6 ../../engine/retcon/dxetex-bin.exe txetex.fmt doc.tex [doc2.tex...]
+    RANDOM_WALK=6 ../../driver/retcon/dxetex-bin.exe txetex.fmt doc.tex [doc2.tex...]
 
 It also saves the clock channels (`doc.tex.N.clock`, `.files`, `.calls`).
 

@@ -1,1 +1,1 @@
-../build/engine/default/dxetex-bin-jspi.js
+../build/driver/default/dxetex-bin-jspi.js

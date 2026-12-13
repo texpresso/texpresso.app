@@ -14,7 +14,7 @@ const config = {
     //   format  the format, made from the bundle for this build of the engine
     //   luatexFormat  the format of the LuaTeX engine, if the bundle has one:
     //           its projects can then be compiled with LuaLaTeX (the bundle
-    //           has the Lua files, see engine/doc/RETCON.md)
+    //           has the Lua files, see driver/doc/RETCON.md)
     //   luatexCache  the caches of luaotfload made with that format, if they
     //           are not in the bundle: an ustar archive of luatex-cache/
     //           (deploy/luatex-format.sh)

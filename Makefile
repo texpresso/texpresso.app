@@ -3,11 +3,11 @@
 
 BUNDLE ?= tt2026
 
-.PHONY: help ocaml engine format serve bundle prefetch test-packages deploy check-deploy
+.PHONY: help ocaml driver format serve bundle prefetch test-packages deploy check-deploy
 
 help:
 	@echo "make ocaml                   the app written in OCaml: app/ocaml.js, ocaml-worker.js, ocaml-spell.js (ocaml/)"
-	@echo "make engine                  the engines (engine/)"
+	@echo "make driver                  the engines, linked with their driver (driver/)"
 	@echo "make format                  the format of the local app, build/txetex.fmt"
 	@echo "make serve                   the app on http://localhost:8000/beta/"
 	@echo "make bundle [BUNDLE=tt2026]  the bundle, its format and prefetch lists (bundles/build.py)"
@@ -19,11 +19,11 @@ help:
 ocaml:
 	$(MAKE) -C ocaml
 
-engine:
-	$(MAKE) -C engine
+driver:
+	$(MAKE) -C driver
 
 format:
-	$(MAKE) -C engine format
+	$(MAKE) -C driver format
 
 serve: ocaml
 	$(MAKE) -C app

@@ -1,7 +1,7 @@
 # xdvipdfmx
 
 The PDF export: the XDV of the engine to a PDF, as `xdvipdfmx` does after
-XeTeX. A program of its own (`build/engine/<profile>/xdvipdfmx.{js,wasm}`,
+XeTeX. A program of its own (`build/driver/<profile>/xdvipdfmx.{js,wasm}`,
 and `xdvipdfmx.exe` natively), not part of the engine: its `pdf_io` is the
 full one, while `src/dpx` is the engine's own, modified subset (images
 for the layout), and the two cannot be linked together.

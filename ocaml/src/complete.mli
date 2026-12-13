@@ -1,7 +1,7 @@
 (** Completion and definitions from the engine, as TeXpresso's editor modes
     (emacs/texpresso.el): the engine knows the control sequences defined at
     each place of the document, with the catcodes there, and where each was
-    defined (tex_query in engine/src/rmain.c, through worker). Used by
+    defined (tex_query in driver/src/rmain.c, through worker). Used by
     app_definitions (completion, F12), app_problems and app_views.
 
     The context and the result of a completion are those of CodeMirror

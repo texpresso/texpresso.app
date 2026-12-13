@@ -9,7 +9,7 @@ let on_drawn : (int -> unit) list ref = ref []
 let leading_dots = lazy (Js.re {|^(?:\.\/+)+|})
 
 (* The project file with this name, or one whose name differs only by case
-   (the engine falls back to it, see open_reader in engine/src/rmain.c) *)
+   (the engine falls back to it, see open_reader in driver/src/rmain.c) *)
 let project_file_nocase name =
   if has_file name then Some name
   else

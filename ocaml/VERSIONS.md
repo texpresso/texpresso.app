@@ -38,7 +38,7 @@ opened after the engine read it has no text for the version of its pages
 
 ## What the channels are
 
-The engine posts its outputs on channels (`engine/src/rmain.c`,
+The engine posts its outputs on channels (`driver/src/rmain.c`,
 `post_output`); each is appended to at its end, and truncated by a
 rollback (an empty write at the offset restored: `truncate_clock`, the
 buffered channels after `log_entry_backtrack`); a run starts them at 0.

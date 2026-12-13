@@ -36,7 +36,7 @@ let engine_names () = List.map fst (Config.engines ())
 
 (* The TeX log of the run shown (bytes) *)
 (* The outputs of the engine for the current run (enum output_channel in
-   engine/src/rmain.c: 2, SyncTeX in the former driver, is not read: the
+   driver/src/rmain.c: 2, SyncTeX in the former driver, is not read: the
    tags replace it) *)
 let newline = 10 and record_end = 0 (* records of the diagnostics, see diagnostics.ml *)
 let dvi = Output.create ()

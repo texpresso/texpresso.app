@@ -1,5 +1,5 @@
 (** The Emscripten modules of the engine (dxetex-bin-jspi.js and .wasm,
-    dluatex-bin-jspi for LuaTeX; engine/src/rmain.c) and of xdvipdfmx
+    dluatex-bin-jspi for LuaTeX; driver/src/rmain.c) and of xdvipdfmx
     (xdvipdfmx.js and .wasm), linked with JSPI: the engine runs
     synchronously, and its imports may answer with a promise, its stack
     suspended until it settles (the exports that may suspend return a
@@ -87,7 +87,7 @@ val null : ptr
 val is_null : ptr -> bool
 val ptr_add : ptr -> int -> ptr
 
-(** The functions an instance calls ([Module.host], see engine/src/rmain.c
+(** The functions an instance calls ([Module.host], see driver/src/rmain.c
     and lio.c). *)
 type host = {
   lookup : string -> string list -> answer;

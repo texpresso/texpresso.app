@@ -9,9 +9,9 @@ Structure of the repository:
   The submodule texpresso-engines: XeTeX and LuaTeX of TeX Live, with the
   patches that make them backtrackable and tag their output (built with
   commode).
-- [engine/](engine/)
+- [driver/](driver/)
   The driver of the engines in the app (`src/rmain.c`) and xdvipdfmx, with
-  native and wasm targets. See [engine/README.md](engine/README.md).
+  native and wasm targets. See [driver/README.md](driver/README.md).
 - [ocaml/](ocaml/)
   The app itself, in OCaml compiled to JavaScript (js_of_ocaml, Brr): the
   editor, the preview, the projects, sharing, sync. See
@@ -44,7 +44,7 @@ Structure of the repository:
   the browser on two versions of the app, their logs compared
   (`tests/ab/run.sh SCENARIO REV`, `tests/ab/all.sh`).
 - `build/` (not in git)
-  Everything made: the engine builds (`build/engine`), the format
+  Everything made: the engine builds (`build/driver`), the format
   of the local app (`build/txetex.fmt`), the working directories of the
   scripts (`build/deploy`, `build/prefetch`...). Removing it loses no
   source, only time.
@@ -52,7 +52,7 @@ Structure of the repository:
   Notable changes, mostly of the engine; deferred work and known
   problems.
 
-The top-level `Makefile` runs the usual tasks (`make help`): `make engine`,
+The top-level `Makefile` runs the usual tasks (`make help`): `make driver`,
 `make format`, `make serve`, `make bundle`, `make deploy CONF=...`.
 
 ## Initial setup
@@ -70,14 +70,14 @@ The top-level `Makefile` runs the usual tasks (`make help`): `make engine`,
    `libpng`.
 4. Build the engines:
    ``` sh
-   make engine        # or: make -C engine -j8
+   make driver        # or: make -C driver -j8
    ```
-   `engine/` is the driver of the app (`engine/doc/RETCON.md`), linked
+   `driver/` is the driver of the app (`driver/doc/RETCON.md`), linked
    with the libraries of the engines that `engines` makes (`make lib`
    there, in `engines/build/lib`; the first time takes a while: LuaTeX is
    fetched and built, and both engines for wasm), and xdvipdfmx, the PDF
-   export. The output is in `build/engine/retcon`
-   (`build/engine/default` links to it, and the app to its wasm files
+   export. The output is in `build/driver/retcon`
+   (`build/driver/default` links to it, and the app to its wasm files
    there): the wasm engines of the app, and the native ones, which make
    the formats and run the tests.
 5. Make the format (LaTeX preloaded), `build/txetex.fmt`:
@@ -184,7 +184,7 @@ The scripts, in `deploy/`:
   then its list `NAME/vREVISION.lst`, which says the folder of each file. `format` makes the
   format of each bundle when the engine changed, and uploads it under a
   name made from its hash. `app` copies the app and the wasm engine of
-  `ENGINE_BUILD` (default `build/engine/retcon`, the engine with the tags), writes a `config.js`
+  `ENGINE_BUILD` (default `build/driver/retcon`, the engine with the tags), writes a `config.js`
   with the bundles and the bucket's addresses, and deploys the Worker with
   wrangler. `check` fetches the app, the signalling WebSocket, and for
   each bundle its list, format and a file, and checks their headers.
@@ -227,7 +227,7 @@ a new bundle, with a new name (see
   `dxetex FORMAT input.tex VERSION...` replays the edits of the versions
   incrementally, and `RANDOM_WALK=n` checks that rolling back gives the
   same output (run `dxetex` for the details).
-- **Engine development tools**: see [engine/README.md](engine/README.md).
+- **Engine development tools**: see [driver/README.md](driver/README.md).
 
 ## License
 

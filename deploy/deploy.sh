@@ -70,8 +70,8 @@
 #   ZONE_ID         id of the zone of DATA_URL: setup then connects the
 #                   bucket to that domain (otherwise, do it in the dashboard)
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
-#   ENGINE_BUILD    the engine build to deploy (default: build/engine/retcon,
-#                   engine/Makefile)
+#   ENGINE_BUILD    the engine build to deploy (default: build/driver/retcon,
+#                   driver/Makefile)
 #   OUT             working directory (default: build/deploy)
 #   NO_MINIFY       set: app deploys the JavaScript as it is, not minified
 #                   (deploy/minify.mjs: the source maps of each version are
@@ -106,7 +106,7 @@
 # LuaTeX: LuaLaTeX is offered with the bundles that have it (lualatex.ini,
 # luaotfload.sty and luaotfload-main.lua: a bundle built with the Lua files),
 # when the engine build has the LuaTeX engine (dluatex-bin.*, dluatex-node.*:
-# LUATEX_native and LUATEX_wasm, engine/doc/RETCON.md). Its format and the
+# LUATEX_native and LUATEX_wasm, driver/doc/RETCON.md). Its format and the
 # caches of luaotfload are made by deploy/luatex-format.sh (with node), from
 # the bundle and app/manual.tex.
 
@@ -122,7 +122,7 @@ shift $((OPTIND - 1))
 DEPLOY=$(cd "$(dirname "$0")" && pwd)
 REPO=$(dirname "$DEPLOY")
 APP=$REPO/app
-ENGINE=$REPO/engine
+DRIVER=$REPO/driver
 
 CONF=$1; shift
 [ -f "$CONF" ] || { echo "$0: $CONF: no such file" >&2; exit 1; }
@@ -160,7 +160,7 @@ MAILBOX_URL=${MAILBOX_URL:-}
 MAILBOX_DRAINED=${MAILBOX_DRAINED:-}
 DROPBOX_APP_KEY=${DROPBOX_APP_KEY:-}
 RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
-ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/engine/retcon}
+ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/driver/retcon}
 OUT=${OUT:-$REPO/build/deploy}
 WRANGLER=${WRANGLER:-npx --yes wrangler@4}
 ZONE_ID=${ZONE_ID:-}
@@ -233,7 +233,7 @@ CACHE=$OUT/bucket-$(printf '%s' "$BUCKET" | tr -c 'A-Za-z0-9._-' _)
 mkdir -p "$CACHE" "$OUT/formats"
 say() { printf '\n== %s\n' "$*"; }
 
-# The engines built for ENGINE_BUILD (engine/Makefile), and the native engine
+# The engines built for ENGINE_BUILD (driver/Makefile), and the native engine
 # making the formats, the deployed engine's own
 FORMAT_ENGINE=$ENGINE_BUILD/dxetex-bin.exe
 
@@ -551,7 +551,7 @@ $name"
 build_engine() {
   [ -z "$BUILT" ] || return 0
   say "building the engines, if the sources changed"
-  make -C "$ENGINE" -j"$(nproc)" profile-retcon NO_NATIVE= NO_WASM=
+  make -C "$DRIVER" -j"$(nproc)" profile-retcon NO_NATIVE= NO_WASM=
   BUILT=1
 }
 
@@ -563,7 +563,7 @@ format() {
       [ -f "$BDIR/SHA256SUM" ] || { echo "$0: $BDIR: no bundle there (bundles/build.py $B)" >&2; exit 1; }
       say "format $B: making it from $BDIR"
       rm -f "$BFMT"
-      make -C "$ENGINE" "$BFMT" FORMAT="$BFMT" BUNDLE="$(realpath "$BDIR")" FORMAT_ENGINE="$FORMAT_ENGINE"
+      make -C "$DRIVER" "$BFMT" FORMAT="$BFMT" BUNDLE="$(realpath "$BDIR")" FORMAT_ENGINE="$FORMAT_ENGINE"
       format_key > "$BFMT.stamp"
     fi
     fmt=$(format_name)

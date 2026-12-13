@@ -12,7 +12,7 @@
    of the compartment.
 
    The same file in TeXpresso (src/engines/luatex) and in the app
-   (engine/src), included by their drivers. */
+   (driver/src), included by their drivers. */
 
 #include <math.h>
 #include <stdbool.h>
