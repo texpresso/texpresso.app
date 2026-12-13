@@ -108,7 +108,7 @@ $(RETCON_DIR)/luatex/rmain_native.o: src/rmain.c src/lio.c src/extractbb.c $(LUA
 	@mkdir -p $(dir $@)
 	$(CC_native) -std=gnu11 -O2 -g -DFORMAT_GENERATION $(LUATEX_FLAGS) -I$(LUATEX_native)/include -c -o $@ $<
 
-$(RETCON_DIR)/luatex/%_native.o: src/%.c
+$(RETCON_DIR)/luatex/%_native.o: src/%.c $(LUATEX_native)/include/retcon_clock.h
 	@mkdir -p $(dir $@)
 	$(CC_native) -std=gnu11 -O2 -g $(LUATEX_FLAGS) -I$(LUATEX_native)/include -c -o $@ $<
 
@@ -132,7 +132,7 @@ $(RETCON_DIR)/luatex/rmain_wasm.o: src/rmain.c src/lio.c src/extractbb.c $(LUATE
 	@mkdir -p $(dir $@)
 	$(CC_wasm) -std=gnu11 -O2 $(RETCON_WASM_FLAGS) $(LUATEX_FLAGS) -I$(LUATEX_wasm)/include -c -o $@ $<
 
-$(RETCON_DIR)/luatex/%_wasm.o: src/%.c
+$(RETCON_DIR)/luatex/%_wasm.o: src/%.c $(LUATEX_wasm)/include/retcon_clock.h
 	@mkdir -p $(dir $@)
 	$(CC_wasm) -std=gnu11 -O2 $(RETCON_WASM_FLAGS) $(LUATEX_FLAGS) -I$(LUATEX_wasm)/include -c -o $@ $<
 
