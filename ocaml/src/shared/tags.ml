@@ -497,7 +497,13 @@ let call_caret t pages stretches data line column =
           | { lo; hi; from = target; _ } :: rest ->
             (* (tags count bytes) *)
             let call = target - utf8_length chars from column in
+            (* the characters of the name typeset (\verb|\emph|): text, not
+               a call *)
+            let name = call + utf8_length chars from to_ in
+            let shown = List.exists (fun { glyphs; _ } ->
+                Array.exists (fun (g : glyph) -> g.tag >= call && g.tag < name) glyphs) pages in
             if call < lo || call >= hi then over_stretches rest
+            else if shown then None
             else
               let is_call c = c.tag = call in
               let rec over_pages = function
