@@ -22,7 +22,7 @@ Each step is skipped when its result is there:
      the directory of each file in TeX Live (a tectonic bundle has none:
      those of other bundles' .dirs, for the same names), which deploy.sh
      packs small files by
-  4. the format of the local app, by make -C engine: build/txetex.fmt for
+  4. the format of the local app, by make -C driver: build/txetex.fmt for
      its default bundle (app/config.js), build/txetex-NAME.fmt for the
      others; deploy/deploy.sh makes its own formats, one per bundle
   5. the prefetch lists (NAME.deps), by make-prefetch.py, with that format

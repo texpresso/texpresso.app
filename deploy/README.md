@@ -29,7 +29,8 @@ revision, and the one of new projects. Locally (`app/config.js`), it
 offers `tt2026`: `bundles/tt2026/`, `bundles/tt2026.lst`,
 `bundles/tt2026.deps` (files as they are) and the format
 `build/txetex.fmt`. `deploy.sh` writes a `config.js` with the
-addresses of the bucket.
+addresses of the bucket. `BUNDLES.md` describes what the bucket holds,
+file by file, and how the app reads it.
 
 ## Once: accounts and tools
 
@@ -134,7 +135,9 @@ first, each made by `bundles/build.py NAME` in `bundles/` (or in
   about 0.7 GB, not 1.7; a revision costs only the files it changes.
 - Compresses its own files into `build/deploy/NAME-vREV-br`. Files that
   brotli does not make smaller are kept as is. A whole bundle takes about
-  15–20 minutes.
+  15–20 minutes. With `COMPRESS=none`, for a host that cannot serve
+  stored brotli files, nothing is compressed (`NAME-vREV-none`), and the
+  files are served as they are.
 - Uploads them under `files/ID/` with rclone, with `Content-Encoding: br`
   on the compressed ones: one listing of the bucket says which files are
   missing or of another size, only those are uploaded, and a second

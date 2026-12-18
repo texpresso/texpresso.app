@@ -69,7 +69,7 @@ val fetch_retrying : ?hashed:bool -> ?delays:int list -> string -> fetched Fut.t
     appearance, from 0), the first then the differences. Pack N is N~h in
     the folder: its sha256 on a line (whatever the suffix), the lengths
     of its files on a line, then the files, in the order of their names
-    (bytes). *)
+    (bytes). The whole format: deploy/BUNDLES.md. *)
 type list = {
   folders : string Js.Strings.t;         (** name → address of its folder *)
   names : string array;                  (** in the order of the list *)

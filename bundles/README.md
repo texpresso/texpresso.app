@@ -28,7 +28,7 @@ The script checks the archive, extracts it, and makes in `bundles/`:
 
 - `NAME/`, the flat bundle, and `NAME.lst` its names
   (`bundles/make-bundle.py`): the same `SHA256SUM` each time;
-- the format of the local app (`make -C engine`): `build/txetex.fmt` for
+- the format of the local app (`make -C driver`): `build/txetex.fmt` for
   its default bundle, `build/txetex-NAME.fmt` for the others
   (`deploy/deploy.sh` makes its own, one per bundle);
 - `NAME.deps`, the prefetch lists, and `NAME.usage`, how many documents
@@ -40,7 +40,8 @@ The script checks the archive, extracts it, and makes in `bundles/`:
   local app (`NAME.packs/`, `NAME.packed.lst`: point `app/config.js` to
   it).
 
-The local app reads them there (`app/config.js`).
+The local app reads them there (`app/config.js`); `deploy/deploy.sh`
+uploads them in the format of `deploy/BUNDLES.md`.
 
 A bundle's name is that of its files in the app, in the bucket and in the
 projects using it. Once deployed, a bundle's revision does not change: a
