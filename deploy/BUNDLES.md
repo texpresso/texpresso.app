@@ -208,7 +208,9 @@ Compression is a matter of transport: everything above is the bytes a
 client gets after decoding. By default (`COMPRESS=br`), `deploy.sh`
 stores the files compressed with brotli (quality 11), to be served with
 `Content-Encoding: br`; a file brotli does not make smaller (images,
-archives, most fonts) is stored as it is, served without. The list, the
+archives, most fonts) is stored as it is, served without (with
+`HOST=files`, every file is stored compressed, so that one rule of the
+server serves them all). The list, the
 sums, the `deps` and the formats are always compressed then. With
 `COMPRESS=none`, everything is stored and served as it is: more bytes
 downloaded, but any host serving files will do.

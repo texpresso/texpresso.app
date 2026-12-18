@@ -16,7 +16,9 @@
 # the line (the list says ~h, see bundle-lists.py).
 #
 # COMPRESS=none: no file is compressed, all are copied as is (DST.br.lst
-# is empty), for a host that cannot serve stored brotli.
+# is empty), for a host that cannot serve stored brotli. COMPRESS=all:
+# every file is compressed, even when brotli does not make it smaller
+# (DST.raw.lst is empty), for a host serving all with Content-Encoding: br.
 #
 # FILES: a file naming, one per line, the files of SRC to compress, instead
 # of all (deploy.sh: those a bundle does not share with earlier ones).
@@ -53,6 +55,7 @@ for f; do
     fi
     case $COMPRESS:$f in
       none:*) mv -f "$d.src" "$d.tmp" ;;
+      all:*) brotli -q 11 -c "$d.src" > "$d.tmp"; rm -f "$d.src" ;;
       *.pdf|*.png|*.jpg|*.jpeg|*.gif|*.gz|*.bz2|*.xz|*.zip|*.br|*.woff|*.woff2)
         mv -f "$d.src" "$d.tmp" ;;
       *)
@@ -66,7 +69,11 @@ for f; do
   size=$(stat -L -c %s "$s") stored=$(stat -c %s "$d")
   # Compressed when smaller than what is served (with the hash line)
   served=$size; [ -z "$HASHED" ] || served=$((size + 65))
-  if [ "$stored" -lt "$served" ]; then echo "br $size $stored $n"; else echo "raw $size $stored $n"; fi
+  case $COMPRESS in
+    all) echo "br $size $stored $n" ;;
+    none) echo "raw $size $stored $n" ;;
+    *) if [ "$stored" -lt "$served" ]; then echo "br $size $stored $n"; else echo "raw $size $stored $n"; fi ;;
+  esac
 done
 '
 

@@ -1,8 +1,17 @@
 #!/bin/sh
-# Deploy texpresso on Cloudflare: the site (SITE_DIR) and the app as a Worker
-# serving static assets on one host (or each on its own host, by a Worker
-# of its own: SITE_URL), the bundles and their formats in an R2 bucket with
-# its own domain.
+# Deploy texpresso: the site (SITE_DIR) and the app on one host (or each on
+# its own host: SITE_URL), the bundles and their formats on a data host
+# (deploy/BUNDLES.md). HOST says where:
+#   cloudflare  (default) Workers serving static assets, with what runs on
+#               the server (signalling and mailbox of shared projects,
+#               feedback, crash reports); the data in an R2 bucket
+#               (deploy/host-cloudflare.sh)
+#   s3          the data in any S3-compatible bucket, the app copied where
+#               a CDN serves it (deploy/host-s3.sh)
+#   files       directories for a web server of your own, with a Caddyfile
+#               serving them (deploy/host-files.sh)
+# The app's own services are then those of other servers, if any
+# (SIGNALING_URL, MAILBOX_URL, FEEDBACK_URL, CRASHES_URL).
 #
 # Usage: deploy.sh [-y] [-n] CONF COMMAND...
 #   release everything after setup, checked first: prints the
@@ -10,7 +19,7 @@
 #           logins and the bundles, builds the engine, then runs bundle,
 #           format, app and check; it asks before starting (-y: do not
 #           ask, -n: stop after printing)
-#   setup   create the bucket and let the app read it (CORS)     once
+#   setup   create the data host and let the app read it (CORS) once
 #   bundle  compress and upload the bundles, with their lists    per new bundle
 #   format  make the formats when the engine or a bundle changed, upload
 #           them                                                 per change of the engine
@@ -19,9 +28,11 @@
 #   app     build the app and deploy it                           per change of the app
 #           (format and app build the engine first: nothing to do, and
 #           instant, when it is up to date)
-#   site    build the site alone and deploy it, when it has a Worker of
+#   site    build the site alone and deploy it, when it has a host of
 #           its own (SITE_URL): the app stays as it is      per change of the site
 #   check   fetch what a browser would and check the headers
+# BUILD_ONLY=1: app and site build what they would deploy, in OUT, and
+# stop there.
 #
 # CONF is a shell file setting (see deploy.conf.example), in which $CONF_DIR
 # is its directory:
@@ -57,7 +68,15 @@
 #                   relative to CONF's directory (default: app/news.json,
 #                   none); [{ "date": "YYYY-MM-DD", "text": "..." }, ...]
 #   DATA_URL        public address of the bucket, e.g. https://data.example.com
-#   BUCKET          name of the R2 bucket
+#   HOST            cloudflare (default), s3 or files: see above, and the
+#                   settings of each below
+#   SIGNALING_URL   the signalling service of shared projects (default: the
+#                   Worker's, signal/, with HOST=cloudflare); none: no
+#                   shared projects
+#   FEEDBACK_URL    where the feedback form posts (default: the Worker's,
+#                   feedback, with a database); none: no form
+#   CRASHES_URL     where crash reports go (default: the Worker's, crash,
+#                   with a database); none: no reports
 #   BUNDLES         the bundles the app offers (bundles/bundles.toml), oldest
 #                   first (default: tt2022 tt2026), each at the revision that
 #                   bundles.toml says. A bundle stores in the bucket only
@@ -67,24 +86,15 @@
 #   DEFAULT_BUNDLE  the bundle of new projects (default: the last of BUNDLES)
 #   BUNDLES_DIR     where the bundles are, as NAME/ and NAME.deps (default:
 #                   bundles/, see bundles/build.py)
-#   DATABASE_NAME   the D1 database of the site and the app, made beforehand
-#   DATABASE_ID     (wrangler d1 create NAME): the site's functions and the
-#                   feedback form find it as DB (tables: SITE_DIR/schema.sql,
-#                   app/cloudflare/schema.sql). Without, no feedback form
 #   MAILBOX_URL     the mailbox of shared projects (MAILBOX.md) on a server of
-#                   its own, e.g. https://vps.example.com/mailbox/ (default:
-#                   the Worker's, APP_URL/mailbox/, a Durable Object per
-#                   room). Set, new rooms are made there, and the Worker's
-#                   drains: it makes none, and its rooms are still used
-#                   until they expire, 7 days later
+#                   its own (deploy/mailboxd.py), e.g.
+#                   https://vps.example.com/mailbox/ (default: the Worker's,
+#                   APP_URL/mailbox/, a Durable Object per room, with
+#                   HOST=cloudflare; none otherwise). Set, new rooms are made
+#                   there, and the Worker's drains: it makes none, and its
+#                   rooms are still used until they expire, 7 days later
 #   MAILBOX_DRAINED set, once these 7 days are over: the app no longer
 #                   looks for rooms in the Worker's mailbox
-#   WORKER_NAME     name of the Worker (default texpresso)
-#   ZONE            Cloudflare zone of the app (default: the last two labels
-#                   of its host name)
-#   ZONE_ID         id of the zone of DATA_URL: setup then connects the
-#                   bucket to that domain (otherwise, do it in the dashboard)
-#   RCLONE_REMOTE   rclone remote of R2 (default r2)
 #   ENGINE_BUILD    the engine build to deploy (default: build/driver/retcon,
 #                   driver/Makefile)
 #   OUT             working directory (default: build/deploy)
@@ -94,36 +104,48 @@
 #                   reports: node deploy/minify.mjs -stack OUT/maps/VERSION)
 #   ESBUILD         how to run esbuild, for the minification (default:
 #                   npx --yes esbuild@0.28.2)
-#   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
 #   COMPRESS        br (default): the files of the bucket are stored
 #                   compressed with brotli when that makes them smaller,
 #                   to be served with Content-Encoding: br, as they are;
 #                   none: stored and served as they are (more bytes, for a
-#                   host that cannot serve them so). The app reads either
-#                   (deploy/BUNDLES.md). Changed for a bucket that has
+#                   host that cannot serve them so). With HOST=files, br
+#                   compresses every file, served with one rule. The app
+#                   reads either (deploy/BUNDLES.md). Changed for a bucket that has
 #                   bundles: RECHECK=1 uploads their files again
 #   RECHECK         set: bundle compares again every file of the bundles
 #                   with their compressed copy and with the bucket, instead
 #                   of trusting the lists there (minutes per bundle)
 #
-# Bucket layout, all immutable, for the revision REV of the bundle NAME
-# (ID: NAME/vREV, e.g. tt2026/v1):
-#   files/ID/FILE~h   the files of ID that no bundle before it has (same
-#                     name, same contents), each with its sha256 on a first
-#                     line (~h)
-#   ID.lst            the names of the files of ID, under @FOLDER lines: the
-#                     folder of files/ holding them, then its packs, if
-#                     any ('@packs/ID' and a line per pack, see
-#                     bundles/make-packs.py). Uploaded once its files and
-#                     packs are, and never changed
-#   files/packs/ID/N~h  the packs of ID: the files most documents read, and
-#                     the small ones, a download for several
-#   ID.sums           the sha256 of the files of ID: for the bundles after
-#                     it (see bundle-lists.py)
-#   ID-HASH.deps      what to download together, named by contents
-#   ID-HASH.fmt       the formats, named by their contents
-#   ID-HASH.luatex.fmt          the LuaTeX formats, and the caches of
-#   ID-HASH.luatex-cache        luaotfload made with them (ustar; no .tar)
+# With HOST=cloudflare:
+#   BUCKET          name of the R2 bucket
+#   RCLONE_REMOTE   rclone remote of R2 (default r2)
+#   DATABASE_NAME   the D1 database of the site and the app, made beforehand
+#   DATABASE_ID     (wrangler d1 create NAME): the site's functions and the
+#                   feedback form find it as DB (tables: SITE_DIR/schema.sql,
+#                   app/cloudflare/schema.sql). Without, no feedback form
+#   WORKER_NAME     name of the Worker (default texpresso)
+#   ZONE            Cloudflare zone of the app (default: the last two labels
+#                   of its host name)
+#   ZONE_ID         id of the zone of DATA_URL: setup then connects the
+#                   bucket to that domain (otherwise, do it in the dashboard)
+#   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
+# With HOST=s3:
+#   BUCKET          name of the bucket
+#   RCLONE_REMOTE   rclone remote of the storage
+#   APP_DEST        where the app goes, with the site on its host: an rclone
+#                   destination (remote:bucket/path, a directory...)
+#   SITE_DEST       where the site goes, on a host of its own (SITE_URL)
+# With HOST=files:
+#   DATA_DEST       where the data goes: a directory, or an rclone
+#                   destination (sftp:host:/srv/data)
+#   APP_DEST        where the app goes, with the site on its host
+#   SITE_DEST       where the site goes, on a host of its own (SITE_URL)
+#   DATA_ROOT, APP_ROOT, SITE_ROOT  these directories on the server, for
+#                   the Caddyfile (default: the path of the destination)
+#
+# The data host, all immutable: deploy/BUNDLES.md. The list of a revision
+# is uploaded last, once its files and packs are there, and never
+# changed.
 #
 # LuaTeX: LuaLaTeX is offered with the bundles that have it (lualatex.ini,
 # luaotfload.sty and luaotfload-main.lua: a bundle built with the Lua files),
@@ -152,7 +174,7 @@ CONF=$1; shift
 CONF_DIR=$(cd "$(dirname "$CONF")" && pwd)
 . "$CONF_DIR/$(basename "$CONF")"
 
-: "${APP_URL:?APP_URL is not set}" "${DATA_URL:?DATA_URL is not set}" "${BUCKET:?BUCKET is not set}"
+: "${APP_URL:?APP_URL is not set}" "${DATA_URL:?DATA_URL is not set}"
 # Settings of the layout before bundles had names
 for old in BUNDLE_VERSION BUNDLE_DIR BUNDLE_HASHED FORMAT DEPS; do
   if eval "[ -n \"\${$old+set}\" ]"; then
@@ -170,10 +192,8 @@ done
 BUNDLES=${BUNDLES:-"tt2022 tt2026"}
 DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
 BUNDLES_DIR=${BUNDLES_DIR:-$REPO/bundles}
-WORKER_NAME=${WORKER_NAME:-texpresso}
 COMPRESS=${COMPRESS:-br}
 case $COMPRESS in br|none) ;; *) echo "$0: COMPRESS=$COMPRESS: br or none" >&2; exit 1 ;; esac
-export COMPRESS
 # (relative to the configuration's directory)
 in_conf_dir() { case $1 in /*) echo "$1" ;; *) echo "$CONF_DIR/$1" ;; esac; }
 if [ -n "${SITE_DIR:-}" ]; then SITE=$(in_conf_dir "$SITE_DIR"); else SITE=$REPO/deploy/site; fi
@@ -183,8 +203,6 @@ SITE_APP_LINK=${SITE_APP_LINK%/}
 if [ -n "${NEWS:-}" ]; then NEWS=$(in_conf_dir "$NEWS"); else NEWS=$APP/news.json; fi
 SITE_URL=${SITE_URL:-}
 MOVED_FROM=${MOVED_FROM:-}
-DATABASE_NAME=${DATABASE_NAME:-}
-DATABASE_ID=${DATABASE_ID:-}
 MAILBOX_URL=${MAILBOX_URL:-}
 MAILBOX_DRAINED=${MAILBOX_DRAINED:-}
 CHANNEL=${CHANNEL:-}
@@ -194,11 +212,8 @@ DEBUG=${DEBUG:-}
 # reads \ escapes: doubled)
 js_text() { printf '%s' "$1" | sed -e 's/\\/\\\\\\\\/g' -e "s/'/\\\\\\\\'/g"; }
 DROPBOX_APP_KEY=${DROPBOX_APP_KEY:-}
-RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
 ENGINE_BUILD=${ENGINE_BUILD:-$REPO/build/driver/retcon}
 OUT=${OUT:-$REPO/build/deploy}
-WRANGLER=${WRANGLER:-npx --yes wrangler@4}
-ZONE_ID=${ZONE_ID:-}
 
 # https://example.com/tex/ → origin https://example.com, host example.com, path tex
 APP_URL=${APP_URL%/}/
@@ -242,7 +257,6 @@ else
   [ "$SITE_URL" = "$SITE_ORIGIN/" ] || die "SITE_URL $SITE_URL: the site is at the root of its host"
   [ "$SITE_ORIGIN" != "$ORIGIN" ] || die "SITE_URL $SITE_URL: the site and the app on the same host: put the app in a folder of it"
   SITE_HOST=${SITE_ORIGIN#*://}
-  SITE_WORKER_NAME=${SITE_WORKER_NAME:-$WORKER_NAME-site}
   if [ -n "$MOVED_FROM" ]; then
     MOVED_PATH=${MOVED_FROM#/}; MOVED_PATH=${MOVED_PATH%/}
     case $MOVED_PATH in ''|*[!A-Za-z0-9._/-]*) die "MOVED_FROM $MOVED_FROM: a folder of the site, e.g. /beta/" ;; esac
@@ -252,21 +266,56 @@ fi
 if [ -n "$SPLIT" ]; then SITE_OUT=$OUT/site; else SITE_OUT=$OUT/app; fi
 [ -n "$NO_SITE" ] || [ -d "$SITE/public" ] || die "SITE_DIR: $SITE has no public/"
 [ -f "$NEWS" ] || die "NEWS: no $NEWS"
-if [ -n "$DATABASE_NAME$DATABASE_ID" ] && { [ -z "$DATABASE_NAME" ] || [ -z "$DATABASE_ID" ]; }; then
-  die "set both DATABASE_NAME and DATABASE_ID, or neither"
-fi
+
+# The host: its settings, where the data goes (REMOTE, an rclone
+# destination), and what runs on its server (HOST_SIGNALING...: addresses
+# relative to the app's, empty for none). Each host-NAME.sh defines:
+#   host_settings      the defaults and checks of its settings
+#   host_describe      them, for release
+#   host_preflight     its tools and logins, for release (bad, warn)
+#   host_notes         what release says of the hosts
+#   host_setup         the data host, once (setup)
+#   host_build_site    what the site needs besides its assets, on a host of
+#                      its own (in SITE_OUT)
+#   host_publish_site  the site deployed, on a host of its own
+#   host_build_app     what the app needs besides its assets (in OUT/app)
+#   host_publish_app   the app deployed, with the site on its host, or on
+#                      its own (SPLIT)
+#   host_cached URL    whether DATA_URL caches the file URL, for check (ok, ko)
+HOST=${HOST:-cloudflare}
+case $HOST in cloudflare|s3|files) ;; *) die "HOST=$HOST: cloudflare, s3 or files" ;; esac
+. "$DEPLOY/host-$HOST.sh"
+host_settings
+[ "$HOST" = cloudflare ] || [ ! -d "$SITE/functions" ] || [ -n "$NO_SITE" ] ||
+  die "$SITE/functions: the functions of the site run on Cloudflare only (HOST=cloudflare)"
+# What config.js says of them (JavaScript values): the settings, else
+# what the host serves, else none
+js_url() { case $1 in ''|none) echo null ;; *) echo "'$1'" ;; esac; }
+SIGNALING=$(js_url "${SIGNALING_URL:-$HOST_SIGNALING}")
+FEEDBACK=$(js_url "${FEEDBACK_URL:-$HOST_FEEDBACK}")
+CRASHES=$(js_url "${CRASHES_URL:-$HOST_CRASHES}")
+MAILBOX=$(js_url "${MAILBOX_URL:-$HOST_MAILBOX}")
+# (the host's mailbox, after a move to MAILBOX_URL: its rooms are still
+# read and written until they expire)
+DRAINING='[]'
+[ -z "$MAILBOX_URL" ] || [ -z "$HOST_MAILBOX" ] || [ -n "$MAILBOX_DRAINED" ] || DRAINING="[ '$HOST_MAILBOX' ]"
+# How the files are stored (compress-bundle.sh): br, compressed when that
+# makes them smaller; all, every one compressed, for a host serving them
+# all with Content-Encoding: br (HOST_ENCODES_ALL); none
+STORE=$COMPRESS
+[ "$COMPRESS" = none ] || [ -z "${HOST_ENCODES_ALL:-}" ] || STORE=all
+# An address of config.js as the browser resolves it
+resolved() { case $1 in *://*) echo "$1" ;; *) echo "$APP_URL$1" ;; esac; }
 
 # The version of the app, shown with the feedback it sends
 VERSION=$(git -C "$REPO" describe --always --dirty 2>/dev/null || echo "no git")
-ZONE=${ZONE:-$(printf '%s\n' "${APP_HOST%:*}" | awk -F. '{ print (NF > 1 ? $(NF-1) "." : "") $NF }')}
 
-REMOTE=$RCLONE_REMOTE:$BUCKET
 IMMUTABLE='Cache-Control: public, max-age=31536000, immutable'
 # Uploads use --s3-no-check-bucket: setup creates the bucket, and a token
 # for objects only may not create buckets, which rclone otherwise tries
 
 # What this bucket holds: its lists and sums, which do not change
-CACHE=$OUT/bucket-$(printf '%s' "$BUCKET" | tr -c 'A-Za-z0-9._-' _)
+CACHE=$OUT/bucket-$(printf '%s' "${BUCKET:-$REMOTE}" | tr -c 'A-Za-z0-9._-' _)
 mkdir -p "$CACHE" "$OUT/formats"
 say() { printf '\n== %s\n' "$*"; }
 
@@ -290,7 +339,7 @@ use() {
   R=$(toml revision); R=${R:-1}
   case $R in ''|*[!0-9]*|0*) echo "$0: bundles.toml: revision '$R' of $B: a number from 1" >&2; exit 1 ;; esac
   ID=$B/v$R
-  BFMT=$OUT/formats/$B-v$R.fmt BR=$OUT/$B-v$R-$COMPRESS BLIST=$CACHE/$ID.lst BPACKS=$OUT/$B-v$R.packs
+  BFMT=$OUT/formats/$B-v$R.fmt BR=$OUT/$B-v$R-$STORE BLIST=$CACHE/$ID.lst BPACKS=$OUT/$B-v$R.packs
   LDIR=$OUT/formats/$B-v$R-luatex
   LFMT=$LDIR/texpresso.fmt LTAR=$LDIR/luatex-cache.tar
   mkdir -p "$CACHE/$B"
@@ -422,42 +471,18 @@ format_fresh() {
 }
 
 setup() {
-  say "bucket $BUCKET"
-  $WRANGLER r2 bucket info "$BUCKET" > /dev/null 2>&1 || $WRANGLER r2 bucket create "$BUCKET"
+  host_setup
+}
 
-  # Any origin may read it: its files are public and immutable, and
-  # besides the app (its deployments, a local copy) the VS Code extension
-  # reads them from its webview, whose origin is vscode-webview://ID (an
-  # ID per installation) or https://HASH.vscode-cdn.net (vscode.dev),
-  # which no list of origins can name. One answer for all ('*', not the
-  # origin echoed) is also one copy in the data host's cache.
-  say "CORS: any origin may read the bucket"
-  cat > "$OUT/cors.json" <<EOF
-{ "rules": [ { "allowed": { "origins": ["*"], "methods": ["GET", "HEAD"] },
-               "maxAgeSeconds": 86400 } ] }
-EOF
-  $WRANGLER r2 bucket cors set "$BUCKET" --file "$OUT/cors.json" --force
-
-  data_host=${DATA_URL#*://}; data_host=${data_host%%/*}
-  if [ -n "$ZONE_ID" ]; then
-    say "domain $data_host"
-    $WRANGLER r2 bucket domain list "$BUCKET" 2>/dev/null | grep -qF "$data_host" ||
-      $WRANGLER r2 bucket domain add "$BUCKET" --domain "$data_host" --zone-id "$ZONE_ID" --force
-  else
-    echo "ZONE_ID not set: connect $data_host to the bucket in the dashboard (R2 > $BUCKET > Settings > Custom Domains)"
-  fi
-
-  say "rclone remote $RCLONE_REMOTE"
-  if ! rclone lsf "$REMOTE" --max-depth 1 > /dev/null; then
-    echo "$0: rclone cannot read $REMOTE: check the remote $RCLONE_REMOTE in ${RCLONE_CONFIG:-the rclone configuration}" >&2
-    exit 1
-  fi
-  echo "ok"
-  cat <<EOF
-
-Left to do in the dashboard, once (see deploy/README.md):
-  a cache rule making $data_host eligible for cache
-EOF
+# A built tree (the app's or the site's assets) copied to an rclone
+# destination: changed files replaced, none removed (pages open still
+# load the files of their version); its _headers and _redirects, for the
+# server, left out. index.html last, once what it loads is there
+publish_tree() {
+  say "copying $1 to $2"
+  rclone copy "$1" "$2" --exclude /_headers --exclude /_redirects --exclude index.html \
+    --transfers 16 --s3-no-check-bucket
+  rclone copy "$1" "$2" --include index.html --s3-no-check-bucket
 }
 
 # The bundles in order: each one's list says where its files are, among
@@ -512,7 +537,7 @@ bundle_one() {
   else
     say "bundle $ID: compressing $(wc -l < "$OUT/$B.own") files of $BDIR"
     rm -f "$BR.done"
-    FILES=$OUT/$B.own HASHED=1 "$DEPLOY/compress-bundle.sh" "$BDIR" "$BR"
+    FILES=$OUT/$B.own HASHED=1 COMPRESS=$STORE "$DEPLOY/compress-bundle.sh" "$BDIR" "$BR"
     echo "$key" > "$BR.done"
   fi
 
@@ -559,10 +584,10 @@ packs() {
   python3 "$REPO/bundles/make-packs.py" packs "$BDIR" "$OUT/$B-v$R.lst" "$BPACKS" "packs/$ID" > "$OUT/$B.packs.section"
   (cd "$BPACKS" && ls) > "$OUT/$B.packs.own"
   say "bundle $ID: compressing $(wc -l < "$OUT/$B.packs.own") packs"
-  FILES=$OUT/$B.packs.own "$DEPLOY/compress-bundle.sh" "$BPACKS" "$BPACKS-$COMPRESS"
+  FILES=$OUT/$B.packs.own COMPRESS=$STORE "$DEPLOY/compress-bundle.sh" "$BPACKS" "$BPACKS-$STORE"
   say "bundle $ID: uploading its packs to $REMOTE/files/packs/$ID"
   status=0
-  BUNDLE="$BPACKS-$COMPRESS" "$DEPLOY/upload-bundle.sh" "$REMOTE/files/packs/$ID" "$DATA_URL/files/packs/$ID" "$ORIGIN" || status=$?
+  BUNDLE="$BPACKS-$STORE" "$DEPLOY/upload-bundle.sh" "$REMOTE/files/packs/$ID" "$DATA_URL/files/packs/$ID" "$ORIGIN" || status=$?
   case $status in
     0|3) ;;
     *) exit "$status" ;;
@@ -654,31 +679,6 @@ format_luatex() {
   done
 }
 
-# The Pages Functions of the site, as site.js for the Worker: functions/A/B.js
-# serves /A/B, functions/A/index.js /A
-site_functions() {
-  echo "// The Pages Functions of the site (deploy.sh)"
-  routes= i=0
-  for f in $(cd "$SITE/functions" && find . -name '*.js' | sort); do
-    f=${f#./}
-    case $f in
-      *'['*|*_middleware.js) echo "$0: $SITE/functions/$f: only plain paths are served (no [param], no middleware)" >&2; return 1 ;;
-    esac
-    path=/${f%.js}; path=${path%/index}
-    echo "import * as f$i from './functions/$f';"
-    routes="$routes    '${path:-/}': f$i,
-"
-    i=$((i + 1))
-  done
-  printf 'export const SITE_ROUTES = {\n%s};\n' "$routes"
-}
-
-# The D1 database as a binding of wrangler.jsonc (empty without one)
-database_binding() {
-  [ -z "$DATABASE_ID" ] || printf '\n  "d1_databases": [ { "binding": "DB", "database_name": "%s", "database_id": "%s" } ],' \
-    "$DATABASE_NAME" "$DATABASE_ID"
-}
-
 # The site in $SITE_OUT/assets: in the app's (app adds its headers then),
 # or for a Worker of its own (SPLIT), with its headers, functions and
 # wrangler.jsonc
@@ -701,22 +701,7 @@ build_site() {
   [ -n "$SPLIT" ] || return 0
 
   [ ! -f "$SITE/public/_headers" ] || sed -e "s|$SITE_APP_LINK|$ORIGIN|g" "$SITE/public/_headers" > "$site/_headers"
-  cp "$APP/cloudflare/site-worker.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$SITE_OUT/"
-  if [ -d "$SITE/functions" ]; then
-    site_functions > "$SITE_OUT/site.js" || exit 1
-  fi
-  cat > "$SITE_OUT/wrangler.jsonc" <<EOF
-{
-  "name": "$SITE_WORKER_NAME",
-  "main": "site-worker.js",
-  "compatibility_date": "2026-10-01",
-  "workers_dev": false,
-  "assets": { "directory": "assets", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },$(database_binding)
-  "routes": [
-    { "pattern": "$SITE_HOST", "custom_domain": true }
-  ]
-}
-EOF
+  host_build_site
   echo "site: $(find "$site" -type f | wc -l) files, $(du -sh "$site" | cut -f1)"
 }
 
@@ -728,12 +713,7 @@ site() {
   rm -rf "${SITE_OUT:?}"
   build_site
   [ -z "${BUILD_ONLY:-}" ] || return 0
-  if [ -n "$DATABASE_ID" ] && [ -f "$SITE/schema.sql" ]; then
-    say "database $DATABASE_NAME: the tables of the site"
-    (cd "$SITE_OUT" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$SITE/schema.sql")
-  fi
-  say "deploying $SITE_WORKER_NAME: the site on $SITE_ORIGIN/${MOVED_PATH:+, the page of the former address on /$MOVED_PATH/}"
-  (cd "$SITE_OUT" && $WRANGLER deploy)
+  host_publish_site
   DONE="${DONE}site    deployed on $SITE_ORIGIN/
 "
 }
@@ -805,6 +785,7 @@ EOF
     /^    bundles: \{/ { skip = 1; while ((getline line < bundles) > 0) print line; next }
     skip { if (/^    \},/) skip = 0; next }
     /^    defaultBundle: / { printf "    defaultBundle: \x27%s\x27,\n", fallback; next }
+    /^    signaling: / { set("signaling", signaling); next }
     /^    feedback: / { set("feedback", feedback); next }
     /^    crashes: / { set("crashes", crashes); next }
     /^    mailbox: / { set("mailbox", mailbox); next }
@@ -814,14 +795,13 @@ EOF
     /^    channel: / { set("channel", channel); next }
     /^    debug: / { set("debug", debug); next }
     /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
-    { print }' feedback="$([ -n "$DATABASE_ID" ] && echo "'feedback'" || echo null)" \
-      crashes="$([ -n "$DATABASE_ID" ] && echo "'crash'" || echo null)" version="$VERSION" \
-      mailbox="'${MAILBOX_URL:-mailbox/}'" \
+    { print }' signaling="$SIGNALING" feedback="$FEEDBACK" crashes="$CRASHES" version="$VERSION" \
+      mailbox="$MAILBOX" \
       dropbox="$([ -n "$DROPBOX_APP_KEY" ] && echo "{ appKey: '$DROPBOX_APP_KEY' }" || echo null)" \
       moved="$([ -n "$MOVED_PATH" ] && [ -z "$NO_SITE" ] && echo "'$SITE_ORIGIN'" || echo null)" \
       channel="$([ -n "$CHANNEL" ] && echo "{ label: '$(js_text "$CHANNEL")', title: '$(js_text "$CHANNEL_TITLE")' }" || echo null)" \
       debug="$([ -n "$DEBUG" ] && echo true || echo false)" \
-      draining="$(if [ -n "$MAILBOX_URL" ] && [ -z "$MAILBOX_DRAINED" ]; then echo "[ 'mailbox/' ]"; else echo '[]'; fi)" \
+      draining="$DRAINING" \
     "$APP/config.js" > "$dir/config.js"
 
   # The JavaScript minified, its maps kept out of the deployment
@@ -909,63 +889,13 @@ EOF
     page_rules >> "$site/_headers"
   fi
 
-  # Runs for addresses that are not assets (nor redirects): signalling,
-  # feedback and the site's functions (with the site, if on its own host)
-  cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/crashes.js" \
-    "$APP/cloudflare/mailbox.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$OUT/app/"
-  # (the site's functions: with the app's Worker when the site is on its host)
-  if [ -d "$SITE/functions" ] && [ -z "$NO_SITE" ] && [ -z "$SPLIT" ]; then
-    site_functions > "$OUT/app/site.js" || exit 1
-  fi
-  vars=
-  [ -z "$MAILBOX_URL" ] || vars=', "MAILBOX_DRAIN": "1"'
-  database=$(database_binding)
-  cat > "$OUT/app/wrangler.jsonc" <<EOF
-{
-  "name": "$WORKER_NAME",
-  "main": "worker.js",
-  "compatibility_date": "2026-10-01",
-  "workers_dev": false,
-  "assets": { "directory": "assets", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
-  "vars": { "APP_PATH": "$APP_PATH"$vars },$database
-  "durable_objects": { "bindings": [ { "name": "ROOMS", "class_name": "Room" },
-                                    { "name": "MAILBOX", "class_name": "MailboxRoom" } ] },
-  "migrations": [ { "tag": "v1", "new_sqlite_classes": [ "Room" ] },
-                  { "tag": "v2", "new_sqlite_classes": [ "MailboxRoom" ] } ],
-  "routes": [
-    { "pattern": "$APP_HOST", "custom_domain": true }
-  ]
-}
-EOF
+  host_build_app
   echo "$(find "$OUT/app/assets" -type f | wc -l) files, $(du -sh "$OUT/app/assets" | cut -f1)"
   lua=$(for name in $BUNDLES; do use "$name"; ! use_luatex || printf '%s ' "$B"; done)
   echo "LuaLaTeX with: ${lua:-no bundle}"
   [ -z "${BUILD_ONLY:-}" ] || return 0
 
-  if [ -n "$DATABASE_ID" ]; then
-    say "database $DATABASE_NAME: the tables of the site and the app"
-    for schema in "$SITE/schema.sql" "$APP/cloudflare/schema.sql"; do
-      # The schemas only create what is missing: no need to confirm
-      [ ! -f "$schema" ] || (cd "$OUT/app" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$schema")
-    done
-    # ... and the columns added since, to tables made before them
-    WRANGLER=$WRANGLER OUT=$OUT "$REPO/deploy/db.sh" "$CONF_DIR/$(basename "$CONF")" migrate
-  fi
-
-  if [ -n "$NO_SITE" ]; then
-    say "deploying $WORKER_NAME: the app on $APP_URL, no site${MOVED_PATH:+, /$MOVED_PATH/ redirected to it}"
-    (cd "$OUT/app" && $WRANGLER deploy)
-  elif [ -z "$SPLIT" ]; then
-    say "deploying $WORKER_NAME: the site on $ORIGIN/, the app on $APP_URL"
-    (cd "$OUT/app" && $WRANGLER deploy)
-  else
-    # The app first: the site's host may be the app's custom domain still
-    # (before the app had a host of its own), which the site's Worker takes
-    say "deploying $WORKER_NAME: the app on $APP_URL"
-    (cd "$OUT/app" && $WRANGLER deploy)
-    say "deploying $SITE_WORKER_NAME: the site on $SITE_ORIGIN/${MOVED_PATH:+, the page of the former address on /$MOVED_PATH/}"
-    (cd "$SITE_OUT" && $WRANGLER deploy)
-  fi
+  host_publish_app
   DONE="${DONE}app     deployed on $APP_URL ($VERSION), bundles $BUNDLES, default $DEFAULT_BUNDLE; $([ -n "$NO_SITE" ] && echo "no site" || echo "site on $SITE_ORIGIN/")
 "
 }
@@ -997,30 +927,39 @@ check() {
     ko "config.js: the default bundle is not $DEFAULT_BUNDLE: deploy app again"
   # Signalling for shared projects: a WebSocket handshake (HTTP/1.1, as
   # browsers do)
-  code=$(curl -s --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "${APP_URL}signal/deploy-check")
-  [ "$code" = 101 ] && ok "signal/: WebSocket accepted" || ko "signal/: HTTP $code, expected 101 (WebSocket)"
+  printf '%s\n' "$config" | grep -q "^    signaling: $SIGNALING," && ok "config.js: signaling $SIGNALING" ||
+    ko "config.js: signaling is not $SIGNALING: deploy app again"
+  if [ "$SIGNALING" != null ]; then
+    signal=$(resolved "${SIGNALING_URL:-$HOST_SIGNALING}"); signal=${signal%/}/
+    code=$(curl -s --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+      -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "${signal}deploy-check")
+    [ "$code" = 101 ] && ok "$signal: WebSocket accepted" || ko "$signal: HTTP $code, expected 101 (WebSocket)"
+  fi
   # A policy of the site would stop the app
   [ -z "$(printf '%s\n' "$h" | header content-security-policy)" ] && ok "no Content-Security-Policy on the app" ||
     ko "the app is served with a Content-Security-Policy: check _headers"
   # Feedback: an empty message is refused once the database is reached
   # (nothing saved)
-  if [ -n "$DATABASE_ID" ]; then
-    r=$(curl -s -X POST -H 'Content-Type: application/json' -H "Origin: $ORIGIN" --data '{}' "${APP_URL}feedback")
+  printf '%s\n' "$config" | grep -q "^    feedback: $FEEDBACK," && ok "config.js: feedback $FEEDBACK" ||
+    ko "config.js: feedback is not $FEEDBACK: deploy app again"
+  if [ "$FEEDBACK" != null ]; then
+    url=$(resolved "${FEEDBACK_URL:-$HOST_FEEDBACK}")
+    r=$(curl -s -X POST -H 'Content-Type: application/json' -H "Origin: $ORIGIN" --data '{}' "$url")
     case $r in
-      *'Write a message first'*) ok "feedback: the Worker reads the database" ;;
-      *) ko "feedback: '$r', expected the refusal of an empty message" ;;
+      *'Write a message first'*) ok "feedback: $url reads its database" ;;
+      *) ko "feedback: '$r' from $url, expected the refusal of an empty message" ;;
     esac
-    printf '%s\n' "$config" | grep -q "^    feedback: 'feedback'," && ok "config.js: feedback form on" ||
-      ko "config.js: no feedback form: deploy app again"
-    # Crash reports: an empty one is refused (nothing saved)
-    r=$(curl -s -X POST -H 'Content-Type: application/json' -H "Origin: $ORIGIN" --data '{}' "${APP_URL}crash")
+  fi
+  # Crash reports: an empty one is refused (nothing saved)
+  printf '%s\n' "$config" | grep -q "^    crashes: $CRASHES," && ok "config.js: crashes $CRASHES" ||
+    ko "config.js: crashes is not $CRASHES: deploy app again"
+  if [ "$CRASHES" != null ]; then
+    url=$(resolved "${CRASHES_URL:-$HOST_CRASHES}")
+    r=$(curl -s -X POST -H 'Content-Type: application/json' -H "Origin: $ORIGIN" --data '{}' "$url")
     case $r in
-      *'Not a crash report'*) ok "crash: the Worker takes crash reports" ;;
-      *) ko "crash: '$r', expected the refusal of an empty report" ;;
+      *'Not a crash report'*) ok "crash: $url takes crash reports" ;;
+      *) ko "crash: '$r' from $url, expected the refusal of an empty report" ;;
     esac
-    printf '%s\n' "$config" | grep -q "^    crashes: 'crash'," && ok "config.js: crash reports on" ||
-      ko "config.js: no crash reports: deploy app again"
   fi
   if [ -n "$DROPBOX_APP_KEY" ]; then
     printf '%s\n' "$config" | grep -q "^    dropbox: { appKey: '$DROPBOX_APP_KEY' }," && ok "config.js: Dropbox sync on" ||
@@ -1029,9 +968,10 @@ check() {
     [ "$code" = 200 ] && ok "dropbox.html, the login's way back" || ko "dropbox.html: HTTP $code"
   fi
   # The mailbox: a room nobody made is not there (nothing saved); and the
-  # Worker's, draining
-  mailboxes=${MAILBOX_URL:-${APP_URL}mailbox/}
-  [ -z "$MAILBOX_URL" ] || [ -n "$MAILBOX_DRAINED" ] || mailboxes="$mailboxes ${APP_URL}mailbox/"
+  # host's, draining
+  mailboxes=
+  [ "$MAILBOX" = null ] || mailboxes=$(resolved "${MAILBOX_URL:-$HOST_MAILBOX}")
+  [ "$DRAINING" = '[]' ] || mailboxes="$mailboxes $(resolved "$HOST_MAILBOX")"
   for mailbox in $mailboxes; do
     r=$(curl -s -H "Origin: $ORIGIN" -H 'Authorization: Bearer deploy-check-not-a-token' "${mailbox}deploy-check")
     case $r in
@@ -1039,12 +979,12 @@ check() {
       *) ko "mailbox: '$r' from $mailbox, expected 'No such room'" ;;
     esac
   done
-  printf '%s\n' "$config" | grep -q "^    mailbox: '${MAILBOX_URL:-mailbox/}'," && ok "config.js: mailbox ${MAILBOX_URL:-${APP_URL}mailbox/}" ||
-    ko "config.js: not the mailbox ${MAILBOX_URL:-${APP_URL}mailbox/}: deploy app again"
-  if [ -n "$MAILBOX_URL" ] && [ -z "$MAILBOX_DRAINED" ]; then
-    printf '%s\n' "$config" | grep -q "^    mailboxDraining: \[ 'mailbox/' \]," &&
-      ok "config.js: the Worker's mailbox drains (set MAILBOX_DRAINED 7 days after the move)" ||
-      ko "config.js: the Worker's mailbox is not draining: deploy app again"
+  printf '%s\n' "$config" | grep -q "^    mailbox: $MAILBOX," && ok "config.js: mailbox $MAILBOX" ||
+    ko "config.js: mailbox is not $MAILBOX: deploy app again"
+  if [ "$DRAINING" != '[]' ]; then
+    printf '%s\n' "$config" | grep -qF "    mailboxDraining: $DRAINING," &&
+      ok "config.js: the host's mailbox drains (set MAILBOX_DRAINED 7 days after the move)" ||
+      ko "config.js: the host's mailbox is not draining: deploy app again"
   fi
   if [ -n "$SPLIT" ]; then
     # The frame the page of the former address brings the projects with
@@ -1185,13 +1125,7 @@ check() {
         ko "files/packs/$ID/0~h: not its sha256 on its first line"
       rm -f "$body"
     fi
-    # Right after it is filled, the cache may not answer yet: try a few times
-    for i in 1 2 3 4 5; do
-      c=$(get -H 'Accept-Encoding: br' "$file" | header cf-cache-status)
-      [ "$c" != HIT ] || break
-      sleep 1
-    done
-    [ "$c" = HIT ] && ok "bundle files are cached" || ko "$file: cf-cache-status '${c:-none}' on 5 more requests: add the cache rule"
+    host_cached "$file"
   done
   [ $fail = 0 ] && say "all good: $APP_URL" || say "some checks failed"
   return $fail
@@ -1207,19 +1141,19 @@ release() {
   say "configuration ($CONF)"
   cat <<EOF
   APP_URL         $APP_URL
-  SITE_URL        $(if [ -n "$NO_SITE" ]; then echo "none (no site)"; else echo "${SITE_URL:-(the app's host: $ORIGIN/)}${SPLIT:+, Worker $SITE_WORKER_NAME}"; fi)
+  SITE_URL        $(if [ -n "$NO_SITE" ]; then echo "none (no site)"; else echo "${SITE_URL:-(the app's host: $ORIGIN/)}${SPLIT:+, a host of its own}"; fi)
   MOVED_FROM      ${MOVED_FROM:-(none)}
+  HOST            $HOST
   DATA_URL        $DATA_URL
-  BUCKET          $BUCKET (rclone: $REMOTE)
+$(host_describe)
+  COMPRESS        $COMPRESS
+  shared projects signaling $SIGNALING, mailbox $MAILBOX${MAILBOX_URL:+, draining $DRAINING}
+  feedback        $FEEDBACK, crash reports $CRASHES
   BUNDLES         $BUNDLES
   DEFAULT_BUNDLE  $DEFAULT_BUNDLE
   BUNDLES_DIR     $BUNDLES_DIR
-  DATABASE_NAME   ${DATABASE_NAME:-(none: no feedback form)}${DATABASE_ID:+ ($DATABASE_ID)}
-  WORKER_NAME     $WORKER_NAME (zone $ZONE)
-  ZONE_ID         ${ZONE_ID:-(not set)}
   ENGINE_BUILD    $ENGINE_BUILD
   OUT             $OUT
-  WRANGLER        $WRANGLER
   build           make -C driver profile-retcon NO_NATIVE= NO_WASM=; make -C ocaml
 EOF
 
@@ -1246,13 +1180,7 @@ EOF
   for t in make dune emcc pkg-config rclone brotli curl rsync sha256sum awk python3 node tar; do
     command -v "$t" > /dev/null 2>&1 || bad "$t not found"
   done
-  set -- $WRANGLER
-  command -v "$1" > /dev/null 2>&1 || bad "$1 not found (WRANGLER=$WRANGLER)"
-  if who=$($WRANGLER whoami 2>&1) && ! printf '%s\n' "$who" | grep -qi 'not authenticated'; then
-    echo "  ok   wrangler: $(printf '%s\n' "$who" | grep -oiE '[^ ]+@[^ ]+|account[^|]*' | head -1)"
-  else
-    bad "wrangler is not logged in: $WRANGLER login"
-  fi
+  host_preflight
   if root=$(rclone lsf "$REMOTE" --max-depth 1 2> /dev/null); then
     echo "  ok   rclone reads $REMOTE"
     list_top
@@ -1263,13 +1191,9 @@ EOF
       echo "       once it is deployed, they can be deleted (deploy/README.md)"
     fi
   else
-    bad "rclone cannot read $REMOTE: run setup first, or check the remote $RCLONE_REMOTE"
+    bad "rclone cannot read $REMOTE: run setup first, or check the rclone configuration"
   fi
 
-  if [ -n "$DATABASE_NAME" ]; then
-    $WRANGLER d1 info "$DATABASE_NAME" > /dev/null 2>&1 && echo "  ok   database $DATABASE_NAME" ||
-      bad "database $DATABASE_NAME not found: $WRANGLER d1 create $DATABASE_NAME"
-  fi
   if [ -n "$NO_SITE" ]; then
     say "no site, the app on $APP_URL"
     [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/ redirected to the app"
@@ -1278,16 +1202,7 @@ EOF
     echo "  public/: $(find "$SITE/public" -type f | wc -l) files; functions: $(cd "$SITE" && find functions -name '*.js' 2>/dev/null | tr '\n' ' ')"
     [ ! -f "$SITE/public/_redirects" ] || echo "  redirects: $(grep -vc '^\s*\(#\|$\)' "$SITE/public/_redirects") ($SITE/public/_redirects)"
   fi
-  if [ -n "$NO_SITE" ]; then
-    echo "  The Worker serves all of $APP_HOST"
-  elif [ -z "$SPLIT" ]; then
-    echo "  The Worker serves all of $APP_HOST: a custom domain of another project (Pages) must be removed first (deploy/README.md)"
-  else
-    echo "  $WORKER_NAME serves all of $APP_HOST, $SITE_WORKER_NAME all of $SITE_HOST: if $SITE_HOST is the custom domain"
-    echo "  of another Worker (the app's, before it had a host of its own), wrangler asks to move it: yes (deploy/README.md)"
-    [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/: the page bringing the projects of each browser to $APP_URL (deploy/moved.html)"
-    echo "  setup again, if the bucket does not let any origin read it yet (CORS)"
-  fi
+  host_notes
 
   case " $BUNDLES " in *" $DEFAULT_BUNDLE "*) ;; *) bad "DEFAULT_BUNDLE $DEFAULT_BUNDLE is not one of BUNDLES" ;; esac
   for name in $BUNDLES; do

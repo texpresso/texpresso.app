@@ -1,6 +1,12 @@
-# Deploying texpresso on Cloudflare
+# Deploying texpresso
 
-The site (`SITE_DIR`, by default `deploy/site/`, a page leading to the
+`deploy.sh` deploys on Cloudflare (`HOST=cloudflare`, the default, what
+this page describes), on any S3-compatible storage behind a CDN
+(`HOST=s3`) or in directories served by a web server of your own
+(`HOST=files`): see "Other hosts". What the data host holds, and how
+the app reads it, is in `BUNDLES.md`.
+
+On Cloudflare, the site (`SITE_DIR`, by default `deploy/site/`, a page leading to the
 app) and the app (`app/`, in a folder of the site) are
 static files, served by a Cloudflare Worker. The TeX bundles (about
 157,000 files, 3.7 GB each) and their formats are too many and too big for
@@ -365,6 +371,86 @@ app (e.g. test), and `DEBUG=1` shows details for debugging there.
 
 The bucket lets any origin read it, so a test deployment needs nothing
 more for it.
+
+## Other hosts
+
+The app and the site are static files, and the data host serves
+immutable files (`BUNDLES.md`): any host serving files will do, with a
+few headers. What only the Worker provides is what runs on the server:
+signalling and the mailbox of shared projects, the feedback form, the
+crash reports, the site's functions. Elsewhere, each comes from a server
+of its own, given by its address, or the app goes without:
+
+- `SIGNALING_URL`: the signalling of shared projects (the protocol of
+  `app/cloudflare/worker.js`). Without, the app has no shared projects:
+  no Share button, and a link to a shared project opens it alone.
+- `MAILBOX_URL`: their mailbox, e.g. `deploy/mailboxd.py` (`MAILBOX.md`).
+- `FEEDBACK_URL`, `CRASHES_URL`: the feedback form and the crash
+  reports (the API of `app/cloudflare/feedback.js` and `crashes.js`, as
+  `app/server.py` has locally). Without, no form, no reports.
+- The site's `functions/`: Cloudflare only; `deploy.sh` refuses a site
+  with functions elsewhere.
+
+`setup`, `bundle`, `format` and `app` work as above, the data going
+through rclone; `check` checks what is served the same way (but not the
+cache).
+
+### On S3-compatible storage (`HOST=s3`)
+
+    HOST=s3
+    RCLONE_REMOTE=s3                 # an rclone remote of the storage
+    BUCKET=texpresso-data
+    DATA_URL=https://data.example.com
+    APP_URL=https://example.com/tex/
+    APP_DEST=s3:texpresso-www        # the root of the app's host
+
+Each data file is stored with the headers it is to be served with
+(`Content-Encoding`, `Content-Type`, `Cache-Control`), which S3 and the
+CDNs in front of it serve. `setup` creates the bucket and writes its CORS
+rule (any origin, GET and HEAD) for you to set (it prints the `aws`
+command). The app and the site are copied to `APP_DEST` (`SITE_DEST` for
+the site on a host of its own): their `_headers` and `_redirects` (in
+`OUT/app/assets`) are for the CDN to apply. What matters there: no
+`Content-Security-Policy` of the site on the app's folder, and
+`application/wasm` for `.wasm` files (rclone sets it).
+
+### In directories of your own (`HOST=files`)
+
+    HOST=files
+    DATA_URL=https://data.example.com
+    APP_URL=https://example.com/tex/
+    DATA_DEST=/srv/texpresso/data    # or sftp:server:/srv/texpresso/data
+    APP_DEST=/srv/texpresso/www      # the root of the app's host
+
+The data host is a host of its own. Every data file there is stored
+compressed (`COMPRESS=br`, the default), even those brotli does not make
+smaller, so that one rule serves them: `Content-Encoding: br` on every
+file. With `COMPRESS=none`, they are stored as they are, for a server
+that cannot add that header.
+
+`app` writes `OUT/Caddyfile`, which serves the hosts as the app expects
+(`deploy/caddyfile.py`): the app's (and the site's) headers and redirects
+from their `_headers` and `_redirects`, and the data host. With
+directories of another path on the server than `DATA_DEST` says (an
+rclone destination), `DATA_ROOT` and `APP_ROOT` give theirs. Caddy gets
+the certificates itself:
+
+    caddy run --config build/deploy/Caddyfile
+
+Another server needs the same. The data host, with nginx:
+
+    server {
+        server_name data.example.com;
+        root /srv/texpresso/data;
+        gzip off;                                  # served as stored
+        add_header Access-Control-Allow-Origin * always;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Content-Encoding br;            # not with COMPRESS=none
+    }
+
+and for the app, at least `application/wasm` for `.wasm` files (in
+nginx's `mime.types`) and no `Content-Security-Policy` of the site on its
+folder.
 
 ## Installing and offline
 

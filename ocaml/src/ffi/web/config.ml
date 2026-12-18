@@ -18,7 +18,7 @@ let engines () =
 let engine_title name = Jv.to_option text (Jv.call (get "ENGINES") "get" [| Jv.of_jstr name |])
 let default_engine () = Jv.to_jstr (get "DEFAULT_ENGINE")
 
-let signaling_url () = text (get "SIGNALING_URL")
+let signaling_url () = truthy_text (get "SIGNALING_URL")
 let ice_servers () = Webrtc.Ice_servers.of_jv (get "ICE_SERVERS")
 let mailbox_urls () = let urls = get "MAILBOX_URLS" in if Jv.is_undefined urls then [] else List.map text (array_from urls)
 let feedback_url () = truthy_text (get "FEEDBACK_URL")

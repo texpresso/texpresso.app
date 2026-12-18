@@ -3,6 +3,10 @@
 #   deploy/deploy.sh my.conf release
 # A test deployment next to it: test.conf.example
 
+# Where: cloudflare (the default, as below), s3 or files (deploy/README.md,
+# "Other hosts", and the top of deploy.sh for their settings)
+#HOST=cloudflare
+
 # Address of the app, in a folder of the host of the site (site/)
 APP_URL=https://example.com/beta/
 # Or on a host of its own, the site on another (a Worker each), and the
@@ -24,6 +28,12 @@ BUCKET=texpresso-data
 # The D1 database of the site's functions and of the feedback form (as DB)
 #DATABASE_NAME=texpresso
 #DATABASE_ID=<id printed by wrangler d1 create>
+
+# What runs on a server, besides the Worker's (or instead, with another
+# HOST): none for nothing
+#SIGNALING_URL=https://signal.example.com/
+#FEEDBACK_URL=https://vps.example.com/feedback
+#CRASHES_URL=https://vps.example.com/crash
 
 # The mailbox of shared projects (MAILBOX.md): by default the Worker's (a
 # Durable Object per room). On a server of its own (mailboxd.py): new

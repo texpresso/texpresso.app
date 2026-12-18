@@ -28,8 +28,9 @@ val default_engine : unit -> Jstr.t
 
 (** {1 Services} *)
 
-val signaling_url : unit -> Jstr.t
-(** SIGNALING_URL, as text. *)
+val signaling_url : unit -> Jstr.t option
+(** SIGNALING_URL, as text; [None] when the deployment has no shared
+    projects. *)
 
 val ice_servers : unit -> Webrtc.Ice_servers.t
 (** ICE_SERVERS *)

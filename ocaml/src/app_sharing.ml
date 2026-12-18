@@ -93,6 +93,11 @@ let offer_keep peers =
   peers_before := peers
 
 let start_shared ?(seed = false) () : unit Fut.or_error =
+  match Config.signaling_url () with
+  | None ->
+    notify_error (v "This copy of TeXpresso has no shared projects: the project is edited here alone.");
+    ok ()
+  | Some signaling ->
   peers_before := 0;
   keep_declined := false;
   let project = project () in
@@ -105,7 +110,7 @@ let start_shared ?(seed = false) () : unit Fut.or_error =
           && (match Js_map.find_opt state_texts path, shared () with
               | Some text, Some sh -> (match Collab.text sh path with Some t -> t == text | None -> false)
               | _ -> false))
-      ~signaling:(Config.signaling_url ()) ~ice_servers:(Config.ice_servers ())
+      ~signaling ~ice_servers:(Config.ice_servers ())
       ~on_peers:(fun count -> offer_keep count; render_share ())
       ~mailbox:(Config.mailbox_urls ())
       ~on_kept:(fun state ->
@@ -264,6 +269,8 @@ let setup () =
               (Fut_result.guard (fun () -> Collab.stop_keeping sh))));
   Dom.on' (el "keep-yes") Ev.click (fun _ -> ignore (keep_changes ()));
   Dom.on' (el "keep-no") Ev.click (fun _ -> keep_declined := true; set_hidden "keep-offer" true);
+  (* (no signaling: no shared projects) *)
+  El.set_prop El.Prop.hidden (Option.is_none (Config.signaling_url ())) (el "share");
   Dom.on' (el "share") Ev.click (fun _ -> open_share_dialog ());
   let dialog = share_dialog () in
   Dom.on' dialog Ev.close (fun _ ->

@@ -36,7 +36,8 @@ const config = {
     },
     defaultBundle: 'tt2026',
     // Shared projects: where peers find each other (a WebSocket service, see
-    // cloudflare/worker.js), and how they connect through NATs
+    // cloudflare/worker.js), null for no shared projects; and how they
+    // connect through NATs
     signaling: 'signal/',
     iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }],
     // Where the feedback form sends its messages (POST, see
@@ -90,7 +91,7 @@ export const DEFAULT_BUNDLE = config.defaultBundle;
 // name → title; LuaLaTeX with the bundles that have its format
 export const ENGINES = new Map([['xetex', 'XeLaTeX'], ['luatex', 'LuaLaTeX']]);
 export const DEFAULT_ENGINE = 'xetex';
-export const SIGNALING_URL = resolve(config.signaling.replace(/\/*$/, '/')).replace(/^http/, 'ws');
+export const SIGNALING_URL = config.signaling ? resolve(config.signaling.replace(/\/*$/, '/')).replace(/^http/, 'ws') : null;
 export const ICE_SERVERS = config.iceServers;
 export const FEEDBACK_URL = config.feedback ? resolve(config.feedback) : null;
 export const CRASH_URL = config.crashes ? resolve(config.crashes) : null;
