@@ -15,6 +15,9 @@
 # line (64 hex digits, \n), and is named FILE~h; the app checks and removes
 # the line (the list says ~h, see bundle-lists.py).
 #
+# COMPRESS=none: no file is compressed, all are copied as is (DST.br.lst
+# is empty), for a host that cannot serve stored brotli.
+#
 # FILES: a file naming, one per line, the files of SRC to compress, instead
 # of all (deploy.sh: those a bundle does not share with earlier ones).
 #
@@ -28,7 +31,7 @@ set -eu
 SRC=${1:-bundle}
 DST=${2:-bundle-br}
 JOBS=$(nproc)
-export HASHED=${HASHED:-}
+export HASHED=${HASHED:-} COMPRESS=${COMPRESS:-br}
 
 [ -d "$SRC" ] || { echo "$0: $SRC: not a directory" >&2; exit 1; }
 mkdir -p "$DST"
@@ -48,7 +51,8 @@ for f; do
     else
       cp -L "$s" "$d.src"
     fi
-    case $f in
+    case $COMPRESS:$f in
+      none:*) mv -f "$d.src" "$d.tmp" ;;
       *.pdf|*.png|*.jpg|*.jpeg|*.gif|*.gz|*.bz2|*.xz|*.zip|*.br|*.woff|*.woff2)
         mv -f "$d.src" "$d.tmp" ;;
       *)

@@ -95,6 +95,13 @@
 #   ESBUILD         how to run esbuild, for the minification (default:
 #                   npx --yes esbuild@0.28.2)
 #   WRANGLER        how to run wrangler (default: npx --yes wrangler@4)
+#   COMPRESS        br (default): the files of the bucket are stored
+#                   compressed with brotli when that makes them smaller,
+#                   to be served with Content-Encoding: br, as they are;
+#                   none: stored and served as they are (more bytes, for a
+#                   host that cannot serve them so). The app reads either
+#                   (deploy/BUNDLES.md). Changed for a bucket that has
+#                   bundles: RECHECK=1 uploads their files again
 #   RECHECK         set: bundle compares again every file of the bundles
 #                   with their compressed copy and with the bucket, instead
 #                   of trusting the lists there (minutes per bundle)
@@ -164,6 +171,9 @@ BUNDLES=${BUNDLES:-"tt2022 tt2026"}
 DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
 BUNDLES_DIR=${BUNDLES_DIR:-$REPO/bundles}
 WORKER_NAME=${WORKER_NAME:-texpresso}
+COMPRESS=${COMPRESS:-br}
+case $COMPRESS in br|none) ;; *) echo "$0: COMPRESS=$COMPRESS: br or none" >&2; exit 1 ;; esac
+export COMPRESS
 # (relative to the configuration's directory)
 in_conf_dir() { case $1 in /*) echo "$1" ;; *) echo "$CONF_DIR/$1" ;; esac; }
 if [ -n "${SITE_DIR:-}" ]; then SITE=$(in_conf_dir "$SITE_DIR"); else SITE=$REPO/deploy/site; fi
@@ -280,7 +290,7 @@ use() {
   R=$(toml revision); R=${R:-1}
   case $R in ''|*[!0-9]*|0*) echo "$0: bundles.toml: revision '$R' of $B: a number from 1" >&2; exit 1 ;; esac
   ID=$B/v$R
-  BFMT=$OUT/formats/$B-v$R.fmt BR=$OUT/$B-v$R-br BLIST=$CACHE/$ID.lst BPACKS=$OUT/$B-v$R.packs
+  BFMT=$OUT/formats/$B-v$R.fmt BR=$OUT/$B-v$R-$COMPRESS BLIST=$CACHE/$ID.lst BPACKS=$OUT/$B-v$R.packs
   LDIR=$OUT/formats/$B-v$R-luatex
   LFMT=$LDIR/texpresso.fmt LTAR=$LDIR/luatex-cache.tar
   mkdir -p "$CACHE/$B"
@@ -300,8 +310,13 @@ fetch() {
   brotli -dc < "$2.tmp" > "$2" 2>/dev/null || mv -f "$2.tmp" "$2"
   rm -f "$2.tmp"
 }
-# A compressed file into the bucket
+# A file into the bucket, compressed unless COMPRESS=none
 put() {
+  if [ "$COMPRESS" = none ]; then
+    rclone copyto "$1" "$REMOTE/$2" --s3-no-check-bucket \
+      --header-upload "Content-Type: $3" --header-upload "$IMMUTABLE"
+    return
+  fi
   brotli -q 11 -f -o "$OUT/put.br" "$1"
   rclone copyto "$OUT/put.br" "$REMOTE/$2" --s3-no-check-bucket \
     --header-upload 'Content-Encoding: br' --header-upload "Content-Type: $3" \
@@ -544,10 +559,10 @@ packs() {
   python3 "$REPO/bundles/make-packs.py" packs "$BDIR" "$OUT/$B-v$R.lst" "$BPACKS" "packs/$ID" > "$OUT/$B.packs.section"
   (cd "$BPACKS" && ls) > "$OUT/$B.packs.own"
   say "bundle $ID: compressing $(wc -l < "$OUT/$B.packs.own") packs"
-  FILES=$OUT/$B.packs.own "$DEPLOY/compress-bundle.sh" "$BPACKS" "$BPACKS-br"
+  FILES=$OUT/$B.packs.own "$DEPLOY/compress-bundle.sh" "$BPACKS" "$BPACKS-$COMPRESS"
   say "bundle $ID: uploading its packs to $REMOTE/files/packs/$ID"
   status=0
-  BUNDLE="$BPACKS-br" "$DEPLOY/upload-bundle.sh" "$REMOTE/files/packs/$ID" "$DATA_URL/files/packs/$ID" "$ORIGIN" || status=$?
+  BUNDLE="$BPACKS-$COMPRESS" "$DEPLOY/upload-bundle.sh" "$REMOTE/files/packs/$ID" "$DATA_URL/files/packs/$ID" "$ORIGIN" || status=$?
   case $status in
     0|3) ;;
     *) exit "$status" ;;
@@ -1089,7 +1104,8 @@ check() {
     fi
   fi
 
-  # data URL [SHA256]: brotli-encoded, readable by the app, cached
+  # data URL [SHA256]: brotli-encoded (unless COMPRESS=none), readable by
+  # the app, cached
   data() {
     h=$(get -H 'Accept-Encoding: br' -H "Origin: $ORIGIN" "$1")
     name=${1#"$DATA_URL"/}
@@ -1098,7 +1114,7 @@ check() {
     a=$(printf '%s\n' "$h" | header access-control-allow-origin)
     c=$(printf '%s\n' "$h" | header cf-cache-status)
     before=$fail fail=0
-    [ "$e" = br ] || ko "$name: Content-Encoding '$e', expected br"
+    [ "$COMPRESS" = none ] || [ "$e" = br ] || ko "$name: Content-Encoding '$e', expected br"
     if [ "$a" != '*' ]; then
       ko "$name: Access-Control-Allow-Origin '$a', expected *"
       # The bucket allows it, but the edge cached its answer to this origin
