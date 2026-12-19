@@ -269,6 +269,7 @@ let page_html ~view ~src ~data =
 
 (* The engine a document asks for: "% !TEX program = lualatex" (or
    TS-program) in its first 20 lines, as in the app (app_engine.ml) *)
+let magic_lines = 20
 let magic_engine text =
   let lower = String.lowercase_ascii in
   let space c = c = ' ' || c = '\t' in
@@ -294,7 +295,7 @@ let magic_engine text =
             let k = skip (j + 7) in
             if k < n && line.[k] = '=' then Some (lower (word (skip (k + 1)))) else None in
   let lines = String.split_on_char '\n' (Jstr.to_string text) in
-  List.find_map program (List.filteri (fun i _ -> i < 20) lines)
+  List.find_map program (List.filteri (fun i _ -> i < magic_lines) lines)
 
 (* The engine of a Start command ("lualatex", "xelatex"), for the pages
    shown, over the one the document asks for; None: the document's *)
@@ -302,13 +303,27 @@ let forced : string option ref = ref None
 
 (* XeLaTeX unless asked for LuaLaTeX, with a bundle that has it *)
 let engine_of (bundle : A.bundle) doc =
-  match (match !forced with Some e -> Some e | None -> magic_engine (A.text doc)) with
+  (* (its first lines only: the magic comments are there) *)
+  match (match !forced with Some e -> Some e | None -> magic_engine (A.text_to doc { line = magic_lines; character = 0 })) with
   | Some ("lualatex" | "luatex") when bundle.luatex -> "luatex", None
   | Some ("lualatex" | "luatex") -> "xetex", Some "LuaLaTeX is not available with the bundle of the extension: XeLaTeX"
   | _ -> "xetex", None
 
 let panel : A.panel option ref = ref None
-let post m = Option.iter (fun p -> A.post p (P.encode_to_view m)) !panel
+(* The paths of the files the view has as the texts of VS Code (the edits
+   of these are sent as patches, the others in full) *)
+let as_text : (string, unit) Hashtbl.t = Hashtbl.create 16
+let post m =
+  let mark = List.iter (fun (path, f) ->
+      match f with
+      | P.Text _ -> Hashtbl.replace as_text (Jstr.to_string path) ()
+      | P.Bytes _ -> Hashtbl.remove as_text (Jstr.to_string path)) in
+  (match m with
+   | P.Init { files; _ } -> Hashtbl.reset as_text; mark files
+   | P.Files put -> mark put
+   | P.Provided { file = Some f; _ } -> mark [ f ]
+   | _ -> ());
+  Option.iter (fun p -> A.post p (P.encode_to_view m)) !panel
 
 (* The editor of a file of the folder last used: the active one (none
    while the pages have the focus), else the last one seen, if still
@@ -332,7 +347,7 @@ let editor_state folder =
        let anchor, head = A.selection ed in
        let a, b = if before head anchor then head, anchor else anchor, head in
        Some { P.selection = { path; anchor = of_vscode doc anchor; head = of_vscode doc head };
-              offset = A.utf8_length (A.text_to doc head);
+              offset = -1 (* (the view has the bytes: vscode_view.ml) *);
               selected = A.text_in doc { start = a; stop = b }; read_only = false }
      | None -> None)
   | None -> None
@@ -968,23 +983,23 @@ let show_pages ?engine context (bundle : A.bundle) =
         let cursor_timer = ref None in
         let editor_changed () =
           Option.iter A.clear_timeout !cursor_timer;
-          cursor_timer := Some (A.set_timeout 50 send_editor) in
+          cursor_timer := Some (A.set_timeout 0 send_editor) in
         last_editor := Some editor;
         let on_selection = A.on_selection (fun ed -> if in_folder folder ed then last_editor := Some ed; editor_changed ()) in
         let on_active = A.on_active_editor (fun _ -> editor_changed ()) in
-        (* The texts as they are edited *)
-        let timer = ref None and changed = ref [] in
-        let on_change = A.on_change (fun d ->
+        (* The texts as they are edited: the changes at once (the engine
+           holds those that come in bursts, worker.ml) *)
+        let on_change = A.on_change (fun d changes ->
             match !panel, path_of folder (A.uri d) with
-            | Some _, Some path ->
-              changed := (path, d) :: List.filter (fun (q, _) -> not (Jstr.equal q path)) !changed;
-              Option.iter A.clear_timeout !timer;
-              timer := Some (A.set_timeout 50 (fun () ->
-                  if A.same_document d doc then choose ();
-                  let put = List.map (fun (path, d) -> path, P.Text (A.text d)) !changed in
-                  changed := [];
-                  outline_sent ();
-                  post (P.Files put)))
+            | Some _, Some path when changes <> [] ->
+              if A.same_document d doc
+              && List.exists (fun (c : A.change) -> c.range.start.line <= magic_lines) changes then choose ();
+              outline_sent ();
+              if Hashtbl.mem as_text (Jstr.to_string path) then
+                post (P.Patch { path; changes = List.map (fun ({ range = { start; stop }; text } : A.change) ->
+                    { P.start_line = start.line; start_unit = start.character; stop_line = stop.line;
+                      stop_unit = stop.character; text }) changes })
+              else post (P.Files [ path, P.Text (A.text d) ])
             | _ -> ()) in
         A.on_dispose p (fun () -> List.iter A.dispose [ on_selection; on_active; on_change ])
 

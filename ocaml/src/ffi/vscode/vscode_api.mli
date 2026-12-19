@@ -87,7 +87,13 @@ val write_file : uri -> string -> unit
 val insert : uri -> (position * string) list -> bool Fut.t
 (** Texts inserted in a document, as an edit of the workspace *)
 
-val on_change : (document -> unit) -> disposable
+type change = { range : range; text : Jstr.t }
+(** A change of a document: the range replaced (in the text before the
+    changes of its event), the text put there *)
+
+val on_change : (document -> change list -> unit) -> disposable
+(** The changes of an event: they do not overlap, in no given order *)
+
 val on_selection : (editor -> unit) -> disposable
 val on_active_editor : (editor option -> unit) -> disposable
 

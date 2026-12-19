@@ -101,7 +101,11 @@ let insert uri edits =
   List.iter (fun (p, text) -> ignore (call edit "insert" [| uri; position_js p; str text |])) edits;
   Fut.map (function Ok b -> Jv.to_bool b | Error _ -> false) (await (call workspace "applyEdit" [| edit |]))
 let listen target name f = call target name [| Jv.callback ~arity:1 (fun e -> f e; Jv.undefined) |]
-let on_change f = listen workspace "onDidChangeTextDocument" (fun e -> f (Jv.get e "document"))
+type change = { range : range; text : Jstr.t }
+let on_change f = listen workspace "onDidChangeTextDocument" (fun e ->
+    f (Jv.get e "document")
+      (Jv.to_list (fun c -> { range = range_of (Jv.get c "range"); text = Jv.to_jstr (Jv.get c "text") })
+         (Jv.get e "contentChanges")))
 let on_selection f = listen window "onDidChangeTextEditorSelection" (fun e -> f (Jv.get e "textEditor"))
 let on_active_editor f = listen window "onDidChangeActiveTextEditor" (fun e -> f (Jv.to_option Fun.id e))
 (* The changes of the files below a folder (outside the workspace too, from

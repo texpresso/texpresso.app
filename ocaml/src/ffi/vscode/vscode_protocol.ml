@@ -22,6 +22,11 @@ type editor = { selection : selection; offset : int; selected : Jstr.t; read_onl
 (* A file of the folder: the text of a document, or the contents of another *)
 type file = Text of Jstr.t | Bytes of Brr.Tarray.uint8
 
+(* A change of the text of a document, as VS Code has it: the range
+   replaced, in the text before the changes of its edit (lines from 0,
+   columns in UTF-16 units), the text put there *)
+type change = { start_line : int; start_unit : int; stop_line : int; stop_unit : int; text : Jstr.t }
+
 (* A frame of the stack of a glyph (Tags.stack): its kind (text, the glyph
    itself; macro, a call it was made in; input, a place reading the file of
    the calls), its file (of the folder, as the engine has it, or of the
@@ -57,6 +62,9 @@ type to_view =
   (* app: the address of media/app/ in the webview; bundle: that of the
      engine (as the BUNDLES of config.js, JSON); engine: xetex or luatex *)
   | Files of (Jstr.t * file) list (* the files changed *)
+  | Patch of { path : Jstr.t; changes : change list }
+  (* an edit of a text sent before: its changes, not overlapping, in no
+     given order *)
   | Editor of editor option (* None: no file of the folder shown *)
   | Count_cache (* (tests) how many files are kept: told as a status *)
   | Provided of { id : int; file : (Jstr.t * file) option } (* the answer to Need *)
@@ -162,6 +170,10 @@ let encode_to_view = function
   | Init i -> obj [| "type", str "init"; "main", jstr i.main; "files", files_js i.files; "app", jstr i.app;
                      "bundle", i.bundle; "engine", str i.engine |]
   | Files put -> obj [| "type", str "files"; "put", files_js put |]
+  | Patch { path; changes } ->
+    obj [| "type", str "patch"; "path", jstr path;
+           "changes", list (fun c -> Jv.of_array Fun.id [| int c.start_line; int c.start_unit; int c.stop_line;
+                                                            int c.stop_unit; jstr c.text |]) changes |]
   | Editor None -> obj [| "type", str "editor" |]
   | Editor (Some e) ->
     obj [| "type", str "editor"; "selection", selection_js e.selection; "offset", int e.offset;
@@ -180,6 +192,12 @@ let decode_to_view m =
     Some (Init { main = get_jstr m "main"; files = files_of (Jv.get m "files"); app = get_jstr m "app";
                  bundle = Jv.get m "bundle"; engine = get_str m "engine" })
   | "files" -> Some (Files (files_of (Jv.get m "put")))
+  | "patch" ->
+    let n c i = Jv.to_int (Jv.Jarray.get c i) in
+    Some (Patch { path = get_jstr m "path";
+                  changes = to_list (fun c -> { start_line = n c 0; start_unit = n c 1; stop_line = n c 2;
+                                                stop_unit = n c 3; text = Jv.to_jstr (Jv.Jarray.get c 4) })
+                      m "changes" })
   | "editor" ->
     Some (Editor (Option.map (fun s ->
         { selection = selection_of s; offset = get_int m "offset"; selected = get_jstr m "selected";

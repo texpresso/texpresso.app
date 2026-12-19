@@ -17,7 +17,15 @@ let status text = W.tell (P.Status text)
 
 (* The files: path → a text (string) or contents (Uint8Array) *)
 let files : P.file Js.Strings.t = Js.Strings.create 16
-let put l = List.iter (fun (path, f) -> Js.Strings.replace files (Jstr.to_string path) f) l
+(* The offsets of the starts of the lines (from 0) of the files, as far as
+   asked (past the last line: the length + 1); an edit keeps those up to
+   its first line *)
+let line_starts : int Dynarray.t Js.Strings.t = Js.Strings.create 16
+(* (texts kept as their bytes: the edits patch them, see apply_patch) *)
+let put l = List.iter (fun (path, f) ->
+    let path = Jstr.to_string path in
+    Js.Strings.remove line_starts path;
+    Js.Strings.replace files path (match f with P.Text t -> P.Bytes (Js.encode t) | f -> f)) l
 let all_files () = P.files_js (Js.Strings.fold (fun k x acc -> (Jstr.v k, x) :: acc) files [])
 let bytes_of : P.file -> Tarray.uint8 = function Bytes b -> b | Text t -> Js.encode t
 (* (=== of their values of JavaScript) *)
@@ -41,6 +49,61 @@ let text_of path =
     | Some (y, b) when same x y -> Some b
     | _ -> let b = bytes_of x in Js.Strings.replace encoded path (x, b); Some b
 let source path = Option.map Source_text.of_bytes (text_of path)
+
+(* The offset in bytes of a place of the text of [path] (bytes [b]): line
+   from 0, column in UTF-16 units (VS Code's) or code points (the tags');
+   clamped to its line and to the text *)
+let byte_offset ~utf16 path b line column =
+  let n = Tarray.length b in
+  let starts = match Js.Strings.find_opt line_starts path with
+    | Some d -> d
+    | None -> let d = Dynarray.make 1 0 in Js.Strings.replace line_starts path d; d in
+  while Dynarray.length starts <= line && Dynarray.get_last starts <= n do
+    let i = Uint8.index_of b 10 ~from:(Dynarray.get_last starts) in
+    Dynarray.add_last starts (if i < 0 then n + 1 else i + 1)
+  done;
+  if line < 0 then 0
+  else if Dynarray.length starts <= line then n
+  else begin
+    let pos = ref (Int.min (Dynarray.get starts line) n) and col = ref 0 in
+    while !col < column && !pos < n && Uint8.get b !pos <> 10 do
+      let c = Uint8.get b !pos in
+      let len = if c < 0x80 then 1 else if c < 0xe0 then 2 else if c < 0xf0 then 3 else 4 in
+      col := !col + (if utf16 && len = 4 then 2 else 1);
+      pos := Int.min n (!pos + len)
+    done;
+    !pos
+  end
+
+(* The changes of an edit of VS Code applied to the bytes of the file: the
+   edit in bytes (in order, as Uint8.splice), None if the file is not a
+   text the view has *)
+let apply_patch path (changes : P.change list) =
+  let path = Jstr.to_string path in
+  match Js.Strings.find_opt files path with
+  | Some (P.Bytes b) when changes <> [] ->
+    let changes = List.sort (fun (a : P.change) (c : P.change) ->
+        compare (a.start_line, a.start_unit) (c.start_line, c.start_unit)) changes in
+    let edits = List.map (fun (c : P.change) ->
+        byte_offset ~utf16:true path b c.start_line c.start_unit,
+        byte_offset ~utf16:true path b c.stop_line c.stop_unit,
+        Js.encode c.text) changes in
+    Js.Strings.replace files path (P.Bytes (Uint8.splice b edits));
+    (match Js.Strings.find_opt line_starts path with
+     | Some starts ->
+       let first = (List.hd changes).start_line + 1 in
+       if Dynarray.length starts > first then Dynarray.truncate starts (Int.max 1 first)
+     | None -> ());
+    Some edits
+  | _ -> None
+(* (the tags place the head of the selection at its offset in bytes) *)
+let head_offset (e : P.editor) =
+  match Js.Strings.find_opt files (Jstr.to_string e.selection.path) with
+  | Some (P.Bytes b) ->
+    byte_offset ~utf16:false (Jstr.to_string e.selection.path) b (e.selection.head.line - 1) e.selection.head.column
+  | _ -> e.offset
+(* The edits to the engine, once it runs *)
+let patch_engine : (Jstr.t -> (int * int * Tarray.uint8) list -> unit) ref = ref (fun _ _ -> ())
 
 (* A name TeX was given, as a path of the workspace (chapter → chapter.tex) *)
 let dots = lazy (Js.re {|^(?:\.\/+)+|})
@@ -160,8 +223,9 @@ let start ~main ~engine ~bundle ~app =
   let select = ref None in
   let mark () = Option.iter (fun t -> Page_select.mark t) !select in
   let preview_ref = ref None in
+  let on_page = ref (fun () -> ()) in
   let preview = Preview.create pages viewer
-      ~on_page:(fun current count -> Page_bar.show_page bar current count)
+      ~on_page:(fun current count -> Page_bar.show_page bar current count; !on_page ())
       ~on_zoom:(fun mode scale -> Page_bar.show_zoom bar mode scale)
       ~on_link:(fun action ->
           ignore (Page_bar.follow_link (Option.get !preview_ref) ~open_uri:(fun uri -> W.tell (P.Open_uri uri))
@@ -174,7 +238,26 @@ let start ~main ~engine ~bundle ~app =
   Page_bar.attach (fun () -> preview) bar;
   (* The engine: busy from the files sent to the end of the run; the tags
      are those of the text before until it has them (stale) *)
+  let worker = ref None in
   let running = ref false and stale = ref false in
+  (* What was edited: the engine runs again *)
+  let edited () =
+    running := true;
+    stale := true;
+    edited_since_passes := true;
+    Option.iter G.stop_timer !idle_passes;
+    idle_passes := None in
+  (* The page shown and the last one in the viewport, to the engine: it
+     computes them first, and stops after them while typing (worker.ml) *)
+  let view_sent = ref (-1, -1.) in
+  let send_view () =
+    Option.iter (fun w ->
+        let v = Preview.current preview, Preview.last preview in
+        if v <> !view_sent then begin
+          view_sent := v;
+          W.view w ~page:(float (fst v)) ~last:(snd v)
+        end) !worker in
+  on_page := send_view;
   let bundle_file name = Prefetch.get bundle_files name in
   select := Some (Page_select.create ~preview ~index ~editor ~pages ~resolve:project_file
                     ~stale:(fun _ -> !stale) ~pending:(fun () -> !running)
@@ -195,7 +278,6 @@ let start ~main ~engine ~bundle ~app =
       | None -> [] in
     W.tell (P.Outline (List.map (fun (e : Outline.entry) ->
         { P.level = e.level; kind = e.kind; file = e.file; line = e.line; column = e.column; title = e.title }) entries)) in
-  let worker = ref None in
   (* The questions to the engine: the extension's, by the number of the
      worker's *)
   let queries : int Js.Ints.t = Js.Ints.create 8 and next_query = ref 0 in
@@ -296,13 +378,12 @@ let start ~main ~engine ~bundle ~app =
     | (Ready | Load _ | Need _ | Other), _ -> () in
   Fut.map (Result.map (fun w ->
       worker := Some w;
+      patch_engine := (fun path edits -> edited (); W.patch w ~version:(next_version ()) path edits);
+      view_sent := (-1, -1.);
+      send_view ();
       function
       | P.Files put ->
-        running := true;
-        stale := true;
-        edited_since_passes := true;
-        Option.iter G.stop_timer !idle_passes;
-        idle_passes := None;
+        edited ();
         W.send_files w ~version:(next_version ()) (P.files_js put)
       | P.Ask { id; question } ->
         (match question with
@@ -331,7 +412,7 @@ let start ~main ~engine ~bundle ~app =
       | P.Run_passes -> set_passes w true
       | P.Editor e ->
         editor_state := e;
-        Option.iter (fun (e : P.editor) -> W.cursor w e.selection.path e.offset) e;
+        Option.iter (fun (e : P.editor) -> W.cursor w e.selection.path (head_offset e)) e;
         Option.iter Page_select.cursor_moved !select;
         mark ()
       | P.Provided { id; file } ->
@@ -342,6 +423,7 @@ let start ~main ~engine ~bundle ~app =
     (W.start_worker ~app ~engine ~bundle heard)
 
 let () =
+  W.expose_files (fun path -> Option.map bytes_of (Js.Strings.find_opt files path));
   W.on_error (fun text -> status ("view error: " ^ text));
   let started = ref None in
   let pending = ref [] in
@@ -365,6 +447,11 @@ let () =
         Fut.await (W.count_cache ()) (function
             | Ok n -> status (Printf.sprintf "cache: %d files" n)
             | Error e -> status ("cache: " ^ Jstr.to_string (Js_error.message e)))
+      (* (the bytes patched now: the engine has them all when it starts) *)
+      | P.Patch { path; changes } ->
+        (match apply_patch path changes with
+         | Some edits -> !patch_engine path edits
+         | None -> Console.error [ Jstr.v "view: an edit of a file not sent:"; path ])
       | (P.Files _ | P.Editor _ | P.Provided _ | P.Ask _ | P.Passes _ | P.Run_passes) as m ->
         (match m with P.Files f -> put f | P.Provided { file = Some f; _ } -> put [ f ] | _ -> ());
         match !started with

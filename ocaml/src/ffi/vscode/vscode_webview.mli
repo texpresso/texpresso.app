@@ -12,6 +12,10 @@ val on_error : (string -> unit) -> unit
 
 val on_message : (Vscode_protocol.to_view -> unit) -> unit
 
+val expose_files : (string -> Brr.Tarray.uint8 option) -> unit
+(** For the tests: texpressoViewFile(path), the bytes of a file of the view
+    (null if none) *)
+
 (** {1 The engine's worker} *)
 
 type worker
@@ -49,6 +53,14 @@ val provided : worker -> need -> (Jstr.t * Brr.Tarray.uint8) option -> unit
 
 val send_files : worker -> version:int -> Jv.t -> unit
 (** path → text or contents *)
+
+val patch : worker -> version:int -> Jstr.t -> (int * int * Brr.Tarray.uint8) list -> unit
+(** An edit of a file sent: its bytes [from, to) replaced, in order (as
+    Uint8.splice) *)
+
+val view : worker -> page:float -> last:float -> unit
+(** The page shown (index), whose display comes first, and the last one in
+    the viewport (infinity: the space after the pages too) *)
 
 val start : worker -> Jstr.t -> unit
 (** A run of the main file *)

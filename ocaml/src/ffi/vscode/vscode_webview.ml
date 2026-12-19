@@ -155,6 +155,11 @@ let start_worker ~app ~engine ~bundle f =
 
 let send worker fields = ignore (Jv.call worker "postMessage" [| Jv.obj fields |])
 let send_files w ~version put = send w [| "cmd", Jv.of_string "files"; "put", put; "version", Jv.of_int version |]
+let patch w ~version path edits =
+  let edit (from, to_, b) = Jv.of_array Fun.id [| Jv.of_int from; Jv.of_int to_; Tarray.to_jv b |] in
+  send w [| "cmd", Jv.of_string "patch"; "path", Jv.of_jstr path; "edits", Jv.of_list edit edits;
+            "version", Jv.of_int version |]
+let view w ~page ~last = send w [| "cmd", Jv.of_string "view"; "page", Jv.of_float page; "last", Jv.of_float last |]
 let start w main = send w [| "cmd", Jv.of_string "start"; "id", Jv.of_int 1; "name", Jv.of_jstr main |]
 let query w ~qid ~kind ~path ~line ~column ~arg ~flag =
   send w [| "cmd", Jv.of_string "query"; "qid", Jv.of_int qid; "kind", Jv.of_int kind; "path", Jv.of_jstr path;
@@ -169,5 +174,9 @@ let provided w id = function
 let loaded w id = function
   | Ok text -> send w [| "loaded", id; "text", Jv.of_string text |]
   | Error e -> send w [| "loaded", id; "error", Jv.of_jstr (Jv.Error.message e) |]
+
+let expose_files f =
+  Jv.set Jv.global "texpressoViewFile"
+    (Jv.callback ~arity:1 (fun path -> Jv.of_option ~none:Jv.null Tarray.to_jv (f (Jv.to_string path))))
 
 let set_base app = Jv.set Jv.global "texpresso_base" (Jv.of_jstr app)
