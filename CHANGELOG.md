@@ -4,7 +4,35 @@ Notable changes, newest first, mostly of the engine and of how it gets its
 files. Add an entry with each change worth knowing about later: what was
 wrong or new, and its consequences.
 
-## Unreleased
+## 2026-12-20: release-0.9: the caret in \verb and math, faster VS Code, other hosts
+
+- **The caret in \verb, \url and OpenType math.** A command whose
+  characters are typeset (`\verb|\emph|`) is text, not a call: the
+  caret goes through it (call_caret). The glyphs of math in an OpenType
+  font (unicode-math, \url) have the places of their characters under
+  XeTeX (engines 7fc646d): clicks and the caret land there.
+
+- **The outline goes on from the last change across runs.** Outline's
+  scan resumed only for the same view of the tags, and Page_index makes
+  another after each run: every run scanned all the calls again (35 s
+  on the Stacks project, after its passes). Now it resumes for a view of
+  the same log (a reset records a change from the start); Tags.entry_of
+  takes a hint, and Outline.entries_within scans in slices.
+
+- **VS Code: edits as patches, the page shown to the engine** (0.1.10).
+  Each edit sent the whole text (1.5 s a key on page 3000 of the Stacks
+  project; now about 0.1 s), and the engine never knew the page shown;
+  the preview was updated again on every chunk of the DVI. Measures:
+  `tests/vscode/latency.sh` (ops), `DOC=stacks`.
+
+- **deploy.sh is not bound to Cloudflare.** `HOST=cloudflare` (as
+  before), `s3` (any S3-compatible bucket, the app copied where a CDN
+  serves it) or `files` (directories, with a Caddyfile); the services of
+  the server are then set by address (`SIGNALING_URL`, `MAILBOX_URL`,
+  `FEEDBACK_URL`, `CRASHES_URL`), and without signaling the app hides
+  Share. `COMPRESS=none` stores the files as they are. The format of the
+  deployed bundles, their packs and how the app looks a file up:
+  `deploy/BUNDLES.md`.
 
 - **Nothing of a particular deployment in the repository.** What was
   texpresso.app's own is now set by the configuration of `deploy.sh`:

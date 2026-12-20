@@ -2,7 +2,7 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
-## 2026-12-20: 0.1.10
+## 2026-12-20: 0.1.10 (the engine of texpresso.app release-0.9)
 
 - **The pages follow typing in long documents**: each edit was sent as
   the whole text of the file, and the engine was not told which page was
