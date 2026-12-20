@@ -306,7 +306,7 @@ let engine_of (bundle : A.bundle) doc =
   (* (its first lines only: the magic comments are there) *)
   match (match !forced with Some e -> Some e | None -> magic_engine (A.text_to doc { line = magic_lines; character = 0 })) with
   | Some ("lualatex" | "luatex") when bundle.luatex -> "luatex", None
-  | Some ("lualatex" | "luatex") -> "xetex", Some "LuaLaTeX is not available with the bundle of the extension: XeLaTeX"
+  | Some ("lualatex" | "luatex") -> "xetex", Some (Printf.sprintf "LuaLaTeX is not available with %s (texpresso.bundle): XeLaTeX" bundle.title)
   | _ -> "xetex", None
 
 let panel : A.panel option ref = ref None
@@ -1003,10 +1003,21 @@ let show_pages ?engine context (bundle : A.bundle) =
             | _ -> ()) in
         A.on_dispose p (fun () -> List.iter A.dispose [ on_selection; on_active; on_change ])
 
+(* The bundle of the setting texpresso.bundle, or the default one *)
+let chosen_bundle (default, all) =
+  match A.config_string "bundle" with
+  | "" -> default
+  | name ->
+    match List.find_opt (fun (b : A.bundle) -> b.name = name) all with
+    | Some b -> b
+    | None ->
+      A.error_message (Printf.sprintf "TeXpresso: no bundle %s in the extension (texpresso.bundle): %s" name default.title);
+      default
+
 let activate context =
-  let bundle = A.read_bundle (A.join (A.extension_uri context) "media/app/bundle.json") in
-  let show ?engine () = Fut.await bundle (function
-      | Ok b -> show_pages ?engine context b
+  let bundles = A.read_bundles (A.join (A.extension_uri context) "media/app/bundle.json") in
+  let show ?engine () = Fut.await bundles (function
+      | Ok b -> show_pages ?engine context (chosen_bundle b)
       | Error e -> A.error_message ("TeXpresso: no engine in the extension (vscode/pack.sh): " ^ Jstr.to_string (Js_error.message e))) in
   A.subscribe context (A.disposable_of_diagnostics (Lazy.force diagnostics));
   A.subscribe context (A.disposable_of_status (Lazy.force status));
@@ -1015,6 +1026,7 @@ let activate context =
   A.subscribe context (A.command_handler "texpresso.preview" (fun () -> show ()));
   A.subscribe context (A.command_handler "texpresso.startXelatex" (fun () -> show ~engine:"xelatex" ()));
   A.subscribe context (A.command_handler "texpresso.startLualatex" (fun () -> show ~engine:"lualatex" ()));
+  A.subscribe context (A.command_handler "texpresso.stop" (fun () -> Option.iter A.dispose_panel !panel));
   A.subscribe context (A.command_handler "texpresso.showStack" show_caret_stack);
   A.subscribe context (A.command_handler "texpresso.runPasses" (fun () ->
       if Option.is_some !panel then post P.Run_passes else A.error_message "TeXpresso: show the pages first"));

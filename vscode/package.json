@@ -3,7 +3,7 @@
   "displayName": "TeXpresso",
   "description": "LaTeX compiled as you type, the pages beside the editor (an experiment)",
   "publisher": "texpresso",
-  "version": "0.1.10",
+  "version": "0.9.0",
   "license": "UNLICENSED",
   "repository": {
     "type": "git",
@@ -35,6 +35,10 @@
         "title": "TeXpresso: Start (LuaLaTeX)"
       },
       {
+        "command": "texpresso.stop",
+        "title": "TeXpresso: Stop"
+      },
+      {
         "command": "texpresso.showStack",
         "title": "TeXpresso: Show the stack of this place"
       },
@@ -60,6 +64,21 @@
           },
           "default": [],
           "markdownDescription": "Directories where the files of the document (`\\input`, `\\usepackage`...) are also looked up, after the folder of the document, as the environment variable `TEXINPUTS`: a list, or a string with entries separated by `:` (`;` on Windows). An empty entry is the place of the distribution: entries before it come first, those after it only for files the distribution does not have (none: as if at the end). `DIR//` searches below `DIR` too. Relative entries are relative to the directory of the main file; `%DIR%`, `%WORKSPACE_FOLDER%`, `${workspaceFolder}` and `~` are replaced. Empty: the `TEXINPUTS` of the `env` of LaTeX Workshop's tools (`latex-workshop.latex.tools`), if any."
+        },
+        "texpresso.bundle": {
+          "type": "string",
+          "enum": [
+            "",
+            "tt2026",
+            "tt2022"
+          ],
+          "default": "",
+          "enumDescriptions": [
+            "The extension's default (TeX Live 2026)",
+            "TeX Live 2026",
+            "TeX Live 2022"
+          ],
+          "description": "The TeX Live distribution the pages are made with (from the next start of the pages). LuaLaTeX: TeX Live 2026 only."
         },
         "texpresso.passes": {
           "type": "string",

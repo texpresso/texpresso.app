@@ -96,10 +96,14 @@ checked 2026-11-20: `access-control-allow-origin: *`).
 `release.sh` makes `build/vsix/CHECKOUT/texpresso-VERSION.vsix` (vsce from
 nixpkgs) from a copy with only what the extension needs: `media/`, the
 icon, `LICENSE`, `MARKETPLACE.md` as its README, `CHANGELOG.md` (what
-users see changed: an entry under Unreleased with each change, the version
-of `package.json` raised for a release), and `package.json` without the
-settings of the tests. Installed (desktop, no development path), the
+users see changed: an entry under Unreleased with each change), and
+`package.json` without the settings of the tests. Installed (desktop, no
+development path), the
 extension gets the TeX Live files from the bundle's server, which must allow
 the webview's origin (`vscode-webview://...`: the bucket's CORS `*`,
 `deploy/deploy.sh setup`).
+
+The extension has the version of the app: X.Y.0 for release-X.Y, its
+engine (the version of `package.json` set with the release's tag;
+`release.sh` stops when they differ).
 

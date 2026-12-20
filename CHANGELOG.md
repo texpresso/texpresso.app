@@ -19,11 +19,19 @@ wrong or new, and its consequences.
   the same log (a reset records a change from the start); Tags.entry_of
   takes a hint, and Outline.entries_within scans in slices.
 
-- **VS Code: edits as patches, the page shown to the engine** (0.1.10).
+- **VS Code: edits as patches, the page shown to the engine** (0.9.0).
   Each edit sent the whole text (1.5 s a key on page 3000 of the Stacks
   project; now about 0.1 s), and the engine never knew the page shown;
   the preview was updated again on every chunk of the DVI. Measures:
   `tests/vscode/latency.sh` (ops), `DOC=stacks`.
+
+- **VS Code: one version with the app, TeX Live 2022, Stop.** The
+  extension's version is now the app's (0.9.0 for release-0.9, was
+  0.1.10; release.sh checks it). pack.sh packs all the bundles of
+  config.js, the setting `texpresso.bundle` chooses one; the command
+  TeXpresso: Stop closes the pages. pdf.js runs in the page in the
+  webview (`Pdfjs.in_page`): its worker could not load the extension's
+  files, an uncaught error before it fell back on the page.
 
 - **deploy.sh is not bound to Cloudflare.** `HOST=cloudflare` (as
   before), `s3` (any S3-compatible bucket, the app copied where a CDN

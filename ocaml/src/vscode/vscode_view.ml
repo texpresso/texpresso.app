@@ -439,6 +439,7 @@ let start ~main ~engine ~bundle ~app =
     (W.start_worker ~app ~engine ~bundle heard)
 
 let () =
+  Pdfjs.in_page := true;
   W.expose_files (fun path -> Option.map bytes_of (Js.Strings.find_opt files path));
   W.on_error (fun text -> status ("view error: " ^ text));
   let started = ref None in

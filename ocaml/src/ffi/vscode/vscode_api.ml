@@ -340,22 +340,28 @@ let post p m = ignore (call (webview p) "postMessage" [| m |])
 let on_message p f = ignore (listen (webview p) "onDidReceiveMessage" f)
 let on_dispose p f = ignore (listen p "onDidDispose" (fun _ -> f ()))
 let reveal_panel p = ignore (call p "reveal" [| Jv.get (ns "ViewColumn") "Beside" |])
+let dispose_panel p = ignore (call p "dispose" [||])
 
 (* The bundle *)
-type bundle = { json : Jv.t; luatex : bool; origins : string list }
-let read_bundle uri =
+type bundle = { name : string; title : string; json : Jv.t; luatex : bool; origins : string list }
+let bundle_of json =
+  let origins =
+    Jv.to_list Fun.id (call (Jv.get Jv.global "Object") "values" [| json |])
+    |> List.filter_map (fun v ->
+        if not (Jstr.equal (Jv.typeof v) (Jstr.v "string")) then None
+        else match Jv.new' (Jv.get Jv.global "URL") [| v |] with
+          | u -> Some (Jv.to_string (Jv.get u "origin"))
+          | exception Jv.Error _ -> None)
+    |> List.sort_uniq compare in
+  { name = Jv.to_string (Jv.get json "name"); title = Jv.to_string (Jv.get json "title"); json;
+    luatex = truthy (Jv.get json "luatexFormat"); origins }
+let read_bundles uri =
   Fut.map (Result.map (fun bytes ->
       let text = call (Jv.new' (Jv.get Jv.global "TextDecoder") [||]) "decode" [| bytes |] in
       let json = call (Jv.get Jv.global "JSON") "parse" [| text |] in
-      let origins =
-        Jv.to_list Fun.id (call (Jv.get Jv.global "Object") "values" [| json |])
-        |> List.filter_map (fun v ->
-            if not (Jstr.equal (Jv.typeof v) (Jstr.v "string")) then None
-            else match Jv.new' (Jv.get Jv.global "URL") [| v |] with
-              | u -> Some (Jv.to_string (Jv.get u "origin"))
-              | exception Jv.Error _ -> None)
-        |> List.sort_uniq compare in
-      { json; luatex = truthy (Jv.get json "luatexFormat"); origins }))
+      let all = Jv.to_list bundle_of (Jv.get json "bundles") in
+      let default = Jv.to_string (Jv.get json "default") in
+      (match List.find_opt (fun b -> b.name = default) all with Some b -> b | None -> List.hd all), all))
     (await (call (Jv.get workspace "fs") "readFile" [| uri |]))
 
 (* The extension *)

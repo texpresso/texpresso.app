@@ -1,8 +1,18 @@
 # Changelog
 
 The changes of the VS Code extension that its users see, newest first.
+From 0.9.0 on, its version is that of texpresso.app: X.Y.0 has the engine
+of release-X.Y.
 
-## 2026-12-20: 0.1.10 (the engine of texpresso.app release-0.9)
+## 2026-12-20: 0.9.0 (the engine of texpresso.app release-0.9)
+
+- **TeX Live 2022**: the setting `texpresso.bundle` chooses the TeX Live
+  of the pages, 2026 (the default) or 2022, as in the app. LuaLaTeX:
+  2026 only.
+- **TeXpresso: Stop** closes the pages, and stops their engine.
+- **No error message with PDF figures**: "Failed to fetch dynamically
+  imported module ... pdf.worker.min.mjs" appeared in the corner,
+  although the figures were drawn.
 
 - **The pages follow typing in long documents**: each edit was sent as
   the whole text of the file, and the engine was not told which page was

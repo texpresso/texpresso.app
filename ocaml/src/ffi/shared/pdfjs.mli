@@ -1,6 +1,12 @@
 (** pdf.js (vendor/pdfjs/, imported when first needed, its worker set):
     the pages of PDF files, drawn on canvases. *)
 
+val in_page : bool ref
+(** pdf.js's worker run in the page, not in a worker (false by default):
+    in VS Code's webview, whose workers cannot load the extension's files
+    (the attempt reports an error, uncaught, before pdf.js falls back on
+    the page). Set before the first document. *)
+
 (** A PDFDocumentProxy. *)
 type document
 

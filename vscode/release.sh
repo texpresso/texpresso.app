@@ -42,6 +42,12 @@ fs.writeFileSync(process.argv[2], JSON.stringify(p, null, 2) + "\n");
 ' "$HERE/package.json" "$STAGE/package.json"
 
 version=$(node -p 'require(process.argv[1]).version' "$STAGE/package.json")
+# (one version with the app: X.Y.0 for the last tag release-X.Y)
+tag=$(git -C "$REPO" describe --tags --match 'release-*' --abbrev=0)
+if [ "$version" != "${tag#release-}.0" ]; then
+  echo "$0: package.json has $version, the last release is $tag: give it ${tag#release-}.0" >&2
+  exit 1
+fi
 vsix=$OUT/texpresso-$version.vsix
 (cd "$STAGE" && nix run nixpkgs#vsce -- package --no-dependencies -o "$vsix")
 echo "$vsix: $(du -h "$vsix" | cut -f1), engine and bundle from $APP"

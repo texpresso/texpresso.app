@@ -4,15 +4,23 @@ type viewport = Jv.t
 
 let dir () = Js.url "vendor/pdfjs/"
 
+let in_page = ref false
+
 let pdfjs = ref None
 let pdfjs_module () =
   match !pdfjs with
   | Some m -> m
   | None ->
-    let m = Fut.map (Result.map (fun m ->
-        Jv.set (Jv.get m "GlobalWorkerOptions") "workerSrc" (Jv.of_string (dir () ^ "pdf.worker.min.mjs"));
-        m))
-        (Js.await_js (Js.import "vendor/pdfjs/pdf.min.mjs")) in
+    let worker () =
+      (* (pdf.js uses globalThis.pdfjsWorker, when set, in the page) *)
+      if not !in_page then Fut.ok ()
+      else Fut.map (Result.map (fun w -> Jv.set Jv.global "pdfjsWorker" w))
+          (Js.await_js (Js.import "vendor/pdfjs/pdf.worker.min.mjs")) in
+    let m = Fut.bind (Js.await_js (Js.import "vendor/pdfjs/pdf.min.mjs")) (function
+        | Error e -> Fut.error e
+        | Ok m ->
+          Jv.set (Jv.get m "GlobalWorkerOptions") "workerSrc" (Jv.of_string (dir () ^ "pdf.worker.min.mjs"));
+          Fut.map (Result.map (fun () -> m)) (worker ())) in
     pdfjs := Some m;
     m
 

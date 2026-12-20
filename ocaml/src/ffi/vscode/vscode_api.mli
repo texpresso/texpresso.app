@@ -236,14 +236,17 @@ val post : panel -> Jv.t -> unit
 val on_message : panel -> (Jv.t -> unit) -> unit
 val on_dispose : panel -> (unit -> unit) -> unit
 val reveal_panel : panel -> unit
+val dispose_panel : panel -> unit
+(** Closed (its on_dispose then) *)
 
 (** {1 The bundle of the extension} *)
 
-type bundle = { json : Jv.t; luatex : bool; origins : string list }
+type bundle = { name : string; title : string; json : Jv.t; luatex : bool; origins : string list }
 (** As the BUNDLES of config.js (for the view), whether it has a LuaTeX
     format, the origins of its addresses *)
 
-val read_bundle : uri -> (bundle, Jv.Error.t) result Fut.t
+val read_bundles : uri -> (bundle * bundle list, Jv.Error.t) result Fut.t
+(** The bundles of media/app/bundle.json (pack.sh): the default one, all *)
 
 (** {1 The extension} *)
 
