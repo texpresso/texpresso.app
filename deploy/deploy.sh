@@ -1107,7 +1107,9 @@ check() {
     deps=$(printf '%s\n' "$entry" | sed -n "s|^ *deps: '$DATA_URL/\(.*\)',|\1|p")
     if [ -n "$deps" ]; then data "$DATA_URL/$deps"; else ko "no prefetch lists of $B in config.js"; fi
     # A file, from the folder its list says, with its sha256 on a first line
-    folder=$(printf '%s\n' "$list" | awk '/^@/ { f = substr($0, 2) } $0 == "article.cls" { print f; exit }')
+    # (the list read to its end: a reader stopping early leaves printf a
+    # broken pipe, an error where SIGPIPE is ignored)
+    folder=$(printf '%s\n' "$list" | awk '/^@/ { f = substr($0, 2) } $0 == "article.cls" && !found { print f; found = 1 }')
     if [ -z "$folder" ]; then ko "$ID.lst does not list article.cls"; continue; fi
     file=$DATA_URL/files/$folder/article.cls~h
     data "$file"
@@ -1115,7 +1117,7 @@ check() {
     case $head in *[!0-9a-f]*) served=plain ;; *) [ ${#head} = 64 ] && served=hashed || served=plain ;; esac
     [ "$served" = hashed ] && ok "files/$folder: with their sha256" || ko "files/$folder/article.cls~h: no sha256 on its first line"
     # Its first pack, if the list has packs, with its sha256 on a first line
-    if printf '%s\n' "$list" | grep -q '^='; then
+    if [ "$(printf '%s\n' "$list" | grep -c '^=')" != 0 ]; then
       pack=$DATA_URL/files/packs/$ID/0~h
       data "$pack"
       body=$(mktemp)
