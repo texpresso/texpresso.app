@@ -140,14 +140,20 @@ let entry_end t i = if i + 1 < t.n_log then entry_clock t (i + 1) else inf
 (* The file of the entry i, or None (undefined) *)
 let file_of t (e : entry) = if e.file >= 0 && e.file < Array.length t.files then Some t.files.(e.file) else None
 
-(* The entry of the log for tag *)
-let entry_of t tag =
-  let lo = ref 0 and hi = ref t.n_log in
-  while !lo < !hi do
-    let mid = (!lo + !hi) lsr 1 in
-    if entry_clock t mid <= tag then lo := mid + 1 else hi := mid
-  done;
-  !lo - 1
+(* The entry of the log for tag; hint: an entry it may be in, or the one
+   before (the calls of a scan in order: no search) *)
+let entry_of ?(hint = -1) t tag =
+  let has i = i >= 0 && i < t.n_log && entry_clock t i <= tag && (i + 1 >= t.n_log || entry_clock t (i + 1) > tag) in
+  if has hint then hint
+  else if hint >= 0 && has (hint + 1) then hint + 1
+  else begin
+    let lo = ref 0 and hi = ref t.n_log in
+    while !lo < !hi do
+      let mid = (!lo + !hi) lsr 1 in
+      if entry_clock t mid <= tag then lo := mid + 1 else hi := mid
+    done;
+    !lo - 1
+  end
 
 (* The offset of tag, in the entry i, in version target of its file (the
    last sent by default): -1 if an edit replaced it. A character of a line

@@ -94,8 +94,10 @@ val changed_since : t -> int -> int * int
 (** No entry. *)
 val empty : t -> bool
 
-(** The entry of the log for a tag (-1: before the first). *)
-val entry_of : t -> int -> int
+(** The entry of the log for a tag (-1: before the first). hint: an entry
+    it may be in, or the one before (no search then: the tags of a scan in
+    order) *)
+val entry_of : ?hint:int -> t -> int -> int
 
 (** The end of the entry i: the clock of the next one, or inf. *)
 val entry_end : t -> int -> int

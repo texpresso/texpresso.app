@@ -78,6 +78,7 @@ val watch : folder -> (watch -> uri -> unit) -> disposable
 val watch_uri : uri -> recursive:bool -> (watch -> uri -> unit) -> disposable
 (** The changes of the files of a directory (outside the workspace too),
     below it with recursive *)
+
 val watch_file : uri -> (watch -> uri -> unit) -> disposable
 (** The changes of a file (outside the workspace too) *)
 

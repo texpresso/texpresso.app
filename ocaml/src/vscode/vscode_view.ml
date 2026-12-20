@@ -271,13 +271,22 @@ let start ~main ~engine ~bundle ~app =
     W.tell (P.Problems (List.map (fun (_, (p : Diagnostics.problem)) ->
         { P.severity = Diagnostics.severity_name p.severity; file = Option.map project_file p.file;
           line = p.line; column = p.column; message = p.message }) problems)) in
-  (* The outline, for VS Code's (the sections as TeX ran them) *)
-  let tell_outline () =
+  (* The outline, for VS Code's (the sections as TeX ran them): its scan in
+     slices of 30 ms (millions of calls in a book, all of them after the
+     passes) *)
+  let outline_slice = ref None in
+  let rec tell_outline () =
+    Option.iter G.stop_timer !outline_slice;
+    outline_slice := None;
+    let until = Performance.now_ms G.performance +. 30. in
     let entries = match Page_index.index index with
-      | Some tags -> Outline.entries outline tags source
-      | None -> [] in
-    W.tell (P.Outline (List.map (fun (e : Outline.entry) ->
-        { P.level = e.level; kind = e.kind; file = e.file; line = e.line; column = e.column; title = e.title }) entries)) in
+      | Some tags -> Outline.entries_within outline tags source ~stop:(fun () -> Performance.now_ms G.performance > until)
+      | None -> Some [] in
+    match entries with
+    | None -> outline_slice := Some (G.set_timeout ~ms:0 tell_outline)
+    | Some entries ->
+      W.tell (P.Outline (List.map (fun (e : Outline.entry) ->
+          { P.level = e.level; kind = e.kind; file = e.file; line = e.line; column = e.column; title = e.title }) entries)) in
   (* The questions to the engine: the extension's, by the number of the
      worker's *)
   let queries : int Js.Ints.t = Js.Ints.create 8 and next_query = ref 0 in
@@ -297,18 +306,24 @@ let start ~main ~engine ~bundle ~app =
     let changed = Output.take_changed dvi in
     let changed_from = if Float.is_integer changed then Some (int_of_float changed) else Some max_int in
     Preview.update ?changed_from preview (Output.data dvi) in
-  (* Drawn as the DVI grows, one update at a time *)
-  let drawing = ref false and again = ref false in
-  let rec draw () =
+  (* Drawn as the DVI grows, one update at a time, the chunks of 16 ms
+     together (as the app: the pages shown are compared at each update);
+     the page the engine waits for at once *)
+  let drawing = ref false and again = ref false and timer = ref None in
+  let rec draw ?(delay = 16) () =
     if !drawing then again := true
+    else if delay > 0 && Option.is_some !timer then ()
     else begin
-      drawing := true;
-      again := false;
-      Fut.await (update_preview ()) (fun r ->
-          (match r with Error e -> Console.error [ Jstr.v "view:"; e ] | Ok () -> ());
-          drawing := false;
-          Option.iter W.drawn !worker;
-          if !again then draw ())
+      Option.iter G.stop_timer !timer;
+      timer := Some (G.set_timeout ~ms:delay (fun () ->
+          timer := None;
+          drawing := true;
+          again := false;
+          Fut.await (update_preview ()) (fun r ->
+              (match r with Error e -> Console.error [ Jstr.v "view:"; e ] | Ok () -> ());
+              drawing := false;
+              Option.iter W.drawn !worker;
+              if !again then draw ())))
     end in
   let heard (said : W.said) =
     match said, !worker with
@@ -353,7 +368,7 @@ let start ~main ~engine ~bundle ~app =
       Option.iter (fun id -> Js.Ints.remove queries qid; reply id (P.Fields fields)) (Js.Ints.find_opt queries qid)
     | Converged, _ -> passes_on := false; W.tell (P.Passes_running false)
     | Passes, _ -> passes_on := true; W.tell (P.Passes_running true)
-    | Page, _ -> draw ()
+    | Page, _ -> draw ~delay:0 ()
     | Done, _ ->
       List.iter (fun (_, o) -> Output.finish o) channels;
       running := false;
@@ -419,7 +434,8 @@ let start ~main ~engine ~bundle ~app =
         Option.iter (fun wid -> Js.Ints.remove needs id;
                       W.provided w wid (Option.map (fun (path, _) -> path, Option.get (text_of path)) file))
           (Js.Ints.find_opt needs id)
-      | P.Init _ | P.Count_cache -> ()))
+      (* (patches: applied as they come, see below) *)
+      | P.Init _ | P.Count_cache | P.Patch _ -> ()))
     (W.start_worker ~app ~engine ~bundle heard)
 
 let () =

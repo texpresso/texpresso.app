@@ -29,11 +29,14 @@ type at = { file : Jstr.t; data : Source_text.t; start : int; end_ : int; column
 let get (d : Source_text.t) i = d.get i
 
 (* The bytes of the line of tag in a file of the project, with the offset
-   of the line start and the column of tag (code points), or None *)
-let at (tags : Tags.t) tag text_of =
+   of the line start and the column of tag (code points), or None. hint:
+   the entry of the tag looked up before, set to that of this one (see
+   Tags.entry_of) *)
+let at ?(hint = ref (-1)) (tags : Tags.t) tag text_of =
   if tag = 0 then None
   else
-    let i = Tags.entry_of tags tag in
+    let i = Tags.entry_of ~hint:!hint tags tag in
+    hint := i;
     if i < 0 then None
     else
       match Tags.file_of tags (Tags.entry tags i) with
@@ -60,8 +63,8 @@ let name_letter = Js.re "[A-Za-z@]"
 let call_name = Js.re {|^\\([A-Za-z@]+)\s*(?:\{\s*([A-Za-z]+)\s*\})?|}
 
 (* The sectioning command called at tag: its name, or None *)
-let name_at tags tag text_of =
-  match at tags tag text_of with
+let name_at ?hint tags tag text_of =
+  match at ?hint tags tag text_of with
   | None -> None
   | Some p ->
     let chars = Js.chars (Js.decode (p.data.sub p.start p.end_)) in
@@ -83,8 +86,10 @@ let name_at tags tag text_of =
       else if Option.is_some (level name) && name <> "frame" then Some name
       else None
 
-(* The calls new since the last scan (all of them, after a backtrack) *)
-let scan t (tags : Tags.t) text_of =
+(* The calls new since the last scan (all of them, after a backtrack);
+   false if stopped (stop (), asked every 4096 calls): the next scan goes
+   on from there *)
+let scan ?(stop = fun () -> false) t (tags : Tags.t) text_of =
   (* After a backtrack: the calls before it are the same (a prefix), the
      scan goes on from the first that changed. A position of the clock read
      again names other text: a call there is another one (\par of a line
@@ -92,7 +97,9 @@ let scan t (tags : Tags.t) text_of =
      one read again *)
   let n = ref 0 and changed = ref Tags.inf in
   (match t.seen with
-   | Some (seen, serial) when seen == tags ->
+   (* (another view of the same log, made after a later run: its changes
+      since, Clock_log.record_change) *)
+   | Some (seen, serial) when seen.log == tags.log ->
      let entry, call = Tags.changed_since tags serial in
      n := Int.min t.scanned (Int.min call tags.n_calls);
      if entry < max_int then
@@ -106,9 +113,9 @@ let scan t (tags : Tags.t) text_of =
     t.found <- List.filter (fun f -> f.call < n) t.found
   end;
   t.seen <- Some (tags, tags.serial);
-  let added = ref [] in
-  for i = Int.max 1 t.scanned to tags.n_calls - 1 do
-    match name_at tags (Tags.call tags i).tag text_of with
+  let added = ref [] and hint = ref (-1) in
+  let visit i =
+    match name_at ~hint tags (Tags.call tags i).tag text_of with
     | None -> ()
     | Some kind ->
       (* In the body of a macro of the project: shown at its call *)
@@ -119,10 +126,15 @@ let scan t (tags : Tags.t) text_of =
         shown := !p;
         p := (Tags.call tags !shown).parent
       done;
-      added := { call = i; shown = !shown; kind } :: !added
+      added := { call = i; shown = !shown; kind } :: !added in
+  let i = ref (Int.max 1 t.scanned) and stopped = ref false in
+  while !i < tags.n_calls && not !stopped do
+    if !i land 4095 = 0 && !i > t.scanned && stop () then stopped := true
+    else (visit !i; incr i)
   done;
   t.found <- t.found @ List.rev !added;
-  t.scanned <- tags.n_calls
+  t.scanned <- !i;
+  not !stopped
 
 
 
@@ -172,8 +184,7 @@ let title_of text kind =
   done;
   if is (ch text !i) "{" then plain (group '{' '}') else Jstr.empty
 
-let entries t tags text_of =
-  scan t tags text_of;
+let entries_of t tags text_of =
   let out = ref [] and seen = Js.Ints.create 16 in
   List.iter (fun { shown; kind; _ } ->
       (* (a macro making two sections: shown once, the first) *)
@@ -197,3 +208,10 @@ let entries t tags text_of =
       end)
     t.found;
   List.rev !out
+
+let entries t tags text_of =
+  ignore (scan t tags text_of);
+  entries_of t tags text_of
+
+let entries_within t tags text_of ~stop =
+  if scan ~stop t tags text_of then Some (entries_of t tags text_of) else None

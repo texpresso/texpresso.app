@@ -31,3 +31,8 @@ val create : unit -> t
     text of a file of the project as the engine read it, or None (see
     tags.ml). *)
 val entries : t -> Tags.t -> (Jstr.t -> Source_text.t option) -> entry list
+
+(** As {!entries}, the scan stopped when [stop ()] (asked from time to time):
+    None then, the next call goes on from there (the scan of a long
+    document, in slices) *)
+val entries_within : t -> Tags.t -> (Jstr.t -> Source_text.t option) -> stop:(unit -> bool) -> entry list option
