@@ -2,6 +2,18 @@
 
 The changes of the VS Code extension that its users see, newest first.
 
+## 2026-12-20: 0.1.10
+
+- **The pages follow typing in long documents**: each edit was sent as
+  the whole text of the file, and the engine was not told which page was
+  shown. Now only the change is sent, and the engine computes the pages
+  in view first. On a 7,700-page book, a key on page 3000 shows in about
+  0.1 s instead of 1.5 s; on a 22-page paper, in 55-65 ms instead of
+  100 ms.
+- **No freeze once the passes settle**: on a long document the preview
+  could stop answering for half a minute while the outline was made
+  again; the outline now goes on from the last change, in small steps.
+
 ## 2026-12-10: 0.1.9 (the engine of texpresso.app release-0.8)
 
 - **Zooming the preview is smooth**: during a zoom (Ctrl + wheel, the
