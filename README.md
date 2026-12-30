@@ -4,12 +4,6 @@ A web TeX editor around backtrackable XeTeX and LuaTeX compiled to
 WebAssembly: the document is typeset as you type, and an edit only reruns
 TeX from the last point it affects.
 
-## AI-assisted development
-
-This repository was developed with AI assistance. We apologize to users who prefer to avoid AI-assisted tools. The earlier TeXpresso and the first prototype of this major version were developed manually; AI assistance helped with later development. We ask contributors to use AI responsibly.
-
-This development disclaimer is separate from TeXpresso.app’s AI writing-assistance features, which are opt-in for users who want assistance while writing.
-
 Structure of the repository:
 - [engines/](engines/)
   The submodule texpresso-engines: XeTeX and LuaTeX of TeX Live, with the
@@ -229,6 +223,12 @@ a new bundle, with a new name (see
   incrementally, and `RANDOM_WALK=n` checks that rolling back gives the
   same output (run `dxetex` for the details).
 - **Engine development tools**: see [driver/README.md](driver/README.md).
+
+## AI-assisted development
+
+This repository was developed with AI assistance. We apologize to users who prefer to avoid AI-assisted tools. The earlier TeXpresso and the first prototype of this major version were developed manually; AI assistance helped with later development. We ask contributors to use AI responsibly.
+
+This development disclaimer is separate from TeXpresso.app’s AI writing-assistance features, which are opt-in for users who want assistance while writing.
 
 ## License
 
