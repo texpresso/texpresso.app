@@ -551,7 +551,6 @@ own"):
 - `functions/`: Pages Functions, `functions/A/B.js` answering `/A/B`
   with its `onRequestPost`, `onRequest`... exports (plain paths only, no
   `[param]` nor middleware);
-- `schema.sql`: their tables, made by `app` in the database.
 
 Its links to the app are written for `SITE_APP_LINK` (default
 `https://app.example.com`, as in `deploy/site/`): `app` makes them
@@ -576,15 +575,13 @@ open the app at the root of the site: `/  /beta/  302`.
 **The database.** `DATABASE_NAME` and `DATABASE_ID` name a D1 database
 (`wrangler d1 create NAME` prints the id; the id is not a secret). The
 Worker reads it as `DB`, as the site's functions do. `app` makes the
-tables of `SITE_DIR/schema.sql` and `app/cloudflare/schema.sql` there (each
-`CREATE ... IF NOT EXISTS`). Without it, the app shows no feedback form,
-and the site's functions fail.
+tables of `app/cloudflare/schema.sql` there (`CREATE ... IF NOT EXISTS`).
+Without it, the app shows no feedback form, and the site's functions fail.
 
 **Queries.** `deploy/db.sh CONF QUERY` asks the database of a
 configuration the usual questions (`-l`: the local one of `wrangler dev`):
 
-    deploy/db.sh my.conf count            # subscribers, messages, crashes
-    deploy/db.sh my.conf subscribers      # the waitlist
+    deploy/db.sh my.conf count            # messages, crashes
     deploy/db.sh my.conf feedback 20      # the last messages still open
     deploy/db.sh my.conf feedback -a -1   # all, one line each
     deploy/db.sh my.conf conversations    # the messages by browser, with its e-mail and our answers
@@ -677,12 +674,6 @@ of the report); a stack, pasted on stdin, with the places in the sources:
 
 (`NO_MINIFY=1` deploys the scripts as they are.)
 
-The addresses of the former waitlist are in the table `subscribers`:
-
-    npx wrangler@4 d1 execute DATABASE_NAME --remote \
-      --command "SELECT email, created_at FROM subscribers ORDER BY created_at"
-
-Or in the dashboard: Storage & Databases > D1 > the database > Console.
 Locally, `server.py` appends the feedback to `build/feedback.jsonl` (it
 has no site functions).
 

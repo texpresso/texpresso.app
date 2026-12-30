@@ -150,12 +150,8 @@ host_build_site() {
 EOF
 }
 
-# The site's Worker deployed, with the tables of its database
+# The site's Worker deployed
 host_publish_site() {
-  if [ -n "$DATABASE_ID" ] && [ -f "$SITE/schema.sql" ]; then
-    say "database $DATABASE_NAME: the tables of the site"
-    (cd "$SITE_OUT" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$SITE/schema.sql")
-  fi
   say "deploying $SITE_WORKER_NAME: the site on $SITE_ORIGIN/${MOVED_PATH:+, the page of the former address on /$MOVED_PATH/}"
   (cd "$SITE_OUT" && $WRANGLER deploy)
 }
@@ -196,11 +192,9 @@ EOF
 # the tables of the database
 host_publish_app() {
   if [ -n "$DATABASE_ID" ]; then
-    say "database $DATABASE_NAME: the tables of the site and the app"
-    for schema in "$SITE/schema.sql" "$APP/cloudflare/schema.sql"; do
-      # The schemas only create what is missing: no need to confirm
-      [ ! -f "$schema" ] || (cd "$OUT/app" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$schema")
-    done
+    say "database $DATABASE_NAME: the tables of the app"
+    # The schema only creates what is missing: no need to confirm
+    (cd "$OUT/app" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$APP/cloudflare/schema.sql")
     # ... and the columns added since, to tables made before them
     WRANGLER=$WRANGLER OUT=$OUT "$REPO/deploy/db.sh" "$CONF_DIR/$(basename "$CONF")" migrate
   fi

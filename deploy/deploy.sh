@@ -56,7 +56,7 @@
 #                   deploy/site, a page leading to the app): public/, served
 #                   at the root of the site's host, with its _headers and
 #                   _redirects; functions/, Pages Functions (functions/A/B.js
-#                   answering /A/B); schema.sql, the tables they use
+#                   answering /A/B)
 #   SITE_APP_LINK   the app's address as written in the site's pages and
 #                   _headers, replaced by APP_URL (default:
 #                   https://app.example.com, as in deploy/site)
@@ -121,8 +121,8 @@
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
 #   DATABASE_NAME   the D1 database of the site and the app, made beforehand
 #   DATABASE_ID     (wrangler d1 create NAME): the site's functions and the
-#                   feedback form find it as DB (tables: SITE_DIR/schema.sql,
-#                   app/cloudflare/schema.sql). Without, no feedback form
+#                   feedback form find it as DB (tables: app/cloudflare/schema.sql).
+#                   Without, no feedback form
 #   WORKER_NAME     name of the Worker (default texpresso)
 #   ZONE            Cloudflare zone of the app (default: the last two labels
 #                   of its host name)

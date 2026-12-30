@@ -48,7 +48,7 @@ BUCKET=texpresso-data
 #DROPBOX_APP_KEY=
 
 # The site around the app (the landing page...), relative to this file:
-# public/, functions/, schema.sql; its links to the app written for
+# public/, functions/; its links to the app written for
 # SITE_APP_LINK, replaced by APP_URL. Default: deploy/site, a page leading
 # to the app
 #SITE_DIR=site

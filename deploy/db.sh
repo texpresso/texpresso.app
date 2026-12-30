@@ -1,11 +1,9 @@
 #!/bin/sh
 # Query the D1 database of a deployment (DATABASE_NAME of its
-# configuration): the waitlist of the site, the feedback and the crash
-# reports of the app.
+# configuration): the feedback and crash reports of the app.
 #
 # Usage: db.sh [-l] CONF QUERY [ARG]
-#   count           how many subscribers, messages, crashes and kept rooms
-#   subscribers     the addresses of the waitlist, oldest first
+#   count           how many messages, crashes and kept rooms
 #   feedback [-a | -s STATUS] [-1] [N]
 #                   the last N messages (default 50), newest first: those
 #                   still open, all (-a), or those of a status (-s), with
@@ -34,8 +32,7 @@
 #                   stack, version, bundle, backend, browser
 #   forget UID      delete the messages, answers and crash reports of a browser
 #                   (spam)
-#   init            make the tables (SITE_DIR/schema.sql, if any,
-#                   app/cloudflare/schema.sql), as deploy.sh app does
+#   init            make the app tables (app/cloudflare/schema.sql), as deploy.sh app does
 #   migrate         add the columns a database made before them lacks
 #                   (deploy.sh app runs it too)
 #   sql 'SQL'       any statement
@@ -167,14 +164,11 @@ quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 
 case $QUERY in
   count)
-    run "SELECT (SELECT COUNT(*) FROM subscribers) AS subscribers,
-                (SELECT COUNT(*) FROM feedback WHERE message <> '') AS messages,
+    run "SELECT (SELECT COUNT(*) FROM feedback WHERE message <> '') AS messages,
                 (SELECT COUNT(DISTINCT uid) FROM feedback) AS writers,
                 (SELECT COUNT(*) FROM replies) AS replies,
                 (SELECT COUNT(DISTINCT signature) FROM crashes) AS crashes,
                 (SELECT COALESCE(SUM(count), 0) FROM crashes) AS crash_reports" ;;
-  subscribers)
-    run "SELECT email, created_at FROM subscribers ORDER BY created_at" ;;
   feedback)
     which="status IS NULL" mode=entries OPTIND=1
     while getopts as:1 opt; do
@@ -245,10 +239,7 @@ case $QUERY in
     case $1 in *[!A-Za-z0-9_-]*|'') echo "$0: forget: not a uid: $1" >&2; exit 2 ;; esac
     run "DELETE FROM feedback WHERE uid = '$1'; DELETE FROM replies WHERE uid = '$1'; DELETE FROM crashes WHERE uid = '$1'" ;;
   init)
-    case ${SITE_DIR:-} in '') site=$REPO/deploy/site ;; /*) site=$SITE_DIR ;; *) site=$CONF_DIR/$SITE_DIR ;; esac
-    for schema in "$site/schema.sql" "$REPO/app/cloudflare/schema.sql"; do
-      [ ! -f "$schema" ] || $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --file "$schema"
-    done
+    $WRANGLER d1 execute "$DATABASE_NAME" "$WHERE" --file "$REPO/app/cloudflare/schema.sql"
     migrate ;;
   sql)
     [ $# -ge 1 ] || usage
