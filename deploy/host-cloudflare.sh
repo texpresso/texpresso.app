@@ -1,19 +1,17 @@
-# HOST=cloudflare (the default) for deploy.sh, which sources it: the site
-# and the app as Workers serving static assets (their _headers and
-# _redirects), with what runs on the server in the Worker (signalling and
-# the mailbox of shared projects, the feedback form and the crash reports
-# in a D1 database, the site's functions); the data in an R2 bucket with a
-# custom domain, through rclone.
+# HOST=cloudflare (the default) for deploy.sh, which sources it: the editor
+# as a Worker serving static assets (their _headers and _redirects), with
+# signalling, the mailbox of shared projects, feedback and crash reports in
+# a D1 database; the data in an R2 bucket with a custom domain, through
+# rclone. The website has its own deployer in texpresso.app-ops/site/.
 #
-# Its settings (see deploy.sh): BUCKET, RCLONE_REMOTE, WORKER_NAME,
-# SITE_WORKER_NAME, ZONE, ZONE_ID, DATABASE_NAME, DATABASE_ID, WRANGLER.
+# Its settings (see deploy.sh): BUCKET, RCLONE_REMOTE, WORKER_NAME, ZONE,
+# ZONE_ID, DATABASE_NAME, DATABASE_ID, WRANGLER.
 
 host_settings() {
   : "${BUCKET:?BUCKET is not set}"
   RCLONE_REMOTE=${RCLONE_REMOTE:-r2}
   REMOTE=$RCLONE_REMOTE:$BUCKET
   WORKER_NAME=${WORKER_NAME:-texpresso}
-  [ -z "$SPLIT" ] || SITE_WORKER_NAME=${SITE_WORKER_NAME:-$WORKER_NAME-site}
   WRANGLER=${WRANGLER:-npx --yes wrangler@4}
   ZONE_ID=${ZONE_ID:-}
   ZONE=${ZONE:-$(printf '%s\n' "${APP_HOST%:*}" | awk -F. '{ print (NF > 1 ? $(NF-1) "." : "") $NF }')}
@@ -54,16 +52,8 @@ host_preflight() {
 
 # What release says of the hosts
 host_notes() {
-  if [ -n "$NO_SITE" ]; then
-    echo "  The Worker serves all of $APP_HOST"
-  elif [ -z "$SPLIT" ]; then
-    echo "  The Worker serves all of $APP_HOST: a custom domain of another project (Pages) must be removed first (deploy/README.md)"
-  else
-    echo "  $WORKER_NAME serves all of $APP_HOST, $SITE_WORKER_NAME all of $SITE_HOST: if $SITE_HOST is the custom domain"
-    echo "  of another Worker (the app's, before it had a host of its own), wrangler asks to move it: yes (deploy/README.md)"
-    [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/: the page bringing the projects of each browser to $APP_URL (deploy/moved.html)"
-    echo "  setup again, if the bucket does not let any origin read it yet (CORS)"
-  fi
+  echo "  The Worker serves all of $APP_HOST"
+  echo "  setup again, if the bucket does not let any origin read it yet (CORS)"
 }
 
 host_setup() {
@@ -105,67 +95,18 @@ Left to do in the dashboard, once (see deploy/README.md):
 EOF
 }
 
-# The Pages Functions of the site, as site.js for the Worker: functions/A/B.js
-# serves /A/B, functions/A/index.js /A
-site_functions() {
-  echo "// The Pages Functions of the site (deploy.sh)"
-  routes= i=0
-  for f in $(cd "$SITE/functions" && find . -name '*.js' | sort); do
-    f=${f#./}
-    case $f in
-      *'['*|*_middleware.js) echo "$0: $SITE/functions/$f: only plain paths are served (no [param], no middleware)" >&2; return 1 ;;
-    esac
-    path=/${f%.js}; path=${path%/index}
-    echo "import * as f$i from './functions/$f';"
-    routes="$routes    '${path:-/}': f$i,
-"
-    i=$((i + 1))
-  done
-  printf 'export const SITE_ROUTES = {\n%s};\n' "$routes"
-}
-
 # The D1 database as a binding of wrangler.jsonc (empty without one)
 database_binding() {
   [ -z "$DATABASE_ID" ] || printf '\n  "d1_databases": [ { "binding": "DB", "database_name": "%s", "database_id": "%s" } ],' \
     "$DATABASE_NAME" "$DATABASE_ID"
 }
 
-# The site's Worker, on a host of its own (in SITE_OUT, next to assets/)
-host_build_site() {
-  cp "$APP/cloudflare/site-worker.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$SITE_OUT/"
-  if [ -d "$SITE/functions" ]; then
-    site_functions > "$SITE_OUT/site.js" || exit 1
-  fi
-  cat > "$SITE_OUT/wrangler.jsonc" <<EOF
-{
-  "name": "$SITE_WORKER_NAME",
-  "main": "site-worker.js",
-  "compatibility_date": "2026-10-01",
-  "workers_dev": false,
-  "assets": { "directory": "assets", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },$(database_binding)
-  "routes": [
-    { "pattern": "$SITE_HOST", "custom_domain": true }
-  ]
-}
-EOF
-}
-
-# The site's Worker deployed
-host_publish_site() {
-  say "deploying $SITE_WORKER_NAME: the site on $SITE_ORIGIN/${MOVED_PATH:+, the page of the former address on /$MOVED_PATH/}"
-  (cd "$SITE_OUT" && $WRANGLER deploy)
-}
-
 # The app's Worker (in OUT/app, next to assets/)
 host_build_app() {
-  # Runs for addresses that are not assets (nor redirects): signalling,
-  # feedback and the site's functions (with the site, if on its own host)
+  # Runs for editor addresses that are not assets (nor redirects):
+  # signalling, feedback, crash reports and the mailbox.
   cp "$APP/cloudflare/worker.js" "$APP/cloudflare/feedback.js" "$APP/cloudflare/crashes.js" \
-    "$APP/cloudflare/mailbox.js" "$APP/cloudflare/pages.js" "$APP/cloudflare/site.js" "$OUT/app/"
-  # (the site's functions: with the app's Worker when the site is on its host)
-  if [ -d "$SITE/functions" ] && [ -z "$NO_SITE" ] && [ -z "$SPLIT" ]; then
-    site_functions > "$OUT/app/site.js" || exit 1
-  fi
+    "$APP/cloudflare/mailbox.js" "$OUT/app/"
   vars=
   [ -z "$MAILBOX_URL" ] || vars=', "MAILBOX_DRAIN": "1"'
   database=$(database_binding)
@@ -188,31 +129,17 @@ host_build_app() {
 EOF
 }
 
-# The app's Worker deployed (with the site, on its host or its own), and
-# the tables of the database
+# The editor's Worker deployed, and the tables of its database
 host_publish_app() {
   if [ -n "$DATABASE_ID" ]; then
-    say "database $DATABASE_NAME: the tables of the app"
+    say "database $DATABASE_NAME: the tables of the editor"
     # The schema only creates what is missing: no need to confirm
     (cd "$OUT/app" && $WRANGLER d1 execute "$DATABASE_NAME" --remote --yes --file "$APP/cloudflare/schema.sql")
     # ... and the columns added since, to tables made before them
     WRANGLER=$WRANGLER OUT=$OUT "$REPO/deploy/db.sh" "$CONF_DIR/$(basename "$CONF")" migrate
   fi
-
-  if [ -n "$NO_SITE" ]; then
-    say "deploying $WORKER_NAME: the app on $APP_URL, no site${MOVED_PATH:+, /$MOVED_PATH/ redirected to it}"
-    (cd "$OUT/app" && $WRANGLER deploy)
-  elif [ -z "$SPLIT" ]; then
-    say "deploying $WORKER_NAME: the site on $ORIGIN/, the app on $APP_URL"
-    (cd "$OUT/app" && $WRANGLER deploy)
-  else
-    # The app first: the site's host may be the app's custom domain still
-    # (before the app had a host of its own), which the site's Worker takes
-    say "deploying $WORKER_NAME: the app on $APP_URL"
-    (cd "$OUT/app" && $WRANGLER deploy)
-    say "deploying $SITE_WORKER_NAME: the site on $SITE_ORIGIN/${MOVED_PATH:+, the page of the former address on /$MOVED_PATH/}"
-    (cd "$SITE_OUT" && $WRANGLER deploy)
-  fi
+  say "deploying $WORKER_NAME: the editor on $APP_URL"
+  (cd "$OUT/app" && $WRANGLER deploy)
 }
 
 # Whether DATA_URL caches FILE (cf-cache-status): right after it is

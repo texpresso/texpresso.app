@@ -1,8 +1,7 @@
 (** The projects as JavaScript sees them: an object per project (the
-    tests and the console: window.texpresso.project), the functions on all
-    projects the tests use (the class Project), and those of the import
-    page (import.html). The app gives the functions; this module makes the
-    objects. *)
+    tests and the console: window.texpresso.project), and the functions on
+    all projects the tests use (the class Project). The app gives the
+    functions; this module makes the objects. *)
 
 val bytes_of : Jv.t -> Brr.Tarray.uint8
 (** The bytes of a value given as data: a string (UTF-8) or bytes. *)
@@ -46,15 +45,3 @@ type projects = {
 val projects : projects -> Exports.t
 (** The object: list(), create(name, entries, { share, bundle, engine }),
     update(id, fields), each a promise. *)
-
-(** The functions of the import page. *)
-type import = {
-  bring :
-    record:Idb.value -> meta:Idb.value -> files:(Idb.value * Idb.value) list -> state:(Idb.value * Idb.value) list ->
-    bool Fut.or_error;
-  bring_state : (Idb.value * Idb.value) list -> unit Fut.or_error;
-}
-
-val import : import -> Exports.t
-(** The object: bring({ record, meta, files, state }) and
-    bringState(entries), promises. *)

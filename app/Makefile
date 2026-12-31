@@ -1,8 +1,5 @@
-# The site served at / (relative to app/)
-SITE ?= ../deploy/site/public
-
 all:
-	# The site at /, the app (and the repository: bundles/, build/) at /beta/
-	python3 server.py beta=. beta=.. $(SITE)
+	# The editor at /beta/, and the repository (bundles/, build/) beside it
+	python3 server.py beta=. beta=..
 
 .PHONY: all

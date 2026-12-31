@@ -1,7 +1,6 @@
 #!/bin/sh
-# Deploy texpresso: the site (SITE_DIR) and the app on one host (or each on
-# its own host: SITE_URL), the bundles and their formats on a data host
-# (deploy/BUNDLES.md). HOST says where:
+# Deploy the TeXpresso editor and its data. The website is deployed
+# separately by texpresso.app-ops/site/deploy.sh. HOST says where:
 #   cloudflare  (default) Workers serving static assets, with what runs on
 #               the server (signalling and mailbox of shared projects,
 #               feedback, crash reports); the data in an R2 bucket
@@ -28,38 +27,13 @@
 #   app     build the app and deploy it                           per change of the app
 #           (format and app build the engine first: nothing to do, and
 #           instant, when it is up to date)
-#   site    build the site alone and deploy it, when it has a host of
-#           its own (SITE_URL): the app stays as it is      per change of the site
 #   check   fetch what a browser would and check the headers
-# BUILD_ONLY=1: app and site build what they would deploy, in OUT, and
-# stop there.
+# BUILD_ONLY=1: app builds what it would deploy, in OUT, and stops there.
 #
 # CONF is a shell file setting (see deploy.conf.example), in which $CONF_DIR
 # is its directory:
-#   APP_URL         address of the app, in a folder of the site's host,
-#                   e.g. https://example.com/beta/; or a host of its own,
-#                   e.g. https://edit.example.com/ (with SITE_URL)
-#   SITE_URL        the site's address, when the app has a host of its own,
-#                   e.g. https://example.com/: the site is then served by a
-#                   Worker of its own, SITE_WORKER_NAME (default:
-#                   WORKER_NAME-site). none: no site (a test deployment),
-#                   the app alone on its host, at APP_URL (its root, e.g.
-#                   https://test.example.com/, or a folder)
-#   MOVED_FROM      the app's former folder on the site's host, after a move
-#                   to a host of its own, e.g. /beta/: a page left there
-#                   (deploy/moved.html) brings the projects of each browser to the
-#                   app at APP_URL, and sends the links of shared projects
-#                   there. With SITE_URL none, the app's former folder on
-#                   its host: its addresses are redirected to the app's (the
-#                   projects stay, the host being the same)
-#   SITE_DIR        the site's files, relative to CONF's directory (default:
-#                   deploy/site, a page leading to the app): public/, served
-#                   at the root of the site's host, with its _headers and
-#                   _redirects; functions/, Pages Functions (functions/A/B.js
-#                   answering /A/B)
-#   SITE_APP_LINK   the app's address as written in the site's pages and
-#                   _headers, replaced by APP_URL (default:
-#                   https://app.example.com, as in deploy/site)
+#   APP_URL         root address of the editor, e.g. https://edit.example.com/
+#                   (a path is also accepted for a static-host deployment)
 #   CHANNEL         a label shown next to the app's name, e.g. beta (default:
 #                   none), with CHANNEL_TITLE, what it says on hover
 #   DEBUG           set: details for debugging shown in the app (the tags of
@@ -119,9 +93,9 @@
 # With HOST=cloudflare:
 #   BUCKET          name of the R2 bucket
 #   RCLONE_REMOTE   rclone remote of R2 (default r2)
-#   DATABASE_NAME   the D1 database of the site and the app, made beforehand
-#   DATABASE_ID     (wrangler d1 create NAME): the site's functions and the
-#                   feedback form find it as DB (tables: app/cloudflare/schema.sql).
+#   DATABASE_NAME   the D1 database of the editor, made beforehand
+#   DATABASE_ID     (wrangler d1 create NAME): feedback and crash reports
+#                   find it as DB (tables: app/cloudflare/schema.sql).
 #                   Without, no feedback form
 #   WORKER_NAME     name of the Worker (default texpresso)
 #   ZONE            Cloudflare zone of the app (default: the last two labels
@@ -132,16 +106,14 @@
 # With HOST=s3:
 #   BUCKET          name of the bucket
 #   RCLONE_REMOTE   rclone remote of the storage
-#   APP_DEST        where the app goes, with the site on its host: an rclone
-#                   destination (remote:bucket/path, a directory...)
-#   SITE_DEST       where the site goes, on a host of its own (SITE_URL)
+#   APP_DEST        where the editor goes: an rclone destination
+#                   (remote:bucket/path, a directory...)
 # With HOST=files:
 #   DATA_DEST       where the data goes: a directory, or an rclone
 #                   destination (sftp:host:/srv/data)
-#   APP_DEST        where the app goes, with the site on its host
-#   SITE_DEST       where the site goes, on a host of its own (SITE_URL)
-#   DATA_ROOT, APP_ROOT, SITE_ROOT  these directories on the server, for
-#                   the Caddyfile (default: the path of the destination)
+#   APP_DEST        where the editor goes
+#   DATA_ROOT, APP_ROOT  these directories on the server, for the Caddyfile
+#                   (default: the path of the destination)
 #
 # The data host, all immutable: deploy/BUNDLES.md. The list of a revision
 # is uploaded last, once its files and packs are there, and never
@@ -182,13 +154,6 @@ for old in BUNDLE_VERSION BUNDLE_DIR BUNDLE_HASHED FORMAT DEPS; do
     exit 1
   fi
 done
-# The site's redirects are in SITE_DIR/public/_redirects
-for old in OLD_PATHS; do
-  if eval "[ -n \"\${$old+set}\" ]"; then
-    echo "$0: $CONF sets $old: the site's redirects are in SITE_DIR/public/_redirects now, remove it" >&2
-    exit 1
-  fi
-done
 BUNDLES=${BUNDLES:-"tt2022 tt2026"}
 DEFAULT_BUNDLE=${DEFAULT_BUNDLE:-${BUNDLES##* }}
 BUNDLES_DIR=${BUNDLES_DIR:-$REPO/bundles}
@@ -196,13 +161,7 @@ COMPRESS=${COMPRESS:-br}
 case $COMPRESS in br|none) ;; *) echo "$0: COMPRESS=$COMPRESS: br or none" >&2; exit 1 ;; esac
 # (relative to the configuration's directory)
 in_conf_dir() { case $1 in /*) echo "$1" ;; *) echo "$CONF_DIR/$1" ;; esac; }
-if [ -n "${SITE_DIR:-}" ]; then SITE=$(in_conf_dir "$SITE_DIR"); else SITE=$REPO/deploy/site; fi
-# The app's address in the site's pages and headers, made APP_URL's
-SITE_APP_LINK=${SITE_APP_LINK:-https://app.example.com}
-SITE_APP_LINK=${SITE_APP_LINK%/}
 if [ -n "${NEWS:-}" ]; then NEWS=$(in_conf_dir "$NEWS"); else NEWS=$APP/news.json; fi
-SITE_URL=${SITE_URL:-}
-MOVED_FROM=${MOVED_FROM:-}
 MAILBOX_URL=${MAILBOX_URL:-}
 MAILBOX_DRAINED=${MAILBOX_DRAINED:-}
 CHANNEL=${CHANNEL:-}
@@ -222,49 +181,8 @@ ORIGIN=$(printf '%s\n' "$APP_URL" | sed -E 's|^(https?://[^/]+).*|\1|')
 APP_HOST=${ORIGIN#*://}
 APP_PATH=${APP_URL#"$ORIGIN"/}; APP_PATH=${APP_PATH%/}
 die() { echo "$0: $*" >&2; exit 1; }
-# A path of the site's host left free: no file of the site's public/ there, and no
-# redirect taking it (redirects run before the assets)
-free_path() { # PATH WHAT
-  [ ! -e "$SITE/public/$1" ] || die "$SITE/public/$1 is in the way of $2"
-  [ -f "$SITE/public/_redirects" ] || return 0
-  while read -r from to _; do
-    case $from in "/$1"|"/$1/"|"/$1/"*|"/$1*")
-      die "$SITE/public/_redirects sends $from to $to: $2 would not be reached" ;;
-    esac
-  done < "$SITE/public/_redirects"
-}
-# The site on the app's host (SPLIT empty), or on its own (SPLIT=1): then
-# built in SITE_OUT, for a Worker of its own; or none (NO_SITE=1)
-SPLIT= MOVED_PATH= NO_SITE=
-if [ "$SITE_URL" = none ]; then
-  NO_SITE=1 SITE_URL= SITE_ORIGIN=$ORIGIN SITE_HOST=$APP_HOST
-  if [ -n "$MOVED_FROM" ]; then
-    MOVED_PATH=${MOVED_FROM#/}; MOVED_PATH=${MOVED_PATH%/}
-    case $MOVED_PATH in ''|*[!A-Za-z0-9._/-]*) die "MOVED_FROM $MOVED_FROM: a folder of the app's host, e.g. /beta/" ;; esac
-    [ "$MOVED_PATH" != "$APP_PATH" ] || die "MOVED_FROM $MOVED_FROM: the app is there (APP_URL $APP_URL)"
-  fi
-elif [ -n "$APP_PATH" ]; then
-  [ -z "$SITE_URL" ] || [ "${SITE_URL%/}" = "$ORIGIN" ] ||
-    die "SITE_URL $SITE_URL: with the app in a folder of a host (APP_URL $APP_URL), the site is on that host"
-  [ -z "$MOVED_FROM" ] || die "MOVED_FROM is for an app on a host of its own (APP_URL $APP_URL)"
-  SITE_ORIGIN=$ORIGIN SITE_HOST=$APP_HOST
-  free_path "$APP_PATH" "the app (APP_URL $APP_URL)"
-else
-  [ -n "$SITE_URL" ] || die "APP_URL $APP_URL: the app on a host of its own needs SITE_URL, the site's address (or put the app in a folder of the site's host, e.g. /beta/)"
-  SPLIT=1
-  SITE_URL=${SITE_URL%/}/
-  SITE_ORIGIN=$(printf '%s\n' "$SITE_URL" | sed -E 's|^(https?://[^/]+).*|\1|')
-  [ "$SITE_URL" = "$SITE_ORIGIN/" ] || die "SITE_URL $SITE_URL: the site is at the root of its host"
-  [ "$SITE_ORIGIN" != "$ORIGIN" ] || die "SITE_URL $SITE_URL: the site and the app on the same host: put the app in a folder of it"
-  SITE_HOST=${SITE_ORIGIN#*://}
-  if [ -n "$MOVED_FROM" ]; then
-    MOVED_PATH=${MOVED_FROM#/}; MOVED_PATH=${MOVED_PATH%/}
-    case $MOVED_PATH in ''|*[!A-Za-z0-9._/-]*) die "MOVED_FROM $MOVED_FROM: a folder of the site, e.g. /beta/" ;; esac
-    free_path "$MOVED_PATH" "the page of the former address (MOVED_FROM $MOVED_FROM)"
-  fi
-fi
-if [ -n "$SPLIT" ]; then SITE_OUT=$OUT/site; else SITE_OUT=$OUT/app; fi
-[ -n "$NO_SITE" ] || [ -d "$SITE/public" ] || die "SITE_DIR: $SITE has no public/"
+# The editor is deployed on its own host (or at APP_PATH in a static
+# host). The website has its own deployer in texpresso.app-ops/site/.
 [ -f "$NEWS" ] || die "NEWS: no $NEWS"
 
 # The host: its settings, where the data goes (REMOTE, an rclone
@@ -275,19 +193,13 @@ if [ -n "$SPLIT" ]; then SITE_OUT=$OUT/site; else SITE_OUT=$OUT/app; fi
 #   host_preflight     its tools and logins, for release (bad, warn)
 #   host_notes         what release says of the hosts
 #   host_setup         the data host, once (setup)
-#   host_build_site    what the site needs besides its assets, on a host of
-#                      its own (in SITE_OUT)
-#   host_publish_site  the site deployed, on a host of its own
 #   host_build_app     what the app needs besides its assets (in OUT/app)
-#   host_publish_app   the app deployed, with the site on its host, or on
-#                      its own (SPLIT)
+#   host_publish_app   the editor deployed
 #   host_cached URL    whether DATA_URL caches the file URL, for check (ok, ko)
 HOST=${HOST:-cloudflare}
 case $HOST in cloudflare|s3|files) ;; *) die "HOST=$HOST: cloudflare, s3 or files" ;; esac
 . "$DEPLOY/host-$HOST.sh"
 host_settings
-[ "$HOST" = cloudflare ] || [ ! -d "$SITE/functions" ] || [ -n "$NO_SITE" ] ||
-  die "$SITE/functions: the functions of the site run on Cloudflare only (HOST=cloudflare)"
 # What config.js says of them (JavaScript values): the settings, else
 # what the host serves, else none
 js_url() { case $1 in ''|none) echo null ;; *) echo "'$1'" ;; esac; }
@@ -474,7 +386,7 @@ setup() {
   host_setup
 }
 
-# A built tree (the app's or the site's assets) copied to an rclone
+# A built tree of editor assets copied to an rclone
 # destination: changed files replaced, none removed (pages open still
 # load the files of their version); its _headers and _redirects, for the
 # server, left out. index.html last, once what it loads is there
@@ -679,63 +591,22 @@ format_luatex() {
   done
 }
 
-# The site in $SITE_OUT/assets: in the app's (app adds its headers then),
-# or for a Worker of its own (SPLIT), with its headers, functions and
-# wrangler.jsonc
-build_site() {
-  site=$SITE_OUT/assets
-  mkdir -p "$site"
-  rsync -a --exclude _headers "$SITE/public/" "$site/"
-  [ ! -d "$SITE/functions" ] || rsync -a "$SITE/functions/" "$SITE_OUT/functions/"
-  # The page left at the app's former address
-  if [ -n "$MOVED_PATH" ]; then
-    mkdir -p "$site/$MOVED_PATH"
-    sed -e "s|@APP_URL@|$APP_URL|g" "$REPO/deploy/moved.html" > "$site/$MOVED_PATH/index.html"
-    # (its manual, at the app's)
-    printf '/%s/manual.html %smanual.html 301\n' "$MOVED_PATH" "$APP_URL" >> "$site/_redirects"
-  fi
-  # The site's links to the app, and the policy letting it show the app in
-  # a frame (the page of the former address), are written for
-  # SITE_APP_LINK: made those of APP_URL
-  find "$site" -name '*.html' -exec sed -i -e "s|$SITE_APP_LINK/|$APP_URL|g" -e "s|$SITE_APP_LINK|${APP_URL%/}|g" {} +
-  [ -n "$SPLIT" ] || return 0
-
-  [ ! -f "$SITE/public/_headers" ] || sed -e "s|$SITE_APP_LINK|$ORIGIN|g" "$SITE/public/_headers" > "$site/_headers"
-  host_build_site
-  echo "site: $(find "$site" -type f | wc -l) files, $(du -sh "$site" | cut -f1)"
-}
-
-# The site alone: its Worker deployed, the app's left as it is
-site() {
-  [ -z "$NO_SITE" ] || die "no site in $CONF (SITE_URL none)"
-  [ -n "$SPLIT" ] || die "the site is served by the app's Worker, with the app: deploy.sh CONF app"
-  say "building $SITE_OUT"
-  rm -rf "${SITE_OUT:?}"
-  build_site
-  [ -z "${BUILD_ONLY:-}" ] || return 0
-  host_publish_site
-  DONE="${DONE}site    deployed on $SITE_ORIGIN/
-"
-}
-
 app() {
   build_engine
   # The code of the app written in OCaml, app/ocaml*.js (not in git)
   say "building app/ocaml.js, app/ocaml-worker.js, app/ocaml-spell.js"
   make -C "$REPO/ocaml"
-  say "building $OUT/app${SPLIT:+ and $SITE_OUT}${NO_SITE:+ (no site)}"
-  # The site, and the app in its folder (or on its own host)
-  site=$SITE_OUT/assets
+  say "building $OUT/app"
+  # The editor in its folder (or at the root of its host)
   dir=$OUT/app/assets${APP_PATH:+/$APP_PATH}
-  rm -rf "$OUT/app" "$OUT/site"
+  rm -rf "$OUT/app"
   mkdir -p "$dir"
-  [ -n "$NO_SITE" ] || build_site
   # The dictionaries of the spell checker are made, not in git
   [ -f "$APP/vendor/dictionaries/index.json" ] ||
     echo "warning: no dictionaries for the spell checker: run app/vendor/dictionaries/build.sh" >&2
   rsync -a --exclude '*.map' --exclude build.sh --exclude .gitignore \
     "$APP/index.html" "$APP/manual.html" "$APP/manual" "$APP/worker.js" "$APP/manual.tex" "$APP/favicon.svg" \
-    "$APP/ocaml.js" "$APP/ocaml-worker.js" "$APP/engine-thread.js" "$APP/ocaml-spell.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" "$APP/import.html" \
+    "$APP/ocaml.js" "$APP/ocaml-worker.js" "$APP/engine-thread.js" "$APP/ocaml-spell.js" "$APP/minted" "$APP/spell-worker.js" "$APP/dropbox.html" \
     "$APP/sw.js" "$APP/manifest.webmanifest" "$APP/icons" \
     "$APP/vendor" "$dir/"
   cp "$NEWS" "$dir/news.json"
@@ -791,14 +662,12 @@ EOF
     /^    mailbox: / { set("mailbox", mailbox); next }
     /^    mailboxDraining: / { set("mailboxDraining", draining); next }
     /^    dropbox: / { set("dropbox", dropbox); next }
-    /^    movedFrom: / { set("movedFrom", moved); next }
     /^    channel: / { set("channel", channel); next }
     /^    debug: / { set("debug", debug); next }
     /^    version: / { printf "    version: \x27%s\x27,\n", version; next }
     { print }' signaling="$SIGNALING" feedback="$FEEDBACK" crashes="$CRASHES" version="$VERSION" \
       mailbox="$MAILBOX" \
       dropbox="$([ -n "$DROPBOX_APP_KEY" ] && echo "{ appKey: '$DROPBOX_APP_KEY' }" || echo null)" \
-      moved="$([ -n "$MOVED_PATH" ] && [ -z "$NO_SITE" ] && echo "'$SITE_ORIGIN'" || echo null)" \
       channel="$([ -n "$CHANNEL" ] && echo "{ label: '$(js_text "$CHANNEL")', title: '$(js_text "$CHANNEL_TITLE")' }" || echo null)" \
       debug="$([ -n "$DEBUG" ] && echo true || echo false)" \
       draining="$DRAINING" \
@@ -830,64 +699,13 @@ EOF
     done
   }
 
-  # The app's headers in the site's rule (see below): none of the site's
-  # policies, as the app runs wasm and workers, and reads the bucket, which
-  # they (for its own pages) would forbid
-  cat > "$OUT/app-headers" <<EOF
-  ! Content-Security-Policy
-  ! X-Frame-Options
-EOF
-  if [ -n "$NO_SITE" ]; then
-    # The app alone on its host: its headers everywhere; its former folder
-    # leads to it
-    {
-      echo "/*"
-      echo "  X-Content-Type-Options: nosniff"
-      echo "  Referrer-Policy: strict-origin-when-cross-origin"
-      page_rules
-    } > "$OUT/app/assets/_headers"
-    if [ -n "$MOVED_PATH" ]; then
-      printf '/%s %s 301
-/%s/* %s:splat 301
-' "$MOVED_PATH" "/$APP_PATH${APP_PATH:+/}" \
-        "$MOVED_PATH" "/$APP_PATH${APP_PATH:+/}" > "$OUT/app/assets/_redirects"
-    fi
-  elif [ -n "$SPLIT" ]; then
-    # The app on its own host: its headers, and the site's on the site's.
-    # import.html is shown in a frame by the page of the former address only
-    {
-      echo "/*"
-      echo "  X-Content-Type-Options: nosniff"
-      echo "  Referrer-Policy: strict-origin-when-cross-origin"
-      # (Cloudflare answers import.html with a redirect to /import)
-      for path in /import.html /import; do
-        echo
-        echo "$path"
-        echo "  Content-Security-Policy: frame-ancestors $SITE_ORIGIN"
-      done
-      page_rules
-    } > "$OUT/app/assets/_headers"
-    # The app's former folder on its new host, and the site's addresses
-    # sent there (/test...), lead to the app
-    if [ -n "$MOVED_PATH" ]; then
-      {
-        printf '/%s\n/%s/*\n' "$MOVED_PATH" "$MOVED_PATH"
-        [ ! -f "$SITE/public/_redirects" ] ||
-          awk -v to="/$MOVED_PATH/" '$1 !~ /^#/ && index($2, to) == 1 { print $1 }' "$SITE/public/_redirects"
-      } | awk '!seen[$0]++ { print $0 " / 301" }' > "$OUT/app/assets/_redirects"
-    fi
-  else
-    # Of two rules with the same pattern, only one applies: the app's
-    # headers go in the site's rule for its folder, if any
-    rule="/$APP_PATH/*"
-    {
-      [ ! -f "$SITE/public/_headers" ] || sed -e "s|$SITE_APP_LINK|$ORIGIN|g" "$SITE/public/_headers"
-      grep -qxF "$rule" "$SITE/public/_headers" 2>/dev/null || { echo; echo "$rule"; }
-    } | awk -v rule="$rule" -v app="$OUT/app-headers" '
-      { print }
-      $0 == rule { while ((getline line < app) > 0) print line }' > "$site/_headers"
-    page_rules >> "$site/_headers"
-  fi
+  # The editor's headers, without any website policy or redirect.
+  {
+    echo "/*"
+    echo "  X-Content-Type-Options: nosniff"
+    echo "  Referrer-Policy: strict-origin-when-cross-origin"
+    page_rules
+  } > "$OUT/app/assets/_headers"
 
   host_build_app
   echo "$(find "$OUT/app/assets" -type f | wc -l) files, $(du -sh "$OUT/app/assets" | cut -f1)"
@@ -896,7 +714,7 @@ EOF
   [ -z "${BUILD_ONLY:-}" ] || return 0
 
   host_publish_app
-  DONE="${DONE}app     deployed on $APP_URL ($VERSION), bundles $BUNDLES, default $DEFAULT_BUNDLE; $([ -n "$NO_SITE" ] && echo "no site" || echo "site on $SITE_ORIGIN/")
+  DONE="${DONE}app     deployed on $APP_URL ($VERSION), bundles $BUNDLES, default $DEFAULT_BUNDLE
 "
 }
 
@@ -935,7 +753,7 @@ check() {
       -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "${signal}deploy-check")
     [ "$code" = 101 ] && ok "$signal: WebSocket accepted" || ko "$signal: HTTP $code, expected 101 (WebSocket)"
   fi
-  # A policy of the site would stop the app
+  # A policy outside the editor would stop it
   [ -z "$(printf '%s\n' "$h" | header content-security-policy)" ] && ok "no Content-Security-Policy on the app" ||
     ko "the app is served with a Content-Security-Policy: check _headers"
   # Feedback: an empty message is refused once the database is reached
@@ -986,64 +804,6 @@ check() {
       ok "config.js: the host's mailbox drains (set MAILBOX_DRAINED 7 days after the move)" ||
       ko "config.js: the host's mailbox is not draining: deploy app again"
   fi
-  if [ -n "$SPLIT" ]; then
-    # The frame the page of the former address brings the projects with
-    # (x.html is redirected to x: the headers of the page at the end)
-    h=$(get -L "${APP_URL}import.html")
-    [ "$(printf '%s\n' "$h" | head -1 | tr -d '\r' | cut -d' ' -f2)" = 200 ] && ok "import.html" || ko "import.html: $(printf '%s\n' "$h" | head -1)"
-    [ "$(printf '%s\n' "$h" | header content-security-policy)" = "frame-ancestors $SITE_ORIGIN" ] &&
-      ok "import.html: shown in a frame by $SITE_ORIGIN only" || ko "import.html: not 'frame-ancestors $SITE_ORIGIN': check _headers"
-    m="'${MOVED_PATH:+$SITE_ORIGIN}'"; [ -n "$MOVED_PATH" ] || m=null
-    printf '%s\n' "$config" | grep -q "^    movedFrom: $m," && ok "config.js: movedFrom $m" ||
-      ko "config.js: movedFrom is not $m: deploy app again"
-    if [ -n "$MOVED_PATH" ]; then
-      loc=$(get "$APP_URL$MOVED_PATH/" | header location)
-      case $loc in /|"$APP_URL") ok "$APP_URL$MOVED_PATH/ redirects to the app" ;;
-        *) ko "$APP_URL$MOVED_PATH/: Location '$loc', expected /" ;; esac
-    fi
-  fi
-  if [ -n "$NO_SITE" ]; then
-    if [ -n "$MOVED_PATH" ]; then
-      loc=$(get "$ORIGIN/$MOVED_PATH/" | header location)
-      case $loc in "/$APP_PATH${APP_PATH:+/}"|"$APP_URL") ok "/$MOVED_PATH/ redirects to the app" ;;
-        *) ko "/$MOVED_PATH/: Location '$loc', expected /$APP_PATH${APP_PATH:+/}" ;; esac
-    fi
-  else
-    say "site $SITE_ORIGIN/"
-    page=$(curl -s "$SITE_ORIGIN/")
-    s=$(get "$SITE_ORIGIN/" | head -1 | tr -d '\r' | cut -d' ' -f2)
-    [ "$s" = 200 ] && ok "index.html" || ko "$SITE_ORIGIN/: HTTP $s"
-    if printf '%s\n' "$page" | grep -q "$SITE_APP_LINK" && [ "$SITE_APP_LINK/" != "$APP_URL" ]; then
-      ko "index.html links to $SITE_APP_LINK, not to $APP_URL: deploy app again"
-    else
-      ok "index.html links to the app"
-    fi
-    if [ -n "$MOVED_PATH" ]; then
-      moved=$(curl -s "$SITE_ORIGIN/$MOVED_PATH/")
-      printf '%s\n' "$moved" | grep -qF "const APP = '$APP_URL';" && ok "/$MOVED_PATH/: the page of the former address, to $APP_URL" ||
-        ko "/$MOVED_PATH/: not the page of the former address bringing the projects to $APP_URL"
-      csp=$(get "$SITE_ORIGIN/$MOVED_PATH/" | header content-security-policy)
-      case $csp in *frame-src*"$ORIGIN"*) ok "/$MOVED_PATH/ may show the app in a frame" ;;
-        *) ko "/$MOVED_PATH/: its Content-Security-Policy does not let it show $ORIGIN in a frame (frame-src)" ;; esac
-      loc=$(get "$SITE_ORIGIN/$MOVED_PATH/manual.html" | header location)
-      [ "$loc" = "${APP_URL}manual.html" ] && ok "/$MOVED_PATH/manual.html redirects to the app's" ||
-        ko "/$MOVED_PATH/manual.html: Location '$loc', expected ${APP_URL}manual.html"
-    fi
-    for route in $(sed -n "s/^    '\(.*\)': f[0-9]*,$/\1/p" "$SITE_OUT/site.js" 2>/dev/null); do
-      s=$(get "$SITE_ORIGIN$route" | head -1 | tr -d '\r' | cut -d' ' -f2)
-      [ "$s" != 404 ] && [ -n "$s" ] && ok "$route: HTTP $s (served by the Worker)" || ko "$route: HTTP ${s:-none}"
-    done
-    # The redirects of SITE_DIR/public/_redirects (FROM TO [STATUS]), but those
-    # with a * or a :placeholder
-    if [ -f "$SITE/public/_redirects" ]; then
-      while read -r from to _; do
-        case $from in ''|'#'*|*'*'*|*:*) continue ;; esac
-        loc=$(get "$SITE_ORIGIN$from" | header location)
-        case $loc in "$to"|"$SITE_ORIGIN$to") ok "$from redirects to $to" ;; *) ko "$from: Location '$loc', expected $to" ;; esac
-      done < "$SITE/public/_redirects"
-    fi
-  fi
-
   # data URL [SHA256]: brotli-encoded (unless COMPRESS=none), readable by
   # the app, cached
   data() {
@@ -1143,8 +903,6 @@ release() {
   say "configuration ($CONF)"
   cat <<EOF
   APP_URL         $APP_URL
-  SITE_URL        $(if [ -n "$NO_SITE" ]; then echo "none (no site)"; else echo "${SITE_URL:-(the app's host: $ORIGIN/)}${SPLIT:+, a host of its own}"; fi)
-  MOVED_FROM      ${MOVED_FROM:-(none)}
   HOST            $HOST
   DATA_URL        $DATA_URL
 $(host_describe)
@@ -1196,14 +954,7 @@ EOF
     bad "rclone cannot read $REMOTE: run setup first, or check the rclone configuration"
   fi
 
-  if [ -n "$NO_SITE" ]; then
-    say "no site, the app on $APP_URL"
-    [ -z "$MOVED_PATH" ] || echo "  /$MOVED_PATH/ redirected to the app"
-  else
-    say "site $SITE on $SITE_ORIGIN/, the app on $APP_URL"
-    echo "  public/: $(find "$SITE/public" -type f | wc -l) files; functions: $(cd "$SITE" && find functions -name '*.js' 2>/dev/null | tr '\n' ' ')"
-    [ ! -f "$SITE/public/_redirects" ] || echo "  redirects: $(grep -vc '^\s*\(#\|$\)' "$SITE/public/_redirects") ($SITE/public/_redirects)"
-  fi
+  say "editor $APP_URL"
   host_notes
 
   case " $BUNDLES " in *" $DEFAULT_BUNDLE "*) ;; *) bad "DEFAULT_BUNDLE $DEFAULT_BUNDLE is not one of BUNDLES" ;; esac
@@ -1284,7 +1035,7 @@ EOF
 DONE= BUILT=
 for command; do
   case $command in
-    setup|bundle|format|app|site|check|release) $command ;;
+    setup|bundle|format|app|check|release) $command ;;
     *) usage ;;
   esac
 done

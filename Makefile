@@ -9,7 +9,7 @@ help:
 	@echo "make ocaml                   the app written in OCaml: app/ocaml.js, ocaml-worker.js, ocaml-spell.js (ocaml/)"
 	@echo "make driver                  the engines, linked with their driver (driver/)"
 	@echo "make format                  the format of the local app, build/txetex.fmt"
-	@echo "make serve                   the app on http://localhost:8000/beta/"
+	@echo "make serve                   the editor on http://localhost:8000/beta/"
 	@echo "make bundle [BUNDLE=tt2026]  the bundle, its format and prefetch lists (bundles/build.py)"
 	@echo "make prefetch [BUNDLE=...]   the prefetch lists again (bundles/make-prefetch.py)"
 	@echo "make deploy CONF=my.conf     deploy everything, checked first (deploy/deploy.sh release)"

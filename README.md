@@ -31,11 +31,9 @@ Structure of the repository:
   making them. The bundles themselves (`bundles/tt2026/`, flat: one
   directory, files looked up by name) are made here, not in git.
 - [deploy/](deploy/)
-  Deployment on Cloudflare: `deploy.sh` and its helpers, see
-  [deploy/README.md](deploy/README.md). `deploy/site/` is the default
-  site around the app (a page leading to it); a deployment gives its own
-  (`SITE_DIR`), and `deploy/moved.html` hands the projects over when the
-  app moves to another host.
+  Editor deployment on Cloudflare, S3, or static file hosts: `deploy.sh`
+  and its helpers, see [deploy/README.md](deploy/README.md). The landing
+  and privacy website is deployed separately from `texpresso.app-ops/site/`.
 - `build/` (not in git)
   Everything made: the engine builds (`build/driver`), the format
   of the local app (`build/txetex.fmt`), the working directories of the
@@ -87,13 +85,12 @@ OCaml code.
 ## Running the app locally
 
 ``` sh
-make serve      # or: cd app && python3 server.py beta=. beta=.. ../deploy/site/public
+make serve      # or: cd app && python3 server.py beta=. beta=..
 ```
 
-`server.py` serves the app on http://localhost:8000/beta/ (`app/`, then
-the top of the repository for the other files: `bundles/`, `build/`) and
-the site (`deploy/site/public/`, or `make serve SITE=DIR`, relative to
-`app/`) on http://localhost:8000/. `app/config.js` says
+`server.py` serves the editor on http://localhost:8000/beta/ (`app/`, then
+the top of the repository for the other files: `bundles/`, `build/`).
+`app/config.js` says
 which bundles the app offers, and where it finds each one's files, its
 file list (`bundles/tt2026.lst`), its prefetch lists
 (`bundles/tt2026.deps`) and its format. Each project
@@ -186,10 +183,9 @@ The scripts, in `deploy/`:
   with the bundles and the bucket's addresses, and deploys the Worker with
   wrangler. `check` fetches the app, the signalling WebSocket, and for
   each bundle its list, format and a file, and checks their headers.
-  The Worker serves the site (`SITE_DIR`) at the root of the host too, with
-  its Pages Functions and redirects. The feedback form saves its messages in a
+  The Worker serves the editor and its services. The feedback form saves its messages in a
   D1 database (`DATABASE_NAME`); see
-  [deploy/README.md](deploy/README.md#the-site-and-the-feedback).
+  [deploy/README.md](deploy/README.md#feedback-and-crash-reports).
 - `bundle-lists.py`: the sha256 of a bundle's files, and its list in the
   bucket, made from the lists of the bundles before it.
 - `compress-bundle.sh SRC DST`: brotli copy of a bundle (or of the files
@@ -198,12 +194,10 @@ The scripts, in `deploy/`:
 - `upload-bundle.sh DEST [URL [ORIGIN]]`: uploads such a copy with rclone,
   with `Content-Encoding: br` where needed and an immutable cache
   lifetime, then checks a few files through `URL`.
-- `app/cloudflare/worker.js`: the Worker. It serves the static files and, at
-  `signal/ROOM`, relays the encrypted messages peers exchange to connect
-  to each other (a Durable Object per room). With the app on a host of
-  its own, `app/cloudflare/site-worker.js` serves the site on its host,
-  and `deploy/moved.html` is the page left at the app's former address, which
-  brings each browser's projects to `app/import.html` at the new one.
+- `app/cloudflare/worker.js`: the editor Worker. It serves the static files
+  and, at `signal/ROOM`, relays the encrypted messages peers exchange to
+  connect to each other (a Durable Object per room). The website has its
+  own Worker in `texpresso.app-ops/site/`.
 
 The bundles and the formats are cached as immutable: a changed bundle is
 a new bundle, with a new name (see

@@ -11,11 +11,6 @@
 //   <app path>/mailbox/...     the changes of shared projects kept for those
 //                              who come back, a Durable Object per room
 //                              (see mailbox.js)
-//   the site's functions       Pages Functions of site/ (see site.js),
-//                              when the site is on the same host (else
-//                              site-worker.js serves it)
-//
-// The site's redirects (SITE_DIR/public/_redirects, deploy.sh) are answered before it.
 //
 // Signalling relays the messages of a peer to the other peers of its room,
 // without reading them: they are encrypted with a key that only the peers
@@ -26,8 +21,6 @@ import { DurableObject } from 'cloudflare:workers';
 import { feedback } from './feedback.js';
 import { crashes } from './crashes.js';
 import { mailbox, MailboxRoom } from './mailbox.js';
-import { SITE_ROUTES } from './site.js';
-import { pagesFunction } from './pages.js';
 
 export { MailboxRoom };
 
@@ -49,8 +42,6 @@ export default {
                 return new Response('Expected a WebSocket', { status: 426 });
             return env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(request);
         }
-        const site = SITE_ROUTES[url.pathname.replace(/\/$/, '')];
-        if (site) return pagesFunction(site, request, env, ctx);
         return new Response('Not found', { status: 404 });
     },
 };

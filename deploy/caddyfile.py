@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""A Caddyfile serving a deployment made with HOST=files (deploy.sh):
-the app's host (and the site's, on a host of its own) as Cloudflare
-serves them, from their _headers and _redirects, and the data host as
-deploy/BUNDLES.md says.
+"""A Caddyfile serving an editor deployment made with HOST=files
+(deploy.sh): the editor's host as Cloudflare serves it, from its
+_headers and _redirects, and the data host as deploy/BUNDLES.md says.
 
 Usage: caddyfile.py [--data ORIGIN ROOT ENCODING] [--host ORIGIN ROOT ASSETS]...
 
   --data   the data host: its origin (DATA_URL), the directory it serves,
            and br when every file there is stored compressed (served with
            Content-Encoding: br), none when as is
-  --host   a host of the app or the site: its origin, the directory it
-           serves, and the directory deploy.sh built it in, whose _headers
-           and _redirects it follows
+  --host   a host of the editor: its origin, the directory it serves,
+           and the directory deploy.sh built it in, whose _headers and
+           _redirects it follows
 
 Writes the Caddyfile on stdout. Of _headers (Cloudflare's format): a
 rule is a path pattern (`*` for any characters) and `Name: value` lines,

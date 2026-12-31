@@ -274,13 +274,3 @@ val create_raw :
 
 val update : Jstr.t -> Idb.value -> unit Fut.or_error
 (** [update id fields]: fields of the record of a project, set. *)
-
-val bring :
-  record:Idb.value -> meta:Idb.value -> files:(Idb.value * Idb.value) list -> state:(Idb.value * Idb.value) list ->
-  bool Fut.or_error
-(** A project brought from the app at its former address (import.html): its
-    record, meta, files (path, bytes) and entries of the state store (key,
-    value). Not when a project of its id is here already: false. *)
-
-val bring_state : (Idb.value * Idb.value) list -> unit Fut.or_error
-(** Entries of the state store brought along: those not set here. *)

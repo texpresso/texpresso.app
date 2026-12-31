@@ -4,7 +4,7 @@ The logic of the app is OCaml, compiled to JavaScript by js_of_ocaml, with
 Brr for the browser's APIs. What is still JavaScript is the glue that loads
 it: `index.html` imports the libraries (CodeMirror, `config.js`) and calls
 `texpresso_ocaml.app.main`; `worker.js` and `spell-worker.js` import their
-script; `import.html` uses `texpresso_ocaml.project`.
+script.
 
     make -C ocaml        # also made by `make serve` and deploy/deploy.sh
 

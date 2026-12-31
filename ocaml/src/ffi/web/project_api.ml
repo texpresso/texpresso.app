@@ -74,21 +74,3 @@ let projects p =
     "update", Jv.callback ~arity:2 (fun id values -> promise undefined (fun () -> p.update (str id) (value values)));
   ];
   Exports.of_jv o
-
-type import = {
-  bring :
-    record:Idb.value -> meta:Idb.value -> files:(Idb.value * Idb.value) list -> state:(Idb.value * Idb.value) list ->
-    bool Fut.or_error;
-  bring_state : (Idb.value * Idb.value) list -> unit Fut.or_error;
-}
-
-let import i =
-  let both a b = value a, value b in
-  Exports.of_jv @@ Jv.obj [|
-    "bring", Jv.callback ~arity:1 (fun o ->
-        promise Jv.of_bool (fun () ->
-            i.bring ~record:(value (Jv.get o "record")) ~meta:(value (Jv.get o "meta"))
-              ~files:(pairs (Jv.get o "files") both) ~state:(pairs (Jv.get o "state") both)));
-    "bringState", Jv.callback ~arity:1 (fun entries ->
-        promise undefined (fun () -> i.bring_state (pairs entries both)));
-  |]

@@ -1,22 +1,25 @@
-# Deploying texpresso
+# Deploying the TeXpresso editor
 
-`deploy.sh` deploys on Cloudflare (`HOST=cloudflare`, the default, what
-this page describes), on any S3-compatible storage behind a CDN
-(`HOST=s3`) or in directories served by a web server of your own
-(`HOST=files`): see "Other hosts". What the data host holds, and how
-the app reads it, is in `BUNDLES.md`.
+`deploy.sh` deploys only the editor on Cloudflare (`HOST=cloudflare`, the
+default, what this page describes), on any S3-compatible storage behind a
+CDN (`HOST=s3`) or in directories served by a web server of your own
+(`HOST=files`): see "Other hosts". What the data host holds, and how the
+editor reads it, is in `BUNDLES.md`.
 
-On Cloudflare, the site (`SITE_DIR`, by default `deploy/site/`, a page leading to the
-app) and the app (`app/`, in a folder of the site) are
-static files, served by a Cloudflare Worker. The TeX bundles (about
-157,000 files, 3.7 GB each) and their formats are too many and too big for
-a Worker. They go in an R2 bucket, served on its own domain:
+The landing and privacy website is a separate concern. Its standalone
+deployer is `texpresso.app-ops/site/deploy.sh`; it does not build or deploy
+anything in this repository.
 
-    https://example.com/              the site (SITE_DIR/public/)
-      test/... -> beta/...              its redirects (SITE_DIR/public/_redirects)
-    https://example.com/beta/         the app (APP_URL)
+On Cloudflare, the editor is static files served by a Cloudflare Worker.
+The TeX bundles (about 157,000 files, 3.7 GB each) and their formats are
+too many and too big for a Worker. They go in an R2 bucket, served on its
+own domain:
+
+    https://edit.example.com/         the editor (APP_URL)
       signal/ROOM                       signalling for shared projects
       feedback                          the feedback form (D1 database)
+      crash                             crash reports (D1 database)
+      mailbox/...                       kept shared-project changes
     https://data.example.com/         the bucket
       files/tt2026/v1/article.cls~h ... the files of the bundles, brotli-compressed
       files/packs/tt2026/v4/0~h ...     packs of them (from revision 4)
@@ -253,36 +256,32 @@ of a second), so a forgotten rebuild cannot ship a stale engine.
     wasm32 has), the caches of the fonts `app/manual.tex` uses by the wasm
     engine; the app caches the others as it runs. Other bundles are
     offered with XeLaTeX only.
-- `app` builds the site in
-  `build/deploy/app`, writes its `config.js`, `_headers` and `wrangler.jsonc`, makes the app's tables in the
-  database (`app/cloudflare/schema.sql`, if `DATABASE_NAME` is set), and
-  runs `wrangler deploy`. The Worker's script is `app/cloudflare/worker.js`
-  (see Shared projects and The site and the feedback below).
-  - The Worker is attached to the host as a custom domain: it serves all
-    of it, the site and the app.
+- `app` builds the editor in `build/deploy/app`, writes its `config.js`,
+  `_headers` and `wrangler.jsonc`, makes the editor's tables in the database
+  (`app/cloudflare/schema.sql`, if `DATABASE_NAME` is set), and runs
+  `wrangler deploy`. The Worker's script is `app/cloudflare/worker.js`
+  (see Shared projects, Feedback and crash reports below).
+  - The Worker is attached to the editor host as a custom domain.
   - `BUILD_ONLY=1` stops before changing anything: to look at
     `build/deploy/app`, or to try it with `wrangler dev` there.
-- `site` builds the site alone in `build/deploy/site` and deploys its
-  Worker, the app left as it is: for a change of the site only. With
-  `SITE_URL` only (a site on a host of its own, see The app on a host of
-  its own); otherwise the site goes with the app's Worker, by `app`.
-  `BUILD_ONLY=1` works as for `app`.
 - `check` fetches what a browser would and reports `ok` or `FAIL` for each
-  item:
-  - the page;
-  - the redirect from `/path` to `/path/`;
+  editor item:
+  - the page and the redirect from `/path` to `/path/`;
   - the Content-Type of the wasm files;
   - `config.js`, and its default bundle;
   - the signalling endpoint (a WebSocket handshake);
-  - no Content-Security-Policy on the app (the site's would stop it);
+  - no Content-Security-Policy on the editor;
   - the feedback endpoint (an empty message, refused once the database is
     read: nothing is saved), and `config.js` showing the form;
-  - the site's page, each of its functions, and the redirects of
-    `SITE_DIR/public/_redirects` (those without `*` or `:placeholder`);
+  - the crash endpoint and `config.js` showing crash reports;
   - for each bundle: offered by `config.js`, its format (the one made
     here), its LuaTeX format and caches if it has LuaLaTeX, its list, its
     prefetch lists and one of its files (with its sha256): brotli
     encoding, CORS, and cached on a second request.
+
+The website has its own `build`, `deploy`, `check`, and `release` commands
+in `texpresso.app-ops/site/deploy.sh`; it is not part of `app`, `check`, or
+`release` here.
 
 A route only works if the host has a proxied DNS record (orange cloud in
 DNS > Records). If nothing is served on the app's host yet, add a
@@ -332,12 +331,10 @@ then make the same one in production. Everything `deploy.sh` and `db.sh`
 change comes from the configuration, so it only needs its own:
 
 - host (`APP_URL`, e.g. `https://test.example.com/`): its Worker's
-  custom domain, made by the first `release`. With `SITE_URL=none`, no
-  landing page: the app alone, at the root of its host (`MOVED_FROM=/beta/`
-  redirects its former folder there; the projects of each browser stay,
-  the host being the same);
+  custom domain, made by the first `release`. The editor is alone at the
+  root of its host; no landing page or former-folder redirect is deployed;
 - Worker (`WORKER_NAME`), and with it its own Durable Objects: shared
-  projects of the test site are not those of production;
+  projects of the test editor are not those of production;
 - D1 database (`DATABASE_NAME`, `DATABASE_ID`): its feedback and crash
   reports, apart (`db.sh test.conf feedback`).
 
@@ -374,12 +371,12 @@ more for it.
 
 ## Other hosts
 
-The app and the site are static files, and the data host serves
+The editor and the data host are static files, and the data host serves
 immutable files (`BUNDLES.md`): any host serving files will do, with a
 few headers. What only the Worker provides is what runs on the server:
-signalling and the mailbox of shared projects, the feedback form, the
-crash reports, the site's functions. Elsewhere, each comes from a server
-of its own, given by its address, or the app goes without:
+signalling and the mailbox of shared projects, the feedback form, and the
+crash reports. Elsewhere, each comes from a server of its own, given by
+its address, or the editor goes without:
 
 - `SIGNALING_URL`: the signalling of shared projects (the protocol of
   `app/cloudflare/worker.js`). Without, the app has no shared projects:
@@ -388,8 +385,6 @@ of its own, given by its address, or the app goes without:
 - `FEEDBACK_URL`, `CRASHES_URL`: the feedback form and the crash
   reports (the API of `app/cloudflare/feedback.js` and `crashes.js`, as
   `app/server.py` has locally). Without, no form, no reports.
-- The site's `functions/`: Cloudflare only; `deploy.sh` refuses a site
-  with functions elsewhere.
 
 `setup`, `bundle`, `format` and `app` work as above, the data going
 through rclone; `check` checks what is served the same way (but not the
@@ -408,11 +403,10 @@ Each data file is stored with the headers it is to be served with
 (`Content-Encoding`, `Content-Type`, `Cache-Control`), which S3 and the
 CDNs in front of it serve. `setup` creates the bucket and writes its CORS
 rule (any origin, GET and HEAD) for you to set (it prints the `aws`
-command). The app and the site are copied to `APP_DEST` (`SITE_DEST` for
-the site on a host of its own): their `_headers` and `_redirects` (in
-`OUT/app/assets`) are for the CDN to apply. What matters there: no
-`Content-Security-Policy` of the site on the app's folder, and
-`application/wasm` for `.wasm` files (rclone sets it).
+command). The editor is copied to `APP_DEST`: its `_headers` and `_redirects` (in
+`OUT/app/assets`) are for the CDN to apply. What matters there:
+`application/wasm` for `.wasm` files (rclone sets it), and the editor's
+own Content-Security-Policy.
 
 ### In directories of your own (`HOST=files`)
 
@@ -428,9 +422,9 @@ smaller, so that one rule serves them: `Content-Encoding: br` on every
 file. With `COMPRESS=none`, they are stored as they are, for a server
 that cannot add that header.
 
-`app` writes `OUT/Caddyfile`, which serves the hosts as the app expects
-(`deploy/caddyfile.py`): the app's (and the site's) headers and redirects
-from their `_headers` and `_redirects`, and the data host. With
+`app` writes `OUT/Caddyfile`, which serves the editor and data hosts as
+the editor expects (`deploy/caddyfile.py`): the editor's headers and
+redirects from its `_headers` and `_redirects`, and the data host. With
 directories of another path on the server than `DATA_DEST` says (an
 rclone destination), `DATA_ROOT` and `APP_ROOT` give theirs. Caddy gets
 the certificates itself:
@@ -448,9 +442,8 @@ Another server needs the same. The data host, with nginx:
         add_header Content-Encoding br;            # not with COMPRESS=none
     }
 
-and for the app, at least `application/wasm` for `.wasm` files (in
-nginx's `mime.types`) and no `Content-Security-Policy` of the site on its
-folder.
+and for the editor, at least `application/wasm` for `.wasm` files (in
+nginx's `mime.types`) and its own Content-Security-Policy.
 
 ## Installing and offline
 
@@ -488,7 +481,7 @@ connect without a TURN server: they would wait, each seeing only itself.
 
 `signaling` in `config.js` is relative to the app (`signal/`). The local
 server (`server.py`) has no signalling: sharing works on a deployment, or
-with the deployed site served by `npx wrangler@4 dev` from
+with the deployed editor served by `npx wrangler@4 dev` from
 `build/deploy/app` (made by `BUILD_ONLY=1 deploy.sh CONF app`; its
 database is local, `wrangler d1 execute NAME --local --file ...`).
 
@@ -519,7 +512,7 @@ Once, in the [Dropbox App Console](https://www.dropbox.com/developers/apps):
    `files.content.read`, `files.content.write` (and `account_info.read`,
    on by default, for the name shown). Submit.
 3. Settings: *OAuth 2 Redirect URIs*: `APP_URL/dropbox.html` (with
-   `APP_URL` written out), and `http://localhost:8000/beta/dropbox.html`
+   `APP_URL` written out), and `http://localhost:8000/dropbox.html`
    to try it locally; *Allow public clients (Implicit Grant & PKCE)*:
    Allow. The *App key* goes in `DROPBOX_APP_KEY`; the app secret is
    not used.
@@ -539,44 +532,13 @@ exchange has no CORS, so a login would need a server; a token needs
 nothing. There is nothing to set up: `github` in `config.js` is the
 address of the API; `null` there removes the button.
 
-## The site and the feedback
-
-**The site** is the directory `SITE_DIR` (relative to the
-configuration; default `deploy/site/`, a page leading to the app), served
-at the root of the app's host by the same Worker (or at the root of a
-host of its own, by a Worker of its own: see "The app on a host of its
-own"):
-- `public/`: static files, with `_headers` and `_redirects` (the
-  syntax of Cloudflare Pages);
-- `functions/`: Pages Functions, `functions/A/B.js` answering `/A/B`
-  with its `onRequestPost`, `onRequest`... exports (plain paths only, no
-  `[param]` nor middleware);
-
-Its links to the app are written for `SITE_APP_LINK` (default
-`https://app.example.com`, as in `deploy/site/`): `app` makes them
-`APP_URL`'s.
-
-The app's files go in their own folder (`APP_URL`'s path, which
-the site's `public/` must not have), with headers of their own: the site's
-Content-Security-Policy and X-Frame-Options are removed there (`! Header`
-in `_headers`), as the app runs wasm and workers, and reads the bucket.
-
-**Redirects** are lines of `SITE_DIR/public/_redirects`: `FROM TO STATUS`,
-`*` and `:splat` for the rest of the address, the query kept. The
-former address of the app:
-
-    /test     /beta/         301
-    /test/*   /beta/:splat   301
-
-The browser keeps the `#...` of shared links. Projects are kept by the
-browser per host (origin): moving the app on the same host keeps them. To
-open the app at the root of the site: `/  /beta/  302`.
+## Feedback and crash reports
 
 **The database.** `DATABASE_NAME` and `DATABASE_ID` name a D1 database
 (`wrangler d1 create NAME` prints the id; the id is not a secret). The
-Worker reads it as `DB`, as the site's functions do. `app` makes the
-tables of `app/cloudflare/schema.sql` there (`CREATE ... IF NOT EXISTS`).
-Without it, the app shows no feedback form, and the site's functions fail.
+editor Worker reads it as `DB`. `app` makes the tables of
+`app/cloudflare/schema.sql` there (`CREATE ... IF NOT EXISTS`). Without
+it, the editor shows no feedback form and accepts no crash reports.
 
 **Queries.** `deploy/db.sh CONF QUERY` asks the database of a
 configuration the usual questions (`-l`: the local one of `wrangler dev`):
@@ -674,85 +636,14 @@ of the report); a stack, pasted on stdin, with the places in the sources:
 
 (`NO_MINIFY=1` deploys the scripts as they are.)
 
-Locally, `server.py` appends the feedback to `build/feedback.jsonl` (it
-has no site functions).
+Locally, `server.py` appends the feedback to `build/feedback.jsonl`.
 
-**Secrets.** Site functions, if any, read theirs as secrets of the
-Worker serving the site:
+### Editor and website on separate hosts
 
-    npx wrangler@4 secret put NAME --name WORKER_NAME
-
-### From a Pages project
-
-When the site was a Pages project of its own on the same host (with
-`wrangler.toml`, `pages_build_output_dir` and a D1 database), the Worker
-takes over the host:
-
-1. In the configuration: `APP_URL=https://example.com/beta/`, and
-   `DATABASE_NAME`, `DATABASE_ID` from the Pages project's
-   `wrangler.toml`: the Worker uses the same database. Then
-   `deploy/deploy.sh -n my.conf release` to look at what it would do.
-2. If the Pages project has secrets, set them on the
-   Worker (above): they are not copied.
-3. In the dashboard, Workers & Pages > the Pages project > Custom
-   domains: remove the host. The site is not served until the next step.
-4. At once: `deploy/deploy.sh my.conf app check` (or `release`).
-   `wrangler deploy` refuses a host still attached to the Pages project.
-5. Workers & Pages > the Worker > Settings > Domains & Routes: remove the
-   routes left from before (`host/test*`) if they are still there. Once
-   everything works, the Pages project can be deleted; its
-   `*.pages.dev` address goes with it.
-
-A `www.` host of the Pages project is not part of the Worker: redirect
-it (Rules > Redirect Rules), or keep it on the Pages project.
-
-### The app on a host of its own
-
-The app can have a host of its own, `APP_URL=https://edit.example.com/`,
-the site staying on its host: `SITE_URL=https://example.com/`. Two Workers
-then: `WORKER_NAME` serves the app (with signalling, the mailbox, feedback
-and crashes, as before), `SITE_WORKER_NAME` (default `WORKER_NAME-site`)
-the site and its functions. Both read the database. The site's links to
-the app are written for `SITE_APP_LINK` in the site's `public/` (and its
-`frame-src` in `_headers`): `app` makes them `APP_URL`'s.
-
-Browsers keep projects per origin: at the new address, the app has none
-of those made at the former one. With `MOVED_FROM=/beta/` (the app's
-former folder on the site's host), `app` puts there the page
-`deploy/moved.html`: on its first visit in a browser, it reads the projects
-kept there (with their syncs with Dropbox, their GitHub repositories, the
-accounts, the shared projects and the settings) and hands them to
-`APP_URL/import.html` in a hidden frame, which adds them to the app's
-storage, then goes on to the app, with the `#join=...` of a shared link.
-Both hosts are of one site, so the frame has the app's own storage.
-Nothing is replaced: a project of the same id at the new address
-(brought before) stays as it is, beside the projects made there; the
-copy at the former address stays too. Later visits go on to the app at
-once (`?again` brings the projects again). Not brought: the syncs with
-folders of the disk (the browser keeps their permission per origin), to
-link again; the page says so. On the app's host, `MOVED_FROM` and the
-site's addresses sent there (`/test`) redirect to the app.
-
-The move, once:
-
-1. In the configuration: `APP_URL`, `SITE_URL`, `MOVED_FROM`; keep
-   `WORKER_NAME`, so that the app's Worker keeps its Durable Objects (the
-   rooms and the changes kept for the absent). Then
-   `deploy/deploy.sh -n my.conf release`.
-2. `setup` again: the bucket must let the new origin read it (CORS).
-3. Dropbox: add `APP_URL/dropbox.html` to the redirect URIs of the
-   Dropbox app (see Dropbox).
-4. `deploy/deploy.sh my.conf release` (or `app check`): the app's Worker
-   first, on its new host, then the site's, which takes the site's host
-   from the app's Worker: if wrangler asks to move that custom domain,
-   yes. If it refuses, remove the site's host from the app's Worker
-   (Workers & Pages > the Worker > Settings > Domains & Routes) and run
-   `app` again.
-
-Tabs of the app still open at the former address lose their signalling
-and mailbox (now at the new host): reloading them brings the projects
-over. An app installed from the former address opens the page of the
-former address, then the app in the browser: install the new one.
+`APP_URL` is the editor's root address. The website is deployed separately
+with `texpresso.app-ops/site/deploy.sh`, using its own `SITE_URL` and
+`SITE_WORKER_NAME`. Neither command generates state-migration pages or
+legacy `/beta/` and `/test/` redirects.
 
 ## Costs
 
@@ -779,9 +670,9 @@ more: there is no minimum size per object.
   free reads cover some 30,000 first loads a month. Without the cache rule,
   every request reaches R2: still cheap, but slower, which is why `check`
   fails when files are not cached.
-- **The Worker.** Requests for the app's and the site's files (static
-  assets) are free; only `signal/`, `feedback`, the site's functions and
-  the redirects run the Worker, within the daily limits of the free plan
+- **The Worker.** Requests for the editor's static files are free; only
+  `signal/`, `feedback`, `crash`, and the mailbox run the Worker, within
+  the daily limits of the free plan
   (100,000 requests; see Shared projects). D1's free plan (5 million rows
   read and 100,000 written a day) is far above what feedback needs.
 

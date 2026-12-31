@@ -4,12 +4,12 @@ Simple HTTP server with address reuse.
 
 Features:
 - Serves files from multiple root directories (searched in the order provided);
-  PREFIX=DIR serves DIR under /PREFIX/ (e.g. the app under /beta/, as deployed).
+  PREFIX=DIR serves DIR under /PREFIX/.
 - Sets socket option SO_REUSEADDR so the server can restart quickly after a crash or stop.
 - Works on both IPv4 and IPv6 (where supported).
 
 Usage:
-    python3 server.py [PREFIX=]DIR ...      (Makefile: the site at /, the app at /beta/)
+    python3 server.py [PREFIX=]DIR ...      (Makefile: the editor at /beta/ locally)
 
 Optional arguments:
     -b, --bind   Interface to bind to (default: 127.0.0.1)

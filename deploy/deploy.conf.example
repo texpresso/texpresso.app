@@ -7,15 +7,8 @@
 # "Other hosts", and the top of deploy.sh for their settings)
 #HOST=cloudflare
 
-# Address of the app, in a folder of the host of the site (site/)
-APP_URL=https://example.com/beta/
-# Or on a host of its own, the site on another (a Worker each), and the
-# page bringing the projects of the browsers from the app's former folder
-# (deploy/README.md, "The app on a host of its own")
-#APP_URL=https://edit.example.com/
-#SITE_URL=https://example.com/
-#MOVED_FROM=/beta/
-#SITE_WORKER_NAME=texpresso-site
+# Root address of the editor (or a path for a static-host deployment)
+APP_URL=https://edit.example.com/
 # Public address of the bucket (its custom domain)
 DATA_URL=https://data.example.com
 BUCKET=texpresso-data
@@ -25,7 +18,7 @@ BUCKET=texpresso-data
 #BUNDLES="tt2022 tt2026"
 #DEFAULT_BUNDLE=tt2026
 
-# The D1 database of the site's functions and of the feedback form (as DB)
+# The D1 database of the editor's feedback form and crash reports (as DB)
 #DATABASE_NAME=texpresso
 #DATABASE_ID=<id printed by wrangler d1 create>
 
@@ -46,13 +39,6 @@ BUCKET=texpresso-data
 # OAuth 2 redirect URIs list ${APP_URL}dropbox.html, PKCE: no secret).
 # Without it, no Dropbox button
 #DROPBOX_APP_KEY=
-
-# The site around the app (the landing page...), relative to this file:
-# public/, functions/; its links to the app written for
-# SITE_APP_LINK, replaced by APP_URL. Default: deploy/site, a page leading
-# to the app
-#SITE_DIR=site
-#SITE_APP_LINK=https://app.example.com
 
 # The news of the feedback panel, relative to this file (default: none)
 #NEWS=news.json

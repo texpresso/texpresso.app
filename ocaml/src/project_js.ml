@@ -1,6 +1,5 @@
 (* The project for JavaScript (moved from project.ml: the objects of
-   JavaScript of the tests, the console and import.html, made by
-   Project_api) *)
+   JavaScript of the tests and the console, made by Project_api) *)
 
 open Project
 
@@ -35,5 +34,3 @@ let to_js t =
 (* The class Project of JavaScript, with the functions on all projects the
    tests use *)
 let class_js = Project_api.projects { list; create = create_raw; update }
-
-let exports = Project_api.import { bring; bring_state }

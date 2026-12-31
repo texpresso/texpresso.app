@@ -370,44 +370,6 @@ let delete_project id : unit Fut.or_error =
     let* () = set_state ("github:" ^ Jstr.to_string id) None in
     set_state ("zotero:" ^ Jstr.to_string id) None
 
-(* A project brought from the app at its former address (import.html): its
-   record, meta and files ((path, bytes)), and its entries of the state
-   store ((key, value), as 'folder:' + id). Not when a project of this id is
-   here already (brought before): false *)
-let bring ~record ~meta ~files ~state : bool Fut.or_error =
-  let* tx = transaction ~mode:"readwrite" [ "projects"; "files"; "meta"; "state" ] in
-  match tx with
-  | None -> Fut.return (Error (Js_error.v (Jstr.v "this browser does not let the app keep files")))
-  | Some tx ->
-    let projects = store tx "projects" in
-    let id = V.get record "id" in
-    let* key = Idb.await (Idb.get_key projects id) in
-    if not (V.is_undefined key) then ok false
-    else begin
-      Idb.put projects record id;
-      if V.truthy meta then Idb.put (store tx "meta") meta id;
-      List.iter (fun (path, data) -> Idb.put (store tx "files") data (V.of_list [ id; path ])) files;
-      List.iter (fun (key, value) -> Idb.put (store tx "state") value key) state;
-      let* () = done_ tx in
-      ok true
-    end
-
-(* Entries of the state store brought along (the accounts, the current
-   project): those not set here *)
-let bring_state entries : unit Fut.or_error =
-  let* tx = transaction ~mode:"readwrite" [ "state" ] in
-  match tx with
-  | None -> ok ()
-  | Some tx ->
-    let s = store tx "state" in
-    let rec go = function
-      | [] -> done_ tx
-      | (key, value) :: rest ->
-        let* there = Idb.await (Idb.get_key s key) in
-        if V.is_undefined there then Idb.put s value key;
-        go rest in
-    go entries
-
 (* Changes *)
 
 let on_change t f = Dynarray.add_last t.listeners f

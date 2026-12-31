@@ -63,10 +63,6 @@ const config = {
     // access token of the user, kept in the browser: see ocaml/src/github.ml): the
     // address of its API; null for none
     github: 'https://api.github.com',
-    // The origin of the app's former address, after a move to this one: the
-    // page left there brings the projects of its browser (import.html);
-    // null for none
-    movedFrom: null,
     // The label of this deployment shown next to the name of the app, with
     // what it says on hover: { label: 'beta', title: '...' }; null for none
     channel: null,
@@ -99,7 +95,6 @@ export const CRASH_URL = config.crashes ? resolve(config.crashes) : null;
 export const MAILBOX_URLS = config.mailbox ? [config.mailbox, ...config.mailboxDraining ?? []]
     .map(url => resolve(url.replace(/\/*$/, '/'))) : [];
 export const DROPBOX = config.dropbox;
-export const MOVED_FROM = config.movedFrom;
 export const CHANNEL = config.channel ?? null;
 export const DEBUG = !!config.debug;
 export const GITHUB = config.github;
